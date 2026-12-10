@@ -10,8 +10,9 @@ const dmy = (s: string | null | undefined) => (s ? s.slice(0, 10).split('-').rev
 /**
  * Mark priority (backlog 3.9, Puja 09-12-2026): Admin gives a mark priority 1 (highest) … 5, for all stages or one stage,
  * with a reason; "Priority 1 for the marks of this inspection call / offer" does it for every mark offered to the client.
- * The daily plan / cutting optimizer, Stage entry lists and the machine plan take P1 marks first; the order's own priority
- * (High / Normal / Low) comes next.
+ * The daily plan / cutting optimizer, Stage entry lists, the machine plan, galvanising OUT, the inspection call, packing and
+ * dispatch lists take P1 marks first; the order's own priority (High / Normal / Low, Admin's else the forecast) comes next
+ * (one rule: stagePriority / sortStageRows in src/lib/planning/stagePriority.ts).
  */
 export async function MarkPriorityBox({ orderId, canEdit, ok, err }: { orderId: number; canEdit: boolean; ok?: string | null; err?: string | null }) {
   const v = await orderMarkPriorityView(orderId).catch(() => null);
@@ -28,7 +29,7 @@ export async function MarkPriorityBox({ orderId, canEdit, ok, err }: { orderId: 
       {err && <p className="small" style={{ color: '#b91c1c' }}>{err}</p>}
       {!v.ready && <p className="small" style={{ color: '#b45309' }}>Apply migration {MARK_PRIORITY_MIGRATION} first (Admin › Maintenance).</p>}
       <p className="small muted" style={{ margin: '4px 0 8px' }}>
-        P1 marks are planned, cut and listed first on every stage (Daily plan, Stage entry, Machine plan); the order priority (High / Normal / Low) comes next. A stage priority applies at that stage only and beats the all-stages one.
+        P1 marks are planned, cut and listed first on every stage – Daily plan, Stage entry (cutting, holing, notching, bending, welding, marking), Machine plan, Galvanising OUT, the new inspection call, packing and dispatch lists – with a red P1 badge. The order of a list is: the mark&apos;s priority for that stage, else its priority for all stages, else the order priority set by Admin (High / Normal / Low), else the order priority from the delivery forecast. Marks offered to the client in the first supply get P1 for all stages. Bars still nest for least wastage: priority decides which pieces go first, the left-over of each bar is filled across orders.
       </p>
       {byMark.size > 0 && (
         <table style={{ fontSize: 13, marginBottom: 8 }}>

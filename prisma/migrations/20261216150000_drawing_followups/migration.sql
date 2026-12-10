@@ -75,5 +75,5 @@ ON CONFLICT (key) DO NOTHING;
 INSERT INTO scheduled_jobs (job_key, label, kind, schedule, enabled, description, delivery, sort_order) VALUES
   ('drawing-followups', 'Drawing follow-ups to clients (daily 09:30, due 10:00)', 'SCHEDULED', '30 9 * * *', TRUE,
    'Live orders whose marks have no approved drawing (or client files attached "to confirm"): one NOT_AVAILABLE / TO_CONFIRM row per order, refreshed daily and due at DRAWING_FOLLOWUP_SEND_TIME (10:00 IST); closed the day the drawings are in the library / confirmed. Queued for n8n only when DRAWING_FOLLOWUP_AUTO_SEND is on and the mail text is approved; else DRAFT ("would send"). Logged in edit_logs.',
-   'App only', 235)
+   'App only', 238)
 ON CONFLICT (job_key) DO NOTHING;

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormError, fieldCls, labelCls } from '@/components/Modal';
@@ -92,7 +93,7 @@ export function OpenStockPage({ data, canEdit }: { data: OpenStockData; canEdit:
       cells: {
         order: (
           <span>
-            <span className="font-semibold">{a.poNumber}</span> <StatusPill status={prio} tone={prio === 'High' ? 'blocked' : prio === 'Low' ? 'neutral' : 'info'} />
+            <span className="font-semibold">{a.poNumber}</span> <StatusPill status={prio} tone={prio === 'High' ? 'blocked' : prio === 'Low' ? 'neutral' : 'info'} /> <BomChip orderId={a.orderId} />
           </span>
         ),
         mark: (
@@ -165,6 +166,11 @@ export function OpenStockPage({ data, canEdit }: { data: OpenStockData; canEdit:
       flags: [p.grade, p.heatNo && `heat ${p.heatNo}`, p.nablOpen && 'NABL to be arranged', p.verificationPending && 'physical verification pending'].filter(Boolean).join(' · '),
     },
     cells: {
+      order: (
+        <span>
+          {p.poNumber} <BomChip orderId={p.orderId} />
+        </span>
+      ),
       mark: (
         <span>
           {p.markNo} <DrawingLink orderId={p.orderId} mark={p.markNo} />

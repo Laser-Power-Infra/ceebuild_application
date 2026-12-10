@@ -28,7 +28,7 @@ import {
 } from '@/lib/drawingmap/drawingFollowup';
 
 // Drawing follow-up mails to the client (Puja 10-12-2026) – rows in drawing_followups (migration
-// 20261216090000_drawing_followups), built daily by the scheduler job 'drawing-followups' from the library gaps (the
+// 20261216150000_drawing_followups), built daily by the scheduler job 'drawing-followups' from the library gaps (the
 // linking rule of src/lib/drawingmap/approvedLink.ts), sent only by n8n (GET / POST /api/n8n/drawing-followups).
 
 const sql = Prisma.sql;
@@ -70,7 +70,7 @@ async function log(tableName: string, recordId: number, fieldName: string, oldVa
   await prisma.editLog.create({ data: { tableName, recordId, fieldName, oldValue: s(oldValue)?.slice(0, 4000) ?? null, newValue: (s(newValue) ?? '').slice(0, 5000), userId, userName } }).catch(() => undefined);
 }
 
-/** The table exists (migration 20261216090000_drawing_followups applied). */
+/** The table exists (migration 20261216150000_drawing_followups applied). */
 export async function followupsReady(): Promise<boolean> {
   const r = await prisma.$queryRaw<{ ok: boolean }[]>(sql`SELECT to_regclass('drawing_followups') IS NOT NULL AS ok`).catch(() => [{ ok: false }]);
   return !!r[0]?.ok;
@@ -133,7 +133,7 @@ async function recipientsFor(orderId: number) {
  * text is approved AND there is a To address; else DRAFT with "would send" logged once a day.
  */
 export async function runDrawingFollowups(by = BY, now = new Date()) {
-  if (!(await followupsReady())) return { note: 'Migration 20261216090000_drawing_followups not applied – nothing built.' };
+  if (!(await followupsReady())) return { note: 'Migration 20261216150000_drawing_followups not applied – nothing built.' };
   const s = await settings();
   const today = istDate(now);
   const { openOrders } = await import('@/modules/orderExec/server/common');
@@ -383,7 +383,7 @@ export async function listFollowups(opts: { all?: boolean } = {}, now = new Date
 }
 
 async function rowOf(id: number) {
-  if (!(await followupsReady())) throw new UserError('The drawing follow-ups table is not there yet – apply migration 20261216090000_drawing_followups (Admin › Maintenance).');
+  if (!(await followupsReady())) throw new UserError('The drawing follow-ups table is not there yet – apply migration 20261216150000_drawing_followups (Admin › Maintenance).');
   const [r] = await prisma.$queryRaw<Row[]>(sql`SELECT * FROM drawing_followups WHERE id = ${id}`);
   if (!r) throw new UserError('Follow-up not found.');
   return r;

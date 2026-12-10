@@ -9,6 +9,7 @@ import { galvOutPreviewAction } from '@/app/actions/kantaSlips';
 import { KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
 import type { MovementView } from '@/modules/factory/server/kantaSlips';
 import type { GalvOutPreview } from '@/modules/registers/server/galvOutLots';
+import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 
 const field = 'h-9 rounded border border-slate-300 bg-white px-2 text-sm';
 const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
@@ -47,7 +48,8 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
   const rows = (data?.rows ?? []).filter((r) => (direction === 'OUT' ? r.readyOut : r.pendingIn) > 0);
   const pickRows: PickRow[] = rows.map((r) => ({
     key: `${r.orderId}|${r.markNo}`,
-    label: <><b>{r.poNumber}</b> · {r.markNo}</>,
+    // Rows come in galvanising OUT priority (P1 marks first, backlog 3.9) with the badge.
+    label: <>{r.markPriority ? <><PriorityBadge p={r.markPriority} title={r.priorityWhy} />{' '}</> : null}<b>{r.poNumber}</b> · {r.markNo}</>,
     detail: [r.section, r.unitWtKg ? `${r.unitWtKg} kg/pc` : null, direction === 'IN' && r.with ? `with ${r.with}` : null].filter(Boolean).join(' · '),
     search: `${r.poNumber} ${r.markNo} ${r.section ?? ''} ${r.with ?? ''}`,
     available: direction === 'OUT' ? r.readyOut : r.pendingIn,

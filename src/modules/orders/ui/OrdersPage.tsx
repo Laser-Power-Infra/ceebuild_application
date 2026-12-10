@@ -14,6 +14,7 @@ import { NewReworkDialog } from '@/modules/rework/ui/NewReworkDialog';
 import { clientLabel, orderRefFlags, projectRef } from '@/lib/orders/clientRef';
 import { ReceivedPos } from './ReceivedPos';
 import { OrderNeeds } from './OrderNeeds';
+import { withBomColumn } from '@/components/BomChip';
 
 const canEditRole = (role: string) => can(role, 'orders.edit');
 
@@ -61,6 +62,8 @@ export function OrdersPage({ role }: { role: string }) {
               }
             : c,
   );
+  // Puja 10-12-2026: BOM chip (status + link to the latest BOM) on every order line.
+  const tableColumns = withBomColumn(columns, (r: OrderRow) => r.id, 'poNumber');
 
   return (
     <div className="flex flex-col gap-4">
@@ -77,7 +80,7 @@ export function OrdersPage({ role }: { role: string }) {
       <ServerTable<OrderRow, OrdersMeta>
         key={tableKey}
         tableId="orders"
-        columns={columns}
+        columns={tableColumns}
         rowId={(r) => String(r.id)}
         fetchPage={listOrdersAction}
         fetchFacet={listOrdersFacetAction}

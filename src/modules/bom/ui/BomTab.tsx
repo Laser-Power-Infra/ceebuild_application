@@ -8,10 +8,14 @@ import { CheckCircle2, RotateCcw, Upload } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
-import { confirmBomAction, currentUploadAction, listPiecesAction, listPiecesFacetAction, reopenBomAction, updatePieceAction } from '@/app/actions/bom';
-import { FLAGS, PIECE_COLUMNS, type PieceRow, type PiecesMeta } from '../columns';
+import { bomValidationAction, confirmBomAction, currentUploadAction, listPiecesAction, listPiecesFacetAction, reopenBomAction, updatePieceAction } from '@/app/actions/bom';
+import { FLAGS, PIECE_COLUMNS, type FlagKey, type PieceRow, type PiecesMeta } from '../columns';
 import type { UploadSummary } from '../server/query';
+import type { BomValidationView } from '../server/validation';
 import { BomImport } from './BomImport';
+import { BomValidationPanel } from './BomValidationPanel';
+import { opsActions } from '@/lib/opsSlice';
+import { useAppDispatch, useAppSelector } from '@/lib/store';
 import { markBoardAction } from '@/app/actions/approvedDrawings';
 import type { MarkBoardRow } from '@/modules/drawingmap/server/approvedRefs';
 import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
@@ -22,7 +26,15 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
   // "✓ Correct BOM" button also for Satya (Factory) – bom.validate, the same roles the server accepts.
   const canEdit = can(role, 'bom.edit');
   const canValidate = can(role, 'bom.validate');
+  // Puja 10-12-2026 ("nothing can be validated"): the person validating fixes the draft rows too (bom.validate ⊇ bom.edit);
+  // uploading a new version stays with bom.edit.
+  const canFix = canValidate;
   const [upload, setUpload] = useState<UploadSummary | null | undefined>(undefined);
+  const [val, setVal] = useState<BomValidationView | null>(null);
+  const [valTick, setValTick] = useState(0);
+  const dispatch = useAppDispatch();
+  const tableId = upload ? `bom:${upload.id}` : '';
+  const activeFlag = useAppSelector((s) => (tableId ? s.ops.tables[tableId]?.extra?.flag : undefined));
   const [error, setError] = useState('');
   const [importing, setImporting] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -45,11 +57,36 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
   useEffect(() => {
     void markBoardAction(orderId).then((r) => r.success && setDrg(new Map(r.data.rows.map((x) => [x.pieceId, x]))));
   }, [orderId, reload]);
+  // "To validate this BOM" checklist; when the stored flags were stale it re-checked them – reload the table tiles too.
+  const uploadId = upload?.id;
+  const uploadStatus = upload?.status;
+  useEffect(() => {
+    if (!uploadId) return;
+    let gone = false;
+    void bomValidationAction(uploadId).then((r) => {
+      if (gone) return;
+      if (!r.success) return setError(r.error);
+      setVal(r.data);
+      if (r.data.rechecked) {
+        setReload((n) => n + 1);
+        void refresh();
+      }
+    });
+    return () => {
+      gone = true;
+    };
+  }, [uploadId, uploadStatus, valTick, refresh]);
+
+  const showRows = (flag: FlagKey | 'any' | null) => {
+    if (!tableId) return;
+    dispatch(opsActions.setExtra({ id: tableId, key: 'flag', value: flag }));
+    document.getElementById('bom-rows')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const scope = useMemo(() => (upload ? { uploadId: String(upload.id) } : undefined), [upload]);
   const locked = upload?.status === 'CORRECT';
   const columns = useMemo(() => {
-    const cols = PIECE_COLUMNS.map((c) => (c.edit ? { ...c, canEdit: () => canEdit && !locked } : c));
+    const cols = PIECE_COLUMNS.map((c) => (c.edit ? { ...c, canEdit: () => canFix && !locked } : c));
     const drawing = {
       key: 'drawing',
       label: 'Drawing',
@@ -70,13 +107,19 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
     };
     const at = cols.findIndex((c) => c.key === 'section');
     return [...cols.slice(0, at), drawing, ...cols.slice(at)];
-  }, [canEdit, locked, drg]);
+  }, [canFix, locked, drg]);
 
   const afterChange = () => {
     void refresh();
     setReload((n) => n + 1);
+    setValTick((n) => n + 1);
     onChanged();
   };
+
+  // Open issues after acceptances (the checklist); before it has loaded, the stored flag count.
+  const fresh = val && upload && val.uploadId === upload.id ? val : null;
+  const openRows = fresh ? fresh.open.rows : (upload?.flagged ?? 0);
+  const openBlank = fresh ? fresh.open.blankQty : 0;
 
   const confirm = async () => {
     if (!upload) return;
@@ -155,6 +198,8 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
               <Upload /> {upload ? 'Upload new version' : 'Upload BOM'}
             </Button>
           </div>
+        ) : canValidate ? (
+          <span className="text-xs text-slate-500">A new BOM version is uploaded by Office / Admin</span>
         ) : (
           <span className="text-xs text-slate-500">Sign in to upload or edit the BOM</span>
         )}
@@ -168,9 +213,27 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
       )}
       <FormError error={error} />
 
+      {upload && val && val.uploadId === upload.id && (
+        <BomValidationPanel
+          view={val}
+          canFix={canFix}
+          canValidate={canValidate}
+          admin={isAdminRole(role)}
+          activeFlag={activeFlag}
+          showRows={showRows}
+          onChanged={() => {
+            setError('');
+            afterChange();
+          }}
+          onConfirm={() => setConfirming(true)}
+          onError={setError}
+        />
+      )}
+
       {upload && scope && (
+        <div id="bom-rows" className="scroll-mt-4">
         <ServerTable<PieceRow, PiecesMeta>
-          tableId={`bom:${upload.id}`}
+          tableId={tableId}
           columns={columns}
           rowId={(r) => String(r.id)}
           scope={scope}
@@ -187,6 +250,7 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
             }
             setError('');
             void refresh();
+            setValTick((n) => n + 1);
             onChanged();
             return true;
           }}
@@ -215,6 +279,7 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
             </div>
           )}
         />
+        </div>
       )}
 
       {importing && (
@@ -231,24 +296,30 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
       {confirming && upload && (
         <Modal title="Mark BOM as correct" onClose={() => setConfirming(false)}>
           <div className="flex flex-col gap-3 text-sm">
-            {upload.flagged > 0 ? (
+            {openBlank > 0 ? (
+              <p className="font-bold text-rose-700">
+                {openBlank} row(s) have no quantity. Type the Sets or the Total qty first (step 1 of “To validate this BOM”) – a quantity is never assumed, not even with an Admin override.
+              </p>
+            ) : openRows > 0 ? (
               <>
-                <p className="font-bold text-rose-700">{upload.flagged} row(s) still have issues.</p>
+                <p className="font-bold text-rose-700">{openRows} row(s) still have issues.</p>
                 {isAdminRole(role) ? (
                   <div>
                     <label className={labelCls} htmlFor="override-note">Admin override: why is the BOM correct anyway?</label>
                     <textarea id="override-note" className={fieldCls} rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
                   </div>
                 ) : (
-                  <p className="text-slate-600">Fix them first, or ask an Admin to confirm with an override note.</p>
+                  <p className="text-slate-600">Fix them or accept them with a reason under “To validate this BOM”, or ask an Admin to confirm with an override note.</p>
                 )}
               </>
             ) : (
-              <p>No issues left. Mark this BOM as the correct one for the order? Editing will be locked until it is reopened.</p>
+              <p>
+                No issues left{val?.accepted.length ? ` (${val.accepted.length} accepted with a reason – they go into the log with this confirmation)` : ''}. Mark this BOM as the correct one for the order? Editing will be locked until it is reopened.
+              </p>
             )}
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setConfirming(false)}>Cancel</Button>
-              <Button disabled={upload.flagged > 0 && (!isAdminRole(role) || !note.trim())} onClick={confirm}>
+              <Button disabled={openBlank > 0 || (openRows > 0 && (!isAdminRole(role) || !note.trim()))} onClick={confirm}>
                 <CheckCircle2 /> Confirm
               </Button>
             </div>

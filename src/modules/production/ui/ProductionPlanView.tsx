@@ -31,6 +31,8 @@ import { can } from '@/lib/auth/permissions';
 import { FEATURE_KINDS, FEATURE_LABELS } from '@/lib/planning/jobSteps';
 import { Badge, Card, Notice, type Tone } from '@/modules/rm/ui/parts';
 import { JOB_STATUS_LABELS, type JobLineView, type JobStatus, type JobView, type ProductionPlanView as PlanView } from '../jobTypes';
+import { McTag } from '@/modules/orders/ui/McTag';
+import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 
 const TONE: Record<JobStatus, Tone> = { NOT_STARTED: 'slate', IN_PROGRESS: 'blue', DONE: 'green', ON_HOLD: 'amber' };
 const SRC: Record<JobView['sourceType'], string> = { STOCK: 'Store stock', RECEIPT: 'RM receipt', NEW_RM: 'New RM' };
@@ -75,6 +77,8 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
   const [booking, setBooking] = useState<{ job: JobView; line: JobLineView } | null>(null);
   const [ops, setOps] = useState<PlanView['heldMarks'][number] | null>(null);
   const [allHeld, setAllHeld] = useState(false);
+  // Manufacturing clearance of the order (Puja 10-12-2026) above its cutting jobs – shown, never a block.
+  const mc = useOrderMc([orderId]);
   // Deep link from the machine load (?mark=): show that mark's lines.
   const [markFilter, setMarkFilter] = useState('');
   useEffect(() => {
@@ -121,6 +125,11 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
 
   return (
     <div className="flex flex-col gap-4">
+      {mc.has(orderId) && (
+        <p className="text-xs text-slate-700">
+          Manufacturing clearance: <McTag mc={mc.get(orderId)} orderId={orderId} />
+        </p>
+      )}
       <div className="flex flex-wrap gap-3">
         <Kpi label="Pieces done / total" value={`${fmtNum(s.piecesDone, 0)} / ${fmtNum(s.piecesTotal, 0)}`} tone="green" />
         <Kpi label="Cuts done / total" value={`${fmtNum(s.cutsDone, 0)} / ${fmtNum(s.cutsTotal, 0)}`} />

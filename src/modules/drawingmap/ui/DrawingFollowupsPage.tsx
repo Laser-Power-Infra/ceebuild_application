@@ -66,7 +66,7 @@ export function DrawingFollowupsPage({ isAdmin }: { isAdmin: boolean }) {
         <span className={data.autoSend && data.templateApproved ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>
           {data.autoSend ? (data.templateApproved ? 'Auto-send ON – rows are queued by themselves.' : `Auto-send ON but the mail text (${data.templateVersion}) is not approved – rows stay Draft.`) : 'Auto-send OFF (DRAWING_FOLLOWUP_AUTO_SEND) – rows are Draft ("would send"); press Send per row.'}
         </span>
-        {!data.ready && <div className="mt-1 font-semibold text-rose-700">The table is not there yet – apply migration 20261216090000_drawing_followups (Admin › Maintenance).</div>}
+        {!data.ready && <div className="mt-1 font-semibold text-rose-700">The table is not there yet – apply migration 20261216150000_drawing_followups (Admin › Maintenance).</div>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1 text-xs">

@@ -3,32 +3,46 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf
 import { prisma } from '@/lib/prisma';
 import { getObject, s3Configured } from '@/lib/s3';
 import type { CardView } from '../dailyPlanTypes';
-import { appBaseUrl, printCards } from './dailyPlan';
-import { barPatternLines } from '@/lib/planning/dailyPlan';
+import { printCards } from './dailyPlan';
+import { barCutText, cardBarGroups } from '@/lib/planning/cutNextStep';
 import { HOLD_NOTE, markLabel } from '@/lib/assembly/partNo';
-import { entryUrl } from '@/lib/planning/prodStages';
 import { jobLabel } from '@/lib/planning/jobAllocation';
-import { encodeQr } from '@/lib/qr';
 import { generatedPartPagePdf } from '@/modules/drawingValidation/server/service';
 import { approvedByLetter, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
+import { orderMcHeader } from '@/modules/orders/server/mfgClearance';
+import { bomStatusFor } from '@/lib/bom/statusDb';
+import { bomPrintText, type BomStatus } from '@/lib/bom/chip';
 
-// Production card PDF (Puja build guide step 4): card no. (large) + QR (opens Production Entry for the card), date, section, bar length, cutting
-// pattern, then per mark: order, mark, cut length, pieces, operations with machine; a QR sheet (one QR
-// per card line, opens Production Entry for that line pre-filled on the phone); the part drawing
+// Production card PDF (Puja build guide step 4; no QR on the printed card – Puja 10-12-2026): card no. (large), date, section, bar length, cutting
+// pattern bar by bar (each cut: length x pcs, PO + mark, next step with hole count / dia – Puja 10-12-2026,
+// src/lib/planning/cutNextStep.ts), then per mark: order, mark, cut length, pieces, operations with machine; the part drawing
 // of each mark is appended (one copy per drawing file). No money / rates.
 
-/** QR code (dark modules as squares) with its bottom-left corner at x, y, `size` points wide. */
-function drawQr(page: PDFPage, text: string, x: number, y: number, size: number) {
-  const q = encodeQr(text);
-  const n = q.size + 8; // 4-module quiet zone
-  const m = size / n;
-  page.drawRectangle({ x, y, width: size, height: size, color: rgb(1, 1, 1) });
-  for (let r = 0; r < q.size; r++)
-    for (let c = 0; c < q.size; c++) if (q.modules[r][c]) page.drawRectangle({ x: x + (c + 4) * m, y: y + size - (r + 5) * m, width: m, height: m, color: rgb(0, 0, 0) });
-}
+// Standard PDF fonts only cover WinAnsi: replace the few typographic characters we use. "Ø" (hole dia) and "°"
+// (bend angle) are WinAnsi characters the standard Helvetica draws (checked with pdf-lib 10-12-2026), so they stay.
+const safe = (s: string) => s.replace(/[×]/g, 'x').replace(/[–—]/g, '-').replace(/[→]/g, '>').replace(/[·]/g, '|').replace(/[^\x20-\x7EØ°]/g, '?');
 
-// Standard PDF fonts only cover WinAnsi: replace the few typographic characters we use.
-const safe = (s: string) => s.replace(/[×]/g, 'x').replace(/[–—]/g, '-').replace(/[→]/g, '>').replace(/[·]/g, '|').replace(/[^\x20-\x7E]/g, '?');
+/** Rows of `s` (already safe) no wider than `maxW` points: broken at spaces, a word longer than a row is cut. */
+function wrapRows(s: string, font: PDFFont, size: number, maxW: number): string[] {
+  const rows: string[] = [];
+  let cur = '';
+  for (const word of s.split(' ')) {
+    const next = cur ? `${cur} ${word}` : word;
+    if (font.widthOfTextAtSize(next, size) <= maxW || !cur) cur = next;
+    else {
+      rows.push(cur);
+      cur = word;
+    }
+    while (font.widthOfTextAtSize(cur, size) > maxW && cur.length > 1) {
+      let k = cur.length - 1;
+      while (k > 1 && font.widthOfTextAtSize(cur.slice(0, k), size) > maxW) k--;
+      rows.push(cur.slice(0, k));
+      cur = cur.slice(k);
+    }
+  }
+  if (cur) rows.push(cur);
+  return rows;
+}
 
 export async function cardPdf(q: { cardId?: number | null; planId?: number | null }): Promise<{ bytes: Uint8Array; fileName: string }> {
   const cards = await printCards(q);
@@ -36,7 +50,9 @@ export async function cardPdf(q: { cardId?: number | null; planId?: number | nul
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const machineCodes = new Map<string, string>();
-  for (const c of cards) await drawCard(doc, c, font, bold, machineCodes);
+  // Puja 10-12-2026: BOM status of the cards' orders (one read for all cards), one text line per card.
+  const bom = await bomStatusFor(cards.flatMap((c) => c.lines.map((l) => l.orderId))).catch(() => new Map<number, BomStatus>());
+  for (const c of cards) await drawCard(doc, c, font, bold, machineCodes, bom);
   // Part drawings, then the approved drawings (each file once), after the cards.
   const approvedIds = cards.flatMap((c) => c.lines.map((l) => (l.approved.state === 'AVAILABLE' && l.approved.href ? Number(new URLSearchParams(l.approved.href.split('?')[1]).get('id')) : 0)));
   const fileIds = [...new Set([...cards.flatMap((c) => c.lines.map((l) => l.partDrawingFileId)), ...approvedIds].filter((x): x is number => !!x))];
@@ -74,15 +90,13 @@ export async function cardPdf(q: { cardId?: number | null; planId?: number | nul
   return { bytes: await doc.save(), fileName: `${name}.pdf` };
 }
 
-async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFFont, _m: Map<string, string>) {
+async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFFont, _m: Map<string, string>, bom?: Map<number, BomStatus>) {
   let page: PDFPage = doc.addPage([842, 595]); // A4 landscape
   let y = 560;
   const text = (s: string, x: number, size = 9, f = font) => page.drawText(safe(s), { x, y, size, font: f, color: rgb(0, 0, 0) });
-  // Card no. in large type for the floor + QR of the card (Production Entry, every stage of the card).
-  const base = appBaseUrl();
+  // Card no. in large type for the floor (no QR on the printed card – Puja 10-12-2026).
   page.drawRectangle({ x: 560, y: 548, width: 180, height: 36, borderWidth: 2, borderColor: rgb(0, 0, 0) });
   page.drawText(safe(c.cardNo), { x: 570, y: 559, size: 18, font: bold });
-  drawQr(page, entryUrl(base, { card: c.cardNo }), 752, 508, 80);
   text(`PRODUCTION CARD ${c.cardNo}`, 30, 16, bold);
   y -= 20;
   const red = rgb(0.8, 0, 0);
@@ -93,33 +107,46 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   }
   text(c.validated ? `Validated by ${c.validated.by} ${c.validated.at.slice(0, 10)}` : 'NOT validated by Satya', 30, 9);
   y -= 14;
+  text(await orderMcHeader({ orderIds: c.lines.map((l) => l.orderId) }), 30, 9, bold); // "MC: <no> dt <date>" / "MC pending" (Puja 10-12-2026)
+  y -= 14;
+  // BOM line right after the MC line, text only: "BOM: OK validated by Satya 09-12-2026 (R0 | file.xlsx)", per order
+  // on the card (Puja 10-12-2026); full width (no QR on the card), wrapped when several orders share the card.
+  const boms = [...new Map(c.lines.map((l) => [l.orderId, l.poNumber])).entries()].flatMap(([id, po], _i, all) => {
+    const s = bom?.get(id);
+    return s ? [bomPrintText(s, { ascii: true, po: all.length > 1 ? po : null })] : [];
+  });
+  if (boms.length) {
+    for (const row of wrapRows(safe(boms.join('  |  ')), font, 9, 782).slice(0, 3)) {
+      text(row, 30, 9);
+      y -= 12;
+    }
+    y -= 2;
+  }
   text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
   y -= 18;
-  text('Cutting pattern:', 30, 10, bold);
-  // Per bar with the order tag (PO + mark) of every cut, so pieces of different orders are not mixed up.
-  const barLines = barPatternLines(c.pattern, c.barLengthMm);
-  c.pattern.forEach((p, k) => {
-    const full = `${barLines[k]}  | scrap ${p.scrapMm} mm (${p.scrapPct}%)`;
-    // Wrap long patterns at " + " (about 150 characters a line at 9 pt).
-    const rows: string[] = [];
-    let cur = '';
-    for (const part of full.split(' + ')) {
-      const next = cur ? `${cur} + ${part}` : part;
-      if (cur && next.length > 150) {
-        rows.push(`${cur} +`);
-        cur = `    ${part}`;
-      } else cur = next;
-    }
-    rows.push(cur);
-    for (const r of rows) {
-      y -= 13;
-      if (y < 40) {
-        page = doc.addPage([842, 595]);
-        y = 560;
-      }
-      text(r, 40, 9);
-    }
-  });
+  text('Cutting pattern - bar by bar: cut length x pcs per bar [PO mark] > next step after cutting', 30, 10, bold);
+  // Bar by bar, one row per distinct cut with its order tag (PO + mark) and the next step (holes with dia) from the
+  // mark's route (Puja 10-12-2026), so pieces of different orders / marks are not mixed up.
+  const newPage = () => {
+    page = doc.addPage([842, 595]);
+    y = 560;
+  };
+  /** One text block at x, wrapped to the right margin (continuation rows indented), new page when full. */
+  const block = (s: string, x: number, f: PDFFont, size = 9) => {
+    wrapRows(safe(s), f, size, 812 - x - 14).forEach((r, k) => {
+      y -= size + 4;
+      if (y < 40) newPage();
+      page.drawText(r, { x: k ? x + 14 : x, y, size, font: f, color: rgb(0, 0, 0) });
+    });
+  };
+  for (const g of cardBarGroups(c)) {
+    // Keep a bar head with its first cut on the same page.
+    if (y - 26 < 40) newPage();
+    block(`${g.head}${g.scrapMm !== null ? `  |  scrap ${g.scrapMm} mm (${g.scrapPct}%)` : ''}`, 40, bold);
+    if (!g.cuts.length) block('no cut recorded on this bar pattern', 56, font);
+    for (const cut of g.cuts) block(barCutText(cut), 56, font);
+  }
+  if (y - 16 - 13 < 40) newPage();
   y -= 16;
   text('Operations:', 30, 10, bold);
   // One line per stage with its job allocation (Puja 07-12-2026): "Job to: In-house" / "Job to: Contractor - <name>".
@@ -154,7 +181,7 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
     text(l.partDrawingFileId ? 'attached (after cards)' : 'MISSING', cols[6], 8);
     y -= 11;
     const a = l.approved;
-    if (approvedByLetter(a)) page.drawText(safe(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'} | ${a.ref ?? ''} | approved sheet not uploaded yet - open the link / QR for the approval`.slice(0, 160)), { x: cols[0] + 6, y, size: 7, font: bold, color: rgb(0.7, 0.4, 0) });
+    if (approvedByLetter(a)) page.drawText(safe(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'} | ${a.ref ?? ''} | approved sheet not uploaded yet - see the approval register`.slice(0, 160)), { x: cols[0] + 6, y, size: 7, font: bold, color: rgb(0.7, 0.4, 0) });
     else if (a.state === 'AVAILABLE') text(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'}${a.ref ? ` | ${a.ref}` : ''} | attached after the part drawings`.slice(0, 160), cols[0] + 6, 7);
     else page.drawText(safe(`Approved drawing not available${a.drawingNo ? ` (${a.drawingNo}${a.state === 'AWAITING_FILE' ? `, rev ${a.revision ?? '-'} approved${a.ref ? ` ${a.ref}` : ''} - sheet not uploaded` : ''})` : ' (no drawing no. on the BOM line)'} - upload the approved sheet (Approved Drawing Library)`.slice(0, 170)), { x: cols[0] + 6, y, size: 7, font: bold, color: red });
     if (l.supplyHold) {
@@ -166,20 +193,4 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
       text(`${(l.client ?? '').slice(0, 60)}${l.routeHold ? `   ! ${l.routeHold}` : ''}`.slice(0, 160), cols[0] + 6, 7);
     }
   }
-  // QR sheet: one QR per card line (scan on the phone -> Production Entry for that line, pre-filled).
-  const per = 5;
-  const cell = { w: 156, h: 170 };
-  c.lines.forEach((l, k) => {
-    const slot = k % (per * 3);
-    if (slot === 0) {
-      page = doc.addPage([842, 595]);
-      page.drawText(safe(`${c.cardNo} - QR per mark (scan to enter production)`), { x: 30, y: 565, size: 12, font: bold });
-    }
-    const x = 30 + (slot % per) * cell.w;
-    const top = 545 - Math.floor(slot / per) * cell.h;
-    drawQr(page, entryUrl(base, { card: c.cardNo, line: l.id }), x + 18, top - 120, 120);
-    page.drawText(safe(`${l.markNo}${l.partCode ? ` (${l.partCode})` : ''}`.slice(0, 26)), { x, y: top - 134, size: 9, font: bold });
-    page.drawText(safe(`${l.poNumber}`.slice(0, 30)), { x, y: top - 145, size: 7, font });
-    page.drawText(safe(`${l.cutLengthMm} mm x ${l.plannedPcs} pcs | ${l.route.map((r) => r.label).join(' > ')}`.slice(0, 40)), { x, y: top - 155, size: 7, font });
-  });
 }

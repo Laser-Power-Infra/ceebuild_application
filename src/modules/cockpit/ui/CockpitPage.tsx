@@ -4,6 +4,7 @@ import { Fragment, useMemo, useState, useTransition, type ReactNode } from 'reac
 import { useRouter } from 'next/navigation';
 import { Mail, MessageCircle, RefreshCw, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { BomChip } from '@/components/BomChip';
 import { logFollowUpAction, saveCockpitSettingsAction, setRmPromisedDateAction } from '@/app/actions/cockpit';
 import { addFollowUpAction, closeFollowUpAction } from '@/app/actions/controls';
 import { FOLLOWUP_CATEGORIES, FOLLOWUP_CATEGORY_LABEL, VENDOR_SUBTYPES, type FollowUpCategory } from '@/lib/cockpit/followupCategory';
@@ -333,6 +334,7 @@ function DeliveriesPanel({ rows, noDueDate }: { rows: DeliveryRisk[]; noDueDate:
                 {r.order}
               </a>
               {r.client && <div className="text-[11px] text-slate-500">{r.client}</div>}
+              <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
             </td>
             <td className={td}>{r.lot}</td>
             <td className={`${td} whitespace-nowrap`}>{fmtDate(r.due)}</td>
@@ -382,6 +384,7 @@ function ReadinessRiskPanel({ rows }: { rows: ReadinessRiskRow[] }) {
               {r.order}
             </a>
             {r.client && <div className="text-[11px] text-slate-500">{r.client}</div>}
+            <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
           </td>
           <td className={td}>
             {r.lot}
@@ -427,6 +430,7 @@ function BoardPanel({ rows, money }: { rows: OrderBoardRow[]; money: boolean }) 
               {r.po}
             </a>
             <div className="text-[11px] text-slate-500">{r.client}</div>
+            <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
           </td>
           <td className={td}>{r.stage}</td>
           <td className={td}>{r.nextAction}</td>

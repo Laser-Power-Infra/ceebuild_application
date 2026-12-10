@@ -1,5 +1,6 @@
 // BOM check gate (A15 step 1). Pure: works on piece values plus the section master.
 import { saleItemOfRaw } from './saleItems';
+import { NO_ACCEPTANCES, blankQtyText, fractionalAcceptKey, fractionalText, markLengthAcceptKey, sectionAcceptKey, type BomAcceptances } from './flagAccept';
 
 export interface CheckPiece {
   markNo: string | null;
@@ -60,12 +61,15 @@ const markKey = (m: string | null) => (m ?? '').trim().toUpperCase();
 /**
  * Flags for every piece, in input order.
  * - mark/length clash: the same mark appears with different lengths;
- * - blank qty: neither total qty nor qty per set;
+ * - blank qty: no total qty – neither total qty nor qty per set, or qty per set given with Sets and Total qty blank
+ *   (Puja 10-12-2026, UPCL NC26Y-00008: Qty/set 1, Sets + Total blank showed "Blank qty 0"); a quantity is never assumed;
  * - fractional sets: sets not whole, or total qty / qty per set not whole;
  * - kg/m: given kg/m (or unit wt / length) more than ±5% off the section standard;
  * - section: not an approved section. Section checks only run when the master has entries.
+ * `accepted` (bom_flag_acceptances of the order, src/lib/bom/flagAccept.ts): a section accepted for the order, a mark's
+ * lengths accepted as on purpose and a fractional row accepted with a reason are not flagged. Blank qty and kg/m never.
  */
-export function checkPieces(pieces: CheckPiece[], master: Map<string, SectionStd>): PieceFlags[] {
+export function checkPieces(pieces: CheckPiece[], master: Map<string, SectionStd>, accepted: BomAcceptances = NO_ACCEPTANCES): PieceFlags[] {
   const lengthsByMark = new Map<string, Set<number>>();
   for (const p of pieces) {
     const k = markKey(p.markNo);
@@ -79,20 +83,18 @@ export function checkPieces(pieces: CheckPiece[], master: Map<string, SectionStd
     const issues: string[] = [];
 
     const lengths = lengthsByMark.get(markKey(p.markNo));
-    const flagMarkLength = !!lengths && lengths.size > 1;
+    const flagMarkLength = !!lengths && lengths.size > 1 && !accepted.markLengths.has(markLengthAcceptKey(p.markNo, lengths));
     if (flagMarkLength) issues.push(`Mark ${p.markNo} has different lengths: ${[...lengths!].sort((a, b) => a - b).join(', ')} mm`);
 
-    const flagBlankQty = p.totalQty === null && p.qtyPerSet === null;
-    if (flagBlankQty) issues.push('Qty is blank');
+    // A row's quantity is its total qty (qty/set × sets is filled in by the import / a cell edit); none = unknown.
+    const flagBlankQty = p.totalQty === null;
+    if (flagBlankQty) issues.push(blankQtyText(p));
 
-    let flagFractionalSets = false;
-    if (p.sets !== null && !isWhole(p.sets)) {
-      flagFractionalSets = true;
-      issues.push(`Sets ${fmt(p.sets)} is not a whole number`);
-    } else if (p.totalQty !== null && p.qtyPerSet !== null && p.qtyPerSet > 0 && !isWhole(p.totalQty / p.qtyPerSet)) {
-      flagFractionalSets = true;
-      issues.push(`Total qty ${fmt(p.totalQty)} / qty per set ${fmt(p.qtyPerSet)} = ${fmt(p.totalQty / p.qtyPerSet)} sets`);
-    }
+    const fractional =
+      (p.sets !== null && !isWhole(p.sets)) ||
+      (p.totalQty !== null && p.qtyPerSet !== null && p.qtyPerSet > 0 && !isWhole(p.totalQty / p.qtyPerSet));
+    const flagFractionalSets = fractional && !accepted.fractional.has(fractionalAcceptKey(p));
+    if (flagFractionalSets) issues.push(fractionalText(p));
 
     let flagKgm = false;
     let flagSection = false;
@@ -101,7 +103,7 @@ export function checkPieces(pieces: CheckPiece[], master: Map<string, SectionStd
       if (!p.sectionKey) {
         flagSection = true;
         issues.push('Section is blank');
-      } else if (!std || !std.approved) {
+      } else if ((!std || !std.approved) && !accepted.sections.has(sectionAcceptKey(p.sectionKey))) {
         flagSection = true;
         issues.push(`Section ${p.sectionKey} is not in the approved GTP list`);
       }

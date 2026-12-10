@@ -1,12 +1,15 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
+import { BomChip, refreshBomStatus } from '@/components/BomChip';
 import { confirmBomAction } from '@/app/actions/bom';
 import { askPujaPlanExtraAction, generateReceiptPlanAction, planFromReceiptsAction } from '@/app/actions/dailyPlan';
 import { decideLotAction } from '@/app/actions/rm';
 import { defaultWindow } from '@/lib/planning/receiptPlan';
 import { patternText } from '@/lib/planning/dailyPlan';
 import type { BomIssueRow, LotDecisionRow, ReceiptPlanPreview } from '../dailyPlanTypes';
+import { McTag } from '@/modules/orders/ui/McTag';
+import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 
 // Plan from received material (Puja 06-12-2026): vendor + receipt dates -> one combined plan, order-wise cards for
 // the next working day; Draft-BOM orders are "Provisional" with their BOM issues and "Validate BOM" right here.
@@ -18,7 +21,7 @@ const field = 'h-9 rounded border border-slate-300 bg-white px-2 text-sm';
 const btn = 'h-9 rounded px-3 text-sm font-semibold disabled:opacity-50';
 type Msg = (tone: 'red' | 'green' | 'amber', text: string) => void;
 
-/** BOM issue rows (read-only: rows are fixed on the order's BOM tab, never here). */
+/** BOM issue rows (read-only: rows are fixed or accepted with a reason on the order's BOM tab, never here). */
 export function BomIssueTable({ rows, more }: { rows: BomIssueRow[]; more: number }) {
   return (
     <table className="mt-1 w-full text-xs">
@@ -40,19 +43,29 @@ export function BomIssueTable({ rows, more }: { rows: BomIssueRow[]; more: numbe
   );
 }
 
-/** "Validate BOM" (✓ Correct BOM). Rows with issues: only an Admin, with a note (logged). */
+/**
+ * "Validate BOM" (✓ Correct BOM). Rows with open issues (after the ones accepted with a reason – Puja 10-12-2026):
+ * Satya / Office resolve them in "To validate this BOM" on the BOM tab (link here), an Admin may override with a note
+ * (logged). A row without a quantity blocks everyone – the server says so.
+ */
 export function ValidateBom({ orderId, uploadId, flaggedRows, admin, onDone }: { orderId: number; uploadId: number | null; flaggedRows: number; admin: boolean; onDone: (ok: boolean, text: string) => void }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   if (!uploadId) return <a className="text-blue-700 underline" href={`/orders/${orderId}?tab=bom`}>No BOM – upload</a>;
-  const blocked = flaggedRows > 0 && (!admin || !note.trim());
+  if (flaggedRows > 0 && !admin)
+    return (
+      <a className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 underline" href={`/orders/${orderId}?tab=bom`} title="Open the BOM tab: fix each row or accept it with a reason, then press ✓ Correct BOM.">
+        Resolve {flaggedRows} row(s) on the BOM tab →
+      </a>
+    );
+  const blocked = flaggedRows > 0 && !note.trim();
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {flaggedRows > 0 && admin && <input className="h-7 w-48 rounded border px-1 text-xs" placeholder="Override note (rows with issues)" value={note} onChange={(e) => setNote(e.target.value)} />}
       <button
         className="rounded bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white disabled:opacity-50"
         disabled={busy || blocked}
-        title={flaggedRows > 0 && !admin ? 'Rows with issues: fix them on the BOM tab, or an Admin validates with a note.' : ''}
+        title={flaggedRows > 0 ? 'Admin override of the rows with issues (a row without quantity cannot be overridden).' : ''}
         onClick={async () => {
           setBusy(true);
           const r = await confirmBomAction(uploadId, note);
@@ -76,6 +89,7 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Record<number, boolean>>({});
   const [wa, setWa] = useState<{ id: number; text: string; link: string | null } | null>(null);
+  const mc = useOrderMc((pv?.orders ?? []).map((o) => o.orderId)); // manufacturing clearance per order (Puja 10-12-2026)
 
   const load = useCallback(() => {
     setBusy(true);
@@ -150,7 +164,7 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
             {pv.orders.map((o) => (
               <Fragment key={o.orderId}>
                 <tr className="border-t align-top">
-                  <td className="p-1"><a className="font-semibold text-blue-700 underline" href={`/orders/${o.orderId}`}>{o.poNumber}</a><div className="text-slate-500">{o.client ?? ''}{o.deliveryDue ? ` · due ${dmy(o.deliveryDue)}` : ''}</div></td>
+                  <td className="p-1"><a className="font-semibold text-blue-700 underline" href={`/orders/${o.orderId}`}>{o.poNumber}</a><BomChip orderId={o.orderId} className="ml-1" /><div className="text-slate-500">{o.client ?? ''}{o.deliveryDue ? ` · due ${dmy(o.deliveryDue)}` : ''}</div><McTag mc={mc.get(o.orderId)} orderId={o.orderId} /></td>
                   <td>{o.priority}</td>
                   <td>{o.role === 'RECEIPT' ? 'Material came for it' : o.role === 'OFFCUT' ? 'Offcut use (MC received, no indent yet)' : 'Approved by Puja'}</td>
                   <td>
@@ -158,7 +172,7 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
                       <>
                         <span className="rounded bg-amber-100 px-1 font-semibold text-amber-900">Provisional – {o.bomStatus === 'NONE' ? 'no BOM' : o.flaggedRows ? `Draft, ${o.flaggedRows} row(s) with issues` : 'Draft'}</span>
                         {o.flaggedRows > 0 && <button className="ml-1 text-blue-700 underline" onClick={() => setOpen((x) => ({ ...x, [o.orderId]: !x[o.orderId] }))}>{open[o.orderId] ? 'hide issues' : 'show issues'}</button>}
-                        <div className="mt-1"><ValidateBom orderId={o.orderId} uploadId={o.uploadId} flaggedRows={o.flaggedRows} admin={admin} onDone={(ok, t) => (msg(ok ? 'green' : 'red', `${o.poNumber}: ${t}`), ok && load())} /></div>
+                        <div className="mt-1"><ValidateBom orderId={o.orderId} uploadId={o.uploadId} flaggedRows={o.flaggedRows} admin={admin} onDone={(ok, t) => (msg(ok ? 'green' : 'red', `${o.poNumber}: ${t}`), ok && (refreshBomStatus(o.orderId), load()))} /></div>
                         <div className="text-amber-800">Validate BOM to make cards</div>
                       </>
                     ) : <span className="text-green-700">✓ Correct</span>}
@@ -252,7 +266,7 @@ export function LotDecisions({ rows, admin, onDone }: { rows: LotDecisionRow[]; 
             {rows.map((r) => (
               <tr key={r.lotId} className="border-t align-top">
                 <td className="p-1">{r.receiptNo}<div className="text-slate-500">{dmy(r.receiptDate)} · {r.supplier ?? '–'}</div></td>
-                <td><a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a></td>
+                <td><a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a> <BomChip orderId={r.orderId} /></td>
                 <td>{r.section}</td>
                 <td>{r.orderedLengthMm} / <b>{r.measuredLengthMm}</b></td>
                 <td>{r.nos}</td>

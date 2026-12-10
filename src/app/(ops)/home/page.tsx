@@ -19,6 +19,9 @@ import { Icon } from '@/components/hub/Icon';
 import { DrillTile } from '@/components/hub/Drill';
 import { drillHref } from '@/lib/ui/drill';
 import { Screen, PageHead, Primary, Card, TileBox, Ring, TodoRow, Chip, SegBar, Mod, Empty, RuleTag, asOfInfo, type Status } from '@/components/hub/ui';
+import { BomChip } from '@/components/BomChip';
+import { bomStatusFor } from '@/lib/bom/statusDb';
+import type { BomStatus } from '@/lib/bom/chip';
 
 export const metadata = { title: 'Home · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -45,7 +48,7 @@ function kpiText(k: CockpitKpi | null): string {
   return k.value.toLocaleString('en-IN');
 }
 
-function OrderCard({ o, lang }: { o: OrderBoardRow; lang: Lang }) {
+function OrderCard({ o, lang, bom }: { o: OrderBoardRow; lang: Lang; bom?: BomStatus }) {
   const done = stepsDone(o.stage);
   const late = (o.daysLate ?? 0) > 0;
   const s: Status = late ? 'red' : 'green';
@@ -56,6 +59,9 @@ function OrderCard({ o, lang }: { o: OrderBoardRow; lang: Lang }) {
         <span className="row1">
           <span className="title">{o.po}{o.client ? ` · ${o.client}` : ''}</span>
           <Chip s={s}>{late ? `${o.daysLate} days late` : o.stage}</Chip>
+        </span>
+        <span style={{ display: 'block', margin: '2px 0' }}>
+          <BomChip orderId={o.orderId} status={bom} nested />
         </span>
         <span className="small muted">
           {o.balanceMt != null ? `${o.balanceMt.toFixed(1)} MT balance · ` : ''}
@@ -140,6 +146,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   const reds = acts.filter((a) => a.tone === 'red').length;
   const held = acts.filter((a) => a.hold).length;
   const board = [...data.board].sort((a, b) => (b.daysLate ?? -1) - (a.daysLate ?? -1)).slice(0, 6);
+  // Puja 10-12-2026: BOM status + link on every order card (one read for the board).
+  const bom = await bomStatusFor(board.map((o) => o.orderId)).catch(() => new Map<number, BomStatus>());
   const modules = (ROLES[hubRole].screens.filter((s) => s !== 'home' && s !== 'rules' && s !== 'open') as (keyof typeof SCREENS)[]).slice(0, 6);
   const who = user?.name ?? 'Guest';
   const t = { today, staleDays };
@@ -373,7 +381,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
               Bar = 10 steps: {STAGES.map((s, i) => `${i + 1} ${tr(lang, s[0], s[1])}`).join(' · ')}. Filled = done, red = late.
             </p>
             <div className="grid" style={{ gap: 8 }} id="home-orders">
-              {board.length ? board.map((o) => <OrderCard key={o.orderId} o={o} lang={lang} />) : <Empty icon="order" title="No open orders." />}
+              {board.length ? board.map((o) => <OrderCard key={o.orderId} o={o} lang={lang} bom={bom.get(o.orderId)} />) : <Empty icon="order" title="No open orders." />}
             </div>
           </Card>
           <Card title={tr(lang, 'Modules', 'मॉड्यूल')}>

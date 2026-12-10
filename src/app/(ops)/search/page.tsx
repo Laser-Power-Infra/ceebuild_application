@@ -5,6 +5,8 @@ import { Screen, PageHead, Card, Tbl, Lnk, Empty } from '@/components/hub/ui';
 import { shortDate } from '@/lib/ui/format';
 import { searchMenu } from '@/lib/ui/hubNav';
 import { SCREENS } from '@/lib/ui/hub';
+import { hrefOpensFor } from '@/lib/ui/menuAccess';
+import { hiddenRules } from '@/lib/moduleVisibility';
 
 export const metadata = { title: 'Search · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -34,7 +36,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
       : Promise.resolve([]),
   ]);
   // Pages by their new or old menu names (Puja 06-12-2026 left-panel regroup: old names stay searchable).
-  const pages = searchMenu(q, SCREENS).slice(0, 20);
+  // Backlog 3.2: only pages this login can open (no 404 / sent home from a search hit).
+  const hidden = hiddenRules();
+  const pages = searchMenu(q, SCREENS).filter((p) => hrefOpensFor(role, p.href, hidden)).slice(0, 20);
   return (
     <Screen>
       <PageHead eyebrow="Search" title={<>Results for “{q}”</>} />
@@ -60,7 +64,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
             rows={drawings.map((d) => [<Lnk key="d" href={`/admin/drawings?q=${encodeURIComponent(d.drawingNo)}`}>{d.drawingNo}</Lnk>, d.revision, `${d.utility}${d.state ? ' · ' + d.state : ''}`, d.status])}
             empty="No drawing matches."
           />
-          <p className="small muted" style={{ margin: '8px 0 0' }}>Heat numbers: open <Lnk href={`/stores/traceability?q=${encodeURIComponent(q)}`}>stock traceability</Lnk>. Anything else: ask Ceebuild.</p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>Heat no. / RM lot / mark: open the <Lnk href={`/stores/traceability?tab=trail&q=${encodeURIComponent(q)}`}>material trail</Lnk>. Anything else: ask Ceebuild.</p>
         </Card>
       </div>
     </Screen>

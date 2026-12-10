@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls } from '@/components/Modal';
@@ -132,6 +133,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
                           {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                           {g.poNumber}
                         </button>
+                        <BomChip orderId={g.orderId} />
                         {g.client && <span className="text-slate-600">{short(g.client)}</span>}
                         <span className="font-semibold">{g.itemLabel}</span>
                         {g.qty !== null && <span className="text-slate-500">Qty {g.qty}</span>}
@@ -235,6 +237,7 @@ function SheetList({ v, q, busy, onSheet, onMark }: { v: View; q: string; busy: 
         <div key={o.orderId} className="rounded-xl border border-slate-200 bg-white">
           <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
             <b className="text-slate-800">{o.poNumber}</b>
+            <BomChip orderId={o.orderId} />
             {o.client && <span className="text-slate-600">{short(o.client)}</span>}
             <span className="text-slate-500">Due {dmy(o.due)}</span>
           </div>

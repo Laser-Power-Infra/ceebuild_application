@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { FormError } from '@/components/Modal';
 import { fmtNum } from '@/components/ServerTable';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -9,11 +10,14 @@ import { shopMachinePlanAction } from '@/app/actions/production';
 import type { ShopPlan } from '../columns';
 import { errOf, isFresh, okOr } from '@/lib/ui/initial';
 import { PlanResultView } from './PlanResultView';
+import { McTag } from '@/modules/orders/ui/McTag';
+import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 
 /** Shop load across all open orders (remaining work) and each order's own bottleneck. */
 export function ShopPlanPage({ initial }: { initial?: Awaited<ReturnType<typeof shopMachinePlanAction>> }) {
   const [data, setData] = useState<ShopPlan | null>(okOr(initial, null));
   const [error, setError] = useState(errOf(initial));
+  const mc = useOrderMc((data?.orders ?? []).map((o) => o.orderId)); // manufacturing clearance per order (Puja 10-12-2026)
 
   useEffect(() => {
     if (isFresh(initial)) return; // the server page just read it
@@ -55,6 +59,8 @@ export function ShopPlanPage({ initial }: { initial?: Awaited<ReturnType<typeof 
                   <tr key={o.orderId} className="border-t border-slate-100">
                     <td className="px-4 py-2">
                       <a href={`/orders/${o.orderId}`} className="font-semibold text-blue-700 hover:underline">{o.poNumber}</a>
+                      <div><McTag mc={mc.get(o.orderId)} orderId={o.orderId} /></div>
+                      <div className="mt-0.5"><BomChip orderId={o.orderId} /></div>
                     </td>
                     <td className="px-4 py-2">{o.client ?? '–'}</td>
                     <td className="px-4 py-2 text-right tabular-nums">{fmtNum(o.remainingPieces, 0)}</td>

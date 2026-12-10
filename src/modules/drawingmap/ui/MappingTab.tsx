@@ -20,6 +20,7 @@ import { QuotedVsApprovedPanel } from './QuotedVsApprovedPanel';
 import { ApprovalDrawingsPanel } from './ApprovalDrawingsPanel';
 import { AssemblyDrawingsPanel } from '@/modules/assembly/ui/AssemblyDrawingsPanel';
 import { PartApprovalPanel } from './PartApprovalPanel';
+import { AutoPartDrawingsLine } from './AutoPartDrawingsLine';
 
 const VAL_TONE: Record<MappingRow['validationState'], Tone> = { PENDING: 'amber', ACCEPTED: 'green', CORRECTED: 'blue', RECHECK: 'red' };
 const VAL_LABEL: Record<MappingRow['validationState'], string> = { PENDING: 'Pending', ACCEPTED: 'Accepted', CORRECTED: 'Corrected', RECHECK: 'Re-check (changed)' };
@@ -131,6 +132,8 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
 
   return (
     <div className="flex flex-col gap-4">
+      {/* Backlog 1.9: one status line of the automatic part drawings. */}
+      <AutoPartDrawingsLine orderId={orderId} refreshKey={m} />
       {/* User 04-12-2026: the first thing on this tab is the item-wise list of production drawings to approve (tabs, no empty boxes on top). */}
       <PartApprovalPanel orderId={orderId} onChanged={() => { void load(); onChanged?.(); }} />
       <details className="rounded-xl border border-slate-200 bg-white p-3">

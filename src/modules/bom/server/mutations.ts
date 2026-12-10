@@ -11,6 +11,9 @@ import { readWorkbook, sheetCells } from './workbook';
 import { saleItemOfRaw, tagSalePieces } from '@/lib/bom/saleItems';
 import { afterOrderBomSaved, loadSaleItemRules } from './saleItems';
 import { EDITABLE_PIECE_FIELDS, type EditablePieceField } from '../columns';
+import { activeAcceptances, loadAcceptances } from './acceptances';
+import { confirmBomDecision } from '@/lib/bom/flagAccept';
+import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
 const sql = Prisma.sql;
 type Tx = Prisma.TransactionClient;
@@ -38,7 +41,7 @@ export function previewBom(buffer: Buffer, sheet?: string | null, headerRowOverr
   return { sheets: wb.SheetNames, sheetName, headerRow, headers, map: autoMapHeaders(headers), sample, dataRows: Math.max(0, cells.length - headerRow - 1) };
 }
 
-async function sectionMaster(tx: Tx | typeof prisma): Promise<Map<string, SectionStd>> {
+export async function sectionMaster(tx: Tx | typeof prisma): Promise<Map<string, SectionStd>> {
   const rows = await tx.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true, approved: true } });
   return new Map(rows.map((r) => [r.sectionKey, { kgPerM: r.kgPerM.toNumber(), approved: r.approved }]));
 }
@@ -96,7 +99,8 @@ export async function importBom(
     async (tx) => {
       // Same lock as confirmBom: a new version and a confirm of the previous one can't interleave.
       await lockOrderRow(tx, orderId);
-      const flags = checkPieces(pieces, await sectionMaster(tx));
+      // Flags the validator accepted on an earlier version of this order's BOM stay accepted (same section / mark lengths / row numbers).
+      const flags = checkPieces(pieces, await sectionMaster(tx), await loadAcceptances(tx, orderId));
       const upload = await tx.bomUpload.create({
         data: {
           orderId,
@@ -149,19 +153,26 @@ export async function importBom(
   return { ...res, manualMapped: mapped?.mapped ?? 0, manualLeft: mapped?.left ?? 0 };
 }
 
-/** Re-run the checks over a whole upload (mark/length clashes depend on other rows) and save changed flags. */
-export async function recheckUpload(tx: Tx, uploadId: number) {
+/** One upload's rows as checkPieces reads them (numbers, raw kept for bought-out / sale items). */
+export async function checkRows(tx: Tx | typeof prisma, uploadId: number) {
   const rows = await tx.bomPiece.findMany({
     where: { uploadId },
-    select: { id: true, markNo: true, sectionKey: true, lengthMm: true, qtyPerSet: true, sets: true, totalQty: true, kgPerM: true, unitWtKg: true, raw: true },
+    select: { id: true, orderId: true, rowNo: true, markNo: true, section: true, description: true, sectionKey: true, lengthMm: true, qtyPerSet: true, sets: true, totalQty: true, kgPerM: true, unitWtKg: true, raw: true, flagMarkLength: true, flagBlankQty: true, flagKgm: true, flagFractionalSets: true, flagSection: true },
     orderBy: { id: 'asc' },
   });
-  if (rows.length === 0) return;
   const n = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
-  const flags = checkPieces(
-    rows.map((r) => ({ ...r, qtyPerSet: n(r.qtyPerSet), sets: n(r.sets), totalQty: n(r.totalQty), kgPerM: n(r.kgPerM), unitWtKg: n(r.unitWtKg) })),
-    await sectionMaster(tx),
-  );
+  return rows.map((r) => ({ ...r, qtyPerSet: n(r.qtyPerSet), sets: n(r.sets), totalQty: n(r.totalQty), kgPerM: n(r.kgPerM), unitWtKg: n(r.unitWtKg) }));
+}
+
+/**
+ * Re-run the checks over a whole upload (mark/length clashes depend on other rows) and save changed flags. The order's
+ * accepted flags (bom_flag_acceptances, Puja 10-12-2026) are applied, so an accepted section / length / fractional
+ * row is not flagged; blank qty and kg/m are never accepted.
+ */
+export async function recheckUpload(tx: Tx, uploadId: number) {
+  const rows = await checkRows(tx, uploadId);
+  if (rows.length === 0) return;
+  const flags = checkPieces(rows, await sectionMaster(tx), await loadAcceptances(tx, rows[0].orderId));
   // One UPDATE for the whole upload.
   const values = Prisma.join(
     rows.map((r, i) => {
@@ -181,7 +192,7 @@ export async function recheckUpload(tx: Tx, uploadId: number) {
  * interleave. Returns false when the upload does not exist.
  */
 /** Locks the order row. Lock order is always order -> upload, so the two locks can't deadlock. */
-async function lockOrderRow(tx: Tx, orderId: number): Promise<void> {
+export async function lockOrderRow(tx: Tx, orderId: number): Promise<void> {
   const rows = await tx.$queryRaw<{ id: number }[]>(sql`SELECT id FROM orders WHERE id = ${orderId} FOR UPDATE`);
   if (rows.length === 0) throw new UserError('Order not found.');
 }
@@ -232,7 +243,10 @@ export async function updatePiece(pieceId: number, field: string, value: string,
     if (!piece) throw new UserError('Row not found.');
     if (piece.upload.status !== 'DRAFT') throw new UserError('This BOM is marked correct. Reopen it to edit.');
     // User 04-12-2026: the BOM of an item is fixed once its part drawing is validated – a change needs a revision.
-    if (piece.markNo && piece.orderId) {
+    // Puja 10-12-2026: filling a quantity that was never given (row without total qty, the field blank) is not a change
+    // of the validated line – the blank-qty flag can only be cleared that way, so it stays open on such a row.
+    const fillsBlankQty = (f === 'sets' || f === 'totalQty' || f === 'qtyPerSet') && piece.totalQty === null && piece[f] === null;
+    if (piece.markNo && piece.orderId && !fillsBlankQty) {
       const v = await tx.drawingValidation.findFirst({ where: { orderId: piece.orderId, unitKind: 'PART', markNo: { equals: piece.markNo.trim(), mode: 'insensitive' }, status: 'VALIDATED', deletedAt: null }, select: { validatedByName: true } });
       if (v) throw new UserError(`Mark ${piece.markNo}: part drawing validated by ${v.validatedByName ?? 'the factory'} – the BOM line is fixed. Raise a drawing change (new revision, Puja approves) to change it.`);
     }
@@ -293,7 +307,11 @@ export async function updatePiece(pieceId: number, field: string, value: string,
   }, { timeout: 30_000 });
 }
 
-/** "✓ Correct BOM": needs no flags left, or an Admin override with a note. */
+/**
+ * "✓ Correct BOM" (confirmBomDecision, src/lib/bom/flagAccept.ts – Puja 10-12-2026): every flag fixed or accepted with a
+ * reason = any bom.validate login (Satya / Office / Admin) confirms; other flags = Admin override with a note; a row
+ * without a quantity blocks everyone (never assumed). The action checks bom.validate; the indent job calls it too.
+ */
 export async function confirmBom(uploadId: number, note: string, user: AuthUser) {
   const done = await prisma.$transaction(async (tx) => {
     const ref = await tx.bomUpload.findUnique({ where: { id: uploadId }, select: { orderId: true } });
@@ -309,16 +327,18 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser)
 
     // Fresh flags under the lock (the section master may have changed since the last re-check).
     await recheckUpload(tx, uploadId);
-    const [{ flagged }] = await tx.$queryRaw<{ flagged: number }[]>(sql`SELECT count(*)::int AS flagged FROM bom_pieces
-      WHERE upload_id = ${uploadId} AND (flag_mark_length OR flag_blank_qty OR flag_kgm OR flag_fractional_sets OR flag_section)`);
+    const [{ flagged, blank }] = await tx.$queryRaw<{ flagged: number; blank: number }[]>(sql`SELECT
+        count(*) FILTER (WHERE flag_mark_length OR flag_blank_qty OR flag_kgm OR flag_fractional_sets OR flag_section)::int AS flagged,
+        count(*) FILTER (WHERE flag_blank_qty)::int AS blank
+      FROM bom_pieces WHERE upload_id = ${uploadId}`);
     const overrideNote = note.trim().slice(0, 1000);
-    if (flagged > 0) {
-      if (!isAdminRole(user.role)) throw new UserError(`${flagged} row(s) still have issues. Fix them, or ask an Admin to override.`);
-      if (!overrideNote) throw new UserError(`${flagged} row(s) still have issues. Add a note explaining the override.`);
-    }
+    const decision = confirmBomDecision({ open: { rows: flagged, blankQty: blank }, admin: isAdminRole(user.role), note: overrideNote });
+    if (!decision.ok) throw new UserError(decision.error);
+    // Flags accepted with a reason are named in the log (the acceptances themselves are logged when made).
+    const accepted = await activeAcceptances(tx, upload.orderId);
     await tx.bomUpload.update({
       where: { id: uploadId },
-      data: { status: 'CORRECT', confirmedById: user.id, confirmedByName: user.name, confirmedAt: new Date(), overrideNote: flagged > 0 ? overrideNote : null },
+      data: { status: 'CORRECT', confirmedById: user.id, confirmedByName: user.name, confirmedAt: new Date(), overrideNote: decision.override ? overrideNote : null },
     });
     await tx.editLog.create({
       data: {
@@ -326,7 +346,13 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser)
         recordId: uploadId,
         fieldName: 'status',
         oldValue: 'DRAFT',
-        newValue: flagged > 0 ? `CORRECT (override, ${flagged} flagged: ${overrideNote})` : 'CORRECT',
+        newValue: [
+          decision.override ? `CORRECT (override, ${flagged} flagged: ${overrideNote})` : 'CORRECT',
+          accepted.length ? `${accepted.length} issue(s) accepted with a reason: ${accepted.map((a) => `${a.detail ?? a.itemKey} – ${a.reason}`).join('; ')}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, 4000),
         ...auditUser(user),
       },
     });
@@ -336,6 +362,7 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser)
   const { afterBomCorrect } = await import('@/modules/rm/server/receipts');
   const rmNote = await afterBomCorrect(done.orderId, user);
   if (rmNote) console.warn(`[bom] confirm #${uploadId}: ${rmNote}`);
+  autoPartDrawingsOnEvent({ kind: 'BOM_CONFIRMED', orderId: done.orderId, status: 'CORRECT' }); // backlog 1.9: after the commit, in the background
   // Puja 09-12-2026: Satya's BOM task closed, and stock re-matched for the order when an earlier stock-assign request
   // was rejected for the draft BOM – in the background, never blocking the confirm (failures in edit_logs).
   void import('@/modules/satya/server/bomValidatedRematch')

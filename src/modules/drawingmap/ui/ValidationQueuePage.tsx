@@ -1,9 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { validationQueueAction } from '@/app/actions/drawingmap';
 import { Badge, Card } from '@/modules/rm/ui/parts';
 import type { ValidationQueueRow } from '../types';
+import { McTag } from '@/modules/orders/ui/McTag';
+import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 
 /**
  * /planning/validation – production's (Satya's) list: orders whose part list waits for validation
@@ -12,6 +15,7 @@ import type { ValidationQueueRow } from '../types';
 export function ValidationQueuePage() {
   const [rows, setRows] = useState<ValidationQueueRow[] | null>(null);
   const [error, setError] = useState('');
+  const mc = useOrderMc((rows ?? []).map((r) => r.orderId)); // manufacturing clearance per order (Puja 10-12-2026)
   useEffect(() => {
     void validationQueueAction().then((r) => (r.success ? setRows(r.data) : setError(r.error)));
   }, []);
@@ -46,6 +50,8 @@ export function ValidationQueuePage() {
                     <a href={`/orders/${r.orderId}?tab=mapping`} className="font-semibold text-blue-700 hover:underline">
                       {r.poNumber}
                     </a>
+                    <div><McTag mc={mc.get(r.orderId)} orderId={r.orderId} /></div>
+                    <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
                   </td>
                   <td className="px-3 py-2">{r.client ?? '–'}</td>
                   <td className="px-3 py-2">{r.indentNo ?? '–'}</td>
