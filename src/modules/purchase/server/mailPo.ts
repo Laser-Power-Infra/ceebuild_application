@@ -8,6 +8,7 @@ import { barsKg, mailPoNote, matchMailPoLine, samePoNo, type MailPoCandidate } f
 import { getPlanSettings } from '@/modules/settings/server';
 import { supplyStepMm } from '@/modules/rm/server/receiptWeight';
 import { nextIndentNo } from '@/modules/rm/server/common';
+import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
 // PO placed by mail (Puja 06-12-2026): Aanchal's R-PO-138 (and its 02-12-2026 amendment) were ordered by mail and
 // never entered, so every section read "0 ordered". A mail PO is recorded here: header (PO no., supplier from the
@@ -154,6 +155,7 @@ export async function recordMailPo(i: MailPoInput, who: Who, opts: { apply: bool
       r.note = `extra line on ${indent.indentNo}`;
     }
   });
+  autoPartDrawingsOnEvent({ kind: 'PO_PLACED_LINES', indentLineIds: rows.filter((x) => x.action !== 'ERROR' && x.action !== 'CONFLICT' && x.lineId).map((x) => x.lineId!) }); // backlog 1.9
   return { vendor: v.name, rows };
 }
 

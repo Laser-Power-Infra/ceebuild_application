@@ -13,6 +13,7 @@ import { getPlanSettings } from '@/modules/settings/server';
 import { getSatyaSettings } from './settings';
 import { cutPieceUse } from '@/lib/factory/readyParts';
 import type { OpenStockData } from '../types';
+import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
 // Open stock for immediate start (spec 7D, Puja 02-12-2026). The match is computed live on every view
 // (so it follows every inward, new order, BOM revision and production entry). Satya asks for the
@@ -163,6 +164,7 @@ export async function requestAllocation(orderId: number, reasonIn: unknown, user
   }
   await prisma.stockAllocation.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { approvalRequestId: req.id } });
   await prisma.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'REQUESTED', recipient: 'Puja', refId: req.id, message: `From stock: ${pcs} pcs / ${kg} kg (${rows.length} line(s)) – physical verification pending`, createdByName: user.name } });
+  autoPartDrawingsOnEvent({ kind: 'STOCK_ALLOCATED', orderId, status: 'PENDING' }); // backlog 1.9
   return { requestId: req.id, lines: rows.length, pcs, kg };
 }
 
@@ -174,7 +176,7 @@ async function cuttingMachine(tx: Tx, sectionKey: string) {
 /** Applied on Puja's approval: bars reserved to the order (Uncut assigned), cut pieces booked to the mark. */
 export async function applyAllocation(orderId: number, p: Record<string, unknown>, remark: string, admin: AuthUser): Promise<string> {
   const ids = (Array.isArray(p.allocationIds) ? p.allocationIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
-  return prisma.$transaction(
+  const result = await prisma.$transaction(
     async (tx) => {
       const rows = await tx.stockAllocation.findMany({ where: { id: { in: ids }, orderId, status: 'PENDING' } });
       if (!rows.length) throw new UserError('No pending allocation lines.');
@@ -240,6 +242,8 @@ export async function applyAllocation(orderId: number, p: Record<string, unknown
     },
     { timeout: 60_000 },
   );
+  autoPartDrawingsOnEvent({ kind: 'STOCK_ALLOCATED', orderId, status: 'APPROVED' }); // backlog 1.9: after the commit
+  return result;
 }
 
 export async function onSatyaRequestRejected(type: string, orderId: number | null, p: Record<string, unknown>, requestId: number, remark: string, admin: AuthUser) {
