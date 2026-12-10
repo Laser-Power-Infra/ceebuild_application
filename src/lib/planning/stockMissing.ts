@@ -13,6 +13,11 @@ export function barsForOrder(bars: { lengthMm: number; available: number; source
   return indentedLengths.length ? av.filter((b) => indentedLengths.includes(b.lengthMm)) : av;
 }
 
+/** Lengths offered to an order: its indented bar lengths + measured lengths of lots received against its indent (Puja 10-12-2026). */
+export function offerLengths(indented: (number | null | undefined)[], received: (number | null | undefined)[]): number[] {
+  return [...new Set([...indented, ...received].filter((x): x is number => typeof x === 'number' && x > 0))].sort((a, b) => b - a);
+}
+
 /** Plan-today default: the longest offered bar, bars to cover the open kg (capped by availability). */
 export function planPrefill(r: { openKg: number | null; openPieces: number }, offered: { lengthMm: number; available: number }[], kgPerM: number | null): { barLengthMm: number; bars: number } | null {
   const b = [...offered].sort((x, y) => y.lengthMm - x.lengthMm)[0];

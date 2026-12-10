@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { barsForOrder, planPrefill, planTabOf, proposedVendor, sectionType, smDefaultSort, smFilter, smStatus, smTotals, SM_NO_FILTERS, type SmRow } from '../src/lib/planning/stockMissing';
+import { barsForOrder, offerLengths, planPrefill, planTabOf, proposedVendor, sectionType, smDefaultSort, smFilter, smStatus, smTotals, SM_NO_FILTERS, type SmRow } from '../src/lib/planning/stockMissing';
 
 const cfg = { routeSupplier: 'Aanchal', localPurchaser: 'Avirup', smallLotPurchaser: 'Pandeyji', splitMinKg: 2000 };
 const row = (o: Partial<SmRow>): SmRow => ({
@@ -73,4 +73,13 @@ test('nesting: pieces from the offered bars, cut loss, remnant to offcut, scrap 
   assert.equal(big.pcs, 2);
   assert.equal(big.remnantMm, 6000 - 4000 - 6); // remnant ≥ 300 → offcut, not scrap
   assert.equal(nestPieces([{ lengthMm: 7000, open: 1 }], [{ lengthMm: 6000, available: 3 }], 3, 300).pcs, 0);
+});
+
+test('offerLengths: bars received against the order\'s indent are offered in their measured length (ADV-33SETS 6100 on 5500 / 5700 / 5900)', () => {
+  const lens = offerLengths([5500, 5700, 5900, 5500], [6100, 6100, null]);
+  assert.deepEqual(lens, [6100, 5900, 5700, 5500]);
+  const bars = [{ lengthMm: 6100, available: 40, source: 'reserved new bar' }, { lengthMm: 6000, available: 3, source: 'old stock' }];
+  assert.deepEqual(barsForOrder(bars, [5500, 5700, 5900]), []); // the old gap: nothing offered
+  assert.deepEqual(barsForOrder(bars, lens).map((b) => b.lengthMm), [6100]);
+  assert.deepEqual(offerLengths([], []), []);
 });

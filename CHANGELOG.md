@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+
+### Fix: received bars of an order not offered on the Daily plan when longer than indented (10-12-2026, Puja – CEE-000542 / ADV-33SETS)
+- Report: "issue the job card of CEE-000542 and show it in Stage entry" – its Flat 75x6 (Aanchal, accepted, allocated to ADV-33SETS) stayed in "Ordered – awaiting" and was not in the Plan now section list.
+- Cause: an order is offered only bars of its indented lengths (5500 / 5700 / 5900 mm); Aanchal supplied 6100 mm (measured), so none matched.
+- Fix: `offerLengths` (`src/lib/planning/stockMissing.ts`) – the order's indented lengths + the measured lengths of lots received against its indent; used by `stockMissingRows`.
+- Screens: Factory › Production plan (Plan now / Ordered – awaiting, New plan bar length). Test: tests/stockMissing.test.ts.
 ### Fix: TC (mill test certificate) added by the factory was "not added" (10-12-2026, Puja)
 - Report: "When the factory person adds the TC (mill test certificate), it is not added."
 - Causes found:

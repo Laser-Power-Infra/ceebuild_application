@@ -5,7 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getPlanSettings } from '@/modules/settings/server';
 import { routeQuote, type RoutingQuote } from '@/lib/planning/supplierRouting';
-import { barsForOrder, nestPieces, planTabOf, proposedVendor, sectionType, smDefaultSort, smStatus, type SmRow } from '@/lib/planning/stockMissing';
+import { barsForOrder, nestPieces, offerLengths, planTabOf, proposedVendor, sectionType, smDefaultSort, smStatus, type SmRow } from '@/lib/planning/stockMissing';
 
 // Daily Plan "Stock missing" (user 04-12-2026): one row per section + order lot – indent, PO ("Ordered to" from the
 // indent line's PO), receipts, expected date, proposed vendor by the supplier routing rule (Admin may change it;
@@ -38,7 +38,7 @@ export async function stockMissingRows(lots: SmLot[]): Promise<{ rows: SmRow[]; 
       select: { id: true, sectionKey: true, barLengthMm: true, orderedToName: true, orderRef: true, orderDate: true, deliveryDate: true, wtKg: true, indent: { select: { id: true, orderId: true, indentNo: true, status: true, issuedAt: true, createdAt: true, supplierPromisedDate: true } } },
       orderBy: { id: 'desc' },
     }),
-    prisma.rmReceiptLot.findMany({ where: { sectionKey: { in: keys, mode: 'insensitive' }, receipt: { orderId: { in: orderIds } }, decision: { not: 'REJECTED' } }, select: { sectionKey: true, wtKg: true, receipt: { select: { orderId: true } } } }),
+    prisma.rmReceiptLot.findMany({ where: { sectionKey: { in: keys, mode: 'insensitive' }, receipt: { orderId: { in: orderIds } }, decision: { not: 'REJECTED' } }, select: { sectionKey: true, wtKg: true, measuredLengthMm: true, receipt: { select: { orderId: true } } } }),
     // Purchase history: the last vendor a PO went to for each section (any order).
     prisma.rmIndentLine.findMany({ where: { sectionKey: { in: keys, mode: 'insensitive' }, orderRef: { not: null }, orderedToName: { not: null } }, select: { sectionKey: true, orderedToName: true, orderDate: true, id: true }, orderBy: [{ orderDate: 'desc' }, { id: 'desc' }] }),
     cfg.routeSupplier.trim() ? prisma.costRate.findMany({ where: { kind: 'RM_RATE', rateType: 'QUOTE', supplier: { not: null } } }) : Promise.resolve([]),
@@ -74,7 +74,12 @@ export async function stockMissingRows(lots: SmLot[]): Promise<{ rows: SmRow[]; 
       reason: l.reason,
       tab: planTabOf({ barsAvailable: l.bars.reduce((t, b) => t + b.available, 0), status }),
       bars: l.bars,
-      indentedLengths: [...new Set(ils.map((x) => x.barLengthMm))].sort((a, b) => b - a),
+      // Puja 10-12-2026 (CEE-000542 / ADV-33SETS): bars received against the order's own indent count as its bars in
+      // their measured length (Aanchal supplied 6100 mm on a 5500 / 5700 / 5900 mm indent) – never left "awaiting".
+      indentedLengths: offerLengths(
+        ils.map((x) => x.barLengthMm),
+        receiptLots.filter((r) => r.receipt.orderId === l.orderId && up(r.sectionKey) === k).map((r) => r.measuredLengthMm),
+      ),
       pieces: l.pieces,
       status,
       indentId: il?.indent.id ?? null,
