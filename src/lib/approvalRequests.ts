@@ -144,6 +144,8 @@ export function requestSummary(type: RequestType, p: P): string {
     case 'STOCK_REASSIGN':
       return `${txt(p.pcs)} pcs ${txt(p.markNo)}${txt(p.partCode) ? ` (${txt(p.partCode)})` : ''} → ${txt(p.toPoNumber) || `order #${txt(p.toOrderId)}`} ${txt(p.toMarkNo)}`;
     case 'STOCK_ASSIGN':
+      // Backlog 3.10: part of an indent line from stock.
+      if (posInt(p.indentLineId)) return `Indent ${txt(p.indentNo)} line split: ${txt(p.pcs)} of ${txt(p.lineBars)} bar(s) ${txt(p.section)} ${txt(p.lengthMm)} mm From stock (store row #${txt(p.stockId)}) for ${txt(p.poNumber)}`.slice(0, 300);
       return `${txt(p.fromIndent) ? `Reassign (from ${txt(p.fromIndent)})` : 'Assign'} ${txt(p.pcs)} bar(s) ${txt(p.section)} ${txt(p.lengthMm)} mm to ${txt(p.poNumber)} – ${txt(p.piecesPerBar)} pcs/bar, scrap ${txt(p.scrapPct)} %`.slice(0, 300);
     case 'STOCK_SCRAP':
       return `${txt(p.outReason) === 'NOT_FOUND' ? 'Write off (not physically available)' : txt(p.outReason) === 'RUSTED' ? 'Scrap (rusted)' : 'Scrap'} ${txt(p.pcs)} pcs ${txt(p.section)}${txt(p.lengthMm) ? ` · ${txt(p.lengthMm)} mm` : ''}${txt(p.markNo) ? ` (${txt(p.markNo)})` : ''} – ${txt(p.kg)} kg, ${p.source === 'CUT_PIECE' ? 'cut piece' : 'store offcut'} #${txt(p.stockId)}${txt(p.ageDays) ? `, ${txt(p.ageDays)} d unassigned` : ''}`.slice(0, 300);

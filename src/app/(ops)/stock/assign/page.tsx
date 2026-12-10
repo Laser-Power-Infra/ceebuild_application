@@ -39,13 +39,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ i
                 <input type="hidden" name="_back" value={`/stock/assign?id=${data.row.id}`} />
                 <input type="hidden" name="stockId" value={data.row.id} />
                 <input type="hidden" name="orderId" value={c.orderId} />
-                <input name="pcs" type="number" min={1} max={data.row.qty} defaultValue={data.row.qty} className={`${field} w-16`} />
+                {/* Backlog 3.10: part of the row – default = the bars this order needs (open pcs ÷ pcs per bar), the rest stays free. */}
+                <input name="pcs" type="number" min={1} max={data.row.qty} defaultValue={Math.max(1, Math.min(data.row.qty, Math.ceil(c.openPcs / Math.max(1, c.piecesPerBar))))} title={`Bars to assign (1–${data.row.qty}); the order needs about ${Math.ceil(c.openPcs / Math.max(1, c.piecesPerBar))}`} className={`${field} w-16`} />
                 <button className={btn}>{tr(lang, 'Ask Puja', 'पूजा जी से मंज़ूरी')}</button>
               </form>
             ])}
             empty={tr(lang, 'No open order needs this section at this length.', 'इस लंबाई का किसी ऑर्डर में काम नहीं।')}
           />
-          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Lowest scrap first; a higher-scrap order can still be chosen. The bars are held from every plan, card and production entry until Puja approves; then they are reserved to the order.', 'कम स्क्रैप पहले; ज़्यादा स्क्रैप वाला भी चुन सकते हैं। पूजा जी की मंज़ूरी तक बार किसी प्लान / कार्ड में नहीं जाएगा।')}</p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Part of a row can be assigned: the bars box starts at what the order needs, the rest of the row stays free. Lowest scrap first; a higher-scrap order can still be chosen. The bars are held from every plan, card and production entry until Puja approves; then they are reserved to the order.', 'कम स्क्रैप पहले; ज़्यादा स्क्रैप वाला भी चुन सकते हैं। पूजा जी की मंज़ूरी तक बार किसी प्लान / कार्ड में नहीं जाएगा।')}</p>
         </Card>
       )}
     </Screen>

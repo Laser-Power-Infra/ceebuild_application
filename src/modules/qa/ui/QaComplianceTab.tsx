@@ -13,6 +13,7 @@ import { ToBeArrangedList } from './ToBeArrangedList';
 import { NcrRegister } from './NcrRegister';
 import { DossierLinks, FabReleasesPanel, SamplingTable } from './QaPhase2Panels';
 import { QapParamsPanel } from './QapParamsPanel';
+import { OutsideCutPanel } from './OutsideCutPanel';
 
 const today = () => new Date().toISOString().slice(0, 10);
 type Row = Record<string, string>;
@@ -102,6 +103,8 @@ export function QaComplianceTab({ orderId, role }: { orderId: number; role: stri
 
       {view.hasQap && <QapParamsPanel orderId={orderId} role={role} instruments={view.instruments} onChanged={() => void load()} />}
       <FabReleasesPanel orderId={orderId} view={view} role={role} onChanged={() => void load()} />
+      {/* Outside-cut receipt check next to the 4.1 release (backlog 3.10, Puja 08-12-2026). */}
+      <OutsideCutPanel orderId={orderId} role={role} onChanged={() => void load()} />
       <NcrRegister key={view.ncrs.map((n) => `${n.id}:${n.status}`).join(',')} orderId={orderId} role={role} lotOptions={view.lotOptions} onChanged={() => void load()} />
       <SamplingTable view={view} />
       <DossierLinks view={view} />

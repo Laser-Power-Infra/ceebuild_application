@@ -86,6 +86,13 @@ export async function createApprovalRequest(input: Record<string, unknown>, user
   await log(prisma, user, r.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ type, orderId, summary, reason }));
   // Puja 09-12-2026: a stock-assign request is decided by rule at once – clear = auto-approved (same approve path),
   // confusion / wastage above the limit / anything unclear = stays pending for Puja with the reasons.
+  // Backlog 3.10 (Puja 08-12-2026): a request that splits an indent line (part of the line from stock) is never
+  // auto-approved – Puja decides it.
+  if (type === 'STOCK_ASSIGN' && Number(payload.indentLineId) > 0) {
+    const rule = 'Indent line split (part of the line from stock) – Puja decides, never auto-approved.';
+    await prisma.approvalRequest.updateMany({ where: { id: r.id, status: 'PENDING' }, data: { result: rule } }).catch(() => null);
+    return { id: r.id, auto: false, rule };
+  }
   if (type === 'STOCK_ASSIGN') {
     try {
       const { autoDecideStockAssign } = await import('@/modules/satya/server/stockAssignAuto');

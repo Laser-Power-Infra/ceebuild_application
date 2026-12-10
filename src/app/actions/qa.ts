@@ -65,6 +65,28 @@ export async function voidFabReleaseAction(id: unknown, reason: unknown) {
   return write((user) => voidFabRelease(toId(id, 'release'), reason, user), { roles: ADMIN_ROLES });
 }
 
+// Outside-cut receipt check for 4.1 (backlog 3.10, Puja 08-12-2026): QC records it, Admin voids.
+export async function getOutsideCutAction(orderId: unknown) {
+  return read(async () => {
+    const { getOutsideCutView } = await import('@/modules/qa/server/outsideCut');
+    return getOutsideCutView(toId(orderId, 'order'));
+  });
+}
+
+export async function addOutsideCutCheckAction(orderId: unknown, input: unknown) {
+  return write(async (user) => {
+    const { addOutsideCutCheck } = await import('@/modules/qa/server/outsideCut');
+    return addOutsideCutCheck(toId(orderId, 'order'), obj(input), user);
+  }, qa);
+}
+
+export async function voidOutsideCutCheckAction(id: unknown, reason: unknown) {
+  return write(async (user) => {
+    const { voidOutsideCutCheck } = await import('@/modules/qa/server/outsideCut');
+    return voidOutsideCutCheck(toId(id, 'check'), reason, user);
+  }, { roles: ADMIN_ROLES });
+}
+
 // ------------------------------------------------------------------ QAP parameter engine (per QAP line)
 
 export async function getOrderQapParamsAction(orderId: unknown) {
