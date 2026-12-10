@@ -30,6 +30,8 @@ export function CardEntryTable({
   undo,
   msg = null,
   openOp = null,
+  filterQs = '',
+  filtered = false,
 }: {
   cards: StageCardRow[];
   entries: Record<string, LineEntry[]>;
@@ -44,11 +46,16 @@ export function CardEntryTable({
   /** Result of the last Save (?msg=, "ERR:" = refused) and the card op it belongs to (?op=) – shown inside that form. */
   msg?: string | null;
   openOp?: number | null;
+  /** Section / cut-length filter of the page ("&fsec=…&flen=…", Puja 10-12-2026): kept in every _back so it stays on after Save. */
+  filterQs?: string;
+  /** The cards were narrowed by that filter (an empty list then says so instead of "No card for this stage"). */
+  filtered?: boolean;
 }) {
-  const back = `/receive?home=production&stage=${stageKey}`;
+  const back = `/receive?home=production&stage=${stageKey}${filterQs}`;
   const today = undo.today;
   const cell = { padding: '6px 8px', borderTop: '1px solid #e5e7eb', verticalAlign: 'top' } as const;
   const box = { border: '1px solid #cbd5e1', borderRadius: 6, padding: '3px 6px', fontSize: 13 } as const;
+  if (!cards.length && filtered) return <p className="small muted">No bar card for this section / cut length – clear the filter to see all cards.</p>;
   if (!cards.length) return <p className="small muted">No card for this stage. Cards come from the Daily plan (Generate cards), are validated by Satya and released.</p>;
   const { active, completed } = stageBuckets(cards, (c) => ({ balance: c.completed ? 0 : 1, doneDay: c.doneDay }), today);
   const shown = sortRows(active);
