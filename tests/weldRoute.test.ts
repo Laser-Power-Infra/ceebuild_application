@@ -9,6 +9,8 @@ import {
   itemBomEvidence,
   opSequence,
   parseWeldConfirm,
+  parseWeldNames,
+  weldNameMatch,
   pieceRoutingEvidence,
   registerEvidence,
   weldDecision,
@@ -166,4 +168,15 @@ test('stage entry: empty later stage explains why, welding names the job; first-
   assert.deepEqual(bend!.links.map((l) => l.href), ['/factory/production-plan']);
   assert.equal(emptyStageHelp(pickStage('cut')), null);
   assert.equal(FIRST_PIECE_NOTE, 'First piece inspection is to be arranged per setup (never blocks the entry)');
+});
+
+test('name=: marks Puja names for welding – by mark or by a description the BOM line starts with (V cross arms, 10-12-2026)', () => {
+  const list = parseWeldNames('*#desc:V CROSS ARM|LIL/SBPDCL/RDSS/GI Fabrication Material/2026-27/112#ht-007a/r03-385|bad|#x');
+  assert.equal(list.length, 2);
+  assert.equal(weldNameMatch(list, 'BD26Y-00023', 'HT-007A/R04-1476', ['V-CROSS ARM']), '*#desc:V CROSS ARM');
+  assert.equal(weldNameMatch(list, 'BD26Y-00023', 'HT-007A/R18', ['BACK CLAMP FOR V CROSS ARM/ GUARDING CROSS ARM']), null);
+  assert.equal(weldNameMatch(list, 'LIL/SBPDCL/RDSS/GI Fabrication Material/2026-27/112', 'HT-007A/R03-385', ['POLE TOP BRACKET']), 'LIL/SBPDCL/RDSS/GI Fabrication Material/2026-27/112#ht-007a/r03-385');
+  assert.equal(weldNameMatch(list, 'OZ26826-003', 'HT-007A/R03-385', ['POLE TOP BRACKET']), null);
+  const d = weldDecision([{ source: 'NAMED_BY_PUJA', detail: 'name=*#desc:V CROSS ARM' }]);
+  assert.equal(d.state, 'WELD');
 });

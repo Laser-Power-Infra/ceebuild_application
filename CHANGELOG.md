@@ -3,6 +3,11 @@
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
 
+### Welding job: marks Puja names (V cross arms) – name= in the WELD_ROUTE_1012 box (10-12-2026, Puja)
+- Request: "all" (the 14 to-confirm marks) + "V cross arms in order" – the V-cross arm (ISMC 75x40 1476, HT-007A/R04-1476) has no weld wording, so the job could not take it.
+- `name=<PO>#<mark>|<PO or *>#desc:<words>` (`parseWeldNames` / `weldNameMatch`, `src/lib/planning/weldRoute.ts`): a named mark gets source "Named by Puja (job box)" and welding on its route; desc = the BOM description starts with the words, so "BACK CLAMP FOR V CROSS ARM" is never taken.
+- Screens: Admin › Maintenance › WELD_ROUTE_1012 box. Test: tests/weldRoute.test.ts.
+
 ### Fix: received bars of an order not offered on the Daily plan when longer than indented (10-12-2026, Puja – CEE-000542 / ADV-33SETS)
 - Report: "issue the job card of CEE-000542 and show it in Stage entry" – its Flat 75x6 (Aanchal, accepted, allocated to ADV-33SETS) stayed in "Ordered – awaiting" and was not in the Plan now section list.
 - Cause: an order is offered only bars of its indented lengths (5500 / 5700 / 5900 mm); Aanchal supplied 6100 mm (measured), so none matched.

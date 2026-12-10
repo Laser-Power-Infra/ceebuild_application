@@ -42,6 +42,8 @@ import {
   itemBomEvidence,
   opSequence,
   parseWeldConfirm,
+  parseWeldNames,
+  weldNameMatch,
   pieceRoutingEvidence,
   registerEvidence,
   routeText,
@@ -55,7 +57,7 @@ export const WELD_ROUTE_JOB = 'WELD_ROUTE_1012';
 export const WELD_ROUTE_LABEL =
   'Welding on the route of welded marks (Puja 10-12-2026 "Welding stage data – why not showing?", rule 221): for every live order, the marks that need welding by rules only – WELD drawing features (approved drawing / quotation BOM), planning register PROCESS ROUTE / welding done / final stage, BOM weld / process / route / remarks columns, quotation BOM line category WELDED set by hand, order routing weld joints; description wording ("weld", "welded", "fabricated assembly", "frame"), item type WELDED and costing category from wording are TO CONFIRM (listed, never applied). Dry run = report (Summary, Marks with source and route old → new, To confirm, Cards updated). Apply = WELDING in stage order through mark_route_override (route editor storage) + open card lines of DRAFT / RELEASED plans get WELDING in their route and a WELDING card operation, so they show on Stage entry › Welding once the previous stage is entered; closed lines / lines with a later stage entered are listed, not changed; edit_logs. Undo restores the routes, card lines and card operations';
 export const WELD_ROUTE_INPUT_HELP =
-  'po=<PO no.>|<PO no.> – only these orders (any spelling); confirm=<PO>#<mark>|<PO>#<mark> – marks Puja confirmed from the "To confirm" sheet are applied too (<PO>#* = every to-confirm mark of that order). Empty = every live order, firm sources only.';
+  'po=<PO no.>|<PO no.> – only these orders (any spelling); confirm=<PO>#<mark>|<PO>#<mark> – marks Puja confirmed from the "To confirm" sheet are applied too (<PO>#* = every to-confirm mark of that order). name=<PO>#<mark>|<PO or *>#desc:<words> – marks Puja names although no record says weld (desc = BOM description starts with the words, e.g. *#desc:V CROSS ARM). JSON box for PO nos. with / or ,: {"confirm":"…","name":"…"}. Empty = every live order, firm sources only.';
 
 type Row = Record<string, unknown>;
 const up = (s: unknown) => String(s ?? '').trim().toUpperCase();
@@ -87,6 +89,7 @@ export async function runWeldRoute1012(ctx: JobCtx): Promise<JobReport> {
     .map((x) => x.trim())
     .filter(Boolean);
   const confirm = parseWeldConfirm(input.confirm);
+  const names = parseWeldNames(input.name);
 
   // ---------------------------------------------------------------- read
   const live = await prisma.$queryRaw<{ id: number; po_number: string; client: string | null }[]>(Prisma.sql`
@@ -183,6 +186,12 @@ export async function runWeldRoute1012(ctx: JobCtx): Promise<JobReport> {
     const m = marks.get(`${r.orderId}|${up(r.markNo)}`);
     if (m) m.evidence.push(...pieceRoutingEvidence(r.welds));
   }
+  // Marks Puja names in the box (name=<PO>#<mark> / <PO or *>#desc:<words>, Puja 10-12-2026 "V cross arms in order").
+  if (names.length)
+    for (const m of marks.values()) {
+      const hit = weldNameMatch(names, m.po, m.mark, m.pieces.map((p) => p.description));
+      if (hit) m.evidence.push({ source: 'NAMED_BY_PUJA', detail: `name=${hit}` });
+    }
 
   // ---------------------------------------------------------------- route per mark
   type Plan = { m: MarkWork; state: 'WELD' | 'CONFIRMED' | 'TO_CONFIRM'; firm: WeldEvidence[]; toConfirm: WeldEvidence[]; source: string; old: Operation[]; next: Operation[]; has: boolean; cutOnly: boolean; editedBefore: string[] | null };
@@ -373,7 +382,7 @@ export async function runWeldRoute1012(ctx: JobCtx): Promise<JobReport> {
   const report: JobReport = {
     Summary: [
       { Item: 'Mode', Value: apply ? 'APPLY – routes (mark_route_override) and open card lines updated, edit_logs per change' : 'Dry run – report only' },
-      { Item: 'Input', Value: `${pos.length ? `po=${pos.join('|')}${notFound.length ? ` (not a live order with a BOM: ${notFound.join(', ')})` : ''}` : 'every live order with a BOM'}${confirm.length ? ` · confirm=${confirm.map((c) => `${c.poKey}#${c.mark}`).join('|')}` : ''}` },
+      { Item: 'Input', Value: `${pos.length ? `po=${pos.join('|')}${notFound.length ? ` (not a live order with a BOM: ${notFound.join(', ')})` : ''}` : 'every live order with a BOM'}${confirm.length ? ` · confirm=${confirm.map((c) => `${c.poKey}#${c.mark}`).join('|')}` : ''}${names.length ? ` · name=${names.map((n) => n.text).join('|')}` : ''}` },
       { Item: 'Live orders checked', Value: orders.length },
       { Item: 'BOM marks checked', Value: marks.size },
       { Item: 'Bought-out / sale-item lines skipped', Value: skippedBoughtOut },

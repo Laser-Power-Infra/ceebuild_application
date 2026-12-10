@@ -22,12 +22,13 @@ import { CUT_STAGES, orderRoute, stageLabel, STAGE_ORDER } from './prodStages';
 import { isOperation, type Operation } from './machines';
 import { poNoKey } from '../orders/poNumber';
 
-export type WeldSource = 'DRAWING_FEATURE' | 'REGISTER_ROUTE' | 'REGISTER_DONE' | 'REGISTER_STAGE' | 'BOM_COLUMN' | 'BOM_FAB_CAT' | 'PIECE_ROUTING' | 'DESCRIPTION' | 'ITEM_FAB_TYPE' | 'FAB_CAT_AUTO';
+export type WeldSource = 'NAMED_BY_PUJA' | 'DRAWING_FEATURE' | 'REGISTER_ROUTE' | 'REGISTER_DONE' | 'REGISTER_STAGE' | 'BOM_COLUMN' | 'BOM_FAB_CAT' | 'PIECE_ROUTING' | 'DESCRIPTION' | 'ITEM_FAB_TYPE' | 'FAB_CAT_AUTO';
 
 /** Sources that put welding on the route (the rest are "to confirm"). */
-export const FIRM_WELD_SOURCES: readonly WeldSource[] = ['DRAWING_FEATURE', 'REGISTER_ROUTE', 'REGISTER_DONE', 'REGISTER_STAGE', 'BOM_COLUMN', 'BOM_FAB_CAT', 'PIECE_ROUTING'];
+export const FIRM_WELD_SOURCES: readonly WeldSource[] = ['NAMED_BY_PUJA', 'DRAWING_FEATURE', 'REGISTER_ROUTE', 'REGISTER_DONE', 'REGISTER_STAGE', 'BOM_COLUMN', 'BOM_FAB_CAT', 'PIECE_ROUTING'];
 
 export const WELD_SOURCE_LABEL: Record<WeldSource, string> = {
+  NAMED_BY_PUJA: 'Named by Puja (job box)',
   DRAWING_FEATURE: 'Drawing feature WELD',
   REGISTER_ROUTE: 'Planning register PROCESS ROUTE',
   REGISTER_DONE: 'Planning register – welding done',
@@ -237,3 +238,45 @@ export const isConfirmed = (list: readonly { poKey: string; mark: string }[], po
   const m = mark.trim().toUpperCase();
   return list.some((c) => c.poKey === k && (c.mark === '*' || c.mark === m));
 };
+
+/**
+ * Marks Puja names for welding in the job box although no record says weld (Puja 10-12-2026 "V cross arms in order"):
+ * name=<PO>#<mark>|<PO>#desc:<words> – <PO> may be * (every live order); desc = the BOM description STARTS with the words
+ * (case, spaces, "-" ignored), so "desc:V CROSS ARM" takes "V-CROSS ARM" but never "BACK CLAMP FOR V CROSS ARM".
+ */
+export interface WeldName {
+  poKey: string;
+  mark: string | null;
+  desc: string | null;
+  text: string;
+}
+const normWords = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+export function parseWeldNames(v: unknown): WeldName[] {
+  if (v === null || v === undefined || v === '' || v === true || v === false) return [];
+  return String(v)
+    .split('|')
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((x): WeldName | null => {
+      const i = /#desc:/i.test(x) ? x.search(/#desc:/i) : x.lastIndexOf('#');
+      if (i <= 0) return null;
+      const po = x.slice(0, i).trim();
+      const rest = x.slice(i + 1).trim();
+      const poKey = po === '*' ? '*' : poNoKey(po);
+      if (!poKey) return null;
+      if (/^desc:/i.test(rest)) {
+        const desc = normWords(rest.slice(5));
+        return desc ? { poKey, mark: null, desc, text: x } : null;
+      }
+      return rest ? { poKey, mark: rest.toUpperCase(), desc: null, text: x } : null;
+    })
+    .filter((x): x is WeldName => !!x);
+}
+/** The job-box entry that names this mark (order + mark, or a description the mark's BOM line starts with), else null. */
+export function weldNameMatch(list: readonly WeldName[], po: string, mark: string, descriptions: (string | null | undefined)[]): string | null {
+  const k = poNoKey(po);
+  const m = mark.trim().toUpperCase();
+  const ds = descriptions.map(normWords).filter(Boolean);
+  const hit = list.find((n) => (n.poKey === '*' || n.poKey === k) && (n.mark ? n.mark === m : !!n.desc && ds.some((d) => d === n.desc || d.startsWith(`${n.desc} `))));
+  return hit ? hit.text : null;
+}
