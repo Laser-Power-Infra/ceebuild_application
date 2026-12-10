@@ -18,7 +18,7 @@ const field = 'h-9 rounded border border-slate-300 bg-white px-2 text-sm';
 const btn = 'h-9 rounded px-3 text-sm font-semibold disabled:opacity-50';
 type Msg = (tone: 'red' | 'green' | 'amber', text: string) => void;
 
-/** BOM issue rows (read-only: rows are fixed on the order's BOM tab, never here). */
+/** BOM issue rows (read-only: rows are fixed or accepted with a reason on the order's BOM tab, never here). */
 export function BomIssueTable({ rows, more }: { rows: BomIssueRow[]; more: number }) {
   return (
     <table className="mt-1 w-full text-xs">
@@ -40,19 +40,29 @@ export function BomIssueTable({ rows, more }: { rows: BomIssueRow[]; more: numbe
   );
 }
 
-/** "Validate BOM" (✓ Correct BOM). Rows with issues: only an Admin, with a note (logged). */
+/**
+ * "Validate BOM" (✓ Correct BOM). Rows with open issues (after the ones accepted with a reason – Puja 10-12-2026):
+ * Satya / Office resolve them in "To validate this BOM" on the BOM tab (link here), an Admin may override with a note
+ * (logged). A row without a quantity blocks everyone – the server says so.
+ */
 export function ValidateBom({ orderId, uploadId, flaggedRows, admin, onDone }: { orderId: number; uploadId: number | null; flaggedRows: number; admin: boolean; onDone: (ok: boolean, text: string) => void }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   if (!uploadId) return <a className="text-blue-700 underline" href={`/orders/${orderId}?tab=bom`}>No BOM – upload</a>;
-  const blocked = flaggedRows > 0 && (!admin || !note.trim());
+  if (flaggedRows > 0 && !admin)
+    return (
+      <a className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 underline" href={`/orders/${orderId}?tab=bom`} title="Open the BOM tab: fix each row or accept it with a reason, then press ✓ Correct BOM.">
+        Resolve {flaggedRows} row(s) on the BOM tab →
+      </a>
+    );
+  const blocked = flaggedRows > 0 && !note.trim();
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {flaggedRows > 0 && admin && <input className="h-7 w-48 rounded border px-1 text-xs" placeholder="Override note (rows with issues)" value={note} onChange={(e) => setNote(e.target.value)} />}
       <button
         className="rounded bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white disabled:opacity-50"
         disabled={busy || blocked}
-        title={flaggedRows > 0 && !admin ? 'Rows with issues: fix them on the BOM tab, or an Admin validates with a note.' : ''}
+        title={flaggedRows > 0 ? 'Admin override of the rows with issues (a row without quantity cannot be overridden).' : ''}
         onClick={async () => {
           setBusy(true);
           const r = await confirmBomAction(uploadId, note);
