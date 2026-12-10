@@ -689,3 +689,37 @@ test('Puja 07-12-2026: nuts & bolts sold at NB_QUOTE_RATE per kg (GI 120 / MS 10
   const old = computeCosting(input({ lines: [line(), nb] })).lines[1];
   assert.equal(old.sell, Math.round(8 * 0.12 * 110 * 1.05 * 100) / 100);
 });
+
+// --- 10-12-2026 (CEE-000548): items that came out at Rs 0 ---
+
+test('classifyFab: a bent 16 mm rod (eye hook bolt, earth hook) is bow work', () => {
+  assert.equal(fc('RB16', 'Eye hook bolt 16 dia', 218), 'RB16_BOW');
+  assert.equal(fc('16 Dia', 'Earth hook for earth wire', 236), 'RB16_BOW');
+  assert.equal(fc('RB16', 'Rod', 236), null);
+});
+
+test('bought-out earthing set without its own rate takes the EARTHING PIPE rate, named on the line', () => {
+  const bo = (rateKey: string) => line({ rowNo: 1, markNo: null, description: rateKey, section: null, sectionKey: null, lengthMm: null, qtyPerSet: 1, category: 'BOUGHT_OUT', scope: 'BOUGHT_OUT', rateKey });
+  const r = computeCosting(input({ rates: [...baseRates(), rate('BOUGHT_OUT', 950, 'Rs/no', 'EARTHING PIPE')], lines: [bo('H.T. Earthing Set Complete for PCC / S/T Pole'), bo('Earthing coil 8 SWG')] }));
+  assert.equal(r.lines[0].status, 'COSTED');
+  assert.equal(r.lines[0].rmRate, 950);
+  assert.match(r.lines[0].note ?? '', /EARTHING PIPE rate used/);
+  assert.equal(r.lines[1].status, 'FLAGGED'); // a coil is not a pipe set: no alias
+});
+
+// --- 10-12-2026 (CEE-000548): items that came out at Rs 0 ---
+
+test('classifyFab: a bent 16 mm rod (eye hook bolt, earth hook) is bow work', () => {
+  assert.equal(fc('RB16', 'Eye hook bolt 16 dia', 218), 'RB16_BOW');
+  assert.equal(fc('16 Dia', 'Earth hook for earth wire', 236), 'RB16_BOW');
+  assert.equal(fc('RB16', 'Rod', 236), null);
+});
+
+test('bought-out earthing set without its own rate takes the EARTHING PIPE rate, named on the line', () => {
+  const bo = (rateKey: string) => line({ rowNo: 1, markNo: null, description: rateKey, section: null, sectionKey: null, lengthMm: null, qtyPerSet: 1, category: 'BOUGHT_OUT', scope: 'BOUGHT_OUT', rateKey });
+  const r = computeCosting(input({ rates: [...baseRates(), rate('BOUGHT_OUT', 950, 'Rs/no', 'EARTHING PIPE')], lines: [bo('H.T. Earthing Set Complete for PCC / S/T Pole'), bo('Earthing coil 8 SWG')] }));
+  assert.equal(r.lines[0].status, 'COSTED');
+  assert.equal(r.lines[0].rmRate, 950);
+  assert.match(r.lines[0].note ?? '', /EARTHING PIPE rate used/);
+  assert.equal(r.lines[1].status, 'FLAGGED');
+});

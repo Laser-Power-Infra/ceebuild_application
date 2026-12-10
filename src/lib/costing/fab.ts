@@ -75,7 +75,8 @@ export function classifyFab(l: FabClassInput): string | null {
   if (/(PLATE|^PL\d|\sPL\d)/.test(text) && /200X200X6(?!\d)/.test(flat)) return 'PLATE200_PUNCH';
   // 16 mm round bar: angle bow, or cut to 560 / 1800 mm.
   if (key === 'RB16') {
-    if (/BOW/.test(desc)) return 'RB16_BOW';
+    // A bent 16 mm rod (eye hook bolt, earth hook, bend) is bow work too (CEE-000548, 10-12-2026: left uncosted).
+    if (/BOW|HOOK|EYE|BEND|BENT/.test(desc)) return 'RB16_BOW';
     if (near(l.lengthMm, 560, 10)) return 'RB16_CUT_560';
     if (near(l.lengthMm, 1800, 10)) return 'RB16_CUT_1800';
     return null;

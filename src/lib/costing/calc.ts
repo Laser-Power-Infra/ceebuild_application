@@ -578,6 +578,17 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 const COSTED_SCOPES = new Set(['IN_SCOPE', 'BOUGHT_OUT']);
 
+/**
+ * Costing Master subject to use when a bought-out line's own name has no rate (CEE-000548, 10-12-2026: "H.T. Earthing
+ * Set Complete" / "L.T. Earthing Complete" came out at Rs 0). A pipe earthing set (earthing + pipe / set / complete,
+ * not a coil, strip, wire, rod, plate, knob or hook) takes the EARTHING PIPE rate, shown on the line. Null = no alias.
+ */
+export function boughtOutAlias(subject: string | null | undefined): string | null {
+  const s = String(subject ?? '').toUpperCase();
+  if (/EARTH/.test(s) && /(PIPE|SET|COMPLETE)/.test(s) && !/(COIL|STRIP|WIRE|ROD|PLATE|KNOB|HOOK)/.test(s)) return 'EARTHING PIPE';
+  return null;
+}
+
 export function computeCosting(input: CostInput): CostResult {
   const used = new Map<number, RateUsed>();
   // Puja 30-11 item 25: a galvanised item is priced (and freighted) on the galvanised weight, never black.
@@ -817,7 +828,9 @@ export function computeCosting(input: CostInput): CostResult {
     // Bought-out (scope or category): purchase rate per number, own margin.
     if (l.scope === 'BOUGHT_OUT' || l.category === 'BOUGHT_OUT') {
       const key = l.rateKey || l.description;
-      const rate = take('BOUGHT_OUT', key, false);
+      const own = take('BOUGHT_OUT', key, false);
+      const alias = own ? null : (boughtOutAlias(key) ?? boughtOutAlias(l.description));
+      const rate = own ?? (alias && normSubject(alias) !== normSubject(key) ? take('BOUGHT_OUT', alias, false) : null);
       if (!rate) {
         blank.push(`${label(l)}: no bought-out rate for "${normSubject(key)}"`);
         return { ...base, category: 'BOUGHT_OUT', status: 'FLAGGED', note: `No bought-out rate for ${normSubject(key)}`, missingRate: { kind: 'BOUGHT_OUT', subject: normSubject(key) } };
@@ -826,7 +839,7 @@ export function computeCosting(input: CostInput): CostResult {
       const lc = purchase * lcbg;
       const m = boMargin ? boMargin.value : vaPct;
       const p = price(purchase + lc, m / 100);
-      return { ...base, category: 'BOUGHT_OUT', status: 'COSTED', rmRate: rate.value, rm: r2(purchase), commercial: r2(lc + p.interest), interest: r2(p.interest), cost: r2(p.cost), sell: r2(p.sell), marginPct: m };
+      return { ...base, category: 'BOUGHT_OUT', status: 'COSTED', note: own ? null : `No rate for ${normSubject(key)} – ${normSubject(alias)} rate used`, rmRate: rate.value, rm: r2(purchase), commercial: r2(lc + p.interest), interest: r2(p.interest), cost: r2(p.cost), sell: r2(p.sell), marginPct: m };
     }
 
     // Nuts & bolts: own rate (Rs/kg needs unit wt, or Rs/set), own margin.

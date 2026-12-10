@@ -3460,3 +3460,8 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 
 - 08-12-2026 (Minmoy, T2): "Capture features from approved sheets" on Part & approved drawings – one cached AI read per approved sheet saves the holes / slots / notches / bends / welds the sheet shows (source DRAWING, unsure = to confirm, never invented); new "Features (sheet)" column shows per mark what is captured or "Feature data missing – sheet needed".
 - 08-12-2026 (Minmoy, T8): maintenance job AIL_REMAP_0612 – the 1 x 4270 mm angle (RCV-261205-191833) stays on Lanarsy (no longer moved to LCC 4P-6); new report "Lot -> line (T8)" lists every lot of RCV-261205-192052 / -153714 / -191833 / -153513 and invoice AIL/P/26-27/1340 against its Lanarsy indent line.
+
+### Zero-price items in costing (10-12-2026, Minmoy – CEE-000548)
+- A bent 16 mm rod line (eye hook bolt, earth hook, bend) gets the "16 mm angle bow" fabrication category by itself (was "no fabrication category" = Rs 0).
+- A bought-out pipe earthing set ("H.T. Earthing Set Complete", "L.T. Earthing Complete") with no Costing Master rate of its own takes the EARTHING PIPE rate; the line says which rate was used. Coil / strip / wire / rod / plate earthing are never aliased.
+- How to test: cost an item with a BOUGHT_OUT line "H.T. Earthing Set Complete" (no own rate) and an RB16 line "Earth hook" – both costed, not 0. Rule 222. Tests in tests/costing.test.ts. No migration.
