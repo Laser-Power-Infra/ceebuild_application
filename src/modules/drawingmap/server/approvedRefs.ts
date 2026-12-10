@@ -12,6 +12,7 @@ import { cardLineRef, withValidationConfirm, type CardLineRefIn } from '@/lib/dr
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 import { drawingRefLabel, ourDrawingNo } from '@/lib/drawings/drawingRef';
+import { splitMark } from '@/lib/planning/jobSteps';
 
 // Approved drawing behind every part drawing / production card line (Puja 01-12-2026, message 7).
 // Link key = Drawing No. of the BOM line, resolved here; nothing is linked by hand per part.
