@@ -16,6 +16,8 @@ export interface ApprovedCellData {
   superseded?: { revision: string; href: string }[];
   /** Client files attached to the mark "to confirm" (drawing no. / revision not clear). */
   toConfirm?: ToConfirmFile[];
+  /** A to-confirm client file approved for this mark: "confirmed by validation: <validator> <date>" (fix 10-12-2026). */
+  confirmed?: string | null;
 }
 
 /** Link of the approved drawing on every line: the sheet, else the approval page (letter, date, upload) of the drawing no. */
@@ -74,6 +76,19 @@ export function ApprovedDrawingCell({ a, compact }: { a: ApprovedCellData | null
       <ToConfirmLinks files={a?.toConfirm} />
     </>
   );
+  // Grandfather of rule 210 (fix 10-12-2026): the client file the mark's part drawing was validated against.
+  if (a && a.state === 'AVAILABLE' && a.href && a.confirmed)
+    return (
+      <span className="inline-flex flex-col gap-0.5">
+        <span className="inline-flex flex-wrap items-center gap-1">
+          <DrawingLink href={a.href} title="Client drawing whose drawing no. is not clear from the file – approved for this mark because its part drawing was validated against it">
+            Approved drawing – {a.drawingNo} r{a.revision ?? '0'}
+          </DrawingLink>
+          <span className="text-slate-500">({a.confirmed})</span>
+        </span>
+        {extra}
+      </span>
+    );
   if (a && a.state === 'AVAILABLE' && a.href)
     return (
       <span className="inline-flex flex-col gap-0.5">

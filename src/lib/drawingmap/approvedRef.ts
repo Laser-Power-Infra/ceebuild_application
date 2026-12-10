@@ -49,6 +49,12 @@ export interface ApprovedRef {
   toConfirm?: import('./toConfirm').ToConfirmFile[];
   /** Which linking rule gave the drawing no. (line / assembly sheet / order's only set). */
   source?: import('./approvedLink').LinkSource | null;
+  /**
+   * Why a client file whose drawing no. is not clear counts as approved here (grandfather of rule 210, fix 10-12-2026):
+   * "confirmed by validation: Satya 09-12-2026", or "approved reference of released card …". Null / absent = the
+   * normal rules (library sheet / letter).
+   */
+  confirmed?: string | null;
 }
 
 /** Older revisions on file of the shown drawing (any status), newest first, one per revision. */

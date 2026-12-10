@@ -113,12 +113,16 @@ const pageMarksOf = (meta: unknown): string[] | null => {
  * Current production (part) drawing of each order + mark: the newest CURRENT drawing file or generated part drawing;
  * a single-part drawing (generated, or a file with a page per mark / one mark) wins over an uploaded multi-part sheet.
  */
-export async function currentPartDrawings(orderIds: number[], db: Db = prisma): Promise<Map<string, CurrentDrawing>> {
+export async function currentPartDrawings(orderIds: number[], db: Db = prisma, opts: { light?: boolean } = {}): Promise<Map<string, CurrentDrawing>> {
   const out = new Map<string, CurrentDrawing>();
   if (!orderIds.length) return out;
+  // light = refs only (model null): the generated drawing model is not read (rule 210 grandfather, drawingmap approvedLink.ts).
+  const genWhere = { orderId: { in: orderIds }, kind: 'PART', status: { not: 'SUPERSEDED' } };
   const [files, gens] = await Promise.all([
     db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true, createdAt: true, meta: true, source: true } }),
-    db.generatedDrawing.findMany({ where: { orderId: { in: orderIds }, kind: 'PART', status: { not: 'SUPERSEDED' } }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, markNo: true, drawingNo: true, rev: true, createdAt: true, data: true } }),
+    opts.light
+      ? db.generatedDrawing.findMany({ where: genWhere, orderBy: { id: 'desc' }, select: { id: true, orderId: true, markNo: true, drawingNo: true, rev: true, createdAt: true } }).then((rs) => rs.map((g) => ({ ...g, data: null as Prisma.JsonValue | null })))
+      : db.generatedDrawing.findMany({ where: genWhere, orderBy: { id: 'desc' }, select: { id: true, orderId: true, markNo: true, drawingNo: true, rev: true, createdAt: true, data: true } }),
   ]);
   const put = (k: string, d: CurrentDrawing) => {
     const cur = out.get(k);
@@ -139,7 +143,7 @@ export async function currentPartDrawings(orderIds: number[], db: Db = prisma): 
   for (const g of gens) {
     if (!g.markNo) continue;
     const k = `${g.orderId}|${norm(g.markNo)}`;
-    put(k, { ref: `GD:${g.id}`, kind: 'GD', id: g.id, drawingNo: g.drawingNo, revision: String(g.rev), page: null, createdAt: g.createdAt, model: g.data as unknown as PartDrawingModel });
+    put(k, { ref: `GD:${g.id}`, kind: 'GD', id: g.id, drawingNo: g.drawingNo, revision: String(g.rev), page: null, createdAt: g.createdAt, model: (g.data ?? null) as unknown as PartDrawingModel | null });
   }
   return out;
 }

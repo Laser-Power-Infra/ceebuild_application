@@ -11,6 +11,7 @@ import { BOUGHT_OUT_PREFIXES, EXCLUDE, prefixOfMark } from '@/lib/assembly/core'
 import { standardHoles } from '@/lib/fabdrawing/featureBasis';
 import { buildPartModels, type DrawingContext } from '@/lib/fabdrawing/partAssembly';
 import { featureOps, type PartFeature } from '@/lib/drawingmap/partLayout';
+import { validationConfirmLabel, type ValidationConfirm } from '@/lib/drawingmap/toConfirm';
 
 export const PART_DRG_JOB = 'PART_DRAWINGS_1012';
 /** admin_tasks.source of the "Validate part drawings of <PO>" to-do (My tasks › To do, Factory). */
@@ -206,11 +207,23 @@ export function validationLabel(currentRef: string | null, vals: ValidationRow[]
   }
 }
 
-/** Approved drawing link of a mark (Approved Drawing Library row / sheet / approval letter). */
+/**
+ * Approved drawing link of a mark (Approved Drawing Library row / sheet / approval letter). Rule 210 (same as
+ * APPROVED_DRG_1012 and the part drawing screens): a client file whose drawing no. is not clear (`x.toConfirm` = the
+ * mark's approved sheet is such a file) is "to confirm" – not approved – unless the mark's current part drawing was
+ * validated against it (`x.confirmed`, grandfather fix 10-12-2026).
+ */
 export function approvedLabel(
   no: string | null,
   ref: { state: string; drawingNo?: string | null; revision?: string | null; letterNo?: string | null; letterDate?: string | null; via?: string | null } | null | undefined,
+  x: { confirmed?: ValidationConfirm | null; toConfirm?: { fileName: string; why: string } | null } = {},
 ): { ok: boolean; text: string } {
+  if (x.toConfirm) {
+    if (x.confirmed) return { ok: true, text: validationConfirmLabel(x.confirmed) };
+    return { ok: false, text: `Approved drawing (to confirm) – ${x.toConfirm.fileName} (${x.toConfirm.why}; Confirm drawing no. / rev, or validate the part drawing against it)` };
+  }
+  const approved = ref?.state === 'AVAILABLE' || (ref?.state === 'AWAITING_FILE' && !!(ref.letterNo || ref.letterDate));
+  if (!approved && x.confirmed) return { ok: true, text: validationConfirmLabel(x.confirmed) };
   if (!no) return { ok: false, text: 'No approved drawing no. on the BOM line' };
   if (ref?.state === 'AVAILABLE') return { ok: true, text: `${ref.drawingNo ?? no}${ref.revision ? ` Rev ${ref.revision}` : ''} – sheet linked${ref.via ? ` (via ${ref.via})` : ''}` };
   if (ref?.state === 'AWAITING_FILE' && (ref.letterNo || ref.letterDate))

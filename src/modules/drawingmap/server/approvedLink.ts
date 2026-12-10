@@ -10,6 +10,8 @@ import { fileLink } from '@/lib/drawingmap/links';
 import { cleanRevision, isFileNameFallback, normRevision } from '@/lib/drawingmap/titleLink';
 import { TO_CONFIRM_KIND, clientNo, isOurProductionNo, lineApprovedNo, linkApprovedDrawing, toConfirmForMark, type LinkCtx, type LinkResult, type ToConfirmFile } from '@/lib/drawingmap/approvedLink';
 import type { ApprovedRef } from '@/lib/drawingmap/approvedRef';
+import type { ValidationConfirm } from '@/lib/drawingmap/toConfirm';
+import { validatedFile, validationConfirms, withValidationConfirm, type ConfirmFileRow, type ValidationRow } from '@/lib/drawingmap/validatedConfirm';
 import { EXCLUDE } from '@/lib/assembly/core';
 
 // Client-approved drawing of every BOM line / mark (Puja 10-12-2026) – server side of src/lib/drawingmap/approvedLink.ts:
@@ -81,13 +83,46 @@ export async function approvedNosFor(orderId: number, pieces: { id: number; mark
   return new Map(pieces.map((p) => [p.id, linkApprovedDrawing(p, c)]));
 }
 
+/** Files of an order attached "to confirm" with the grandfather of rule 210 applied (src/lib/drawingmap/validatedConfirm.ts). */
+export interface ToConfirmState {
+  /** Files still to confirm; confirmedMarks = the marks whose current part drawing was validated against the file. */
+  files: ToConfirmFile[];
+  /** Upper-case mark -> the to-confirm file its current part drawing was validated against (confirmed for that mark). */
+  confirms: Map<string, ValidationConfirm>;
+  /** Every CURRENT approved / to-confirm file of the order (approved reference named on a released card). */
+  orderFiles: ConfirmFileRow[];
+}
+
+export const EMPTY_TO_CONFIRM: ToConfirmState = { files: [], confirms: new Map(), orderFiles: [] };
+
+/**
+ * Marks of an order whose CURRENT part drawing is validated against one of the to-confirm files (person's validation, or
+ * an auto-approval resting on one of the same order and file). The current part drawings are read only when a VALIDATED
+ * row points at such a file.
+ */
+async function validationConfirmsFor(orderId: number, toConfirm: ConfirmFileRow[], orderFiles: ConfirmFileRow[], db: Db): Promise<Map<string, ValidationConfirm>> {
+  if (!toConfirm.length) return new Map();
+  const vals: ValidationRow[] = await db.drawingValidation.findMany({
+    where: { orderId, unitKind: 'PART', deletedAt: null },
+    select: { id: true, markNo: true, drawingRef: true, status: true, approvedDrawingNo: true, approvedFileId: true, validatedById: true, validatedByName: true, validatedAt: true, remarks: true },
+  });
+  if (!vals.some((v) => v.status === 'VALIDATED' && validatedFile(v, toConfirm))) return new Map();
+  const { currentPartDrawings } = await import('@/modules/drawingValidation/server/service');
+  const current = await currentPartDrawings([orderId], db, { light: true });
+  const currentRef = new Map<string, string>();
+  for (const [k, d] of current) currentRef.set(k.slice(k.indexOf('|') + 1), d.ref);
+  return validationConfirms(toConfirm, vals, currentRef, orderFiles);
+}
+
 /**
  * Files of an order attached "to confirm": rows of kind APPROVED_TO_CONFIRM, and PO-document drawings still stored
- * under their file name (kind APPROVED, no clear drawing no.) – shown amber next to the marks, never counted approved.
+ * under their file name (kind APPROVED, no clear drawing no.) – shown amber next to the marks, never counted approved –
+ * except for the marks whose current part drawing was validated against the file (grandfather, fix 10-12-2026).
  */
-export async function toConfirmFiles(orderId: number, db: Db = prisma): Promise<ToConfirmFile[]> {
-  const rows = await db.drawingFile.findMany({ where: { orderId, status: 'CURRENT', kind: { in: [TO_CONFIRM_KIND, 'APPROVED'] } }, orderBy: { id: 'asc' }, select: { id: true, kind: true, drawingNo: true, fileName: true, source: true, meta: true } });
-  if (!rows.length) return [];
+export async function toConfirmState(orderId: number, db: Db = prisma): Promise<ToConfirmState> {
+  const rows = await db.drawingFile.findMany({ where: { orderId, status: 'CURRENT', kind: { in: [TO_CONFIRM_KIND, 'APPROVED'] } }, orderBy: { id: 'asc' }, select: { id: true, kind: true, drawingNo: true, revision: true, fileName: true, source: true, meta: true } });
+  const orderFiles: ConfirmFileRow[] = rows.map((r) => ({ id: r.id, kind: r.kind, drawingNo: r.drawingNo, revision: r.revision, fileName: r.fileName }));
+  if (!rows.length) return { files: [], confirms: new Map(), orderFiles };
   const known = await libraryKeys(db);
   const out: ToConfirmFile[] = [];
   for (const r of rows) {
@@ -100,7 +135,18 @@ export async function toConfirmFiles(orderId: number, db: Db = prisma): Promise<
     if (r.source !== 'ORDER_DOCUMENT' || !isFileNameFallback(r, known)) continue;
     out.push({ fileId: r.id, fileName: r.fileName, href: fileLink(r.id), scope: m?.scope ?? 'ORDER', marks: m?.marks ?? [], why: m?.why || 'drawing no. not clear from the file name', hint: m?.hint ?? null });
   }
-  return out;
+  const ids = new Set(out.map((f) => f.fileId));
+  const confirms = await validationConfirmsFor(orderId, orderFiles.filter((f) => ids.has(f.id)), orderFiles, db);
+  for (const f of out) {
+    const ms = [...confirms].filter(([, c]) => c.fileId === f.fileId).map(([mk]) => mk);
+    if (ms.length) f.confirmedMarks = ms.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }
+  return { files: out, confirms, orderFiles };
+}
+
+/** The order's files still to confirm (confirmedMarks = marks validated against the file – not to confirm for them). */
+export async function toConfirmFiles(orderId: number, db: Db = prisma): Promise<ToConfirmFile[]> {
+  return (await toConfirmState(orderId, db)).files;
 }
 
 export interface MarkApproved {
@@ -112,11 +158,14 @@ export interface MarkApproved {
   why: string;
   ref: ApprovedRef | null;
   toConfirm: ToConfirmFile[];
+  /** The to-confirm file the mark's current part drawing was validated against (grandfather of rule 210), else null. */
+  confirmed: ValidationConfirm | null;
 }
 
 /**
- * Approved drawing of every mark of an order's latest BOM (linking rule + latest approved revision + files to confirm):
- * the job card, the drawing follow-ups and the APPROVED_DRG_1012 report read it. Key = upper-case mark.
+ * Approved drawing of every mark of an order's latest BOM (linking rule + latest approved revision + files to confirm;
+ * a mark validated against a to-confirm file has that file as its approved drawing, fix 10-12-2026): the job card, the
+ * drawing follow-ups and the APPROVED_DRG_1012 report read it. Key = upper-case mark.
  */
 export async function approvedForOrderMarks(orderId: number, db: Db = prisma): Promise<Map<string, MarkApproved>> {
   const out = new Map<string, MarkApproved>();
@@ -124,7 +173,7 @@ export async function approvedForOrderMarks(orderId: number, db: Db = prisma): P
   if (!u) return out;
   const ps = (await db.bomPiece.findMany({ where: { uploadId: u.id }, orderBy: { rowNo: 'asc' }, select: { id: true, markNo: true, raw: true, lengthMm: true, assemblyPrefix: true, description: true } })).filter((p) => p.markNo?.trim());
   const links = await approvedNosFor(orderId, ps, db);
-  const [{ approvedRefs }, tcf] = await Promise.all([import('./approvedRefs'), toConfirmFiles(orderId, db).catch(() => [] as ToConfirmFile[])]);
+  const [{ approvedRefs }, tc] = await Promise.all([import('./approvedRefs'), toConfirmState(orderId, db).catch(() => EMPTY_TO_CONFIRM)]);
   const refs = await approvedRefs([...links.values()].map((l) => l.drawingNo), orderId);
   for (const p of ps) {
     const m = norm(p.markNo);
@@ -134,7 +183,9 @@ export async function approvedForOrderMarks(orderId: number, db: Db = prisma): P
       cur.pieceIds.push(p.id);
       continue;
     }
-    out.set(m, { markNo: p.markNo!.trim(), pieceIds: [p.id], description: p.description, drawingNo: l.drawingNo, source: l.source, why: l.why, ref: l.drawingNo ? (refs.get(drawingKey(l.drawingNo)) ?? null) : null, toConfirm: toConfirmForMark(tcf, m) });
+    const confirmed = tc.confirms.get(m) ?? null;
+    const ref = withValidationConfirm(l.drawingNo ? (refs.get(drawingKey(l.drawingNo)) ?? null) : null, confirmed);
+    out.set(m, { markNo: p.markNo!.trim(), pieceIds: [p.id], description: p.description, drawingNo: l.drawingNo, source: l.source, why: l.why, ref, toConfirm: toConfirmForMark(tc.files, m), confirmed: ref?.confirmed ? confirmed : null });
   }
   return out;
 }

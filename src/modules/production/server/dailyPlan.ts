@@ -24,9 +24,8 @@ import { jobAllocationsFor, noteLabourVsAllocation } from './jobAllocation';
 import type { JobAllocation } from '@/lib/planning/jobAllocation';
 import { firstPieceState } from '@/modules/qa/server/phase2';
 import { firstPieceGate } from '@/lib/qa/limits';
-import { approvedRefs, cardDrawingGaps, firstOffFor, pieceDrawingNo } from '@/modules/drawingmap/server/approvedRefs';
-import { drawingKey } from '@/lib/drawingmap/mapping';
-import { NOT_AVAILABLE, approvalRefText, gatedOpen, planCutLength } from '@/lib/drawingmap/approvedRef';
+import { cardDrawingGaps, cardLinesApproved, firstOffFor, pieceDrawingNo } from '@/modules/drawingmap/server/approvedRefs';
+import { NOT_AVAILABLE, approvalRefText, gatedOpen, planCutLength, type ApprovedRef } from '@/lib/drawingmap/approvedRef';
 import { checkNextStage } from '@/lib/outsideJob/rules';
 import { partFor, type PartIndex } from '@/lib/assembly/partNo';
 import { partIndexFor } from '@/modules/assembly/server/partNos';
@@ -787,18 +786,21 @@ async function madeBy(db: Db, lineIds: number[]) {
   return new Map(rows.map((r) => [`${r.cardLineId}|${r.operation}`, { made: r._sum.qtyMade ?? 0, lastAt: r._max.enteredAt }]));
 }
 
-type CardRow = Prisma.PlanCardGetPayload<{ include: { lines: true; ops: true; plan: { select: { planNo: true; status: true } } } }>;
+type CardRow = Prisma.PlanCardGetPayload<{ include: { lines: true; ops: true; plan: { select: { planNo: true; status: true; releasedAt: true } } } }>;
 
-type Refs = Map<number, Awaited<ReturnType<typeof approvedRefs>>>;
+type Refs = Awaited<ReturnType<typeof cardLinesApproved>>;
 
-/** Approved drawing per order (card lines' drawing nos.). */
+/**
+ * Approved drawing of every card line – the same lookup as the release gate (cardDrawingGaps): the line's drawing no.,
+ * else the client file the mark was validated against, else (card released before rule 210) the file named on it.
+ */
 async function cardRefs(cards: CardRow[]): Promise<Refs> {
-  const byOrder = new Map<number, (string | null)[]>();
-  for (const c of cards) for (const l of c.lines) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l.approvedDrawingNo]);
-  const out: Refs = new Map();
-  for (const [oid, nos] of byOrder) out.set(oid, await approvedRefs(nos, oid));
-  return out;
+  return cardLinesApproved(cards.flatMap((c) => c.lines.map((l) => ({ orderId: l.orderId, markNo: l.markNo, approvedDrawingNo: l.approvedDrawingNo, cardNo: c.cardNo, plan: c.plan }))));
 }
+
+/** Card / entry line view of an approved drawing ref (null ref = not available). */
+const lineApprovedView = (r: ApprovedRef | null, no: string | null): CardLineView['approved'] =>
+  r ? { drawingNo: r.drawingNo, revision: r.revision, ref: approvalRefText(r), href: r.href, state: r.state, ...(r.confirmed ? { confirmed: r.confirmed } : {}) } : { drawingNo: no, revision: null, ref: null, href: null, state: 'MISSING' };
 
 /** Job allocation per card stage (null = migration not applied yet). */
 type Jobs = Map<number, JobAllocation> | null;
@@ -807,11 +809,8 @@ type Jobs = Map<number, JobAllocation> | null;
 const cardHoles = (cards: CardRow[]) => markHoleSources(cards.flatMap((c) => c.lines.map((l) => ({ orderId: l.orderId, markNo: l.markNo, drawingNo: l.approvedDrawingNo, lengthMm: l.cutLengthMm }))));
 
 function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Refs, parts: PartIndex, jobs: Jobs, holes: Map<string, HoleSources> = new Map()): CardView {
-  const lineApproved = (l: CardRow['lines'][number]): CardLineView['approved'] => {
-    const r = l.approvedDrawingNo ? refs.get(l.orderId)?.get(drawingKey(l.approvedDrawingNo)) : undefined;
-    if (!r) return { drawingNo: l.approvedDrawingNo, revision: null, ref: null, href: null, state: 'MISSING' };
-    return { drawingNo: r.drawingNo, revision: r.revision, ref: approvalRefText(r), href: r.href, state: r.state };
-  };
+  const lineApproved = (l: CardRow['lines'][number]): CardLineView['approved'] =>
+    lineApprovedView(refs({ orderId: l.orderId, markNo: l.markNo, approvedDrawingNo: l.approvedDrawingNo, cardNo: c.cardNo, plan: c.plan }), l.approvedDrawingNo);
   return {
     id: c.id,
     cardNo: c.cardNo,
@@ -883,7 +882,7 @@ async function plansView(where: Prisma.DailyPlanWhereInput): Promise<PlanView[]>
   const plans = await prisma.dailyPlan.findMany({
     where,
     orderBy: { id: 'desc' },
-    include: { lines: { orderBy: { lineNo: 'asc' } }, cards: { orderBy: { id: 'asc' }, include: { lines: true, ops: true, plan: { select: { planNo: true, status: true } } } } },
+    include: { lines: { orderBy: { lineNo: 'asc' } }, cards: { orderBy: { id: 'asc' }, include: { lines: true, ops: true, plan: { select: { planNo: true, status: true, releasedAt: true } } } } },
   });
   const made = await madeBy(prisma, plans.flatMap((p) => p.cards.flatMap((c) => c.lines.map((l) => l.id))));
   const refs = await cardRefs(plans.flatMap((p) => p.cards));
@@ -917,7 +916,7 @@ export async function listPlans(dateIn: unknown): Promise<PlanView[]> {
 /** Cards for printing: one card, or every card of a plan. */
 export async function printCards(q: { cardId?: number | null; planId?: number | null }): Promise<CardView[]> {
   if (!q.cardId && !q.planId) throw new UserError('Choose a card or a plan.');
-  const rows = await prisma.planCard.findMany({ where: q.cardId ? { id: q.cardId } : { planId: q.planId! }, orderBy: { id: 'asc' }, include: { lines: true, ops: true, plan: { select: { planNo: true, status: true } } } });
+  const rows = await prisma.planCard.findMany({ where: q.cardId ? { id: q.cardId } : { planId: q.planId! }, orderBy: { id: 'asc' }, include: { lines: true, ops: true, plan: { select: { planNo: true, status: true, releasedAt: true } } } });
   const made = await madeBy(prisma, rows.flatMap((c) => c.lines.map((l) => l.id)));
   const refs = await cardRefs(rows);
   const parts = await partIndexFor(rows.flatMap((c) => c.lines.map((l) => l.orderId)));
@@ -960,7 +959,7 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       // Puja 07-12-2026: entry also on a draft plan's card (validation / release pending) – the entry is noted "before release".
       card: { plan: { status: { in: ['DRAFT', 'RELEASED'] } }, ...(cardNo ? { cardNo } : {}), ...(q.cardLineId ? { lines: { some: { id: q.cardLineId } } } : {}) },
     },
-    include: { card: { include: { lines: true } } },
+    include: { card: { include: { lines: true, plan: { select: { status: true, releasedAt: true } } } } },
     orderBy: [{ card: { cardDate: 'asc' } }, { cardId: 'asc' }, { sequence: 'asc' }],
   });
   const lines = ops.flatMap((o) => o.card.lines.filter((l) => !q.cardLineId || l.id === q.cardLineId).map((l) => ({ o, l })));
@@ -968,15 +967,14 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
   const outside = await outsideInfoForLines(lines.filter((x) => x.l.outsideProcess).map((x) => x.l.id));
   const parts = await partIndexFor(lines.map((x) => x.l.orderId));
   const jobs = await jobAllocationsFor(ops.map((o) => o.id)).catch(() => null);
-  // Approved drawing of every line, per order (Puja 07-12-2026: the link on each factory line at every stage).
-  const nosBy = new Map<number, (string | null)[]>();
-  for (const { l } of lines) nosBy.set(l.orderId, [...(nosBy.get(l.orderId) ?? []), l.approvedDrawingNo]);
-  const refsBy = new Map<number, Awaited<ReturnType<typeof approvedRefs>>>();
-  for (const [oid, nos] of nosBy) refsBy.set(oid, await approvedRefs(nos, oid).catch(() => new Map()));
-  const approvedOf = (l: (typeof lines)[number]['l']): EntryLine['approved'] => {
-    if (!l.approvedDrawingNo) return null;
-    const r = refsBy.get(l.orderId)?.get(drawingKey(l.approvedDrawingNo));
-    return r ? { drawingNo: r.drawingNo, revision: r.revision, ref: approvalRefText(r), href: r.href, state: r.state } : { drawingNo: l.approvedDrawingNo, revision: null, ref: null, href: null, state: 'MISSING' };
+  // Approved drawing of every line, per order (Puja 07-12-2026: the link on each factory line at every stage) – the same
+  // lookup as the release gate (validated against a client file / released before rule 210 = approved, fix 10-12-2026).
+  const entryIn = ({ o, l }: (typeof lines)[number]) => ({ orderId: l.orderId, markNo: l.markNo, approvedDrawingNo: l.approvedDrawingNo, cardNo: o.card.cardNo, plan: o.card.plan });
+  const refOf = await cardLinesApproved(lines.map(entryIn)).catch(() => null);
+  const approvedOf = (x: (typeof lines)[number]): EntryLine['approved'] => {
+    const r = refOf ? refOf(entryIn(x)) : null;
+    if (!r && !x.l.approvedDrawingNo) return null;
+    return lineApprovedView(r, x.l.approvedDrawingNo);
   };
   const today = istToday();
   // Mark priority at this stage (backlog 3.9): P1 lines first, with a "P1" badge.
@@ -1021,7 +1019,7 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       lastAt: m?.lastAt?.toISOString() ?? null,
       status: l.status,
       partDrawingFileId: l.partDrawingFileId,
-      approved: approvedOf(l),
+      approved: approvedOf({ o, l }),
       isCut: idx === 0,
       outside: l.outsideProcess ? { process: l.outsideProcess, label: oi?.processLabel ?? l.outsideProcess, checkLabel: oi?.checkLabel ?? '', cards: oi?.cards ?? [], cleared: oi?.cleared ?? 0 } : null,
       machineId: o.machineId,

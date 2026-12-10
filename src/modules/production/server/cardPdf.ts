@@ -182,7 +182,7 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
     y -= 11;
     const a = l.approved;
     if (approvedByLetter(a)) page.drawText(safe(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'} | ${a.ref ?? ''} | approved sheet not uploaded yet - see the approval register`.slice(0, 160)), { x: cols[0] + 6, y, size: 7, font: bold, color: rgb(0.7, 0.4, 0) });
-    else if (a.state === 'AVAILABLE') text(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'}${a.ref ? ` | ${a.ref}` : ''} | attached after the part drawings`.slice(0, 160), cols[0] + 6, 7);
+    else if (a.state === 'AVAILABLE') text(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'}${a.ref ? ` | ${a.ref}` : ''}${a.confirmed ? ` (${a.confirmed})` : ''} | attached after the part drawings`.slice(0, 190), cols[0] + 6, 7);
     else page.drawText(safe(`Approved drawing not available${a.drawingNo ? ` (${a.drawingNo}${a.state === 'AWAITING_FILE' ? `, rev ${a.revision ?? '-'} approved${a.ref ? ` ${a.ref}` : ''} - sheet not uploaded` : ''})` : ' (no drawing no. on the BOM line)'} - upload the approved sheet (Approved Drawing Library)`.slice(0, 170)), { x: cols[0] + 6, y, size: 7, font: bold, color: red });
     if (l.supplyHold) {
       y -= 11;

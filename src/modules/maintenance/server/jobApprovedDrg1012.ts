@@ -12,12 +12,15 @@
 //     exec_settings APPROVED_DWG_AI_MAX per run, counted). Unclear = attached "to confirm" to the marks the file covers
 //     (assembly sheet / drawing capture), else order-level – never a drawing no. invented, never counted approved.
 //  5. Approved Drawing Library row (drawing no. + rev + sheet in S3, or letter no. / date) where missing.
-//  6. BOM lines linked: approved no. on the line > assembly sheet > the order's only approved drawing set.
+//  6. BOM lines linked: approved no. on the line > assembly sheet > the order's only approved drawing set. A mark whose
+//     current part drawing was validated against a file "to confirm" is "linked – confirmed by validation" (grandfather
+//     of rule 210, fix 10-12-2026, LCC PO 42008150; sheet "Confirmed by validation"), never "drawing no. unclear".
 //  7. Apply: one admin_tasks "To do" for Puja per order still without approved drawings (no duplicate of an open one).
 // Undo: rows the run made deleted, drawing files / library rows / BOM lines it changed back from the run's copy.
 import type { JobCtx, JobReport } from './jobTypes';
 import { needUser } from './jobTypes';
 import type { AuthUser } from '@/lib/auth/server';
+import type { ValidationConfirm } from '@/lib/drawingmap/toConfirm';
 
 export const APPROVED_DRG_LABEL =
   'Approved drawings of live orders (Puja 10-12-2026, UPCL NC26Y-00008 / CEE-000414, OZ26826-003): client drawings / GA / GTP / approval letters already in the app (order / PO documents, mail-thread attachments, drawing-capture uploads, approval register) filed as approved drawings, drawing no. / rev read by rules from the file name (AI title read only via the cached path, counted); Approved Drawing Library rows added where missing; BOM lines linked (no. on the line > assembly sheet > the order\'s only approved set); unclear files attached "to confirm" to their marks (never approved until confirmed); report per order; apply adds one "upload approved drawing" task for Puja per order still missing';
@@ -44,7 +47,7 @@ export async function runApprovedDrg1012(ctx: JobCtx): Promise<JobReport> {
   const { approvedByLetter, approvalRefText } = await import('@/lib/drawingmap/approvedRef');
   const { fileLink } = await import('@/lib/drawingmap/links');
   const { knownDrawingNosFor } = await import('@/modules/drawingmap/server/titleRules');
-  const { orderLinkCtx, toConfirmFiles, toConfirmMeta, ensureLibraryRow, logRow, libraryHeaderFor } = await import('@/modules/drawingmap/server/approvedLink');
+  const { orderLinkCtx, toConfirmState, EMPTY_TO_CONFIRM, toConfirmMeta, ensureLibraryRow, logRow, libraryHeaderFor } = await import('@/modules/drawingmap/server/approvedLink');
   const { approvedRefs } = await import('@/modules/drawingmap/server/approvedRefs');
   const who = user ? { userId: user.id, userName: user.name } : { userId: null, userName: 'dry run' };
   const au = (user ? { id: user.id, name: user.name, username: 'maintenance', role: 'Admin' } : null) as unknown as AuthUser | null;
@@ -65,6 +68,7 @@ export async function runApprovedDrg1012(ctx: JobCtx): Promise<JobReport> {
   const orderSheet: Row[] = [];
   const markSheet: Row[] = [];
   const confirmSheet: Row[] = [];
+  const validatedSheet: Row[] = [];
   const libSheet: Row[] = [];
   const fileSheet: Row[] = [];
   const mailSheet: Row[] = [];
@@ -272,12 +276,15 @@ export async function runApprovedDrg1012(ctx: JobCtx): Promise<JobReport> {
       }
 
       // ---- 7. marks still without an approved drawing (after the run)
-      const tcf = apply ? await toConfirmFiles(o.id) : [];
-      const tcPlanned = apply ? tcf : fileSheet.filter((x) => x.PO === po && /to confirm/.test(String(x.action))).map((x) => ({ fileName: String(x.file), scope: 'ORDER' as const, marks: [] as string[] }));
-      const existingTc = !apply ? await toConfirmFiles(o.id).catch(() => []) : [];
-      const allTc = [...tcPlanned, ...existingTc.map((t) => ({ fileName: t.fileName, scope: t.scope, marks: t.marks }))];
+      // Grandfather of rule 210 (fix 10-12-2026): a mark whose current part drawing was validated against a file "to
+      // confirm" has it confirmed – "linked – confirmed by validation", never "drawing no. unclear".
+      const tcs = await toConfirmState(o.id).catch(() => EMPTY_TO_CONFIRM);
+      const tcf = apply ? tcs.files : [];
+      const tcPlanned = apply ? tcf : fileSheet.filter((x) => x.PO === po && /to confirm/.test(String(x.action))).map((x) => ({ fileName: String(x.file), scope: 'ORDER' as const, marks: [] as string[], confirmedMarks: [] as string[] }));
+      const existingTc = !apply ? tcs.files : [];
+      const allTc = [...tcPlanned, ...existingTc.map((t) => ({ fileName: t.fileName, scope: t.scope, marks: t.marks, confirmedMarks: t.confirmedMarks ?? [] }))];
       const refs = await approvedRefs([...links.values()].map((l) => l.drawingNo), o.id);
-      const byMark = new Map<string, { mark: string; drawingNo: string | null; why: string; state: string }>();
+      const byMark = new Map<string, { mark: string; drawingNo: string | null; why: string; state: string; confirmed: ValidationConfirm | null }>();
       for (const p of pieces) {
         const m = norm(p.markNo);
         if (!m || byMark.has(m)) continue;
@@ -286,12 +293,17 @@ export async function runApprovedDrg1012(ctx: JobCtx): Promise<JobReport> {
         const pl = l.drawingNo ? planned.clear.get(drawingKey(l.drawingNo)) : undefined;
         const available = r?.state === 'AVAILABLE' || (!apply && !!pl?.file);
         const letter = !available && (approvedByLetter(r ? { ...r, ref: approvalRefText(r) } : null) || (!apply && !!pl?.letter));
-        const tcN = allTc.filter((t) => t.scope === 'ORDER' || t.marks.includes(m)).length;
-        byMark.set(m, { mark: p.markNo!.trim(), drawingNo: l.drawingNo, state: available ? 'OK' : letter ? 'LETTER' : 'MISSING', why: available ? '' : missingWhy({ letterOnly: letter, toConfirm: tcN }) });
+        const conf = !available && !letter ? (tcs.confirms.get(m) ?? null) : null;
+        const tcN = allTc.filter((t) => (t.scope === 'ORDER' || t.marks.includes(m)) && !(t.confirmedMarks ?? []).includes(m)).length;
+        byMark.set(m, { mark: p.markNo!.trim(), drawingNo: l.drawingNo, state: available ? 'OK' : letter ? 'LETTER' : conf ? 'CONFIRMED' : 'MISSING', why: available || conf ? '' : missingWhy({ letterOnly: letter, toConfirm: tcN }), confirmed: conf });
       }
-      const missing = [...byMark.values()].filter((x) => x.state !== 'OK');
+      const missing = [...byMark.values()].filter((x) => x.state !== 'OK' && x.state !== 'CONFIRMED');
+      const confirmedMarks = [...byMark.values()].filter((x) => x.state === 'CONFIRMED');
       for (const x of missing) markSheet.push({ PO: po, mark: x.mark, 'approved drawing no.': x.drawingNo ?? '–', missing: x.why, ...(x.why === 'letter only' ? { note: 'approved by letter – production may go on; upload the sheet' } : {}) });
-      for (const t of apply ? tcf : existingTc) confirmSheet.push({ PO: po, file: t.fileName, 'attached to marks': t.scope === 'ORDER' ? 'all marks (order-level, to confirm)' : t.marks.join(', '), why: t.why, hint: t.hint ?? '–', link: t.href });
+      for (const x of confirmedMarks)
+        validatedSheet.push({ PO: po, mark: x.mark, 'approved drawing': `${x.confirmed!.drawingNo}${x.confirmed!.revision ? ` r${x.confirmed!.revision}` : ''}`, file: x.confirmed!.fileName, status: 'linked – confirmed by validation', 'validated by': x.confirmed!.by, on: x.confirmed!.at ?? '–', validation: `#${x.confirmed!.validationId}`, link: x.confirmed!.href });
+      for (const t of apply ? tcf : existingTc)
+        confirmSheet.push({ PO: po, file: t.fileName, 'attached to marks': t.scope === 'ORDER' ? 'all marks (order-level, to confirm)' : t.marks.join(', '), 'confirmed by validation (marks)': t.confirmedMarks?.length ? `${t.confirmedMarks.length}: ${t.confirmedMarks.slice(0, 20).join(', ')}${t.confirmedMarks.length > 20 ? ' …' : ''}` : '–', why: t.why, hint: t.hint ?? '–', link: t.href });
       if (!apply) for (const t of tcPlanned) confirmSheet.push({ PO: po, file: t.fileName, 'attached to marks': 'to decide on apply (assembly sheet / drawing capture, else order-level)', why: 'see sheet Files', hint: '–', link: '–' });
 
       // ---- 8. task for Puja
@@ -321,6 +333,7 @@ export async function runApprovedDrg1012(ctx: JobCtx): Promise<JobReport> {
         'approved drawings found': found,
         added: apply ? added : libSheet.filter((l) => l.PO === po && l.result === 'to add').length,
         'linked marks': linkedMarks.length,
+        'linked – confirmed by validation': confirmedMarks.length,
         'marks without approved drawing': missing.length,
         'no approved drawing received': missing.filter((x) => x.why === 'no approved drawing received').length,
         'received but drawing no. unclear': missing.filter((x) => x.why === 'received but drawing no. unclear').length,
@@ -339,11 +352,12 @@ export async function runApprovedDrg1012(ctx: JobCtx): Promise<JobReport> {
     { item: 'Approved drawings found', value: sum('approved drawings found') },
     { item: 'Library rows added', value: apply ? libSheet.filter((l) => /^added/.test(String(l.result))).length : libSheet.filter((l) => l.result === 'to add').length },
     { item: 'Marks linked (assembly sheet / order set)', value: sum('linked marks') },
+    { item: 'Marks linked – confirmed by validation (part drawing validated against a client file to confirm)', value: sum('linked – confirmed by validation') },
     { item: 'Marks still without an approved drawing', value: `${sum('marks without approved drawing')} (no drawing received ${sum('no approved drawing received')}, drawing no. unclear ${sum('received but drawing no. unclear')}, letter only ${sum('letter only')})` },
     { item: 'Files attached "to confirm"', value: confirmSheet.length },
     { item: 'AI title readings (cached path, once per file hash)', value: apply ? `${aiReadings} new reading(s); ${budget.left} left of the run budget` : allowAi ? 'only on apply (cached readings reused; new ones within exec_settings APPROVED_DWG_AI_MAX)' : 'off (ai=off)' },
     { item: 'Tasks for Puja', value: apply ? `${taskSheet.length} added (no duplicate of an open one)` : `${taskSheet.length} to add` },
-    { item: 'Rule', value: 'BOM line → approved drawing: no. on the line > assembly sheet > the order\'s only approved drawing set; our CB/…/PD production drawing is never the approved drawing; unclear no. / rev = "to confirm", never approved until an Admin / the BOM owner confirms it; the release hold stays as is.' },
+    { item: 'Rule', value: 'BOM line → approved drawing: no. on the line > assembly sheet > the order\'s only approved drawing set; our CB/…/PD production drawing is never the approved drawing; unclear no. / rev = "to confirm", never approved until an Admin / the BOM owner confirms it – except for the marks whose current part drawing was validated against that file (confirmed by the validation); the release hold stays as is.' },
   ];
-  return { Summary: summary, Orders: orderSheet, 'Marks without approved drawing': markSheet, 'Attached – to confirm': confirmSheet, 'Library rows': libSheet, Files: fileSheet, 'Mail threads': mailSheet, Tasks: taskSheet, Flags: flags };
+  return { Summary: summary, Orders: orderSheet, 'Marks without approved drawing': markSheet, 'Confirmed by validation': validatedSheet, 'Attached – to confirm': confirmSheet, 'Library rows': libSheet, Files: fileSheet, 'Mail threads': mailSheet, Tasks: taskSheet, Flags: flags };
 }
