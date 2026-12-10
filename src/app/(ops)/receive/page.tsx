@@ -413,7 +413,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                       <input name="qty" type="number" min={1} required className={`${field} w-full`} />
                     </label>
                     <label className="text-sm">{tr(lang, 'Sample length – measured (mm)', 'सैंपल लंबाई – नापी (mm)')}
-                      <input name="sampleLengthMm" type="number" min={1} step="1" required className={`${field} w-full`} />
+                      <input name="sampleLengthMm" type="number" min={1} step="1" className={`${field} w-full`} />
                     </label>
                     <label className="text-sm">{tr(lang, 'Other checks (optional: hole dia, pitch, bend …)', 'अन्य जाँच (वैकल्पिक)')}
                       <input name="sampleOther" className={`${field} w-full`} placeholder={tr(lang, 'e.g. hole 18.1 mm, pitch 60', 'जैसे होल 18.1 mm')} />
@@ -513,7 +513,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 l.plannedPcs,
                 l.made,
                 <b key="r">{stage.key === 'cut' ? l.balance : l.ready}</b>,
-                l.ready > 0 ? (
+                (stage.key === 'cut' ? l.balance : l.ready) > 0 ? (
                   <form key="f" action={saveStageEntryForm} className="flex gap-1">
                     <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
                     <input type="hidden" name="cardLineId" value={l.cardLineId} />
@@ -526,10 +526,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                       </select>
                     )}
                     <input type="hidden" name="operation" value={l.operation} />
-                    <input name="qty" type="number" min={1} max={l.ready} required placeholder={tr(lang, 'pcs', 'पीस')} className={`${field} w-20`} />
+                    <input name="qty" type="number" min={1} max={stage.key === 'cut' ? l.balance : l.ready} required placeholder={tr(lang, 'pcs', 'पीस')} className={`${field} w-20`} />
                     <input name="sampleLengthMm" type="number" min={1} step="1" required placeholder={tr(lang, `Sample length mm (std ${l.cutLengthMm})`, `सैंपल लंबाई (${l.cutLengthMm})`)} className={`${field} w-40`} />
-                    <select name="sampleResult" required defaultValue="" className={field}>
-                      <option value="" disabled>{tr(lang, 'Sample result', 'सैंपल रिज़ल्ट')}</option>
+                    <select name="sampleResult" defaultValue="" className={field}>
+                      <option value="">{tr(lang, 'Sample result', 'सैंपल रिज़ल्ट')}</option>
                       <option value="OK">OK</option>
                       <option value="FAIL">{tr(lang, 'Not OK', 'ठीक नहीं')}</option>
                     </select>

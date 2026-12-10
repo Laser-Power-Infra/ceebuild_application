@@ -260,7 +260,7 @@ export function CardEntryTable({
                             <label className="small">
                               Sample result
                               <br />
-                              <select name="sampleResult" required defaultValue="" style={box}>
+                              <select name="sampleResult" defaultValue="" style={box}>
                                 <option value="" disabled>
                                   Choose
                                 </option>
