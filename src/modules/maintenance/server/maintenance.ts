@@ -41,6 +41,7 @@ import { MAIL_JOBCARDS_33_INPUT_HELP, MAIL_JOBCARDS_33_LABEL, runMailJobCards33 
 import { ORDER29_LABEL, runOrder29Drawings } from './jobOrder29Drawings';
 import { ZINC_MAP_LABEL, runZincMap } from './jobZincMap';
 import { ABS_PARTS_INPUT_HELP, ABS_PARTS_LABEL, runAbsPartsReuse } from './jobAbsPartsReuse';
+import { BOM_UPDATE_INPUT_HELP, BOM_UPDATE_LABEL, runBomUpdate1012 } from './jobBomUpdate1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -106,6 +107,7 @@ export const JOBS = {
     input: 'library=create – also make the Approved Drawing Library row RDSS/ASSAM/22 (APPROVED, sheet = the file found; only when the file is found; its line list / hole details are then entered from the sheet). Empty = file linked to both orders at order level only.',
     backup: ['drawing_files', 'bom_pieces', 'section_master', 'item_master', 'approved_drawings'],
   },
+  BOM_UPDATE_1012: { label: BOM_UPDATE_LABEL, files: [] as string[], run: runBomUpdate1012, tag: 'bom-update-1012', input: BOM_UPDATE_INPUT_HELP, backup: ['bom_uploads', 'bom_pieces', 'admin_tasks', 'register_lines'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -438,6 +440,35 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
             )
           : { rowCount: 0 };
         done.push(`${za.rowCount} zinc allocation row(s) of the run deleted, ${back.rowCount} row(s) from before the run restored (the next zinc issue / OUT lot save re-maps that galvaniser again)`);
+      }
+      // BOM update (BOM_UPDATE_1012): the run's open tasks go, open tasks it re-wrote get their text back; lines it filled
+      // (sets / total qty / weight / flags) come back from the run's copy; its draft BOMs go (pieces with them) and the
+      // register lines linked to them get order / piece / flags back. Flags it only refreshed on other lines stay fresh.
+      if (r.job === 'BOM_UPDATE_1012') {
+        const logged = async (t: string, field: string) => (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND field_name = $2 AND user_name = $3`, [t, field, r.run_user])).rows.map((x) => x.id);
+        const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'BOM_VALIDATE'", [r.run_user]);
+        const bt = bk('admin_tasks');
+        const tids = await logged('admin_tasks', 'details');
+        const tr = bt && tids.length ? await c.query(`UPDATE admin_tasks x SET details = b.details FROM ${bt} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [tids]) : { rowCount: 0 };
+        const bp = bk('bom_pieces');
+        const pids = await logged('bom_pieces', 'sets');
+        const pr =
+          bp && pids.length
+            ? await c.query(
+                `UPDATE bom_pieces x SET sets = b.sets, total_qty = b.total_qty, total_wt_kg = b.total_wt_kg, flag_mark_length = b.flag_mark_length, flag_blank_qty = b.flag_blank_qty, flag_kgm = b.flag_kgm, flag_fractional_sets = b.flag_fractional_sets, flag_section = b.flag_section, issues = b.issues FROM ${bp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`,
+                [pids],
+              )
+            : { rowCount: 0 };
+        const ups = (await c.query<{ id: number }>('SELECT id FROM bom_uploads WHERE uploaded_by_name = $1', [r.run_user])).rows.map((x) => x.id);
+        const blr = bk('register_lines');
+        const rl =
+          blr && ups.length
+            ? await c.query(`UPDATE register_lines x SET order_id = b.order_id, bom_piece_id = b.bom_piece_id, flags = b.flags FROM ${blr} b WHERE x.id = b.id AND x.bom_piece_id IN (SELECT id FROM bom_pieces WHERE upload_id = ANY($1::int[]))`, [ups])
+            : { rowCount: 0 };
+        const du = ups.length ? await c.query('DELETE FROM bom_uploads WHERE id = ANY($1::int[])', [ups]) : { rowCount: 0 };
+        done.push(
+          `${tk.rowCount} open BOM task(s) deleted, ${tr.rowCount} open task(s) given their text back; ${pr.rowCount} filled BOM line(s) restored (sets / total qty / weight / flags); ${du.rowCount} draft BOM(s) of the run deleted with their lines, ${rl.rowCount} register line(s) restored`,
+        );
       }
       // Stock to indents: the run's pending requests go, the GI pipe row it added goes when nothing was assigned from it.
       // BOM tasks for Satya: the run's open tasks and the pending requests of its stock re-match go (closed ones kept).
