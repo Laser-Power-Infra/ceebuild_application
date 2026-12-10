@@ -361,7 +361,15 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
                   {/* Per set only when the enquiry is in sets / nos (CEE-000540 is in m: shown in the enquiry-unit column). */}
                   <td className={`${td} text-right`}>{r.unit.enquiryUnit === 'SET' || r.unit.enquiryUnit === 'NOS' ? inr(r.sellPerSet) : '–'}</td>
                   <td className={`${td} text-right`}>{r.costingId ? inr((r.nbSellTotal ?? 0) + (r.boSellTotal ?? 0), 0) : '–'}</td>
-                  <td className={`${td} text-right font-semibold`}>{r.sellTotal === null ? '–' : inr(r.sellTotal, 0)}</td>
+                  {/* Minmoy 10-12-2026 (CEE-000548 Stay Set Complete): a manual-priced line without a BOM costing shows its offer value (qty x rate in the enquiry unit), marked "manual". */}
+                  <td className={`${td} text-right font-semibold`}>
+                    {r.sellTotal !== null ? inr(r.sellTotal, 0) : r.unit.offerValue !== null ? (
+                      <span title="Manual price: qty x rate in the enquiry's unit (no BOM costing)">
+                        {inr(r.unit.offerValue, 0)}
+                        <div className="text-[10px] font-normal text-amber-800">manual</div>
+                      </span>
+                    ) : '–'}
+                  </td>
                   <td className={td}>
                     {r.flags?.belowMinVa && <Badge tone="red">below min VA</Badge>}
                     {r.flags?.variancePct !== null && r.flags?.variancePct !== undefined && (

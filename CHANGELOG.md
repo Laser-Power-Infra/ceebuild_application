@@ -3472,3 +3472,5 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 ### Set <-> no. total + C3 soft (10-12-2026, Minmoy)
 - Docket costing: an item asked in NOS and quoted per SET (or the reverse) with no weight now converts 1:1, so the offer value / total shows (CEE-000548 "Stay Set Complete" 68 x Rs 2,150 = Rs 1,46,200). KG / MT / m vs set without weight still show "conversion missing".
 - BOM check C3 (unit) fail is soft: Puja can Approve / Send back (older runs that were hard only because of C3 are approvable too, no re-run needed). Rule 223. No migration.
+
+- Docket costing "Item total (Rs)": a manual-priced line without a BOM costing now shows its offer value (qty x rate, marked "manual") instead of "–" (Stay Set Complete CEE-000548).
