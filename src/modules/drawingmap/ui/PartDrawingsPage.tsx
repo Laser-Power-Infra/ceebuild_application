@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BomChip } from '@/components/BomChip';
 import { can } from '@/lib/auth/permissions';
-import { boardOrdersAction, findSheetsInPoDocsAction, markBoardAction, recordFirstOffAction, setNeedsFormingAction } from '@/app/actions/approvedDrawings';
+import { boardOrdersAction, findSheetsInPoDocsAction, captureSheetFeaturesAction, markBoardAction, recordFirstOffAction, setNeedsFormingAction } from '@/app/actions/approvedDrawings';
 import type { MarkBoard, MarkBoardRow } from '../server/approvedRefs';
 import { DrawingLink } from './DrawingLink';
 import { ApprovedDrawingCell } from './ApprovedDrawingCell';
@@ -78,6 +78,7 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
         <p className="text-sm text-slate-500">Loading…</p>
       ) : (
         <>
+          {edit && <button className="mr-2 rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-50" disabled={busy} title="One AI read per approved sheet (cached): holes, slots, notches, bends, welds as the sheet shows them – nothing assumed" onClick={() => { setBusy(true); void captureSheetFeaturesAction(board.orderId).then((r) => { setBusy(false); setMsg(r.success ? r.data.drawings.map((d) => `${d.drawingNo}: ${d.saved} feature(s) saved${d.cached ? ' (cached read)' : ''}${d.note ? ` – ${d.note}` : ''}${d.missing.length ? ` – missing: ${d.missing.slice(0, 6).map((m) => `${m.markNo} (${m.why})`).join(', ')}${d.missing.length > 6 ? ' …' : ''}` : ''}`).join(' | ') : r.error); if (r.success) void load(); }); }}>Capture features from approved sheets</button>}
           {board.missing.length > 0 && edit && <button className="rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-50" disabled={busy} onClick={() => { setBusy(true); void findSheetsInPoDocsAction(board.orderId).then((r) => { setBusy(false); setMsg(r.success ? r.data.message : r.error); if (r.success) void load(); }); }}>Find sheets in PO documents</button>}
           {board.missing.length > 0 && (
             <MissingApprovedAlert missing={board.missing} poNumber={board.poNumber} />
@@ -86,7 +87,7 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
             <table className="min-w-full text-xs">
               <thead className="sticky top-0 bg-slate-50 text-left text-slate-600">
                 <tr>
-                  {['Mark', 'Section', 'Member', 'BOM mm', 'Qty', 'Cut', 'Production drawing', 'Approved drawing', 'Forming / first-off', 'Plan cut mm'].map((h) => (
+                  {['Mark', 'Section', 'Member', 'BOM mm', 'Qty', 'Cut', 'Production drawing', 'Approved drawing', 'Features (sheet)', 'Forming / first-off', 'Plan cut mm'].map((h) => (
                     <th key={h} className="px-2 py-1">{h}</th>
                   ))}
                 </tr>
@@ -118,6 +119,15 @@ function Row({ r, orderId, edit, busy, run }: { r: MarkBoardRow; orderId: number
       <td className="px-2 py-1">{r.partDrawing ? <DrawingLink href={r.partDrawing.href} title="Generated production drawing">{`${r.partDrawing.drawingNo} r${r.partDrawing.revision}`}</DrawingLink> : <span className="text-amber-700">not generated</span>}</td>
       <td className="px-2 py-1">
         <ApprovedDrawingCell a={r.approved ? { ...r.approved, ref: r.approvalRef } : { drawingNo: r.drawingNo, revision: null, ref: null, href: null, state: 'MISSING' }} />
+      </td>
+      <td className="px-2 py-1">
+        {r.features.count ? (
+          <span className={r.features.toConfirm ? 'text-amber-700' : 'text-green-700'} title={r.features.kinds.join(', ')}>
+            {r.features.count} ({r.features.kinds.join(', ').toLowerCase()}){r.features.toConfirm ? ` · ${r.features.toConfirm} to confirm` : ''}
+          </span>
+        ) : (
+          <span className="text-rose-700">Feature data missing – sheet needed</span>
+        )}
       </td>
       <td className="px-2 py-1">
         <label className="mr-2 inline-flex items-center gap-1" title={f.flagSet ? 'Set by a user' : 'Default from the section / description'}>

@@ -3292,3 +3292,5 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - 07-12-2026 (Minmoy): BOM check – an Admin can approve a hard-fail check by hand ("Approve anyway (manual override)"); remarks required, saved as "MANUAL OVERRIDE (hard fail): ..." in the decision and edit log.
 
 - 08-12-2026 (Minmoy): BOM check – no mail to Puja for a hard-fail check (approve by hand / correct on the page). Order documents kept only on Drive (Mail Documents mapping) now show in the order repository with their Drive link.
+
+- 08-12-2026 (Minmoy, T2): "Capture features from approved sheets" on Part & approved drawings – one cached AI read per approved sheet saves the holes / slots / notches / bends / welds the sheet shows (source DRAWING, unsure = to confirm, never invented); new "Features (sheet)" column shows per mark what is captured or "Feature data missing – sheet needed".

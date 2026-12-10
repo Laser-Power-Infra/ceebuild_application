@@ -33,3 +33,7 @@ export async function confirmApprovedFileAction(fileId: unknown, input: unknown)
 export async function overrideCardDrawingAction(cardId: unknown, reason: unknown) {
   return write((user) => overrideCardDrawing(toId(cardId, 'card'), reason, user), { roles: ['Admin'], fallback: 'Could not save the override' });
 }
+/** T2 (Puja 08-12-2026): features from the approved sheets of the order (one cached AI read per sheet). */
+export async function captureSheetFeaturesAction(orderId: unknown) {
+  return write(async (user) => (await import('@/modules/fabdrawings/server/sheetFeatures')).captureSheetFeatures(toId(orderId, 'order'), user), { roles: rolesWith('production.edit'), fallback: 'Could not read the features from the sheets' });
+}
