@@ -88,16 +88,19 @@ async function approvedExtras(planDate: string, p: ReceiptPlanParams, extra: { b
   return { allowed, requests: mine.map((r) => ({ id: r.id, status: r.status, summary: r.summary ?? '' })) };
 }
 
-/** Orders with MC (manufacturing clearance) received – planning register MC date or an MC document – and a BOM. */
+/**
+ * Orders with MC (manufacturing clearance) received and a BOM. MC = the order's MC register (Puja 10-12-2026): a recorded
+ * MC, or one named in its documents / mails still to confirm (an MC document without its no. counted before as well).
+ */
 async function mcOrders(exclude: number[]): Promise<number[]> {
   const rows = await prisma
     .$queryRaw<{ id: number }[]>(sql`SELECT o.id FROM orders o
       WHERE o.cancel_status IS NULL ${exclude.length ? sql`AND o.id NOT IN (${Prisma.join(exclude)})` : sql``}
-        AND EXISTS (SELECT 1 FROM bom_uploads u WHERE u.order_id = o.id)
-        AND (EXISTS (SELECT 1 FROM register_planning_lots r WHERE r.order_id = o.id AND r.mc_date IS NOT NULL)
-          OR EXISTS (SELECT 1 FROM order_documents d WHERE d.order_id = o.id AND d.kind = 'MC'))`)
+        AND EXISTS (SELECT 1 FROM bom_uploads u WHERE u.order_id = o.id)`)
     .catch(() => []);
-  return rows.map((r) => r.id);
+  const { orderMcMap } = await import('@/modules/orders/server/mfgClearance');
+  const mc = await orderMcMap(rows.map((r) => r.id));
+  return rows.filter((r) => (mc.get(r.id)?.state ?? 'PENDING') !== 'PENDING').map((r) => r.id);
 }
 
 /** order|section pairs with an indent line actually ordered (Draft / Issued indent, ordered-to set or PO ref). */

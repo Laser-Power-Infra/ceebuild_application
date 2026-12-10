@@ -38,6 +38,8 @@ import { nextWorkingDay } from '@/lib/planning/receiptPlan';
 import { errOf, isFresh, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { cardJobContextAction, setCardJobAction } from '@/app/actions/dailyPlan';
 import { CardJobBar, StageJob, type CardJobContext } from './CardJob';
+import { McTag } from '@/modules/orders/ui/McTag';
+import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 
 // Daily Plan (Puja / Admin every morning) -> production cards -> release (Puja build guide 01-12-2026).
 // Production role: view cards, machine plan and reports. No money / rates on this screen.
@@ -105,6 +107,8 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
   const lots = useMemo(() => filterRows(allLots, bf).filter((r) => !(r.tab === 'PLAN' && planned.has(`${r.poNumber}|${r.sectionKey}`))), [allLots, bf, planned]);
   const drafts = useMemo(() => filterDrafts(opts?.draftBomRows ?? [], bf), [opts, bf]);
   const planKeys = useMemo(() => new Set(lots.filter((r) => r.tab === 'PLAN').map((r) => r.sectionKey)), [lots]);
+  // Manufacturing clearance per order (Puja 10-12-2026): shown on the priority list and the card lines, never a block.
+  const mc = useOrderMc([...(opts?.priorities ?? []).map((p) => p.orderId), ...plans.flatMap((p) => p.cards.flatMap((c) => c.lines.map((l) => l.orderId)))]);
 
   const load = useCallback(() => {
     void planOptionsAction().then((r) => (r.success ? setOpts(r.data) : setMsg({ tone: 'red', text: r.error })));
@@ -311,7 +315,7 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
                 <tbody>
                   {opts.priorities.map((p) => (
                     <tr key={p.orderId} className="border-t align-top">
-                      <td className="p-1"><a className="text-blue-700 underline" href={`/orders/${p.orderId}`}>{p.poNumber}</a><div className="text-slate-500">{p.client}</div></td>
+                      <td className="p-1"><a className="text-blue-700 underline" href={`/orders/${p.orderId}`}>{p.poNumber}</a><div className="text-slate-500">{p.client}</div><McTag mc={mc.get(p.orderId)} orderId={p.orderId} /></td>
                       <td>{p.deliveryDue ?? '–'}</td>
                       <td>{p.openPieces}</td>
                       <td>{kg(p.openKg)}</td>
@@ -436,7 +440,7 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
                     <tbody>
                       {c.lines.map((l) => (
                         <tr key={l.id} className="border-t align-top">
-                          <td className="p-1">{l.poNumber}<div className="text-slate-500">{l.client}</div></td>
+                          <td className="p-1">{l.poNumber}<div className="text-slate-500">{l.client}</div><McTag mc={mc.get(l.orderId)} orderId={l.orderId} /></td>
                           <td className="font-semibold"><PartMark markNo={l.markNo} partNo={l.partNo} hold={l.supplyHold} /><div className="font-normal text-slate-500">{l.member}</div></td>
                           <td>{l.partCode ?? '–'}</td>
                           <td>#{l.bomLineId}</td>

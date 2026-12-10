@@ -7,6 +7,8 @@ import { decideLotAction } from '@/app/actions/rm';
 import { defaultWindow } from '@/lib/planning/receiptPlan';
 import { patternText } from '@/lib/planning/dailyPlan';
 import type { BomIssueRow, LotDecisionRow, ReceiptPlanPreview } from '../dailyPlanTypes';
+import { McTag } from '@/modules/orders/ui/McTag';
+import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 
 // Plan from received material (Puja 06-12-2026): vendor + receipt dates -> one combined plan, order-wise cards for
 // the next working day; Draft-BOM orders are "Provisional" with their BOM issues and "Validate BOM" right here.
@@ -86,6 +88,7 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Record<number, boolean>>({});
   const [wa, setWa] = useState<{ id: number; text: string; link: string | null } | null>(null);
+  const mc = useOrderMc((pv?.orders ?? []).map((o) => o.orderId)); // manufacturing clearance per order (Puja 10-12-2026)
 
   const load = useCallback(() => {
     setBusy(true);
@@ -160,7 +163,7 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
             {pv.orders.map((o) => (
               <Fragment key={o.orderId}>
                 <tr className="border-t align-top">
-                  <td className="p-1"><a className="font-semibold text-blue-700 underline" href={`/orders/${o.orderId}`}>{o.poNumber}</a><div className="text-slate-500">{o.client ?? ''}{o.deliveryDue ? ` · due ${dmy(o.deliveryDue)}` : ''}</div></td>
+                  <td className="p-1"><a className="font-semibold text-blue-700 underline" href={`/orders/${o.orderId}`}>{o.poNumber}</a><div className="text-slate-500">{o.client ?? ''}{o.deliveryDue ? ` · due ${dmy(o.deliveryDue)}` : ''}</div><McTag mc={mc.get(o.orderId)} orderId={o.orderId} /></td>
                   <td>{o.priority}</td>
                   <td>{o.role === 'RECEIPT' ? 'Material came for it' : o.role === 'OFFCUT' ? 'Offcut use (MC received, no indent yet)' : 'Approved by Puja'}</td>
                   <td>

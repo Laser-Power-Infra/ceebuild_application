@@ -9,6 +9,7 @@ import { HOLD_NOTE, markLabel } from '@/lib/assembly/partNo';
 import { jobLabel } from '@/lib/planning/jobAllocation';
 import { generatedPartPagePdf } from '@/modules/drawingValidation/server/service';
 import { approvedByLetter, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
+import { orderMcHeader } from '@/modules/orders/server/mfgClearance';
 
 // Production card PDF (Puja build guide step 4; no QR on the printed card – Puja 10-12-2026): card no. (large), date, section, bar length, cutting
 // pattern bar by bar (each cut: length x pcs, PO + mark, next step with hole count / dia – Puja 10-12-2026,
@@ -101,6 +102,8 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
     y -= 14;
   }
   text(c.validated ? `Validated by ${c.validated.by} ${c.validated.at.slice(0, 10)}` : 'NOT validated by Satya', 30, 9);
+  y -= 14;
+  text(await orderMcHeader({ orderIds: c.lines.map((l) => l.orderId) }), 30, 9, bold); // "MC: <no> dt <date>" / "MC pending" (Puja 10-12-2026)
   y -= 14;
   text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
   y -= 18;

@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { pageRequires } from '@/lib/useCanEdit';
 import { orderClientLabel } from '@/lib/orders/clientRef';
+import { orderMcMap } from '@/modules/orders/server/mfgClearance';
+import { McTag } from '@/modules/orders/ui/McTag';
 
 
 
@@ -37,6 +39,7 @@ export async function BomDrawingsView() {
     ORDER BY o.id DESC`);
   const inProd = (r: Row) => r.cards > 0 || r.entries > 0;
   const sorted = [...rows].sort((a, b) => Number(inProd(b)) - Number(inProd(a)));
+  const mc = await orderMcMap(rows.map((r) => r.id)); // manufacturing clearance per order (Puja 10-12-2026)
   const td = 'px-2 py-1.5 align-top';
   return (
     <div className="space-y-3">
@@ -62,6 +65,7 @@ export async function BomDrawingsView() {
                 <td className={td}>
                   <div className="font-semibold">{r.poNumber}</div>
                   <div className="text-slate-500">{r.docketNo ?? ''}</div>
+                  <McTag mc={mc.get(r.id)} orderId={r.id} />
                 </td>
                 <td className={td}>
                   {orderClientLabel({ client: r.client, state: r.state, project: r.project })}
