@@ -38,7 +38,7 @@ import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 import { PrintSectionButton } from '@/components/hub/PrintSectionButton';
 import { FOUND_STAGES } from '@/lib/stores/foundStock';
 import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
-import { ENTRY_STAGES, pickStage } from '@/lib/factory/stageEntry';
+import { ENTRY_STAGES, MAINTENANCE_HREF, emptyStageHelp, pickStage } from '@/lib/factory/stageEntry';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
 import { CardEntryTable } from '@/modules/factory/ui/CardEntryTable';
 import { LineItemTable } from '@/modules/factory/ui/LineItemTable';
@@ -94,6 +94,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const stage = pickStage(sp.stage);
   // Backlog 3.4: lines finished on the last 7 days come too (Completed section of the stage).
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops, completedDays: 7 }).catch(() => []) : [];
+  // Rule 221: a later stage with no card line at all (none has it in its route) says why, with the route editor link.
+  const emptyHelp = home === 'production' && stageLines.length === 0 ? emptyStageHelp(stage) : null;
   const todayIst = istDay(new Date());
   // Ready for galvanising (4.1) list and the stage's QA check lines (test grid on + Entry).
   const galvView = home === 'production' && stage.view === 'galvReady' ? await galvReadyView().catch(() => null) : null;
@@ -474,6 +476,22 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             <Card title={stage.key !== 'cut' ? `${tr(lang, 'Line items at this stage (order · mark)', 'इस स्टेज की लाइन (ऑर्डर · मार्क)')} · ${stageLines.filter((l) => l.balance > 0).length}` : `${tr(lang, 'Bar cards for this stage', 'इस स्टेज के बार कार्ड')} · ${shownCards.filter((c) => !c.completed).length}${shownCards.some((c) => !c.machineId && !c.completed) ? ` · ${shownCards.filter((c) => !c.machineId && !c.completed).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
               {/* Puja 09-12-2026: inline "+ Entry" under every card row (one save for all marks of the card). */}
               {/* Puja 09-12-2026: cutting stays bar-wise; after cutting every stage works on order · mark line items. */}
+              {/* Rule 221 (Puja 10-12-2026 "Welding stage data – why not showing?"): no card line has this stage in its route. */}
+              {emptyHelp && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm" style={{ marginBottom: 8 }}>
+                  <b>{tr(lang, 'Why nothing shows here', 'यहाँ कुछ क्यों नहीं')}:</b> {emptyHelp.text}
+                  <div className="small" style={{ marginTop: 4 }}>
+                    {emptyHelp.links
+                      .filter((l) => l.href !== MAINTENANCE_HREF || isAdmin)
+                      .map((l) => (
+                        <Link key={l.href} className="lnk" style={{ marginRight: 12 }} href={l.href}>
+                          {l.label}
+                        </Link>
+                      ))}
+                    {!isAdmin && emptyHelp.links.some((l) => l.href === MAINTENANCE_HREF) ? <span className="muted">{tr(lang, '(WELD_ROUTE_1012 is run by the Admin)', '(WELD_ROUTE_1012 एडमिन चलाते हैं)')}</span> : null}
+                  </div>
+                </div>
+              )}
               {stage.key === 'cut' ? (
                 <CardEntryTable cards={shownCards} filterQs={cutQs} filtered={cutOn && sCards.cards.length > 0} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} undo={undoCtx} msg={sp.msg ?? null} openOp={Number(sp.op) || null} />
               ) : (
@@ -575,7 +593,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   <span key="f" className="small muted">{l.prevOp ? tr(lang, `waiting for ${l.prevOp}`, `${l.prevOp} बाकी`) : '–'}</span>
                 ),
               ])}
-              empty={cutOn && todayLines.length ? tr(lang, 'No line for this section / cut length – Clear the filter.', 'इस सेक्शन / लंबाई की कोई लाइन नहीं।') : tr(lang, 'Nothing released for this stage.', 'इस स्टेज के लिए कुछ नहीं।')}
+              empty={cutOn && todayLines.length ? tr(lang, 'No line for this section / cut length – Clear the filter.', 'इस सेक्शन / लंबाई की कोई लाइन नहीं।') : emptyHelp ? tr(lang, `Nothing released for this stage – ${emptyHelp.text}`, 'इस स्टेज के लिए कुछ नहीं – किसी मार्क के रूट में यह स्टेज नहीं।') : tr(lang, 'Nothing released for this stage.', 'इस स्टेज के लिए कुछ नहीं।')}
             />
             <h4 style={{ margin: '16px 0 6px' }}>{tr(lang, 'Entries done and what the app mapped them to', 'की गई एंट्री और ऐप की मैपिंग')}</h4>
             <EntryLog rows={stageLog} admin={isAdminRole(user?.role)} canMap={edit || isAdminRole(user?.role)} deletable />

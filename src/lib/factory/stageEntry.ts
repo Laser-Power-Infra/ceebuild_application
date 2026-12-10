@@ -1,8 +1,8 @@
 /**
  * "Stage entry" (Puja 06-12-2026, Factory menu restructure): one screen replaces the seven stage menu items (Cutting,
  * Holing / punching, Notching, Bending, Welding / assembly, Annealing, Marking / numbering, Rework). The user picks the stage, then enters
- * lot by lot (each released card line / cut-stock lot) with the sample check; the first piece of a mark per setup must
- * pass the stage inspection (QA phase 2, enforced in saveEntry). Pure and client-safe.
+ * lot by lot (each released card line / cut-stock lot) with the sample check; first piece inspection per setup is to be
+ * arranged and never blocks the entry (10-12-2026). Pure and client-safe.
  */
 
 export interface EntryStage {
@@ -50,3 +50,26 @@ export function pickStage(key: string | null | undefined): EntryStage {
 
 /** Stages entered lot by lot on the Stage entry screen (with plan-card operations). */
 export const LOT_STAGES = ENTRY_STAGES.filter((s) => s.ops.length > 0);
+
+/** Note under the stage picker (10-12-2026: the first-piece check no longer blocks an entry). */
+export const FIRST_PIECE_NOTE = 'First piece inspection is to be arranged per setup (never blocks the entry)';
+
+/** Route editor (Daily Plan card line › edit route, mark_route_override) and the Maintenance page. */
+export const ROUTE_EDITOR_HREF = '/factory/production-plan';
+export const MAINTENANCE_HREF = '/admin/maintenance';
+
+/**
+ * Why a stage after cutting lists nothing (rule 221, Puja 10-12-2026 "Welding stage data – why not showing?"): no
+ * released (or draft) card line has the stage in its route. Points to the route editor; for Welding also to the
+ * Maintenance job WELD_ROUTE_1012 (welded marks found by rules). Null for cutting / stages with their own screen.
+ */
+export function emptyStageHelp(stage: EntryStage): { text: string; links: { label: string; href: string }[] } | null {
+  if (!stage.ops.length || stage.key === 'cut') return null;
+  const weld = stage.ops.includes('WELDING');
+  const links = [{ label: 'Route editor (Production plan & machines › card line › edit route)', href: ROUTE_EDITOR_HREF }];
+  if (weld) links.push({ label: 'Admin › Maintenance › WELD_ROUTE_1012', href: MAINTENANCE_HREF });
+  return {
+    text: `No released mark has ${stage.en.toLowerCase()} in its route – add it in the route editor${weld ? ' or run WELD_ROUTE_1012 (welded marks found from the drawing features, planning register and BOM columns)' : ''}. Lines come here once a card line's route has this stage and its previous stage is entered.`,
+    links,
+  };
+}

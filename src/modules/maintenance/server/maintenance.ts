@@ -51,6 +51,7 @@ import { PART_DRG_COPY_INPUT_HELP, PART_DRG_COPY_LABEL, runPartDrawingCopy } fro
 import { ASSAM_PIPE_INPUT_HELP, ASSAM_PIPE_LABEL, runAssamPipe1012 } from './jobAssamPipe1012';
 import { PER_MARK_INPUT_HELP, PER_MARK_LABEL, runPerMarkDrawings } from './jobPerMarkDrawings';
 import { ASSEMBLY_ANNEX_INPUT_HELP, ASSEMBLY_ANNEX_LABEL, runAssemblyAnnex1012 } from './jobAssemblyAnnex1012';
+import { WELD_ROUTE_INPUT_HELP, WELD_ROUTE_LABEL, runWeldRoute1012, undoWeldRoute } from './jobWeldRoute1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -169,6 +170,15 @@ export const JOBS = {
     // drawing_files: ADs superseded by the run come back; bom_pieces: assembly prefix / part no. set by the run;
     // approval_register: entries of superseded ADs set "Superseded" come back.
     backup: ['drawing_files', 'bom_pieces', 'admin_tasks', 'approval_register'],
+  },
+  // Rule 221 (Puja 10-12-2026 "Welding stage data – why not showing?"): welded marks by rules -> WELDING on their route.
+  WELD_ROUTE_1012: {
+    label: WELD_ROUTE_LABEL,
+    files: [] as string[],
+    run: runWeldRoute1012,
+    tag: 'weld-route-1012',
+    input: WELD_ROUTE_INPUT_HELP,
+    backup: ['mark_route_override', 'production_card_line', 'card_operation'],
   },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -864,6 +874,8 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const sr = await c.query("DELETE FROM scrap_entries WHERE source = 'STAGE_AUTO' AND created_by_name = $1", [r.run_user]);
         done.push(`${sr.rowCount} re-booked scrap rows deleted`);
       }
+      // Welding on the route (WELD_ROUTE_1012, rule 221): routes, card-line routes and card operations of the run back.
+      if (r.job === 'WELD_ROUTE_1012') done.push(await undoWeldRoute(c, r.run_user, bk));
       // Stage entry re-booking (STAGE_REBOOK_1012): its correction entries + scrap re-split rows go (their order / mark
       // bookings with the production_entries delete below); line / card status and OVERRUN flags back from the run's copy.
       if (r.job === 'STAGE_REBOOK_1012') {
