@@ -1,5 +1,7 @@
 import { hubRolesOf, ROLES, SCREENS, screenHrefFor, screensOfRoles, type HubRole, type HubScreen } from './hub';
 import { PAGE_TABS, railLayout, SUB_NAV, type NavLeaf } from './hubNav';
+import { can, pageInRoleView, pathCapability } from '@/lib/auth/permissions';
+import { isHrefHidden, type HiddenRule } from '@/lib/moduleVisibility';
 
 /**
  * Role permissions in step with the menus (Puja 06-12-2026, seven roles): a role opens only the pages of its own menu
@@ -72,6 +74,21 @@ export function pageInRoleMenu(role: string | null | undefined, pathname: string
   if (!allowed) return true;
   if (allowed.exact.includes(pathname)) return true;
   return allowed.prefixes.some((p) => pathname === p || pathname.startsWith(p + '/'));
+}
+
+/**
+ * True when a login may open a menu link (backlog 3.2, Puja 08/09-12-2026): the proxy would neither answer 404 (page
+ * on the spec-only HIDE list, `hidden` = hiddenRules()) nor send the login home (capability, role view, role menu).
+ * Page search hits use it so a role is never shown a page it cannot open. Guests: only the HIDE list applies.
+ */
+export function hrefOpensFor(role: string | null | undefined, href: string, hidden: HiddenRule[] = []): boolean {
+  if (isHrefHidden(href, hidden)) return false;
+  if (!role || role === 'Guest') return true;
+  const [path, query] = href.split('#')[0].split('?');
+  const p = path || '/';
+  const cap = pathCapability(p, new URLSearchParams(query ?? ''));
+  if (cap && !can(role, cap)) return false;
+  return pageInRoleView(role, p) && pageInRoleMenu(role, p);
 }
 
 /** Home page of each shell role (its first screen). */

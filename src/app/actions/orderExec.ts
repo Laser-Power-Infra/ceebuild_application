@@ -229,7 +229,8 @@ export async function markReminderAction(id: unknown, note: unknown) {
 // ---- purchase
 export async function purchaseOverviewAction() {
   return read(async () => {
-    await needPo();
+    // RM purchase plan: office + the Purchase role (backlog 3.2 menu check, 10-12-2026).
+    if (!can(await currentRole(), 'purchasePlan.view')) throw new UserError('Your role cannot see the RM purchase plan.');
     const [tiles, suppliers, proposals, checklist] = await Promise.all([purchase.sectionTiles(), purchase.supplierList(), purchase.listProposals(), purchase.checklistItems()]);
     return { tiles, suppliers, proposals, checklist };
   });

@@ -134,6 +134,10 @@ export const CAPABILITIES = {
   // ---- Purchase section (05-12-2026)
   'purchase.view': PURCHASE_VIEW, // Purchase section: indent groups, enquiries, comparatives, target prices, pending, follow-up
   'purchase.edit': PURCHASE_EDIT, // record Tally PO no., make / send PO annexure + enquiries, enter quotes, propose alternate size, request close
+  // RM purchase plan (/planning/purchase: section tiles, PO proposals, deliveries, small cash, vendor rating, purchase
+  // MIS). Was po.view (02-12-2026, before the Purchase role): the Purchase login's Indents › RM purchase plan sent it
+  // home (backlog 3.2 menu check, 10-12-2026). Office + the purchaser; client PO money stays behind money.view.
+  'purchasePlan.view': [...NOT_PRODUCTION, 'Purchase'] as readonly AppRole[],
   'indent.gateOverride': ADMIN, // issue an indent whose BOM lines lack drawing mapping / have mismatches (remark, audited)
 
   // ---- Growth + management (Puja 01-12-2026, 7D)
@@ -391,7 +395,7 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/finance', 'billing.view'], // profit pages also check money.view
   ['/orders/new', 'po.view'],
   ['/orders/setup', 'po.view'], // contract review of all open orders (PO terms)
-  ['/planning/purchase', 'po.view'], // purchase proposals with values
+  ['/planning/purchase', 'purchasePlan.view'], // purchase proposals with values (office + the Purchase role)
   ['/purchase/section', 'purchase.view'], // Purchase section (05-12-2026)
   ['/api/purchase', 'purchase.view'], // PO annexure / enquiry PDFs
   ['/api/dockets', 'dockets.view'],
