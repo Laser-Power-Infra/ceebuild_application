@@ -12,7 +12,9 @@ import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { drawingKey, norm, type MappingRow } from '@/lib/drawingmap/mapping';
 import { approvalRefText, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
-import { toConfirmForMark, type ToConfirmFile } from '@/lib/drawingmap/toConfirm';
+import { TO_CONFIRM_KIND, toConfirmForMark, type ToConfirmFile } from '@/lib/drawingmap/toConfirm';
+import { capturedNote, fileFeaturesToAdd, sheetFeaturesByMark } from '@/lib/drawingmap/holesCapture';
+import type { FabFeature } from '@/lib/fabdrawing/geometry';
 import { isCombinedFor, referenceLabel, sheetFileFacts } from '@/lib/drawingmap/sheetKind';
 import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type DrawingRef, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
@@ -254,6 +256,29 @@ export function partFeaturesFrom(fs: Feature[]): PartFeature[] {
   }
   return out;
 }
+/** A feature captured from an approved file (meta.sheetFeatures) as a feature row (source DRAWING, "approved sheet (captured)"). */
+function fileFeatureRow(f: FabFeature): Feature {
+  const d = (v: number | null | undefined) => (v == null || !Number.isFinite(Number(v)) ? null : new Prisma.Decimal(v));
+  return {
+    drawingId: null,
+    itemBomId: null,
+    markNo: f.markNo,
+    kind: f.kind,
+    positions: (f.positionsMm ?? []).length ? f.positionsMm.join(', ') : null,
+    diaMm: d(f.diaMm),
+    offsetMm: d(f.offsetMm),
+    count: f.count ?? null,
+    bendAngle: d(f.bendAngle),
+    source: 'DRAWING',
+    face: f.face ?? null,
+    weldType: f.weldType ?? null,
+    weldSize: d(f.weldSize),
+    weldLength: d(f.weldLength),
+    weldPitch: d(f.weldPitch),
+    note: capturedNote(f.note, f.toConfirm),
+    toConfirm: !!f.toConfirm,
+  };
+}
 const countOf = (fs: Feature[], kind: string) => {
   const x = fs.filter((f) => f.kind === kind);
   return x.length ? x.reduce((a, f) => a + (f.count ?? (nums(f.positions).length || 1)), 0) : null;
@@ -267,6 +292,8 @@ interface MarkContext {
   data: DrawingData;
   /** Captured geometry, never the validated data (per-mark sheets: the source after the validated data). */
   captured: DrawingData;
+  /** HOLES_CAPTURE_1012: what the client's approved sheet shows (features of source DRAWING only). */
+  sheet: { holes: Hole[] | null; bends: Bend[] | null; features: PartFeature[] };
   approved: ApprovedFix | null;
   approvedUrl: string | null;
   approvedRevision: string | null;
@@ -279,6 +306,8 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
   const drawingIds = [...new Set(mapping.rows.map((r) => r.approved?.drawingId).filter((x): x is number => !!x))];
   const bomIds = [...new Set(mapping.rows.map((r) => r.itemBomId).filter((x): x is number => !!x))];
   const feats: Feature[] = drawingIds.length || bomIds.length ? await prisma.drawingFeature.findMany({ where: { OR: [...(drawingIds.length ? [{ drawingId: { in: drawingIds } }] : []), ...(bomIds.length ? [{ itemBomId: { in: bomIds } }] : [])] }, select: { drawingId: true, itemBomId: true, markNo: true, kind: true, positions: true, diaMm: true, offsetMm: true, count: true, bendAngle: true, source: true, face: true, weldType: true, weldSize: true, weldLength: true, weldPitch: true, note: true, toConfirm: true } }) : [];
+  // HOLES_CAPTURE_1012: features read from the order's approved files without a library row (meta.sheetFeatures).
+  const fileFeats = sheetFeaturesByMark(await prisma.drawingFile.findMany({ where: { orderId, status: 'CURRENT', kind: { in: ['APPROVED', TO_CONFIRM_KIND] } }, select: { id: true, meta: true } }));
   const marks = new Map<string, MarkContext>();
   const rowsByMark = new Map<string, MappingRow>();
   for (const r of mapping.rows) {
@@ -291,7 +320,11 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
     const cur = current.get(`${orderId}|${m}`) ?? null;
     const dmark = norm(row?.approved?.mark ?? m);
     const apprFeats = row?.approved?.drawingId ? feats.filter((f) => f.drawingId === row.approved!.drawingId && norm(f.markNo) === dmark && f.source === 'DRAWING') : [];
-    const ownFeats = feats.filter((f) => norm(f.markNo) === dmark && ((row?.approved?.drawingId && f.drawingId === row.approved.drawingId) || (row?.itemBomId && f.itemBomId === row.itemBomId)));
+    let ownFeats = feats.filter((f) => norm(f.markNo) === dmark && ((row?.approved?.drawingId && f.drawingId === row.approved.drawingId) || (row?.itemBomId && f.itemBomId === row.itemBomId)));
+    // Approved-file features fill only the kinds the mark has no row of (a library / typed value is never overwritten).
+    const fromFile = fileFeaturesToAdd(ownFeats, fileFeats.get(m) ?? fileFeats.get(dmark) ?? []);
+    if (fromFile.length) ownFeats = [...ownFeats, ...fromFile.map(fileFeatureRow)];
+    const drawn = ownFeats.filter((f) => f.source === 'DRAWING');
     const val = lastVals.find((v) => norm(v.markNo) === m && cur && v.drawingRef === cur.ref && v.data);
     // Captured geometry (capture model of the mark / BOM line + its drawing features – approved-sheet features T2 incl.),
     // independent of any validation (per-mark sheets, rule 216).
@@ -304,7 +337,8 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
         ? { drawingNo: approvedNo, section: null, lengthMm: null, holeCount: null, bendCount: null }
         : null;
     const approvedUrl = row?.approved?.file ? `/api/drawings/open?id=${row.approved.file.id}` : approvedNo ? `/api/drawings/open?kind=APPROVED&no=${encodeURIComponent(approvedNo)}&order=${orderId}` : null;
-    marks.set(m, { features: partFeaturesFrom(ownFeats), row, current: cur, data, captured, approved, approvedUrl, approvedRevision: row?.approved?.file?.revision ?? row?.approved?.revision ?? null });
+    const sheet = { holes: holesFrom(drawn), bends: bendsFrom(drawn), features: partFeaturesFrom(drawn) };
+    marks.set(m, { features: partFeaturesFrom(ownFeats), row, current: cur, data, captured, sheet, approved, approvedUrl, approvedRevision: row?.approved?.file?.revision ?? row?.approved?.revision ?? null });
   }
   return { marks, mapping };
 }
@@ -1000,9 +1034,9 @@ export async function markFeatures(orderId: number): Promise<Map<string, PartFea
  * Per mark: captured geometry (holes / bends from the drawing features – approved-sheet features first-hand, never the
  * validated data), slots / notches / welds and the mapping row (per-mark sheets, rule 216).
  */
-export async function markCaptured(orderId: number): Promise<Map<string, { captured: DrawingData; features: PartFeature[]; row: MappingRow | null }>> {
+export async function markCaptured(orderId: number): Promise<Map<string, { captured: DrawingData; features: PartFeature[]; row: MappingRow | null; sheet: MarkContext['sheet'] }>> {
   const { marks } = await markContexts(orderId);
-  return new Map([...marks].map(([m, c]) => [m, { captured: c.captured, features: c.features, row: c.row }]));
+  return new Map([...marks].map(([m, c]) => [m, { captured: c.captured, features: c.features, row: c.row, sheet: c.sheet }]));
 }
 
 /**

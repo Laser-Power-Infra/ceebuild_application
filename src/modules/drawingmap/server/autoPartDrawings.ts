@@ -282,6 +282,24 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
     if (pm.made) after = await currentPartDrawings([orderId]);
   }
 
+  // ---- HOLES_CAPTURE_1012: per-mark sheets without holes while the approved sheet (captured) shows them – new revision
+  // (waits for validation), the old one superseded. Captured features only (no AI call on this path).
+  let holesMade: string[] = [];
+  try {
+    const { holesRemakeForOrder } = await import('./holesRemake');
+    const hr = await holesRemakeForOrder(orderId, { id: null, name: AUTO_PD_BY }, { apply: true, task: false, current: after });
+    holesMade = hr.made;
+    for (const e of hr.errors) notes.push(`holes captured – sheet not re-made ${e}`);
+    if (holesMade.length) {
+      r.generated.push(...holesMade.filter((mk) => !r.generated.includes(mk)));
+      r.perMarkMade += holesMade.length;
+      notes.push(`${holesMade.length} per-mark sheet(s) re-made with the holes of the approved sheet (captured) – to validate`);
+      after = await currentPartDrawings([orderId]);
+    }
+  } catch (e) {
+    notes.push(`holes captured – re-make failed: ${(e as Error).message}`);
+  }
+
   // ---- marks to validate (current drawing not validated by the factory), as the job counts them
   const vals = await prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' }, select: { markNo: true, drawingRef: true, status: true, validatedByName: true, validatedAt: true } });
   const toValidate: string[] = [];
@@ -323,6 +341,12 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
   if (carried.length) {
     const { notePerMarkTask } = await import('./perMarkSheets');
     const t = await notePerMarkTask({ id: orderId, poNumber: po, docketNo: scope.docketNo ?? null }, carried, [], combinedNos, { id: null, name: AUTO_PD_BY }, true);
+    if (t?.id) r.taskId = t.id;
+  }
+  // HOLES_CAPTURE_1012: the re-made marks go into the same task as "Holes captured – validate".
+  if (holesMade.length) {
+    const { noteHolesTask } = await import('./holesRemake');
+    const t = await noteHolesTask({ id: orderId, poNumber: po, docketNo: scope.docketNo ?? null }, holesMade, { id: null, name: AUTO_PD_BY }, true);
     if (t?.id) r.taskId = t.id;
   }
 

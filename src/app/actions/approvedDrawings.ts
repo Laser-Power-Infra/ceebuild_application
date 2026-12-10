@@ -35,5 +35,12 @@ export async function overrideCardDrawingAction(cardId: unknown, reason: unknown
 }
 /** T2 (Puja 08-12-2026): features from the approved sheets of the order (one cached AI read per sheet). */
 export async function captureSheetFeaturesAction(orderId: unknown) {
-  return write(async (user) => (await import('@/modules/fabdrawings/server/sheetFeatures')).captureSheetFeatures(toId(orderId, 'order'), user), { roles: rolesWith('production.edit'), fallback: 'Could not read the features from the sheets' });
+  // HOLES_CAPTURE_1012: also the order's approved files without a library row (capped by APPROVED_DWG_AI_MAX).
+  return write(
+    async (user) => {
+      const { pending: _p, ...r } = await (await import('@/modules/fabdrawings/server/sheetFeatures')).captureSheetFeatures(toId(orderId, 'order'), user);
+      return r;
+    },
+    { roles: rolesWith('production.edit'), fallback: 'Could not read the features from the sheets' },
+  );
 }

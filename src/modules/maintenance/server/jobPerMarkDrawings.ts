@@ -23,7 +23,7 @@ import { poNoKey } from '@/lib/orders/poNumber';
 import { DATA_FROM_TEXT, PER_MARK_JOB, parsePerMarkInput, perMarkOrderSort } from '@/lib/drawingmap/perMarkSheets';
 
 export const PER_MARK_LABEL =
-  'Per-mark part drawings in the Lanarsy format for every live order whose marks have only a combined drawing (Puja 10-12-2026, rule 216; LCC PO 42008150 first – 109 marks on "CB/CEE-000523/PD r0"). A combined / multi-mark production drawing is a reference only, never the mark\'s part drawing. One sheet per mark from the data validated on the combined drawing (else the captured / approved-sheet features, else the BOM line; holes never assumed – "holes not captured – see approved drawing" in red), the order\'s PO / party / project / state and approved drawing reference in the title block. Same data as validated = "Validated via <combined no.> r<rev> (same data) – by <validator> <date>" (production not blocked), else it waits for validation; marks go into Satya\'s single "Validate part drawings of <PO>" task. Report: Summary, Orders, Marks, Tasks. Undo = the run\'s sheets and validations deleted.';
+  'Per-mark part drawings in the Lanarsy format for every live order whose marks have only a combined drawing (Puja 10-12-2026, rule 216; LCC PO 42008150 first – 109 marks on "CB/CEE-000523/PD r0"). A combined / multi-mark production drawing is a reference only, never the mark\'s part drawing. One sheet per mark from the data validated on the combined drawing (else the captured / approved-sheet features, else the BOM line; holes never assumed – "holes not captured – see approved drawing" in red), the order\'s PO / party / project / state and approved drawing reference in the title block. Same data as validated = "Validated via <combined no.> r<rev> (same data) – by <validator> <date>" (production not blocked), else it waits for validation; marks go into Satya\'s single "Validate part drawings of <PO>" task. Per-mark sheets without holes while the approved sheet (captured, HOLES_CAPTURE_1012) shows them are re-made as a new revision (waits for validation, old revision superseded). Report: Summary, Orders, Marks, Tasks, Holes. Undo = the run\'s sheets and validations deleted, superseded sheets current again.';
 export const PER_MARK_INPUT_HELP = 'po=<PO no.>|<PO no.> – only these orders (any spelling). Empty = every live order with a combined drawing (LCC 42008150 first).';
 
 type Row = Record<string, unknown>;
@@ -36,6 +36,7 @@ export async function runPerMarkDrawings(ctx: JobCtx): Promise<JobReport> {
   const { ORDER_STATS, STATUS_SQL } = await import('@/modules/orders/server/query');
   const { CLOSED_STATUSES } = await import('@/modules/orders/columns');
   const { perMarkSheetsForOrder } = await import('@/modules/drawingmap/server/perMarkSheets');
+  const { holesRemakeForOrder } = await import('@/modules/drawingmap/server/holesRemake');
   const opts = parsePerMarkInput(ctx.input);
   const startedAt = new Date();
 
@@ -53,11 +54,33 @@ export async function runPerMarkDrawings(ctx: JobCtx): Promise<JobReport> {
   const markRows: Row[] = [];
   const taskRows: Row[] = [];
   const errors: Row[] = [];
-  const t = { orders: 0, combinedOnly: 0, toMake: 0, made: 0, carried: 0, waiting: 0, cannot: 0, waits: 0, has: 0, bom: 0 };
+  const t = { orders: 0, combinedOnly: 0, toMake: 0, made: 0, carried: 0, waiting: 0, cannot: 0, waits: 0, has: 0, bom: 0, holes: 0 };
+  const holeRows: Row[] = [];
   const runUser = { id: user?.id ?? null, name: user?.name ?? 'dry run' };
   for (const o of orders) {
     try {
       const r = await perMarkSheetsForOrder(o.id, runUser, { apply, task: true });
+      // HOLES_CAPTURE_1012: per-mark sheets without holes while the approved sheet (captured) shows them – new revision.
+      const h = await holesRemakeForOrder(o.id, runUser, { apply, task: true }).catch((e) => {
+        errors.push({ PO: o.poNumber, Error: `holes re-make: ${(e as Error).message}` });
+        return null;
+      });
+      if (h) {
+        t.holes += apply ? h.made.length : h.remake.length;
+        for (const x of h.rows.filter((y) => y.action === 'REMAKE'))
+          holeRows.push({
+            PO: h.po,
+            Mark: x.mark,
+            'Per-mark sheet': x.sheet ?? '',
+            'Holes on the sheet': x.sheetHoles,
+            'Captured (approved sheet)': x.captured,
+            From: x.from ?? '',
+            Result: apply ? (x.fileId ? `re-made ${x.newSheet} (file #${x.fileId}) – waits for validation` : x.reason) : 'to re-make as a new revision – waits for validation',
+            Reason: x.reason,
+          });
+        for (const e of h.errors) errors.push({ PO: h.po, Error: `holes re-make ${e}` });
+        if (h.task) taskRows.push({ PO: h.po, Task: h.task.title, Action: h.task.action, 'Confirm per-mark sheets': '', 'Validate per-mark sheets': `holes captured – validate: ${(apply ? h.made : h.remake).join(', ')}` });
+      }
       if (!r.combinedOnly && !r.has) continue;
       t.orders++;
       t.combinedOnly += r.combinedOnly;
@@ -132,6 +155,7 @@ export async function runPerMarkDrawings(ctx: JobCtx): Promise<JobReport> {
       { Item: 'Per-mark sheet already on file (re-run: nothing new)', Value: t.has },
       { Item: 'BOM-line checks carried to the per-mark sheet', Value: apply ? t.bom : 'on apply' },
       { Item: 'Holes', Value: 'never assumed (standard holes OFF) – not captured = "Holes not captured – see approved drawing" in red on the sheet' },
+      { Item: `Per-mark sheets ${apply ? 're-made' : 'to re-make'} with the holes of the approved sheet (captured) – HOLES_CAPTURE_1012`, Value: `${t.holes} (new revision, waits for validation; old revision superseded – sheet Holes)` },
       { Item: 'AI calls', Value: `0 by this job${aiCalls === null ? '' : ` · ${aiCalls} AI call(s) logged in the app while the job ran (all users)`}` },
       { Item: 'Job', Value: PER_MARK_JOB },
       { Item: 'Errors', Value: errors.length },
@@ -139,6 +163,7 @@ export async function runPerMarkDrawings(ctx: JobCtx): Promise<JobReport> {
     Orders: orderRows,
     Marks: markRows,
     Tasks: taskRows,
+    Holes: holeRows,
   };
   if (errors.length) report.Errors = errors;
   return report;
