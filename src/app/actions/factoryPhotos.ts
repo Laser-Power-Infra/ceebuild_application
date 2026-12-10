@@ -21,6 +21,6 @@ export async function addFactoryPhotosAction(fd: FormData) {
       const { addFactoryPhotos } = await import('@/modules/factory/server/photos');
       return addFactoryPhotos(kind, ref, files, u);
     },
-    { roles, fallback: 'Could not add the photos' },
+    { roles, fallback: 'Could not save the file – try again, or type the values by hand' },
   );
 }

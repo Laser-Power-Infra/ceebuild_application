@@ -8,12 +8,15 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
-import { geminiConfigured, geminiJson, geminiMimeOf } from '@/lib/gemini';
+import { GEMINI_MAX_INLINE_BYTES, geminiConfigured, geminiJson, geminiVia, N8N_MAX_INLINE_BYTES } from '@/lib/gemini';
+import { aiReadPlan, checkUpload, readFailNote, withTimeLimit } from '@/lib/factory/uploadFile';
 import { ACCEPTED_DECISIONS, lotKg } from '@/lib/costing/poProgress';
 import { execGap, sectionLinesOf, traceBack, validateLineWeights, type DocExtract, type ExecMapRow, type SectionLine, type TraceLine, type WeightRef } from '@/lib/registers/dispatchTrace';
 
 const sql = Prisma.sql;
 const NOT_SET_UP = 'Dispatch / invoice copies are not set up on the server yet (migration 20261205220000_dispatch_docs).';
+/** Longest wait for the OCR of a copy before the upload answers "Copy kept – type the fields" (multi-page invoices need more than a slip). */
+const COPY_OCR_TIMEOUT_MS = 30_000;
 
 export const COPY_TYPES = ['INVOICE_COPY', 'EWAY_BILL', 'LR_COPY', 'WEIGHMENT_SLIP', 'LOADING_PHOTO', 'POD', 'PACKING_LIST', 'CHALLAN_COPY', 'PARTY_CHALLAN'] as const;
 export type CopyType = (typeof COPY_TYPES)[number];
@@ -59,7 +62,9 @@ export interface CopyUpload {
 /** Store the copy (S3 + order_documents) and read it by OCR (cached per file hash). The entry is linked on save. */
 export async function uploadCopy(i: { orderId: number | null; register: CopyRegister; docType: string; file: File }, user: AuthUser): Promise<CopyUpload> {
   if (!i.file || !i.file.size) throw new UserError('Choose the file.');
-  return storeCopy({ orderId: i.orderId, register: i.register, docType: i.docType, name: i.file.name, buf: Buffer.from(await i.file.arrayBuffer()) }, user);
+  const c = checkUpload(i.file);
+  if (!c.ok) throw new UserError(c.error);
+  return storeCopy({ orderId: i.orderId, register: i.register, docType: i.docType, name: i.file.name, type: i.file.type, buf: Buffer.from(await i.file.arrayBuffer()) }, user);
 }
 
 /**
@@ -67,14 +72,16 @@ export async function uploadCopy(i: { orderId: number | null; register: CopyRegi
  * id, the Drive link kept on the copy. `sourceRef` (mail id + file / Drive id) makes a re-run skip a file already stored.
  */
 export async function storeCopy(
-  i: { orderId: number | null; register: CopyRegister; docType: string; name: string; buf: Buffer; source?: 'UPLOAD' | 'MAILBOX'; gmailMessageId?: string | null; driveUrl?: string | null; sourceRef?: string | null },
+  i: { orderId: number | null; register: CopyRegister; docType: string; name: string; type?: string | null; buf: Buffer; source?: 'UPLOAD' | 'MAILBOX'; gmailMessageId?: string | null; driveUrl?: string | null; sourceRef?: string | null },
   user: { id: number | null; name: string },
 ): Promise<CopyUpload> {
   const docType = (COPY_TYPES as readonly string[]).includes(i.docType) ? (i.docType as CopyType) : 'INVOICE_COPY';
   if (!i.buf.length) throw new UserError('Choose the file.');
-  if (i.buf.length > 15 * 1024 * 1024) throw new UserError('File is larger than 15 MB.');
-  const mime = geminiMimeOf(i.name);
-  if (!mime) throw new UserError('Only PDF or a photo (JPG / PNG / WEBP / HEIC).');
+  // Puja 10-12-2026 (factory could not upload PDFs): 20 MB like every factory upload; the type by extension, else by what
+  // the browser says (a phone photo without a usual extension is still a photo).
+  const chk = checkUpload({ name: i.name, type: i.type, size: i.buf.length });
+  if (!chk.ok) throw new UserError(chk.error);
+  const mime = chk.mime;
   if (i.orderId) {
     const o = await prisma.order.findUnique({ where: { id: i.orderId }, select: { id: true } });
     if (!o) throw new UserError('Order not found.');
@@ -110,14 +117,20 @@ export async function storeCopy(
     note = NOT_SET_UP;
   }
   if (!ex && OCR_TYPES.includes(docType) && !STORE_ONLY.includes(i.register)) {
-    if (!geminiConfigured()) note = 'OCR is not set up on the server – the copy is kept; enter the fields by hand.';
+    const plan = aiReadPlan({ mime, sizeBytes: buf.length, aiConfigured: geminiConfigured(), maxReadBytes: geminiVia() === 'key' ? GEMINI_MAX_INLINE_BYTES : N8N_MAX_INLINE_BYTES });
+    if (!plan.read) note = `Copy kept. ${plan.note}`;
     else {
-      try {
-        const r = await geminiJson<DocExtract>({ files: [{ name: i.name, mimeType: mime, data: buf }], prompt: PROMPT, schema: SCHEMA, purpose: 'dispatch_copy_read', refTable: 'order_documents', refId: doc.id });
-        ex = r.data;
-        await prisma.$executeRaw(sql`UPDATE order_documents SET ai_extract = ${JSON.stringify(ex)}::jsonb, ai_model = ${r.model} WHERE id = ${doc.id}`).catch(() => null);
-      } catch (e) {
-        note = `Copy kept; OCR could not read it (${(e as Error).message}) – enter the fields by hand.`;
+      // Puja 10-12-2026: the upload never waits more than COPY_OCR_TIMEOUT_MS for OCR (n8n down / slow); a late answer
+      // is still written to the copy, so attaching the same file again fills the fields at once.
+      const save = (r: { data: DocExtract; model: string }) => prisma.$executeRaw(sql`UPDATE order_documents SET ai_extract = ${JSON.stringify(r.data)}::jsonb, ai_model = ${r.model} WHERE id = ${doc.id}`).catch(() => null);
+      const call = geminiJson<DocExtract>({ files: [{ name: i.name, mimeType: mime, data: buf }], prompt: PROMPT, schema: SCHEMA, purpose: 'dispatch_copy_read', refTable: 'order_documents', refId: doc.id, timeoutMs: COPY_OCR_TIMEOUT_MS * 2 });
+      const r = await withTimeLimit(call, COPY_OCR_TIMEOUT_MS);
+      if (r.ok) {
+        ex = r.value.data;
+        await save(r.value);
+      } else {
+        if (r.timedOut) void call.then(save, () => null);
+        note = `Copy kept. ${readFailNote(r)}`;
       }
     }
   }

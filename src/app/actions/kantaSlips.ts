@@ -1,8 +1,9 @@
 'use server';
 
 import { read, write, UserError } from '@/lib/actionResult';
-import { can, type Capability } from '@/lib/auth/permissions';
+import { can, rolesWith, type Capability } from '@/lib/auth/permissions';
 import { getSessionUser } from '@/lib/auth/server';
+import type { Role } from '@/lib/auth/session';
 import { isKantaStage, isMoveKey, isSlipRefKind, type KantaStage } from '@/lib/factory/kantaSlip';
 import type { MovementView } from '@/modules/factory/server/kantaSlips';
 import type { GalvOutPreview } from '@/modules/registers/server/galvOutLots';
@@ -26,6 +27,12 @@ const check = (role: string | null | undefined, stage: unknown) => {
   if (!can(role, STAGE_CAP[stage])) throw new UserError('Your account cannot add kanta slips here.');
   return stage;
 };
+/**
+ * Puja 10-12-2026 (factory could not add kanta slips): write() without `roles` lets only Admin / User / Execution in, so
+ * the Factory login (Production) was refused before the per-stage check ran. The gate is every role holding one of the
+ * stage capabilities; `check` then decides per stage.
+ */
+const KANTA_ROLES: Role[] = [...new Set(Object.values(STAGE_CAP).flatMap((c) => rolesWith(c)))];
 
 /** Upload one slip (fd: moveKey, stage, kind EMPTY | LOADED, file). Read values come back to confirm. */
 export async function addKantaSlipAction(fd: FormData) {
@@ -38,7 +45,22 @@ export async function addKantaSlipAction(fd: FormData) {
       const r = await addSlip(String(fd.get('moveKey') ?? ''), stage, String(fd.get('kind') ?? ''), file, u);
       return { message: r.message, slipId: r.slip?.id ?? null, movement: await movementView(String(fd.get('moveKey') ?? '')) };
     },
-    { fallback: 'Could not add the kanta slip' },
+    { roles: KANTA_ROLES, fallback: 'Could not add the kanta slip – try again, or type the slip values by hand' },
+  );
+}
+
+/** Puja 10-12-2026: a slip typed by hand with no file (slip no., vehicle, empty / loaded kg). */
+export async function addManualKantaSlipAction(stage: unknown, moveKey: unknown, kind: unknown, input: unknown) {
+  return write<MovementView>(
+    async (u) => {
+      const st = check(u.role, stage);
+      const { addManualSlip } = await import('@/modules/factory/server/kantaSlips');
+      const mv = await addManualSlip(String(moveKey ?? ''), st, String(kind ?? ''), (input && typeof input === 'object' ? input : {}) as Record<string, unknown>, u);
+      const { refreshLotsOfMovement } = await import('@/modules/registers/server/galvOutLots');
+      await refreshLotsOfMovement(mv, u).catch(() => null);
+      return mv;
+    },
+    { roles: KANTA_ROLES, fallback: 'Could not save the typed slip' },
   );
 }
 
@@ -56,7 +78,7 @@ export async function confirmKantaSlipAction(stage: unknown, id: unknown, input:
       await refreshLotsOfMovement(mv, u).catch(() => null);
       return mv;
     },
-    { fallback: 'Could not confirm the slip' },
+    { roles: KANTA_ROLES, fallback: 'Could not confirm the slip' },
   );
 }
 
@@ -90,7 +112,7 @@ export async function linkKantaRecordAction(stage: unknown, moveKey: unknown, re
       const { linkRecordMovement } = await import('@/modules/factory/server/kantaSlips');
       return linkRecordMovement(st, moveKey, refKind, Number(refId), u);
     },
-    { fallback: 'Could not link the kanta slips' },
+    { roles: KANTA_ROLES, fallback: 'Could not link the kanta slips' },
   );
 }
 
@@ -103,7 +125,8 @@ export async function galvTallyMatchAction() {
       const r = await runGalvTallyChallanMatch(u);
       return r.tallyLoaded ? `${r.linked} lot(s) linked to their Tally challan; ${r.unclear} with several fits (Fix); ${r.none} not in Tally yet.` : 'Tally job-work / delivery notes are not loaded – lots stay "Challan pending – from Tally".';
     },
-    { fallback: 'Could not match the Tally challans' },
+    // The galvanising page shows the button to galv.edit (Factory too) – the gate must let those roles in.
+    { roles: [...new Set([...rolesWith('galv.edit'), ...rolesWith('billing.edit')])], fallback: 'Could not match the Tally challans' },
   );
 }
 
