@@ -4,6 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { addRegisterEntry } from './mutations';
+import { rankStageRows } from '@/lib/planning/stagePriority';
+import { stagePriorityCtx } from '@/modules/production/server/stagePriority';
 
 // Galvanising job work entry (user 04-12-2026): the material live for an entry, picked from a searchable multi-select
 // list instead of typed – OUT = pieces made at the last in-house stage of the mark less pieces already sent; IN =
@@ -12,7 +14,10 @@ import { addRegisterEntry } from './mutations';
 // Puja 09-12-2026 (OZ26826-003 M1 / M2 not offered): pieces made on DRAFT-plan cards and manual entries mapped to a BOM
 // mark count as made too (orderMarkStages forGalv) – only the pieces made, never planned ones.
 
-export interface GalvReadyRow { orderId: number; poNumber: string; markNo: string; section: string | null; unitWtKg: number | null; readyOut: number; pendingIn: number; with: string | null }
+// Stage priority (backlog 3.9, Puja 08/09-12-2026): rows in galvanising OUT priority – the mark's priority for
+// galvanising OUT, else its all-stages priority (marks offered to the client = P1), else the order priority (Admin's,
+// else the delivery forecast) – with a "P1" badge (sortStageRows, src/lib/planning/stagePriority.ts).
+export interface GalvReadyRow { orderId: number; poNumber: string; markNo: string; section: string | null; unitWtKg: number | null; readyOut: number; pendingIn: number; with: string | null; markPriority?: number | null; priorityWhy?: string }
 
 export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id: number; name: string }[] }> {
   const [orders, vendors] = await Promise.all([
@@ -43,7 +48,8 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
     }
   }
   rows.sort((a, b) => a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
-  return { rows, vendors };
+  const ctx = await stagePriorityCtx<GalvReadyRow>(rows.map((r) => r.orderId), 'GALVANISING');
+  return { rows: rankStageRows(rows, ctx).map(({ row, priority }) => ({ ...row, markPriority: priority.markPriority, priorityWhy: priority.why })), vendors };
 }
 
 /** One challan per order for the picked marks (same challan no. / date / galvaniser). */

@@ -28,6 +28,8 @@ import { drawingRefLabel } from '@/lib/drawings/drawingRef';
 import type { CallView, OrderInspectionView } from '../types';
 import { SALE_ITEMS_HEADING, splitSaleItems, structureKg } from '@/lib/bom/saleItems';
 import { ToBeArrangedList } from '@/modules/qa/ui/ToBeArrangedList';
+import { sortStageRows } from '@/lib/planning/stagePriority';
+import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 
 type Result<T> = { success: true; data: T } | { success: false; error: string };
 
@@ -189,7 +191,7 @@ function NewCallDialog({ view, onClose, onSave }: { view: OrderInspectionView; o
       <td className={td}>
         <input type="checkbox" aria-label={`Pick ${m.markNo}`} checked={!!picked[m.markNo]} onChange={(e) => setPicked((p) => ({ ...p, [m.markNo]: e.target.checked }))} />
       </td>
-      <td className={`${td} font-semibold`} title={m.saleItem ?? undefined}><PartMark markNo={m.markNo} partNo={m.partNo} hold={m.supplyHold} /></td>
+      <td className={`${td} font-semibold`} title={m.saleItem ?? undefined}>{m.markPriority ? <><PriorityBadge p={m.markPriority} title={m.priorityWhy} />{' '}</> : null}<PartMark markNo={m.markNo} partNo={m.partNo} hold={m.supplyHold} /></td>
       <td className={td}>{m.section ?? '–'}</td>
       <td className={td}>{m.lengthMm ?? '–'}</td>
       <td className={td}>{fmt(m.bomQty)}</td>
@@ -241,7 +243,8 @@ function NewCallDialog({ view, onClose, onSave }: { view: OrderInspectionView; o
               </tr>
             </thead>
             <tbody>
-              {structure.map(markRow)}
+              {/* Marks with a priority at the inspection call first (P1 = offered first, backlog 3.9); the call lines keep the BOM order. */}
+              {sortStageRows(structure).map(markRow)}
               {saleItems.length > 0 && (
                 <tr className="bg-amber-50">
                   <td className={`${td} font-semibold text-amber-900`} colSpan={12}>

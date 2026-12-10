@@ -38,6 +38,8 @@ import { blockingFlagsForCall, groupByLot } from '@/lib/qa/flags';
 import type { CallLineView, CallView, OrderInspectionFields, OrderInspectionView } from '../types';
 import { latestSnapshotReadiness, projectedReadinessForOrder } from '@/modules/cockpit/server/completionHistory';
 import { callDueDate } from '@/lib/cockpit/readiness';
+import { stagePriority } from '@/lib/planning/stagePriority';
+import { stagePriorityCtx } from '@/modules/production/server/stagePriority';
 import { drawingRefsForMarks, type MarkDrawingRef } from '@/modules/drawingmap/server/drawingRefs';
 
 type Tx = Prisma.TransactionClient;
@@ -335,9 +337,12 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
       return null;
     }),
   ]);
+  // Stage priority at the inspection call (backlog 3.9): the mark's priority for the call, else for all stages (BOM order kept here).
+  const prio = await stagePriorityCtx([orderId], 'INSPECTION', { orders: false });
   const marks = readyByMark({ bom: facts.bom, stage: facts.stage, galvIn: facts.galvIn, called: calledRows(facts), fabricated: facts.fabricated }).map((m) => {
     const pi = partFor(facts.parts, orderId, m.markNo);
-    return { ...m, partNo: pi?.partNo ?? null, supplyHold: pi?.hold ?? false };
+    const p = stagePriority({ orderId, markNo: m.markNo }, prio);
+    return { ...m, partNo: pi?.partNo ?? null, supplyHold: pi?.hold ?? false, markPriority: p.markPriority, priorityWhy: p.why };
   });
   const approved = drawingApproved(o);
   // Our part drawing no. per called mark, printed in brackets after the client's (Puja 09-12-2026).
