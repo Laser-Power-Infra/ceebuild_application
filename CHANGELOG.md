@@ -3465,3 +3465,10 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - A bent 16 mm rod line (eye hook bolt, earth hook, bend) gets the "16 mm angle bow" fabrication category by itself (was "no fabrication category" = Rs 0).
 - A bought-out pipe earthing set ("H.T. Earthing Set Complete", "L.T. Earthing Complete") with no Costing Master rate of its own takes the EARTHING PIPE rate; the line says which rate was used. Coil / strip / wire / rod / plate earthing are never aliased.
 - How to test: cost an item with a BOUGHT_OUT line "H.T. Earthing Set Complete" (no own rate) and an RB16 line "Earth hook" – both costed, not 0. Rule 222. Tests in tests/costing.test.ts. No migration.
+
+### BOM check C3 (unit) soft (10-12-2026, Minmoy)
+- C3 Unit fail is no longer "hard – cannot be approved": Puja can Approve or Send back. Older runs that were hard only because of C3 are approvable too (no re-run needed). Finish, drawing match and section missing stay hard. Rule 223. Test: tests/bomCheck.test.ts. No migration.
+
+### Set <-> no. total + C3 soft (10-12-2026, Minmoy)
+- Docket costing: an item asked in NOS and quoted per SET (or the reverse) with no weight now converts 1:1, so the offer value / total shows (CEE-000548 "Stay Set Complete" 68 x Rs 2,150 = Rs 1,46,200). KG / MT / m vs set without weight still show "conversion missing".
+- BOM check C3 (unit) fail is soft: Puja can Approve / Send back (new runs; an older run stays as stored until the BOM check re-runs). Rule 223. No migration.

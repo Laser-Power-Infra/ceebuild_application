@@ -23,7 +23,7 @@ export function approveBlocker(run: { status: string; hardFail: boolean; stale: 
   if (run.superseded) return 'A newer check of this docket exists – decide on the latest one.';
   if (run.stale) return 'The BOM changed after this check – the new check decides.';
   if (run.status !== 'PENDING_PUJA') return `This check is ${RUN_STATUS_LABEL[run.status as RunStatus] ?? run.status}, not pending.`;
-  if (run.hardFail) return 'Hard fail (material / finish, unit, drawing match or section missing): the BOM must be corrected – it cannot be approved.';
+  if (run.hardFail) return 'Hard fail (material / finish, drawing match or section missing): the BOM must be corrected – it cannot be approved.';
   return null;
 }
 

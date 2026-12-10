@@ -290,7 +290,8 @@ export function c3Unit(inp: DocketCheckInput): CheckResult {
     }
     parts.push(
       d.length
-        ? { item: i, status: 'FAIL', hard: true, reason: [...d, ...soft].join('; '), diffs: [...d, ...soft], details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working } }
+        ? // Minmoy 10-12-2026: a C3 unit fail is soft – Puja may approve it or send it back (no hard block).
+          { item: i, status: 'FAIL', hard: false, reason: [...d, ...soft].join('; '), diffs: [...d, ...soft], details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working } }
         : soft.length
         ? // User 04-12: an enquiry-mail vs docket unit difference is not a fail at all – the line passes (auto-approve) with the note.
           { item: i, status: 'PASS', reason: `per ${eu ? UL[eu] : '?'} – note: ${soft.join('; ')}`, details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working, unitNote: soft } }

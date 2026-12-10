@@ -133,6 +133,11 @@ export function unitCheck(i: UnitCheckInput): UnitCheck {
     const s = i.sqmPerSet;
     rate = eu === 'SQM' ? r2(i.price / s) : r2(i.price * s);
     working = eu === 'SQM' ? `Rs ${fmt(i.price)}/${LABEL[qu]} ÷ ${fmtKg(s)} sqm/set = Rs ${fmt(rate)}/sqm` : `Rs ${fmt(i.price)}/sqm x ${fmtKg(s)} sqm/set = Rs ${fmt(rate)}/${LABEL[eu]}`;
+  } else if ((eu === 'SET' || eu === 'NOS') && (qu === 'SET' || qu === 'NOS') && !(kE && kQ)) {
+    // Set <-> no. without a weight (Minmoy 10-12-2026, CEE-000548 "Stay Set Complete" 68 NOS quoted per SET had no
+    // total): one no. of a set item is one set, so the rate carries over 1:1.
+    rate = i.price;
+    working = `1 ${LABEL[eu]} = 1 ${LABEL[qu]}: Rs ${fmt(i.price)}/${LABEL[eu]}`;
   } else if (kE && kQ) {
     rate = r2((i.price / kQ) * kE);
     working = `Rs ${fmt(i.price)}/${LABEL[qu]}${qu === 'KG' ? '' : ` ÷ ${fmtKg(kQ)} kg/${LABEL[qu]} = Rs ${fmt(r2(i.price / kQ))}/kg`} x ${fmtKg(kE)} kg/${LABEL[eu]} = Rs ${fmt(rate)}/${LABEL[eu]}`;

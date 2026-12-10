@@ -227,3 +227,11 @@ test('CEE-000545: an item quoted per set carries its bolts / bought-out; a pure 
   assert.equal(nos.mismatch, null);
   assert.equal(nos.rate, 100);
 });
+
+test('unitCheck: enquiry in no. quoted per set without a weight = 1:1 (CEE-000548 Stay Set Complete)', () => {
+  const u = unitCheck({ qty: 68, enquiryUom: 'NOS', price: 2150, quoteUom: 'SET' });
+  assert.equal(u.mismatch, null);
+  assert.equal(u.rateInEnquiryUnit, 2150);
+  assert.equal(u.offerValue, 146200);
+  assert.match(unitCheck({ qty: 10, enquiryUom: 'KG', price: 2150, quoteUom: 'SET' }).mismatch ?? '', /conversion missing/);
+});

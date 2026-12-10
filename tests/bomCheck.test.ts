@@ -146,7 +146,7 @@ test('C2 finish: never defaulted to galvanised; enquiry wording decides (docket 
   assert.equal(c2Finish(input([item({ itemNameParty: 'Fencing', finishSource: 'CONFIRMED' })])).status, 'PASS');
 });
 
-test('C3 unit: same unit passes with the kg working; set vs kg conversion shown; missing conversion is a hard fail', () => {
+test('C3 unit: same unit passes with the kg working; set vs kg conversion shown; missing conversion is a soft fail (Puja may approve)', () => {
   const same = c3Unit(input([item()]));
   assert.equal(same.status, 'PASS');
   assert.match(same.reason, /101\.52 kg per set/);
@@ -155,7 +155,7 @@ test('C3 unit: same unit passes with the kg working; set vs kg conversion shown;
   assert.match(conv.reason, /1 set = 101\.52 kg/);
   const missing = c3Unit(input([item({ uomOfQtn: 'KG', bom: bom({ lines: [line({ sectionKey: 'NOPE', lengthMm: 1, qtyPerSet: 1 })] }) })]));
   assert.equal(missing.status, 'FAIL');
-  assert.equal(missing.hardFail, true);
+  assert.equal(missing.hardFail, false);
   const sqm = c3Unit(input([item({ uom: 'SQM' })]));
   assert.equal(sqm.status, 'FAIL');
   // SQM is a unit now (M14b, KESCo fencing): without sqm per set on the item it is a conversion miss.

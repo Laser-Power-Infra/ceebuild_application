@@ -37,7 +37,7 @@ export async function mailPuja(runId: number): Promise<{ status: string; error?:
     '',
     `The automatic BOM check of docket ${run.docketNo ?? run.docketId} (${docket?.partyName ?? ''}) did not pass (run #${run.id}, ${run.createdAt.toISOString().slice(0, 16).replace('T', ' ')}; trigger: ${run.trigger}${run.triggeredByName ? ` by ${run.triggeredByName}` : ''}).`,
     run.hardFail
-      ? 'There is a HARD FAIL (material / finish, unit, drawing match or section missing): the BOM must be corrected – it cannot be approved. The offer stays blocked.'
+      ? 'There is a HARD FAIL (material / finish, drawing match or section missing): the BOM must be corrected – it cannot be approved. The offer stays blocked.'
       : toPuja
         ? 'Only soft checks failed: you may approve or send it back.'
         : 'Only soft checks failed: please check the BOM and correct it, or ask Puja to approve it in the app.',
