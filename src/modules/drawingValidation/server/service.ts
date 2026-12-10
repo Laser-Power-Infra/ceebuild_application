@@ -19,6 +19,7 @@ import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { applyChanges, featureOperations, fieldDiff, sameGeometry, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
 import { classifyRoute, ruleChecks, type ApprovedFix, type RuleCheck } from '@/lib/drawingValidation/route';
 import { gateApplies, markGate, MARK_STATUS_LABEL, nextRevisionLetter, OPEN_ROUTE_B, type MarkGate } from '@/lib/drawingValidation/gate';
+import { NOT_MAPPED_TEXT, byOrderText, notMappedReason, ownSheetCounts, type NotMappedReason } from '@/lib/drawingmap/notMapped';
 import { SHEET_MISMATCH_FLAGS, sheetGroups, sheetMarksToValidate, toValidateSummary, type SheetGroup, type ToValidateSummary } from '@/lib/drawingValidation/sheet';
 import { applyFactoryStamps, factoryStamp, type FactoryStamp } from '@/lib/drawingValidation/stamp';
 import {
@@ -1087,7 +1088,7 @@ export async function stampGeneratedDrawing(id: number, bytes: Uint8Array): Prom
 
 // ------------------------------------------------------------------ part drawing approval (order tab, user 04-12-2026)
 
-export type PartApprovalStatus = 'TO_APPROVE' | 'APPROVED' | 'COMMENTS' | 'NOT_MAPPED';
+export type PartApprovalStatus = 'TO_APPROVE' | 'APPROVED' | 'COMMENTS' | 'NOT_MAPPED' | 'BOUGHT_OUT';
 
 export interface PartApprovalRow {
   mark: string;
@@ -1116,6 +1117,13 @@ export interface PartApprovalRow {
   sheetLabel: string | null;
   /** Why the mark does not match its approved sheet (drawing-map flags); empty = matches. */
   mismatch: string[];
+  /**
+   * Approved via (item) (backlog 1.5): validated against the item sheet, the drawing's own sheet still awaited – counted
+   * as "own <utility> sheet awaited" so it is chased; never holds production.
+   */
+  ownSheet?: { drawingNo: string; via: string; utility: string | null } | null;
+  /** Why the mark is not mapped (backlog 1.6); null = mapped. BOUGHT_OUT = no drawing needed. */
+  notMapped?: { reason: NotMappedReason; text: string } | null;
 }
 export interface PartApprovalGroup {
   itemKey: string;
@@ -1158,7 +1166,7 @@ export async function partApprovalView(orderId: number, user: AuthUser): Promise
     if (m) byMark.set(m, [...(byMark.get(m) ?? []), r]);
   }
   const groups = new Map<string, PartApprovalGroup>();
-  const counts: Record<PartApprovalStatus, number> = { TO_APPROVE: 0, APPROVED: 0, COMMENTS: 0, NOT_MAPPED: 0 };
+  const counts: Record<PartApprovalStatus, number> = { TO_APPROVE: 0, APPROVED: 0, COMMENTS: 0, NOT_MAPPED: 0, BOUGHT_OUT: 0 };
   for (const [m, rows] of byMark) {
     const r0 = rows[0];
     const c = marks.get(m);
@@ -1169,20 +1177,37 @@ export async function partApprovalView(orderId: number, user: AuthUser): Promise
     // Approved via (item) (Puja 09-12-2026): the item sheet stands in for the drawing's own sheet, which is still awaited.
     const viaItem = r0.approved?.via ?? null;
     const approvedDrawing = apprFile ? { label: viaItem ? `${viaItem} r${apprFile.revision} (validated via item – own sheet ${r0.approved!.drawingNo} awaited) · mark ${r0.approved!.mark}` : `${r0.approved!.drawingNo} r${apprFile.revision}${apprFile.sheet ? ` · sheet ${apprFile.sheet}` : ''} · mark ${r0.approved!.mark}`, url: `/api/drawings/open?id=${apprFile.id}` } : null;
+    const ownSheet = viaItem ? { drawingNo: r0.approved!.drawingNo, via: viaItem, utility: r0.approved!.utility ?? null } : null;
+    // Backlog 1.6: bought-outs need no drawing; a not-mapped mark says why (no drawing no. / not in the library / mark not
+    // on the sheet / sheet not on file / part drawing not generated).
+    const boughtOut = rows.every((x) => x.boughtOut);
+    const reason = notMappedReason({ boughtOut, approvedMiss: r0.approvedMiss, sheetOnFile: !!apprFile, partDrawing: !!cur });
+    const reasonText = (k: NotMappedReason) =>
+      k === 'NOT_IN_LIBRARY'
+        ? `drawing ${r0.approvedNo} not in the library`
+        : k === 'MARK_NOT_ON_SHEET'
+          ? `mark ${r0.markNo} not found on ${r0.approvedNo}`
+          : k === 'SHEET_NOT_ON_FILE' && r0.approvedNo
+            ? `approved sheet of ${r0.approvedNo} not on file`
+            : NOT_MAPPED_TEXT[k];
     let status: PartApprovalStatus;
     let statusText: string;
-    if (!approvedDrawing) {
+    if (boughtOut) {
+      status = 'BOUGHT_OUT';
+      statusText = 'Bought-out – no drawing needed';
+    } else if (!approvedDrawing) {
       status = 'NOT_MAPPED';
-      statusText = r0.approvedNo ? `Approved drawing ${r0.approvedNo} – no sheet mapped to this item (flagged to Puja)` : 'No approved / pre-approved drawing mapped to this item (flagged to Puja)';
+      statusText = `Not mapped – ${reasonText(reason ?? 'SHEET_NOT_ON_FILE')} (flagged to Puja)`;
     } else if (v?.status === 'VALIDATED') {
       status = 'APPROVED';
-      statusText = `Approved by ${v.validatedByName ?? '–'}, ${v.validatedAt ? v.validatedAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}`;
+      const when = v.validatedAt ? v.validatedAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+      statusText = ownSheet ? `Validated via item ${ownSheet.via} – own sheet ${ownSheet.drawingNo} awaited · ${v.validatedByName ?? '–'}, ${when}` : `Approved by ${v.validatedByName ?? '–'}, ${when}`;
     } else if (req || v?.status === 'CHANGE_REQUESTED' || v?.status === 'CLARIFICATION_AWAITED') {
       status = 'COMMENTS';
       statusText = req?.route === 'B' || v?.status === 'CLARIFICATION_AWAITED' ? 'Asked client – waiting (via Puja)' : 'Comments pending – back for revision';
     } else {
       status = 'TO_APPROVE';
-      statusText = cur ? 'To approve' : 'Part drawing not generated yet';
+      statusText = !cur ? 'Part drawing not generated yet' : ownSheet ? `To validate via item ${ownSheet.via} – own sheet ${ownSheet.drawingNo} awaited` : 'To approve';
     }
     counts[status]++;
     const row: PartApprovalRow = {
@@ -1206,6 +1231,8 @@ export async function partApprovalView(orderId: number, user: AuthUser): Promise
       sheetKey: apprFile ? `F${apprFile.id}` : null,
       sheetLabel: apprFile ? `${r0.approved!.drawingNo} r${apprFile.revision}${apprFile.sheet ? ` · sheet ${apprFile.sheet}` : ''}` : null,
       mismatch: [...new Set(rows.flatMap((x) => x.flags.filter((f) => (SHEET_MISMATCH_FLAGS as readonly string[]).includes(f.code)).map((f) => `${x.markNo}: ${f.text}`)))],
+      ownSheet,
+      notMapped: reason ? { reason, text: reasonText(reason) } : null,
     };
     const g = groups.get(r0.itemKey) ?? { itemKey: r0.itemKey, itemLabel: r0.itemLabel, qty: r0.sets ?? null, parts: 0, approved: 0, rows: [] };
     g.parts++;
@@ -1356,7 +1383,7 @@ export async function itemPartDrawings(orderId: number, itemKey: string): Promis
 
 // ------------------------------------------------------------------ drawing validation list (all open orders, user 04-12-2026)
 
-export type DvListTab = 'TO_VALIDATE' | 'VALIDATED' | 'COMMENTS' | 'QUERY' | 'NOT_MAPPED';
+export type DvListTab = 'TO_VALIDATE' | 'VALIDATED' | 'COMMENTS' | 'QUERY' | 'NOT_MAPPED' | 'BOUGHT_OUT';
 export interface DvListGroup {
   orderId: number;
   poNumber: string;
@@ -1375,14 +1402,14 @@ export interface DvListGroup {
  * tab – To validate | Validated | Comments pending (Route A) | Client query (Route B) | Not mapped (no approved sheet, or
  * part drawing not generated yet). Same data and rules as the order's part approval (partApprovalView).
  */
-export async function dvValidationList(user: AuthUser, orderId: number | null): Promise<{ groups: DvListGroup[]; counts: Record<DvListTab, number>; canValidate: boolean; isAdmin: boolean; orders: { id: number; poNumber: string; client: string | null }[]; sheets: DvSheetOrder[]; summary: ToValidateSummary }> {
+export async function dvValidationList(user: AuthUser, orderId: number | null): Promise<{ groups: DvListGroup[]; counts: Record<DvListTab, number>; canValidate: boolean; isAdmin: boolean; orders: { id: number; poNumber: string; client: string | null }[]; sheets: DvSheetOrder[]; summary: ToValidateSummary; notMappedByOrder: { order: string; marks: number; text: string }[] }> {
   const orders = await prisma.$queryRaw<{ id: number; po: string; client: string | null; due: Date | null; utility: string | null; state: string | null }[]>(Prisma.sql`
     SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, o.delivery_due AS due,
            d.utility, coalesce(nullif(o.state, ''), d.delivery_state, d.state) AS state
     FROM orders o LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
     WHERE o.cancel_status IS NULL AND EXISTS (SELECT 1 FROM bom_uploads u WHERE u.order_id = o.id)
     ORDER BY o.delivery_due NULLS LAST, o.id`);
-  const counts: Record<DvListTab, number> = { TO_VALIDATE: 0, VALIDATED: 0, COMMENTS: 0, QUERY: 0, NOT_MAPPED: 0 };
+  const counts: Record<DvListTab, number> = { TO_VALIDATE: 0, VALIDATED: 0, COMMENTS: 0, QUERY: 0, NOT_MAPPED: 0, BOUGHT_OUT: 0 };
   const groups: DvListGroup[] = [];
   // Approved Drawings master with a current sheet: the fallback match by client / utility + state + item type.
   const masters = await prisma.$queryRaw<{ drawingNo: string; revision: string; utility: string; state: string | null; itemType: string; fileId: number; sheet: string | null }[]>(Prisma.sql`
@@ -1416,9 +1443,14 @@ export async function dvValidationList(user: AuthUser, orderId: number | null): 
       const fb = g.rows.some((r) => !r.approvedDrawing) ? masterFor(o.utility, o.state, g.itemLabel) : null;
       const rows = g.rows.map((r0) => {
         const r = !r0.approvedDrawing && fb ? { ...r0, approvedDrawing: { label: `${fb.drawingNo} r${fb.revision}${fb.sheet ? ` · sheet ${fb.sheet}` : ''} (master: ${fb.itemType})`, url: `/api/drawings/open?id=${fb.fileId}` }, sheetKey: `F${fb.fileId}`, sheetLabel: `${fb.drawingNo} r${fb.revision}${fb.sheet ? ` · sheet ${fb.sheet}` : ''}`, status: r0.status === 'NOT_MAPPED' ? ('TO_APPROVE' as const) : r0.status } : r0;
-        const tab: DvListTab = !r.partDrawing || r.status === 'NOT_MAPPED' ? 'NOT_MAPPED' : r.status === 'APPROVED' ? 'VALIDATED' : r.status === 'COMMENTS' ? (r.query ? 'QUERY' : 'COMMENTS') : 'TO_VALIDATE';
+        // Bought-outs (BO-x bolts, JB-x boxes) need no drawing: their own tab, never in the not-mapped count (backlog 1.6).
+        const tab: DvListTab = r.status === 'BOUGHT_OUT' ? 'BOUGHT_OUT' : !r.partDrawing || r.status === 'NOT_MAPPED' ? 'NOT_MAPPED' : r.status === 'APPROVED' ? 'VALIDATED' : r.status === 'COMMENTS' ? (r.query ? 'QUERY' : 'COMMENTS') : 'TO_VALIDATE';
         counts[tab]++;
-        return { ...r, tab };
+        // A master sheet found by the fallback leaves only the part drawing to make.
+        const notMapped = tab === 'NOT_MAPPED' ? (r0.approvedDrawing || !fb ? r0.notMapped : { reason: 'PART_DRAWING' as const, text: NOT_MAPPED_TEXT.PART_DRAWING }) : tab === 'BOUGHT_OUT' ? r0.notMapped : null;
+        // Own sheet awaited: the library row's utility, else the order's (SBPDCL on Lanarsy PO 112).
+        const ownSheet = r.ownSheet ? { ...r.ownSheet, utility: r.ownSheet.utility || o.utility || null } : null;
+        return { ...r, tab, notMapped, ownSheet };
       });
       groups.push({ orderId: o.id, poNumber: o.po, client: o.client, due: o.due ? o.due.toISOString().slice(0, 10) : null, itemKey: g.itemKey, itemLabel: g.itemLabel, qty: g.qty, parts: g.parts, validated: g.approved, rows });
     }
@@ -1427,11 +1459,14 @@ export async function dvValidationList(user: AuthUser, orderId: number | null): 
   const sheets = sheetsOf(groups);
   // Fix 24: not-mapped marks join the one count line, due = the order's delivery date.
   const notMapped = groups.map((g) => ({ orderId: g.orderId, due: g.due, marks: g.rows.filter((r) => r.tab === 'NOT_MAPPED').length }));
-  // Own client sheet still awaited (validated via the item sheet) – kept as its own count so it is chased (Puja 09-12-2026).
-  const ownSheetAwaited = groups.reduce((t, g) => t + g.rows.filter((r) => /own sheet .* awaited/.test(r.approvedDrawing?.label ?? '')).length, 0);
-  const summary = { ...toValidateSummary(sheets, notMapped), ownSheetAwaited };
+  // Own client sheet still awaited (validated via the item sheet) – kept as its own count per utility ("own SBPDCL sheet
+  // awaited: N") so HT-014, HT-028 … are chased; these marks validate against the item sheet and never hold production.
+  const ownSheetBy = ownSheetCounts(groups.flatMap((g) => g.rows));
+  const summary = { ...toValidateSummary(sheets, notMapped), ownSheetAwaited: ownSheetBy.reduce((t, x) => t + x.marks, 0), ownSheetBy };
   summaryCache = orderId ? summaryCache : { at: Date.now(), value: summary };
-  return { groups, counts, canValidate, isAdmin: isAdminRole(user.role), orders: orders.map((o) => ({ id: o.id, poNumber: o.po, client: o.client })), sheets, summary };
+  // Backlog 1.6: the not-mapped marks by order and reason (the list to tag manually after the auto-map rules).
+  const notMappedByOrder = byOrderText(groups.flatMap((g) => g.rows.filter((r) => r.tab === 'NOT_MAPPED' && r.notMapped).map((r) => ({ order: g.poNumber, reason: r.notMapped!.reason }))));
+  return { groups, counts, canValidate, isAdmin: isAdminRole(user.role), orders: orders.map((o) => ({ id: o.id, poNumber: o.po, client: o.client })), sheets, summary, notMappedByOrder };
 }
 
 /** Sheet-wise view of the list (Puja 06-12-2026): per order, its approved sheets with marks to validate. */
@@ -1440,7 +1475,7 @@ function sheetsOf(groups: DvListGroup[]): DvSheetOrder[] {
   const by = new Map<number, { o: DvListGroup; rows: DvListGroup['rows'] }>();
   for (const g of groups) {
     const x = by.get(g.orderId) ?? { o: g, rows: [] };
-    x.rows.push(...g.rows.filter((r) => r.tab !== 'NOT_MAPPED' || r.approvedDrawing));
+    x.rows.push(...g.rows.filter((r) => r.tab !== 'BOUGHT_OUT' && (r.tab !== 'NOT_MAPPED' || r.approvedDrawing)));
     by.set(g.orderId, x);
   }
   return [...by.values()]

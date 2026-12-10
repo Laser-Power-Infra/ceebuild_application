@@ -22,6 +22,7 @@ import { clientNo, type ToConfirmFile } from '@/lib/drawingmap/approvedLink';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { refId } from '@/lib/planning/partCodes';
 import { sheetFileFacts } from '@/lib/drawingmap/sheetKind';
+import { isBoughtOutPiece } from '@/lib/drawingmap/notMapped';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
@@ -86,7 +87,7 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
 
   // Client BOM lines (no item BOM): drawing no. from the mark prefix / Drawing column.
   const library = await db.approvedDrawing.findMany({
-    select: { id: true, drawingNo: true, revision: true, status: true, itemType: true, lines: { select: { markNo: true, sectionKey: true, section: true, lengthMm: true, qtyPerSet: true } } },
+    select: { id: true, drawingNo: true, revision: true, status: true, itemType: true, utility: true, lines: { select: { markNo: true, sectionKey: true, section: true, lengthMm: true, qtyPerSet: true } } },
   });
   // Approved via (item) per library drawing (Puja 08-12-2026; raw SQL, migration 20261213100000_approved_via_item).
   const viaMap = await approvedViaMap(db).catch(() => new Map<number, string>());
@@ -153,6 +154,8 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
       drawingNo,
       drawingMark,
       itemBomId,
+      // Backlog 1.6: bought-outs need no drawing (never "not mapped").
+      boughtOut: isBoughtOutPiece({ markNo: p.markNo, section: p.section, totalWtKg: dec(p.totalWtKg), raw }),
     };
   });
 
@@ -221,7 +224,7 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
   const result = buildMapping({
     orderId,
     pieces: mapPieces,
-    library: library.map((d) => ({ id: d.id, drawingNo: d.drawingNo, revision: d.revision, status: d.status, approvedVia: viaMap.get(d.id) ?? null, lines: d.lines.map((l) => ({ ...l, qtyPerSet: dec(l.qtyPerSet) })) })),
+    library: library.map((d) => ({ id: d.id, drawingNo: d.drawingNo, revision: d.revision, status: d.status, approvedVia: viaMap.get(d.id) ?? null, utility: d.utility, lines: d.lines.map((l) => ({ ...l, qtyPerSet: dec(l.qtyPerSet) })) })),
     files: fileRefs,
     fabSets: fabRefs,
     features,

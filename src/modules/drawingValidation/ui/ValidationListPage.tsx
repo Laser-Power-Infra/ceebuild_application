@@ -10,6 +10,7 @@ import type { DvListGroup, DvListTab, dvValidationList } from '@/modules/drawing
 import { Badge, type Tone } from '@/modules/rm/ui/parts';
 import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
 import { ToConfirmLinks, uploadHref } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
+import { ownSheetText } from '@/lib/drawingValidation/sheet';
 
 type View = Awaited<ReturnType<typeof dvValidationList>>;
 
@@ -19,12 +20,21 @@ const TABS: { key: DvListTab; label: string }[] = [
   { key: 'COMMENTS', label: 'Comments pending' },
   { key: 'QUERY', label: 'Client query' },
   { key: 'NOT_MAPPED', label: 'Not mapped' },
+  { key: 'BOUGHT_OUT', label: 'Bought-out (no drawing)' },
 ];
-const TONE: Record<DvListTab, Tone> = { TO_VALIDATE: 'amber', VALIDATED: 'green', COMMENTS: 'blue', QUERY: 'blue', NOT_MAPPED: 'red' };
+const TONE: Record<DvListTab, Tone> = { TO_VALIDATE: 'amber', VALIDATED: 'green', COMMENTS: 'blue', QUERY: 'blue', NOT_MAPPED: 'red', BOUGHT_OUT: 'slate' };
 const dmy = (d: string | null) => (d ? d.split('-').reverse().join('-') : '–');
 const at = (s: string | null) => (s ? new Date(s).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 type Row = DvListGroup['rows'][number];
-const statusOf = (r: Row) => (r.tab === 'VALIDATED' ? `Validated by ${r.approvedBy ?? '–'}, ${at(r.approvedAt)}` : r.tab === 'TO_VALIDATE' ? 'To validate' : r.statusText);
+// Approved via (item) (backlog 1.5): "validated via item – own sheet awaited"; not mapped = the reason (backlog 1.6).
+const statusOf = (r: Row) =>
+  r.tab === 'VALIDATED'
+    ? `${r.ownSheet ? 'Validated via item – own sheet awaited' : 'Validated'} by ${r.approvedBy ?? '–'}, ${at(r.approvedAt)}`
+    : r.tab === 'TO_VALIDATE'
+      ? r.ownSheet ? 'To validate via item – own sheet awaited' : 'To validate'
+      : r.tab === 'NOT_MAPPED' && r.notMapped
+        ? `Not mapped – ${r.notMapped.text}`
+        : r.statusText;
 const short = (s: string | null) => (s ?? '').replace(/\b(Private|Pvt\.?|Limited|Ltd\.?)\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 28);
 
 /**
@@ -102,10 +112,19 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
 
       {v && tab === 'TO_VALIDATE' && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <b>To validate: {v.summary.marks} · not mapped: {v.summary.notMapped} · due {dmy(v.summary.due)}</b>
+          <b>To validate: {v.summary.marks} · not mapped: {v.summary.notMapped}{v.summary.ownSheetAwaited ? ` · ${ownSheetText(v.summary)}` : ''} · due {dmy(v.summary.due)}</b>
+          {!!v.summary.ownSheetBy?.length && <span className="text-slate-500" title="Validated against the item sheet (Approved via item) – the drawing's own sheet is chased from the client / design team">({v.summary.ownSheetBy.map((x) => x.drawings.slice(0, 8).join(', ') + (x.drawings.length > 8 ? ` … +${x.drawings.length - 8}` : '')).join(' · ')})</span>}
           <span className="text-slate-500">· {v.summary.ready} match their approved sheet ({v.summary.sheets} sheet(s), one click per sheet)</span>
           <span className="flex-1" />
           <Button size="sm" variant="outline" onClick={() => setByMark(!byMark)}>{byMark ? 'Show by approved sheet' : 'Show every mark'}</Button>
+        </div>
+      )}
+      {v && tab === 'NOT_MAPPED' && v.notMappedByOrder.length > 0 && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50/50 px-3 py-2 text-xs">
+          <b>Not mapped by order and reason</b> <span className="text-slate-500">(auto-map by drawing no. / sheet / mark: Admin › Maintenance MAP_UNMAPPED_1012; the rest is tagged by hand – Fix line on Indent lines to approve)</span>
+          <ul className="mt-1 list-disc pl-5">
+            {v.notMappedByOrder.map((o) => <li key={o.order}><b>{o.order}</b> – {o.marks} mark(s): {o.text}</li>)}
+          </ul>
         </div>
       )}
       {!v ? (
@@ -176,6 +195,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
                               <div className="flex flex-wrap gap-1">
                                 {!r.partDrawing && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => dvGeneratePartDrawingsAction(g.orderId))}>Generate</Button>}
                                 {!r.approvedDrawing && <a className="inline-flex h-8 items-center rounded-md border border-slate-300 px-2 text-xs font-semibold" href="/admin/drawings" target="_blank" rel="noreferrer">Add to master</a>}
+                                {!r.approvedDrawing && (r.notMapped?.reason === 'NO_DRAWING_NO' || r.notMapped?.reason === 'MARK_NOT_ON_SHEET' || r.notMapped?.reason === 'NOT_IN_LIBRARY') && <a className="inline-flex h-8 items-center rounded-md border border-slate-300 px-2 text-xs font-semibold" href="/planning/indent/approve" target="_blank" rel="noreferrer">Tag (Fix line)</a>}
                               </div>
                             )
                           ) : (

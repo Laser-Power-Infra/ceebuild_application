@@ -51,6 +51,7 @@ import { PART_DRG_COPY_INPUT_HELP, PART_DRG_COPY_LABEL, runPartDrawingCopy } fro
 import { ASSAM_PIPE_INPUT_HELP, ASSAM_PIPE_LABEL, runAssamPipe1012 } from './jobAssamPipe1012';
 import { PER_MARK_INPUT_HELP, PER_MARK_LABEL, runPerMarkDrawings } from './jobPerMarkDrawings';
 import { ASSEMBLY_ANNEX_INPUT_HELP, ASSEMBLY_ANNEX_LABEL, runAssemblyAnnex1012 } from './jobAssemblyAnnex1012';
+import { MAP_UNMAPPED_INPUT_HELP, MAP_UNMAPPED_LABEL, runMapUnmapped1012 } from './jobMapUnmapped1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -170,6 +171,9 @@ export const JOBS = {
     // approval_register: entries of superseded ADs set "Superseded" come back.
     backup: ['drawing_files', 'bom_pieces', 'admin_tasks', 'approval_register'],
   },
+  // Backlog 1.6 / rule 219: not-mapped marks by order + reason, auto-map by rules; bom_pieces: approved drawing no. set
+  // on the lines of the mapped marks (Undo puts raw back from the copy).
+  MAP_UNMAPPED_1012: { label: MAP_UNMAPPED_LABEL, files: [] as string[], run: runMapUnmapped1012, tag: 'map-unmapped-1012', input: MAP_UNMAPPED_INPUT_HELP, backup: ['bom_pieces'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -552,8 +556,16 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // compressed copies; rows they superseded are CURRENT again from the run's copy, their register entries get their
       // status back); BOM line assembly prefix / part no. set by the run come back; the run's open AD tasks go, task texts
       // it refreshed come back. PDFs stay in S3 (unlinked).
+      // Not-mapped auto-map (MAP_UNMAPPED_1012, rule 219): BOM lines it mapped get their raw back from the run's copy (ids
+      // from its edit-logs).
+      if (r.job === 'MAP_UNMAPPED_1012') {
+        const bbp = bk('bom_pieces');
+        const pids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'bom_pieces' AND field_name = 'raw.approvedDrawingNo' AND user_name = $1`, [r.run_user])).rows.map((x) => x.id);
+        const bp = bbp && pids.length ? ((await c.query(`UPDATE bom_pieces x SET raw = b.raw FROM ${bbp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [pids])).rowCount ?? 0) : 0;
+        done.push(`${bp} BOM line(s) back to their drawing no. (auto-map undone)`);
+      }
       if (r.job === 'ASSEMBLY_ANNEX_1012') {
-        const made = (await c.query<{ id: number }>("SELECT id FROM drawing_files WHERE uploaded_by_name = $1 AND source = 'GENERATED' AND kind IN ('ASSEMBLY', 'ASSEMBLY_LITE')", [r.run_user])).rows.map((x) => x.id);
+        const made =(await c.query<{ id: number }>("SELECT id FROM drawing_files WHERE uploaded_by_name = $1 AND source = 'GENERATED' AND kind IN ('ASSEMBLY', 'ASSEMBLY_LITE')", [r.run_user])).rows.map((x) => x.id);
         const bdf = bk('drawing_files');
         let back = 0;
         if (bdf) {

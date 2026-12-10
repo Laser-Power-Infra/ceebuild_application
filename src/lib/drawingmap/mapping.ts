@@ -10,6 +10,11 @@ import { isCombinedFor, sheetFileFacts } from './sheetKind';
 export const norm = (s: string | null | undefined) => String(s ?? '').trim().toUpperCase();
 /** Drawing numbers compared without spaces / punctuation ("EPC-PD-2023-HT-015" = "EPC PD 2023 HT 015"). */
 export const drawingKey = (s: string | null | undefined) => norm(s).replace(/[^A-Z0-9]/g, '');
+/**
+ * Mark text compared the way it is printed (backlog 1.6, Puja 09-12-2026): no spaces / punctuation, leading zeros of a
+ * number dropped – "R01" = "R1" = "R-1", "A 01" = "A1". Used only when the exact mark is not found (one match only).
+ */
+export const markKey = (s: string | null | undefined) => drawingKey(s).replace(/\d+/g, (d) => String(Number(d)));
 
 export interface MapPiece {
   id: number;
@@ -32,6 +37,8 @@ export interface MapPiece {
   drawingMark: string;
   /** Item BOM (quotation) the line was copied from, for the generated production drawings. */
   itemBomId: number | null;
+  /** Bought-out / junction box / fastener line (src/lib/drawingmap/notMapped.ts isBoughtOutPiece): no drawing needed. */
+  boughtOut?: boolean;
 }
 
 export interface LibLine {
@@ -49,6 +56,8 @@ export interface LibDrawing {
   lines: LibLine[];
   /** Approved via (item) (Puja 08-12-2026): the item drawing whose sheet is this drawing's approval. */
   approvedVia?: string | null;
+  /** Utility / client of the approval (SBPDCL, UPCL …): "own SBPDCL sheet awaited" (backlog 1.5). */
+  utility?: string | null;
 }
 export interface DrawingFileRef {
   id: number;
@@ -157,6 +166,8 @@ export interface ApprovedSide {
   file: { id: number; revision: string; sheet: string | null; fileName: string } | null;
   /** The file is the sheet of the item drawing the drawing is approved via (own sheet still awaited). */
   via?: string | null;
+  /** Utility / client of the approval (library row). */
+  utility?: string | null;
 }
 export interface ProductionSide {
   source: 'GENERATED' | 'UPLOADED';
@@ -206,6 +217,12 @@ export interface MappingRow {
   approved: ApprovedSide | null;
   /** Approved drawing no. known for the line even when it is not in the library. */
   approvedNo: string | null;
+  /** Why no approved drawing is linked (null = linked): no drawing no. / not in the library / mark not on the drawing. */
+  approvedMiss?: import('./notMapped').ApprovedMiss | null;
+  /** Bought-out line: no drawing needed (backlog 1.6). */
+  boughtOut?: boolean;
+  /** The mark as on the drawing (without the drawing-no. prefix). */
+  drawingMark?: string;
   production: ProductionSide | null;
   indent: IndentSide[];
   jobs: { jobNo: string; barLengthMm: number | null; sourceType: string; pieces: number }[];
@@ -337,10 +354,10 @@ export function buildMapping(input: MappingInput): MappingResult {
     let approved: ApprovedSide | null = null;
     const d = p.drawingNo ? lib.get(drawingKey(p.drawingNo)) : undefined;
     if (d) {
-      const line = pickLine(
-        d.lines.filter((l) => norm(l.markNo) === dmark),
-        p,
-      );
+      // Exact mark first; else the mark as printed (R01 = R1, A-1 = A1) when exactly one mark of the drawing matches it.
+      const exact = d.lines.filter((l) => norm(l.markNo) === dmark);
+      const printed = exact.length ? [] : d.lines.filter((l) => !!markKey(dmark) && markKey(l.markNo) === markKey(dmark));
+      const line = pickLine(exact.length ? exact : new Set(printed.map((l) => norm(l.markNo))).size === 1 ? printed : [], p);
       if (line) {
         const files = approvedFiles
           .filter((f) => drawingKey(f.drawingNo) === drawingKey(d.drawingNo))
@@ -369,6 +386,7 @@ export function buildMapping(input: MappingInput): MappingResult {
           qtyPerSet: line.qtyPerSet,
           file: file ? { id: file.id, revision: file.revision, sheet: file.sheet, fileName: file.fileName } : null,
           via,
+          utility: d.utility ?? null,
         };
         flags.push(...compare('approved', `drawing ${d.drawingNo}`, p, line, input.substitutions));
         if (!file) flags.push({ code: 'FILE_MISSING', blocking: false, text: `Approved drawing ${d.drawingNo} file not uploaded` });
@@ -389,6 +407,20 @@ export function buildMapping(input: MappingInput): MappingResult {
       approved = { drawingId: d.id, drawingNo: d.drawingNo, revision: d.revision, mark: dmark, section: null, sectionKey: null, lengthMm: null, qtyPerSet: null, file: file ? { id: file.id, revision: file.revision, sheet: file.sheet, fileName: file.fileName } : null };
       flags.push({ code: 'ORDER_LEVEL', blocking: false, text: `Approved drawing ${d.drawingNo} has no line list yet: mark ${dmark} not checked against it` });
       if (!file) flags.push({ code: 'FILE_MISSING', blocking: false, text: `Approved drawing ${d.drawingNo} file not uploaded` });
+    }
+
+    // Sheet / page -> mark (backlog 1.6, Puja 09-12-2026): the mark is not on the library line list, but an approved sheet
+    // of the drawing lists it (marks / page map of the file) – linked to that sheet, not checked against the line list.
+    if (!approved && d && d.lines.length > 0) {
+      const onSheet = (f: DrawingFileRef) => [...f.marks, ...(f.pageMarks ?? [])].some((m) => m === dmark || (!!markKey(dmark) && markKey(m) === markKey(dmark)));
+      const file =
+        approvedFiles
+          .filter((f) => drawingKey(f.drawingNo) === drawingKey(d.drawingNo) && onSheet(f))
+          .sort((a, b) => cmpRev(a.revision, b.revision) || (a.orderId ? 0 : 1) - (b.orderId ? 0 : 1))[0] ?? null;
+      if (file) {
+        approved = { drawingId: d.id, drawingNo: d.drawingNo, revision: d.revision, mark: dmark, section: null, sectionKey: null, lengthMm: null, qtyPerSet: null, file: { id: file.id, revision: file.revision, sheet: file.sheet, fileName: file.fileName }, utility: d.utility ?? null };
+        flags.push({ code: 'ORDER_LEVEL', blocking: false, text: `Mark ${dmark} is on the approved sheet of ${d.drawingNo}${file.sheet ? ` (sheet ${file.sheet})` : ''}, not on its library line list: not checked against it` });
+      }
     }
 
     // Not in the library: the approved drawing that came with the PO (order level, no marks on file),
@@ -480,6 +512,9 @@ export function buildMapping(input: MappingInput): MappingResult {
       totalWtKg: p.totalWtKg,
       approved,
       approvedNo: approved?.drawingNo ?? p.drawingNo,
+      approvedMiss: approved ? null : !p.drawingNo ? 'NO_DRAWING_NO' : !d ? 'NOT_IN_LIBRARY' : 'MARK_NOT_ON_SHEET',
+      boughtOut: !!p.boughtOut,
+      drawingMark: dmark,
       production,
       indent: indentBy.get(mark) ?? [],
       jobs: jobsBy.get(mark) ?? [],
