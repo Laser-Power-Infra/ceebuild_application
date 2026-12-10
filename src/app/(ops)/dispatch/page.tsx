@@ -1,4 +1,5 @@
 import { getSessionUser } from '@/lib/auth/server';
+import { BomChip } from '@/components/BomChip';
 import { listRegister } from '@/modules/registers/server/query';
 import type { RegisterRow } from '@/modules/registers/columns';
 import { hubLang } from '@/lib/ui/hubServer';
@@ -39,7 +40,7 @@ export default async function Page() {
             const c = collState(inv);
             return [
               shortDate(s(d.dispatchDate)),
-              <Lnk key="o" href={`/orders/${d.orderId}?tab=dispatch`}>{s(d.poNumber) ?? `#${d.orderId}`}</Lnk>,
+              <span key="o"><Lnk href={`/orders/${d.orderId}?tab=dispatch`}>{s(d.poNumber) ?? `#${d.orderId}`}</Lnk> <BomChip orderId={d.orderId} /></span>,
               s(d.diNo) ?? '–',
               <span key="v" className="small">{[s(d.vehicleNo), s(d.lrNo)].filter(Boolean).join(' · ') || '–'}</span>,
               mt(n(d.wtKg)),
@@ -56,7 +57,7 @@ export default async function Page() {
         <Card title="Dispatch instructions (DI)">
           <Tbl
             head={['DI', 'Date', 'Order', 'DI wt', 'Dispatched']}
-            rows={dis.slice(0, 20).map((d) => [<span key="d" className="mono">{s(d.diNo)}</span>, shortDate(s(d.diDate)), <Lnk key="o" href={`/orders/${d.orderId}?tab=di`}>{s(d.poNumber)}</Lnk>, mt(n(d.wtKg)), mt(n(d.dispatchedKg))])}
+            rows={dis.slice(0, 20).map((d) => [<span key="d" className="mono">{s(d.diNo)}</span>, shortDate(s(d.diDate)), <span key="o"><Lnk href={`/orders/${d.orderId}?tab=di`}>{s(d.poNumber)}</Lnk> <BomChip orderId={d.orderId} /></span>, mt(n(d.wtKg)), mt(n(d.dispatchedKg))])}
             empty="No DI received yet."
           />
         </Card>

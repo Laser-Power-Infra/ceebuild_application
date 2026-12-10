@@ -1,6 +1,7 @@
 'use client';
 
 import { isAdminRole } from '@/lib/auth/session';
+import { BomChip } from '@/components/BomChip';
 import { can, isMoneyKey } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
@@ -76,6 +77,7 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
               <span className="inline-flex items-center gap-1">
                 <a href={`/orders/${r.id}`} className="font-semibold text-blue-700 hover:underline">{r.poNumber}</a>
                 {r.rework && <span className="rounded bg-violet-50 px-1 text-[10px] font-semibold text-violet-700" title={r.rework === 'Rework' ? 'Rework order (cost on the parent order)' : 'An open rework order hangs on this order'}>{r.rework}</span>}
+                <BomChip orderId={r.id} />
               </span>
             ),
           };

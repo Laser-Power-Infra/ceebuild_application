@@ -1,6 +1,7 @@
 'use client';
 
 import { isAdminRole } from '@/lib/auth/session';
+import { BomChip } from '@/components/BomChip';
 import { canEditRegister } from '@/lib/auth/permissions';
 import { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
@@ -27,7 +28,18 @@ export function RegisterTable({ register, orderId, role, onChanged }: { register
 
   const columns = useMemo(() => {
     const cols: DataColumn<RegisterRow>[] = registerColumns(register, !orderId).map((c) =>
-      c.key === 'poNumber' ? { ...c, render: (r) => <a className="font-bold text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a> } : c,
+      c.key === 'poNumber'
+        ? {
+            ...c,
+            // Puja 10-12-2026: BOM status + link under the PO on every register line (dispatch, DI, inspection, galvanising …).
+            render: (r) => (
+              <span className="flex flex-col items-start gap-0.5">
+                <a className="font-bold text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a>
+                <BomChip orderId={r.orderId} />
+              </span>
+            ),
+          }
+        : c,
     );
     if (register === 'dispatch' || register === 'invoice' || register === 'galv') {
       // Invoice / dispatch / galvanising challan copies (user 05-12-2026): open, or attach one (OCR read kept on the copy).

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { can } from '@/lib/auth/permissions';
 import { EMPTY_LABOUR, LabourPicker, labourMissing, type LabourValue } from './LabourPicker';
 import { attachEntryPhotoAction, entryLinesAction, entryMachinesAction, machineLinesAction, saveEntryAction, saveOtherAction, saveSplitAction } from '@/app/actions/dailyPlan';
@@ -317,6 +318,8 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
             </div>
             <div className="text-sm text-slate-700">
               {l.sectionLabel} · cut <b>{l.cutLengthMm} mm</b> · {l.opLabel}{(qr?.line || !machineId) && l.machineCode ? ` @ ${l.machineCode}` : ''} · {l.poNumber}
+              {/* Puja 10-12-2026: BOM status + link on every entry line. */}
+              {l.orderId ? <> <BomChip orderId={l.orderId} /></> : null}
               {l.priority && l.priority !== 'NORMAL' && <span className={`ml-1 rounded px-1 text-xs font-semibold ${l.priority === 'HIGH' ? 'bg-red-100 text-red-800' : 'bg-slate-100 text-slate-600'}`}>{l.priority === 'HIGH' ? 'High' : 'Low'}</span>}
               {l.partCode && <> · {l.partCode}</>}
               {l.partDrawingFileId && <> · <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}&mark=${encodeURIComponent(l.markNo)}`} target="_blank" rel="noreferrer">part drawing</a></>}

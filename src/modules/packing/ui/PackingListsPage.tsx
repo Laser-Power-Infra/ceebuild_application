@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { SALE_ITEMS_HEADING, splitSaleItems } from '@/lib/bom/saleItems';
 import { FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -95,6 +96,7 @@ export function PackingListsPage({ role, initialOrderId }: { role: string; initi
             <option value="">All orders</option>
             {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
           </select>
+          {orderId ? <div className="mt-1"><BomChip orderId={orderId} /></div> : null}
         </div>
         {canEdit && sources && (
           <>
@@ -124,6 +126,7 @@ export function PackingListsPage({ role, initialOrderId }: { role: string; initi
                 <div className="flex flex-wrap items-center gap-3 text-sm">
                   <button type="button" className="font-semibold text-blue-700 hover:underline" onClick={() => setOpen(open === l.id ? null : l.id)}>{l.listNo}</button>
                   <span className="text-slate-600">PO {l.poNumber} · {l.sourceLabel} · {l.listDate}</span>
+                  <BomChip orderId={l.orderId} />
                   <span className="text-slate-600">
                     {l.totals.pieces} pcs · structure black {fmtNum(l.totals.blackKg, 1)} kg · galv {l.totals.galvKg === null ? '–' : fmtNum(l.totals.galvKg, 1)} kg · {l.totals.bundles} bundle(s)
                     {l.totals.saleItemLines > 0 && ` · sale items ${l.totals.saleItemPieces} pcs (supplied separately, not in structure kg)`}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { FormError } from '@/components/Modal';
 import { fmtNum } from '@/components/ServerTable';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -55,6 +56,7 @@ export function ShopPlanPage({ initial }: { initial?: Awaited<ReturnType<typeof 
                   <tr key={o.orderId} className="border-t border-slate-100">
                     <td className="px-4 py-2">
                       <a href={`/orders/${o.orderId}`} className="font-semibold text-blue-700 hover:underline">{o.poNumber}</a>
+                      <div className="mt-0.5"><BomChip orderId={o.orderId} /></div>
                     </td>
                     <td className="px-4 py-2">{o.client ?? '–'}</td>
                     <td className="px-4 py-2 text-right tabular-nums">{fmtNum(o.remainingPieces, 0)}</td>

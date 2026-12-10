@@ -179,6 +179,8 @@ export interface EntryLine {
   cardLineId: number;
   cardNo: string;
   cardDate: string;
+  /** Order of the card line (BOM chip, Puja 10-12-2026). */
+  orderId?: number;
   poNumber: string;
   markNo: string;
   /** Part No. (4P-5 / BO-n / JB-n) shown next to the mark when set. */

@@ -1,4 +1,5 @@
 import { isAdminRole } from '@/lib/auth/session';
+import { BomChip } from '@/components/BomChip';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
@@ -136,6 +137,7 @@ function WhyEmpty({ why, vendor }: { why: InwardEmptyReason; vendor: string }) {
               {d.withPo ? ` (${d.withPo} with PO no.)` : ''} but is still a <b>Draft</b>. Issue the indent, then come back here.
             </span>
             <Link href={`/orders/${d.orderId}?tab=indent`} className={fix}>Fix – issue indent</Link>
+            <BomChip orderId={d.orderId} />
           </li>
         ))}
         {why.received.lines > 0 && (
@@ -224,7 +226,7 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
           },
           cells: {
             receipt: <b>{r.receiptNo}</b>,
-            order: <Link className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</Link>,
+            order: <><Link className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</Link> <BomChip orderId={r.orderId} /></>,
             lots: (
               <>
                 {r.lots.map((l) => (

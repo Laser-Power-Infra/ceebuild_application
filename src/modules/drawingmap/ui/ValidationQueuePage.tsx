@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { validationQueueAction } from '@/app/actions/drawingmap';
 import { Badge, Card } from '@/modules/rm/ui/parts';
 import type { ValidationQueueRow } from '../types';
@@ -46,6 +47,7 @@ export function ValidationQueuePage() {
                     <a href={`/orders/${r.orderId}?tab=mapping`} className="font-semibold text-blue-700 hover:underline">
                       {r.poNumber}
                     </a>
+                    <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
                   </td>
                   <td className="px-3 py-2">{r.client ?? '–'}</td>
                   <td className="px-3 py-2">{r.indentNo ?? '–'}</td>

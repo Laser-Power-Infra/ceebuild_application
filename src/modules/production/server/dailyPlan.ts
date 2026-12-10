@@ -986,6 +986,7 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       cardLineId: l.id,
       cardNo: o.card.cardNo,
       cardDate: day(o.card.cardDate),
+      orderId: l.orderId,
       poNumber: l.poNumber,
       markNo: l.markNo,
       partNo: partFor(parts, l.orderId, l.markNo, l.bomLineId)?.partNo ?? null,

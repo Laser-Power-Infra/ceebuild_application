@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { can } from '@/lib/auth/permissions';
 import { Button } from '@/components/ui/button';
 import { FormError } from '@/components/Modal';
@@ -117,7 +118,12 @@ export function OrderSetupListPage({ role }: { role: string }) {
               kickoff: r.kickoff ? 'Done' : '',
             },
             cells: {
-              po: <a className="font-semibold text-blue-700 underline" href={`/orders/${r.orderId}/setup`}>{r.po}</a>,
+              po: (
+                <>
+                  <a className="font-semibold text-blue-700 underline" href={`/orders/${r.orderId}/setup`}>{r.po}</a>
+                  <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
+                </>
+              ),
               due: dmy(r.due),
               review: <Badge tone={r.reviewStatus === 'APPROVED' ? 'green' : r.reviewStatus === 'SUBMITTED' ? 'amber' : r.reviewStatus === 'RETURNED' ? 'red' : 'grey'}>{r.reviewStatus}</Badge>,
             },
@@ -185,6 +191,7 @@ export function MasterPlanPage({ role, initial }: { role: string; initial?: Awai
                   </td>
                   <td className={td}>
                     <a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.po}</a>
+                    <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
                   </td>
                   <td className={td}>{r.client}</td>
                   <td className={`${td} text-xs`}>{r.status}</td>

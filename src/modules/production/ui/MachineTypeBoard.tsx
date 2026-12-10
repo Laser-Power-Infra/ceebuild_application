@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { BomChip } from '@/components/BomChip';
 import { isAdminRole } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 import { PO_AWAITED_BADGE, SHORT_SUPPLY_BADGE, filterRows, loadTone, mapKey, typeLabel, type BoardFilter } from '@/lib/factory/machineTypeBoard';
@@ -148,6 +149,7 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
                       <td className="p-1">
                         <a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.po}</a>
                         <Badges awaited={r.poAwaited} short={r.shortSupply} />
+                        <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
                         <div className="text-slate-500">{r.client ?? ''}</div>
                       </td>
                       <td>{r.sectionLabel}</td>

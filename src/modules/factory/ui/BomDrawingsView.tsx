@@ -3,6 +3,9 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { pageRequires } from '@/lib/useCanEdit';
 import { orderClientLabel } from '@/lib/orders/clientRef';
+import { BomChip } from '@/components/BomChip';
+import { bomStatusFor } from '@/lib/bom/statusDb';
+import type { BomStatus } from '@/lib/bom/chip';
 
 
 
@@ -37,6 +40,8 @@ export async function BomDrawingsView() {
     ORDER BY o.id DESC`);
   const inProd = (r: Row) => r.cards > 0 || r.entries > 0;
   const sorted = [...rows].sort((a, b) => Number(inProd(b)) - Number(inProd(a)));
+  // Puja 10-12-2026: BOM status + link per order (one read for the list).
+  const bom = await bomStatusFor(rows.map((r) => r.id)).catch(() => new Map<number, BomStatus>());
   const td = 'px-2 py-1.5 align-top';
   return (
     <div className="space-y-3">
@@ -62,6 +67,7 @@ export async function BomDrawingsView() {
                 <td className={td}>
                   <div className="font-semibold">{r.poNumber}</div>
                   <div className="text-slate-500">{r.docketNo ?? ''}</div>
+                  <BomChip orderId={r.id} status={bom.get(r.id)} />
                 </td>
                 <td className={td}>
                   {orderClientLabel({ client: r.client, state: r.state, project: r.project })}

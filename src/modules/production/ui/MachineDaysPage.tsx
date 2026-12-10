@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { cellTone, type CellOrder } from '@/lib/planning/machineDays';
 import type { MachineDayPlan } from '@/modules/production/server/machineDays';
 import { OPERATION_LABELS, isOperation } from '@/lib/planning/machines';
@@ -140,6 +141,7 @@ export function MachineDaysPage({ data, error }: { data: MachineDayPlan | null; 
                     <a className="text-blue-700 underline" href={`/orders/${o.orderId}`}>
                       {o.po}
                     </a>
+                    <div className="mt-0.5"><BomChip orderId={o.orderId} /></div>
                   </td>
                   <td className="p-1">{o.client ?? '–'}</td>
                   <td className="p-1">{o.marks.join(', ')}</td>

@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
+import { BomChip, refreshBomStatus } from '@/components/BomChip';
 import { confirmBomAction } from '@/app/actions/bom';
 import { askPujaPlanExtraAction, generateReceiptPlanAction, planFromReceiptsAction } from '@/app/actions/dailyPlan';
 import { decideLotAction } from '@/app/actions/rm';
@@ -150,7 +151,7 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
             {pv.orders.map((o) => (
               <Fragment key={o.orderId}>
                 <tr className="border-t align-top">
-                  <td className="p-1"><a className="font-semibold text-blue-700 underline" href={`/orders/${o.orderId}`}>{o.poNumber}</a><div className="text-slate-500">{o.client ?? ''}{o.deliveryDue ? ` · due ${dmy(o.deliveryDue)}` : ''}</div></td>
+                  <td className="p-1"><a className="font-semibold text-blue-700 underline" href={`/orders/${o.orderId}`}>{o.poNumber}</a><BomChip orderId={o.orderId} className="ml-1" /><div className="text-slate-500">{o.client ?? ''}{o.deliveryDue ? ` · due ${dmy(o.deliveryDue)}` : ''}</div></td>
                   <td>{o.priority}</td>
                   <td>{o.role === 'RECEIPT' ? 'Material came for it' : o.role === 'OFFCUT' ? 'Offcut use (MC received, no indent yet)' : 'Approved by Puja'}</td>
                   <td>
@@ -158,7 +159,7 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
                       <>
                         <span className="rounded bg-amber-100 px-1 font-semibold text-amber-900">Provisional – {o.bomStatus === 'NONE' ? 'no BOM' : o.flaggedRows ? `Draft, ${o.flaggedRows} row(s) with issues` : 'Draft'}</span>
                         {o.flaggedRows > 0 && <button className="ml-1 text-blue-700 underline" onClick={() => setOpen((x) => ({ ...x, [o.orderId]: !x[o.orderId] }))}>{open[o.orderId] ? 'hide issues' : 'show issues'}</button>}
-                        <div className="mt-1"><ValidateBom orderId={o.orderId} uploadId={o.uploadId} flaggedRows={o.flaggedRows} admin={admin} onDone={(ok, t) => (msg(ok ? 'green' : 'red', `${o.poNumber}: ${t}`), ok && load())} /></div>
+                        <div className="mt-1"><ValidateBom orderId={o.orderId} uploadId={o.uploadId} flaggedRows={o.flaggedRows} admin={admin} onDone={(ok, t) => (msg(ok ? 'green' : 'red', `${o.poNumber}: ${t}`), ok && (refreshBomStatus(o.orderId), load()))} /></div>
                         <div className="text-amber-800">Validate BOM to make cards</div>
                       </>
                     ) : <span className="text-green-700">✓ Correct</span>}
@@ -252,7 +253,7 @@ export function LotDecisions({ rows, admin, onDone }: { rows: LotDecisionRow[]; 
             {rows.map((r) => (
               <tr key={r.lotId} className="border-t align-top">
                 <td className="p-1">{r.receiptNo}<div className="text-slate-500">{dmy(r.receiptDate)} · {r.supplier ?? '–'}</div></td>
-                <td><a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a></td>
+                <td><a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a> <BomChip orderId={r.orderId} /></td>
                 <td>{r.section}</td>
                 <td>{r.orderedLengthMm} / <b>{r.measuredLengthMm}</b></td>
                 <td>{r.nos}</td>

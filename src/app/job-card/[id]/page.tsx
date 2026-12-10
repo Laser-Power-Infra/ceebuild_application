@@ -4,6 +4,9 @@ import { code39Bars } from '@/lib/code39';
 import { PrintButton } from './PrintButton';
 import { markLabel } from '@/lib/assembly/partNo';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
+import { BomChip } from '@/components/BomChip';
+import { bomStatusFor } from '@/lib/bom/statusDb';
+import { bomPrintText, type BomStatus } from '@/lib/bom/chip';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Job card · Ceebuild' };
@@ -15,6 +18,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   if (!Number.isInteger(n) || n <= 0) notFound();
   const c = await jobCardPrint(n).catch(() => null);
   if (!c) notFound();
+  const bom = await bomStatusFor(c.orders.map((o) => o.id)).catch(() => new Map<number, BomStatus>());
   const bc = code39Bars(c.cardNo);
   const cell = 'border border-black px-1.5 py-1 align-top';
   return (
@@ -38,6 +42,20 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <div>
             State <b>{c.state ?? 'State missing'}</b> · Project ref. <b>{c.projectRef ?? 'Project ref. missing'}</b>
           </div>
+          {/* Puja 10-12-2026: BOM of the order(s) – text in print, the link on screen only. */}
+          {c.orders.map((o) => {
+            const s = bom.get(o.id);
+            if (!s) return null;
+            const po = c.orders.length > 1 ? o.poNumber : null;
+            return (
+              <div key={`bom-${o.id}`}>
+                <span className="hidden print:inline">{bomPrintText(s, { po })}</span>
+                <span className="no-print">
+                  <BomChip orderId={o.id} status={s} po={po} />
+                </span>
+              </div>
+            );
+          })}
           <div>
             Started {new Date(c.startedAt).toLocaleString('en-IN')} by {c.startedBy ?? '–'} · Machine {c.machineCode ?? '________'} · Status {c.status === 'IN_PROGRESS' ? 'In progress' : 'Closed'}
           </div>
