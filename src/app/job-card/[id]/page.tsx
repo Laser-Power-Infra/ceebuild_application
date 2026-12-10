@@ -127,6 +127,15 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                         {l.partDrawingId && <a className="text-blue-700 underline" href={`/api/generated-drawings/${l.partDrawingId}`}>part drg</a>}{' '}
                         {l.assemblyDrawingId && <a className="text-blue-700 underline" href={`/api/generated-drawings/${l.assemblyDrawingId}`}>assembly drg</a>}
                       </div>
+                      {/* Approved drawing next to the part drawing (Puja 10-12-2026): latest revision, older ones superseded. */}
+                      {l.approved && (
+                        <div className={l.approved.state === 'MISSING' ? 'font-bold text-red-700' : l.approved.state === 'LETTER' ? 'text-amber-700' : ''}>
+                          {l.approved.href ? <a className="underline" href={l.approved.href}>{l.approved.label}</a> : l.approved.label}
+                          {l.approved.state !== 'AVAILABLE' && <span className="no-print"> – <a className="underline" href={l.approved.uploadHref}>upload</a></span>}
+                          {l.approved.superseded.map((s) => <span key={s.revision} className="no-print text-[9px] text-gray-500"> <a href={s.href}>r{s.revision} Superseded</a></span>)}
+                          {l.approved.toConfirm.map((f) => <div key={f.href} className="text-amber-700"><a className="underline" href={f.href}>Approved drawing (to confirm) – {f.fileName}</a>{f.orderLevel ? ' (order-level, to confirm)' : ''}</div>)}
+                        </div>
+                      )}
                       {l.holdReason && <div className="font-bold">HOLD: {l.holdReason}</div>}
                     </td>
                     <td className={cell} rowSpan={l.steps.length}>{l.memberName}</td>

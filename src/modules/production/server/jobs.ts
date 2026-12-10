@@ -852,6 +852,12 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     return c && c.status === 'CONFIRMED' ? c.code : null;
   };
   const parts = await partIndexFor(orders.map((o) => o.id));
+  // Approved drawing of each mark next to its part drawing (Puja 10-12-2026): latest approved revision, older ones
+  // "Superseded", red "not available – upload", client files attached to confirm.
+  const { approvedForOrderMarks } = await import('@/modules/drawingmap/server/approvedLink');
+  const { jobCardApproved } = await import('@/lib/drawingmap/jobCardApproved');
+  const apprBy = new Map<number, Awaited<ReturnType<typeof approvedForOrderMarks>>>();
+  for (const o of orders) apprBy.set(o.id, await approvedForOrderMarks(o.id).catch(() => new Map()));
   const lines = cards.flatMap((x) => {
     const share = x.job.bars ? x.bars / x.job.bars : 0;
     const dl = links.get(x.job.orderId)!;
@@ -872,6 +878,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
       steps: (l.steps as unknown as JobStep[]) ?? [],
       holdReason: l.holdReason,
       partCode: codeOf(x.job.orderId, l.markNo, l.lengthMm),
+      approved: jobCardApproved(apprBy.get(x.job.orderId)?.get(l.markNo.trim().toUpperCase()) ?? null),
     }));
   });
   const byCode = new Map<string, JobCardPrint['partCodes'][number]>();

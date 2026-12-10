@@ -17,6 +17,8 @@ import {
 } from '@/lib/drawingmap/mapping';
 import { syncOrderDocuments } from './files';
 import { approvedViaMap } from './approvedRefs';
+import { approvedNosFor, toConfirmFiles } from './approvedLink';
+import { clientNo, type ToConfirmFile } from '@/lib/drawingmap/approvedLink';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { refId } from '@/lib/planning/partCodes';
 
@@ -28,6 +30,8 @@ export interface OrderMapping extends MappingResult {
   bomUploadId: number | null;
   bomStatus: string | null;
   indent: { id: number; indentNo: string; status: string; createdAt: string; validation: ReturnType<typeof indentValidation> } | null;
+  /** Client files attached "to confirm" (unclear drawing no. / revision), per mark or order-level (Puja 10-12-2026). */
+  toConfirm?: ToConfirmFile[];
 }
 
 const SYNC_BUDGET_MS = 10_000;
@@ -94,6 +98,9 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
     if (no && !bomOfDrawing.has(drawingKey(no))) bomOfDrawing.set(drawingKey(no), b.id);
   }
 
+  // Client-approved drawing per line (Puja 10-12-2026): approved no. on the line > assembly sheet > the order's only
+  // approved drawing set; our production / part drawing no. is never taken as the approved one.
+  const links = await approvedNosFor(orderId, pieces, db);
   const mapPieces: MapPiece[] = pieces.map((p, i) => {
     const raw = raws[i];
     const line = lineById.get(Number(raw.itemBomLineId));
@@ -103,18 +110,25 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
     let itemKey: string;
     let itemLabel: string;
     // Drawing no. set by "Fix line" (M14, Puja 06-12-2026) wins over the one read from the BOM.
-    const fixedNo = typeof raw.fixDrawingNo === 'string' && raw.fixDrawingNo.trim() ? raw.fixDrawingNo.trim() : null;
+    const fixedNo = clientNo(raw.fixDrawingNo);
+    const link = links.get(p.id);
     if (bom) {
-      drawingNo = fixedNo ?? line?.group?.drawingNo ?? (typeof raw.drawingNo === 'string' ? raw.drawingNo : null) ?? bom.drawing?.drawingNo ?? bom.drawingRef;
+      drawingNo =
+        fixedNo ??
+        clientNo(raw.approvedDrawingNo) ??
+        clientNo(line?.group?.drawingNo) ??
+        clientNo(raw.drawingNo) ??
+        clientNo(bom.drawing?.drawingNo) ??
+        clientNo(bom.drawingRef) ??
+        (link && link.source !== 'LINE' ? link.drawingNo : null);
       drawingMark = norm(line?.markNo) || norm(p.markNo);
       const it = itemById.get(bom.itemId);
       const structure = line?.group?.name ?? (typeof raw.structure === 'string' ? raw.structure : null);
       itemKey = `bom:${bom.id}|${structure ?? ''}`;
       itemLabel = [it?.ourItemName || it?.itemNameParty || bom.structureType || `Item BOM #${bom.id}`, structure].filter(Boolean).join(' · ');
     } else {
-      const hint = fixedNo ?? raw.Drawing ?? raw.drawing ?? raw['Drawing No'];
-      const s = splitMark(p.markNo ?? '', p.lengthMm, typeof hint === 'string' ? hint : null);
-      drawingNo = s.drawingNo;
+      const s = splitMark(p.markNo ?? '', p.lengthMm, link?.drawingNo ?? null);
+      drawingNo = link?.drawingNo ?? null;
       drawingMark = s.mark;
       const d = drawingNo ? libByKey.get(drawingKey(drawingNo)) : undefined;
       itemKey = `dwg:${drawingKey(drawingNo) || 'NONE'}`;
@@ -218,11 +232,13 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
     const c = codes.get(refId(orderId, r.markNo, r.lengthMm));
     r.partCode = c ? `${c.code}${c.status === 'CONFIRMED' ? '' : ' (suggested)'}` : null;
   }
+  const toConfirm = await toConfirmFiles(orderId, db).catch(() => [] as ToConfirmFile[]);
   return {
     orderId,
     bomUploadId: upload.id,
     bomStatus: upload.status,
     indent: indent ? { id: indent.id, indentNo: indent.indentNo, status: indent.status, createdAt: indent.createdAt, validation: indentValidation(indent, indentRow?.bomUploadId === upload.id ? result.rows : []) } : null,
     ...result,
+    toConfirm,
   };
 }

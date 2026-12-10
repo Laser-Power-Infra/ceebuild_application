@@ -13,6 +13,8 @@ import { Badge, Card, LINE_TYPE_LABEL, Notice, type Tone } from '@/modules/rm/ui
 import type { OrderMapping } from '../server/load';
 import { STAGES, type MappingRow } from '../types';
 import { DrawingLink } from './DrawingLink';
+import { ToConfirmLinks, uploadHref } from './ApprovedDrawingCell';
+import { toConfirmForMark } from '@/lib/drawingmap/toConfirm';
 import { UploadDrawingDialog } from './UploadDrawingDialog';
 import { QuotedVsApprovedPanel } from './QuotedVsApprovedPanel';
 import { ApprovalDrawingsPanel } from './ApprovalDrawingsPanel';
@@ -325,8 +327,19 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
                         </span>
                       </div>
                     ) : (
-                      <span className="text-slate-400">{r.approvedNo ?? '–'}</span>
+                      // Puja 10-12-2026: never a bare drawing no. – red "not available – upload", plus any client file
+                      // attached to this mark / the order "to confirm" (drawing no. / revision not clear).
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-semibold text-rose-700">
+                          Approved drawing not available{r.approvedNo ? ` (${r.approvedNo})` : ''} –{' '}
+                          <a href={uploadHref(r.approvedNo)} className="underline">
+                            upload
+                          </a>
+                        </span>
+                        <ToConfirmLinks files={toConfirmForMark(m?.toConfirm ?? [], r.markNo)} />
+                      </div>
                     )}
+                    {r.approved && <ToConfirmLinks files={toConfirmForMark(m?.toConfirm ?? [], r.markNo)} />}
                   </td>
                   <td className="px-2 py-1">
                     {r.production ? (

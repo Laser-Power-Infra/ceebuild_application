@@ -8,6 +8,7 @@ import { approvePartsAction, askClientPartAction, commentPartAction, dvGenerateP
 import type { DvListGroup, DvListTab, dvValidationList } from '@/modules/drawingValidation/server/service';
 import { Badge, type Tone } from '@/modules/rm/ui/parts';
 import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
+import { ToConfirmLinks, uploadHref } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 type View = Awaited<ReturnType<typeof dvValidationList>>;
 
@@ -160,7 +161,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
                         <td className="whitespace-nowrap px-2 py-2"><div className="font-semibold">{r.partCode ?? r.mark}</div>{r.partCode && <div className="text-slate-500">mark {r.mark}</div>}</td>
                         <td className="max-w-[16rem] px-2 py-2">{r.member ?? '–'}</td>
                         <td className="px-2 py-2 tabular-nums">{r.qty ?? '–'}</td>
-                        <td className="px-2 py-2">{r.approvedDrawing ? <DrawingLink href={r.approvedDrawing.url}>{r.approvedDrawing.label}</DrawingLink> : <span className="font-semibold text-rose-700">Not mapped</span>}</td>
+                        <td className="px-2 py-2">{r.approvedDrawing ? <DrawingLink href={r.approvedDrawing.url}>{r.approvedDrawing.label}</DrawingLink> : <span className="font-semibold text-rose-700">Approved drawing not available – <a href={uploadHref(null)} className="underline">upload</a> <span className="font-normal">(not mapped)</span></span>}<ToConfirmLinks files={r.approvedToConfirm} /></td>
                         <td className="px-2 py-2">{r.partDrawing ? <DrawingLink href={r.partDrawing.url}>{r.partDrawing.label}</DrawingLink> : <span className="text-amber-700">Not generated yet</span>}</td>
                         <td className="px-2 py-2"><Badge tone={TONE[r.tab]}>{statusOf(r)}</Badge>{r.comment && (r.tab === 'COMMENTS' || r.tab === 'QUERY') && <div className="mt-1 max-w-[16rem] text-slate-600">“{r.comment}”</div>}</td>
                         <td className="whitespace-nowrap px-2 py-2">

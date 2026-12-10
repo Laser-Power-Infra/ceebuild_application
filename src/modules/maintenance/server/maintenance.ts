@@ -39,6 +39,7 @@ import { ORDER9_M1M2_LABEL, runOrder9M1M2 } from './jobOrder9M1M2';
 import { BOM_TASKS_LABEL, runBomValidateTasks } from './jobBomValidateTasks';
 import { MAIL_JOBCARDS_33_INPUT_HELP, MAIL_JOBCARDS_33_LABEL, runMailJobCards33 } from './jobMailJobCards33';
 import { ORDER29_LABEL, runOrder29Drawings } from './jobOrder29Drawings';
+import { APPROVED_DRG_INPUT_HELP, APPROVED_DRG_LABEL, APPROVED_DRG_TASK_SOURCE, runApprovedDrg1012 } from './jobApprovedDrg1012';
 import { ZINC_MAP_LABEL, runZincMap } from './jobZincMap';
 import { ABS_PARTS_INPUT_HELP, ABS_PARTS_LABEL, runAbsPartsReuse } from './jobAbsPartsReuse';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
@@ -105,6 +106,14 @@ export const JOBS = {
     tag: 'order29-drawings',
     input: 'library=create – also make the Approved Drawing Library row RDSS/ASSAM/22 (APPROVED, sheet = the file found; only when the file is found; its line list / hole details are then entered from the sheet). Empty = file linked to both orders at order level only.',
     backup: ['drawing_files', 'bom_pieces', 'section_master', 'item_master', 'approved_drawings'],
+  },
+  APPROVED_DRG_1012: {
+    label: APPROVED_DRG_LABEL,
+    files: [] as string[],
+    run: runApprovedDrg1012,
+    tag: 'approved-drg-1012',
+    input: APPROVED_DRG_INPUT_HELP,
+    backup: ['drawing_files', 'bom_pieces', 'approved_drawings', 'admin_tasks', 'order_documents'],
   },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -419,6 +428,31 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const iids = await ids('item_master');
         if (bim && iids.length) im = (await c.query(`UPDATE item_master x SET status = b.status, section_key = b.section_key, confirmed_by = b.confirmed_by, confirmed_at = b.confirmed_at, updated_at = now() FROM ${bim} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [iids])).rowCount ?? 0;
         done.push(`${df.rowCount} linked drawing row(s) and ${ad.rowCount} library row(s) deleted; ${bp} BOM line(s), ${sm + (sn.rowCount ?? 0)} section master row(s) (${sn.rowCount} added deleted) and ${im} item(s) restored (BOM issue flags refresh on the next re-check / Correct BOM)`);
+      }
+      // Approved drawings (APPROVED_DRG_1012): the run's open tasks, added library rows, drawing files and mail documents
+      // go; drawing files / library rows / BOM lines it changed come back from the run's copy (ids from its edit-logs;
+      // rows written through a login-style helper carry "<run user> (maintenance)").
+      if (r.job === 'APPROVED_DRG_1012') {
+        const changed = async (t: string) =>
+          (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND (user_name = $2 OR user_name LIKE $2 || ' (%') AND old_value IS DISTINCT FROM 'NONE (New Record)'`, [t, r.run_user])).rows.map((x) => x.id);
+        const tk = await c.query('DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = $2 AND source = $3', [r.run_user, 'OPEN', APPROVED_DRG_TASK_SOURCE]);
+        let bp = 0;
+        let df = 0;
+        let ad = 0;
+        const bbp = bk('bom_pieces');
+        const pids = await changed('bom_pieces');
+        if (bbp && pids.length) bp = (await c.query(`UPDATE bom_pieces x SET raw = b.raw FROM ${bbp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [pids])).rowCount ?? 0;
+        const bdf = bk('drawing_files');
+        const fids = await changed('drawing_files');
+        if (bdf && fids.length)
+          df = (await c.query(`UPDATE drawing_files x SET kind = b.kind, drawing_no = b.drawing_no, revision = b.revision, sheet = b.sheet, status = b.status, superseded_by_id = b.superseded_by_id, meta = b.meta FROM ${bdf} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [fids])).rowCount ?? 0;
+        const bad = bk('approved_drawings');
+        const aids = await changed('approved_drawings');
+        if (bad && aids.length) ad = (await c.query(`UPDATE approved_drawings x SET status = b.status, approval_letter_no = b.approval_letter_no, approval_date = b.approval_date FROM ${bad} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [aids])).rowCount ?? 0;
+        const nf = await c.query('DELETE FROM drawing_files WHERE uploaded_by_name = $1', [r.run_user]);
+        const nl = await c.query('DELETE FROM approved_drawings WHERE created_by_name = $1', [r.run_user]);
+        const nd = await c.query('DELETE FROM order_documents WHERE uploaded_by_name = $1', [r.run_user]);
+        done.push(`${tk.rowCount} open task(s), ${nl.rowCount} library row(s), ${nf.rowCount} drawing file row(s) and ${nd.rowCount} mail document(s) of the run deleted; ${bp} BOM line(s), ${df} drawing file(s) and ${ad} library row(s) restored (AI review records of the run stay in the Fix list)`);
       }
       // RM lot allocation (LOT_ALLOC_0612): the rows the run wrote go (the lots fall back to their receipt's order).
       if (r.job === 'LOT_ALLOC_0612' && (await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {

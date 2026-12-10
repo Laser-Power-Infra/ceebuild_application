@@ -43,6 +43,26 @@ export interface ApprovedRef {
   state: ApprovedState;
   /** Approved via (item): the item drawing whose sheet / approval link is shown (null = the drawing's own sheet). */
   via?: string | null;
+  /** Older revisions of the same drawing on file, newest first – shown "Superseded" (Puja 10-12-2026). */
+  superseded?: { revision: string; href: string }[];
+  /** Client files attached to the mark while their drawing no. / revision is not clear (Puja 10-12-2026). */
+  toConfirm?: import('./toConfirm').ToConfirmFile[];
+  /** Which linking rule gave the drawing no. (line / assembly sheet / order's only set). */
+  source?: import('./approvedLink').LinkSource | null;
+}
+
+/** Older revisions on file of the shown drawing (any status), newest first, one per revision. */
+export function supersededFiles(drawingNo: string, shownRevision: string | null, files: (ApprovedFileRow & { status: string })[], orderId: number | null = null): { revision: string; href: string }[] {
+  const k = drawingKey(drawingNo);
+  const out = new Map<string, { revision: string; href: string; id: number }>();
+  for (const f of files) {
+    if (drawingKey(f.drawingNo) !== k || !(f.orderId === null || f.orderId === orderId)) continue;
+    const older = shownRevision !== null ? cmpRev(f.revision, shownRevision) > 0 : f.status === 'SUPERSEDED';
+    if (!older) continue;
+    const cur = out.get(f.revision);
+    if (!cur || f.id > cur.id) out.set(f.revision, { revision: f.revision, href: fileLink(f.id), id: f.id });
+  }
+  return [...out.values()].sort((a, b) => cmpRev(a.revision, b.revision)).slice(0, 4).map(({ revision, href }) => ({ revision, href }));
 }
 
 /** An outside fallback link (Drive) – only http(s), never a storage key. */
@@ -108,15 +128,18 @@ export function pickApprovedRef(drawingNo: string, masters: MasterRow[], files: 
       };
     }
   }
+  const revision = m?.revision ?? f?.revision ?? null;
+  const superseded = supersededFiles(drawingNo, revision, files, orderId);
   return {
     drawingNo: m?.drawingNo ?? f?.drawingNo ?? drawingNo,
-    revision: m?.revision ?? f?.revision ?? null,
+    revision,
     client: m?.utility ?? null,
     letterNo: m?.approvalLetterNo ?? null,
     letterDate: m?.approvalDate ?? null,
     href: f ? fileLink(f.id) : null,
     fileId: f?.id ?? null,
     state: f ? 'AVAILABLE' : m ? 'AWAITING_FILE' : 'MISSING',
+    ...(superseded.length ? { superseded } : {}),
   };
 }
 

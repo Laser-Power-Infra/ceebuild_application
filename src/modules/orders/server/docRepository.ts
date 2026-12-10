@@ -95,7 +95,8 @@ const COLLECTORS: Record<string, Collector> = {
   Drawings: async (orderId) =>
     (await prisma.drawingFile.findMany({ where: { orderId }, orderBy: { id: 'asc' } })).map((f) => {
       const folder: RepoFolderKey = f.kind === 'PRODUCTION' ? '04_PROD_DRG' : '03_APPROVED_DRG';
-      const group = f.kind === 'APPROVED' ? 'Approved drawings' : f.kind === 'GTP' ? 'GTP' : f.kind === 'FOR_APPROVAL' ? 'Sent for approval (GA)' : 'Production drawings';
+      // APPROVED_TO_CONFIRM (Puja 10-12-2026): a client drawing whose no. / revision is still to be confirmed.
+      const group = f.kind === 'APPROVED' ? 'Approved drawings' : f.kind === 'APPROVED_TO_CONFIRM' ? 'Approved drawings – to confirm' : f.kind === 'GTP' ? 'GTP' : f.kind === 'FOR_APPROVAL' ? 'Sent for approval (GA)' : 'Production drawings';
       return {
         src: 'drg',
         id: f.id,
