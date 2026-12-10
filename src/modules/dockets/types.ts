@@ -27,6 +27,8 @@ export interface DocketItem {
   finish?: string | null;
   /** ENQUIRY | MANUAL | CONFIRMED */
   finishSource?: string | null;
+  /** Last selling price of the same item on an earlier docket (table only, never on the offer). */
+  oldPrice?: { price: string; unit: string | null; docketNo: string | null; date: string | null } | null;
   createdAt: string;
 }
 

@@ -22,7 +22,8 @@ export type DocketColumn =
       key: keyof DocketItem;
       label: string;
       width: number;
-      kind: 'text' | 'num' | 'choice';
+      /** info = read-only, not editable / pasted (Old selling price). */
+      kind: 'text' | 'num' | 'choice' | 'info';
       hidden?: boolean;
     };
 
@@ -39,6 +40,7 @@ export const DOCKET_COLUMNS: DocketColumn[] = [
   { key: 'weightPerPiece', label: 'Unit Wt', width: 92, kind: 'num' },
   { key: 'unitWtOfMemberKg', label: 'Member Wt (kg)', width: 124, kind: 'num' },
   { key: 'price', label: 'Price', width: 96, kind: 'num' },
+  { key: 'oldPrice', label: 'Old selling price', width: 150, kind: 'info' },
   { key: 'sectionMm', label: 'Section (mm)', width: 128, kind: 'text' },
   { key: 'sectionalWtKgMtr', label: 'Sect. Wt (kg/m)', width: 128, kind: 'num' },
   { key: 'lengthInMtr', label: 'Length (m)', width: 104, kind: 'num' },
@@ -51,7 +53,7 @@ export const DOCKET_COLUMNS: DocketColumn[] = [
 ];
 
 /** Item fields in display order (grid paste maps pasted columns onto the visible ones). */
-export const ITEM_COLUMN_KEYS = DOCKET_COLUMNS.filter((c) => c.kind !== 'fixed' && c.kind !== 'stack').map(
+export const ITEM_COLUMN_KEYS = DOCKET_COLUMNS.filter((c) => c.kind !== 'fixed' && c.kind !== 'stack' && c.kind !== 'info').map(
   (c) => c.key as keyof DocketItem
 );
 

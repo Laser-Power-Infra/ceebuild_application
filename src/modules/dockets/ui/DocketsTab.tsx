@@ -834,6 +834,18 @@ const DocketGroup = memo(function DocketGroup({ doc, items, showAll, active, cha
   const itemCell = (c: DocketColumn, item: DocketItem | null) => {
     if (c.kind === 'fixed' || c.kind === 'stack') return null;
     if (!item) return <div className="px-2.5 py-1.5 text-muted-foreground">{c.key === 'itemNameParty' && count === 0 ? 'No items' : '-'}</div>;
+    if (c.kind === 'info') {
+      // Old selling price + date (Minmoy 10-12-2026): read only, from the last earlier docket with the same item.
+      const o = item.oldPrice;
+      if (!o) return <div className="px-2.5 py-1.5 text-muted-foreground">-</div>;
+      const d = o.date ? new Date(`${o.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+      return (
+        <div className="px-2.5 py-1.5 leading-tight" title={`Last sold / quoted on ${o.docketNo ?? 'an earlier docket'}${d ? ` on ${d}` : ''}`}>
+          <div className="font-semibold tabular-nums">₹{Number(o.price).toLocaleString('en-IN', { maximumFractionDigits: 2 })}{o.unit ? <span className="font-normal text-slate-500">/{o.unit.toLowerCase()}</span> : null}</div>
+          <div className="text-[10px] text-slate-500">{d ?? ''}{o.docketNo ? ` · ${o.docketNo}` : ''}</div>
+        </div>
+      );
+    }
     const value = String(item[c.key] ?? '');
     const save = (next: string) => api.saveItem(doc, item, c.key, next);
     if (c.key === 'finish') {

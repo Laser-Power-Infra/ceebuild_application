@@ -3474,3 +3474,6 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - BOM check C3 (unit) fail is soft: Puja can Approve / Send back (older runs that were hard only because of C3 are approvable too, no re-run needed). Rule 223. No migration.
 
 - Docket costing "Item total (Rs)": a manual-priced line without a BOM costing now shows its offer value (qty x rate, marked "manual") instead of "–" (Stay Set Complete CEE-000548).
+
+### Old selling price column (10-12-2026, Minmoy)
+- Costing & offers (dockets table): new read-only column "Old selling price" after Price = the last price of the same item on an earlier docket (same party item name, else same our item name + size) with its date and docket no. (`src/modules/dockets/server/oldPrice.ts`). Not on the offer page / PDF. Test: CEE-000548 Stay Set Complete shows Rs 3,250/Nos, 26 Aug 2026, CEE-000327. No migration.

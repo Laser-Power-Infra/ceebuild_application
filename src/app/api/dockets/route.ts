@@ -1,6 +1,7 @@
 import { isAdminRole } from '@/lib/auth/session';
 import { autoPriceDocket, draftPrices } from '@/modules/enquiry/server/autoCost';
 import { manualPrices } from '@/lib/manualPrice';
+import { oldSellingPrices } from '@/modules/dockets/server/oldPrice';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser, auditUser, pickFields, EDITOR_ROLES, ADMIN_ROLES } from '@/lib/auth/server';
@@ -103,6 +104,13 @@ export async function GET(req: Request) {
       for (const d of docketsWithItems) d.items = d.items.map((i) => (manual[i.id] ? { ...i, manualPrice: manual[i.id] } : i)) as typeof d.items;
     } catch (e) {
       console.error('[dockets] manual prices', e);
+    }
+    // Old selling price of the same item on an earlier docket (Minmoy 10-12-2026): table only, never on the offer.
+    try {
+      const old = await oldSellingPrices(docketsWithItems.flatMap((d) => d.items));
+      for (const d of docketsWithItems) d.items = d.items.map((i) => (old[i.id] ? { ...i, oldPrice: old[i.id] } : i)) as typeof d.items;
+    } catch (e) {
+      console.error('[dockets] old prices', e);
     }
 
     let stateOptionsList: string[] = [];
