@@ -8,6 +8,7 @@ import { UserError } from '@/lib/actionResult';
 import { toNum } from '@/lib/bom/parse';
 import { getPlanSettings } from '@/modules/settings/server';
 import { assertDispatchCleared, assertGalvReleased } from '@/modules/qap/server/guard';
+import { assertPoInFor } from '@/modules/orders/server/poAwaited';
 import { assertLcDispatchOk } from '@/modules/accounts/server/lcbgGate';
 import { requireVendor } from '@/modules/vendor/server/master';
 import { assertGalvaniserAllowed } from '@/modules/vendor/server/galvOptions';
@@ -158,6 +159,8 @@ async function addDi(tx: Tx, orderId: number, i: Input, user: AuthUser) {
 }
 
 async function addDispatch(tx: Tx, orderId: number, i: Input, user: AuthUser) {
+  // Backlog 3.10 (Puja 08-12-2026): a PO-awaited order's lines are provisional – no dispatch before the fresh PO.
+  await assertPoInFor(tx, orderId, 'DISPATCH');
   // QAP hold point 7.1: no dispatch before the dispatch clearance is released (orders with a QAP).
   await assertDispatchCleared(tx, orderId);
   // ACC-02: LC order – no dispatch on an expired LC, past the last shipment date or short of balance.
@@ -261,6 +264,8 @@ async function addInvoice(tx: Tx, orderId: number, i: Input, user: AuthUser) {
     dispatchId = d.id;
     if (wtKg === null && d.wtKg) wtKg = d.wtKg.toNumber();
   }
+  // Backlog 3.10: no invoice on provisional lines (PO awaited) – the reason and what clears it are in the message.
+  await assertPoInFor(tx, orderId, 'INVOICE');
   // QAP hold point 7.1: no invoice before the dispatch clearance is released with the DCC (F-08) on file.
   await assertDispatchCleared(tx, orderId, { what: 'Invoice', dispatchId });
   const invoiceDate = reqDate(i.date, 'Invoice date');

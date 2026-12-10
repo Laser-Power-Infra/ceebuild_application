@@ -284,6 +284,8 @@ function NewCallDialog({ view, onClose, onSave }: { view: OrderInspectionView; o
           <span className="text-xs text-slate-600">
             {lines.length} mark(s) · {fmt(lines.reduce((s, l) => s + l.inspQty, 0))} pcs · {fmt(kg, 1)} kg
           </span>
+          {/* Backlog 3.10: no silent disabled button. */}
+          {!lines.length && <span className="text-xs font-semibold text-amber-800">To save: enter the pieces of at least one mark.</span>}
           <Button
             className="ml-auto"
             disabled={saving || !lines.length}
@@ -408,6 +410,7 @@ function CallCard({ call: c, orderId, canEdit, isAdmin, n8n, run }: { call: Call
                 >
                   <Send /> Send
                 </Button>
+                {!n8n && <span className="self-center text-[11px] text-rose-700">Mail (n8n) is not set up on the server – use “Mark as sent manually”.</span>}
                 <Button size="sm" variant="outline" onClick={() => setDialog('sent')}>Mark as sent manually</Button>
                 {isAdmin && (
                   <Button size="sm" variant="ghost" onClick={() => window.confirm('Reopen as draft? Approval is removed; the call no stays.') && run(moveInspectionCallAction(c.id, 'DRAFT', {}))}>

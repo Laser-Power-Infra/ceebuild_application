@@ -39,6 +39,7 @@ import { errOf, isFresh, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { cardJobContextAction, setCardJobAction } from '@/app/actions/dailyPlan';
 import { CardJobBar, StageJob, type CardJobContext } from './CardJob';
 import { McTag } from '@/modules/orders/ui/McTag';
+import { ProvisionalTag } from '@/modules/orders/ui/ProvisionalTag';
 import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 
 // Daily Plan (Puja / Admin every morning) -> production cards -> release (Puja build guide 01-12-2026).
@@ -365,6 +366,8 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
                     <button className={`${btn} bg-green-600 text-white`} disabled={busy || !p.cards.length} onClick={() => release(p)}>
                       Release{p.cards.some((c) => !c.validated) ? ` (${p.cards.filter((c) => c.validated).length}/${p.cards.length} validated)` : ''}
                     </button>
+                    {/* Backlog 3.10: never a silent disabled button. */}
+                    {!p.cards.length && <span className="self-center text-xs font-semibold text-amber-800">Release needs cards – Generate / Regenerate cards first.</span>}
                     <button className={`${btn} bg-red-50 text-red-700`} disabled={busy} onClick={() => confirm('Discard this draft?') && run(closePlanAction(p.id), () => 'Draft discarded.')}>Discard</button>
                   </>
                 )}
@@ -440,7 +443,7 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
                     <tbody>
                       {c.lines.map((l) => (
                         <tr key={l.id} className="border-t align-top">
-                          <td className="p-1">{l.poNumber}<div className="text-slate-500">{l.client}</div><McTag mc={mc.get(l.orderId)} orderId={l.orderId} /></td>
+                          <td className="p-1">{l.poNumber}<ProvisionalTag po={l.poNumber} /><div className="text-slate-500">{l.client}</div><McTag mc={mc.get(l.orderId)} orderId={l.orderId} /></td>
                           <td className="font-semibold"><PartMark markNo={l.markNo} partNo={l.partNo} hold={l.supplyHold} /><div className="font-normal text-slate-500">{l.member}</div></td>
                           <td>{l.partCode ?? '–'}</td>
                           <td>#{l.bomLineId}</td>

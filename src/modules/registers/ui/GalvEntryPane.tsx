@@ -45,10 +45,18 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const rows = (data?.rows ?? []).filter((r) => (direction === 'OUT' ? r.readyOut : r.pendingIn) > 0);
+  const held = (data?.rows ?? []).filter((r) => r.reasons?.length);
   const pickRows: PickRow[] = rows.map((r) => ({
     key: `${r.orderId}|${r.markNo}`,
     label: <><b>{r.poNumber}</b> · {r.markNo}</>,
-    detail: [r.section, r.unitWtKg ? `${r.unitWtKg} kg/pc` : null, direction === 'IN' && r.with ? `with ${r.with}` : null].filter(Boolean).join(' · '),
+    detail: [
+      r.section,
+      r.unitWtKg ? `${r.unitWtKg} kg/pc` : null,
+      direction === 'IN' && r.with ? `with ${r.with}` : null,
+      direction === 'OUT' && r.outsideReady ? `incl. ${r.outsideReady} cut outside (receipt-checked)` : null,
+      // Backlog 3.10: the reason pieces cannot all go, on the row itself (never a silent refusal on save).
+      direction === 'OUT' && r.reasons?.length ? `⚠ ${r.reasons.map((x) => x.text.split(' – ')[0]).join('; ')}` : null,
+    ].filter(Boolean).join(' · '),
     search: `${r.poNumber} ${r.markNo} ${r.section ?? ''} ${r.with ?? ''}`,
     available: direction === 'OUT' ? r.readyOut : r.pendingIn,
   }));
@@ -92,6 +100,20 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
         <label><input type="radio" checked={direction === 'IN'} onChange={() => (setDirection('IN'), setPick({}), setMoveKey(newMoveKey()))} /> Receive IN (sent, not back)</label>
       </div>
       <MaterialPicker rows={pickRows} value={pick} onChange={setPick} availableLabel={direction === 'OUT' ? 'Ready to send' : 'With galvaniser'} />
+      {direction === 'OUT' && held.length > 0 && (
+        <details className="rounded border border-amber-200 bg-amber-50 p-2 text-xs" open={held.length <= 5}>
+          <summary className="cursor-pointer font-semibold text-amber-900">Held back from galvanising OUT – {held.length} mark(s), with the reason and what clears it</summary>
+          <ul className="mt-1 list-disc pl-5">
+            {held.flatMap((r) =>
+              (r.reasons ?? []).map((x, i) => (
+                <li key={`${r.orderId}|${r.markNo}|${i}`}>
+                  <a className="font-semibold text-blue-700 underline" href={`/orders/${r.orderId}?tab=qa`}>{r.poNumber}</a> · {r.markNo}: {x.text} <span className="text-slate-600">To clear: {x.clears}</span>
+                </li>
+              )),
+            )}
+          </ul>
+        </details>
+      )}
       {!readOnly && direction === 'OUT' && (
         <>
           <div className="flex flex-wrap gap-2">
@@ -109,6 +131,11 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
             <button className="h-9 rounded bg-blue-600 px-3 font-semibold text-white disabled:opacity-50" disabled={busy || !lines.length || !h.vendorId || (basis === 'KANTA' && netKg === null)} onClick={() => void save()}>
               Save OUT – challan from Tally
             </button>
+            {(!lines.length || !h.vendorId || (basis === 'KANTA' && netKg === null)) && (
+              <span className="text-xs font-semibold text-amber-800">
+                To save: {[!lines.length && 'tick a mark and its pieces', !h.vendorId && 'choose the galvaniser', basis === 'KANTA' && netKg === null && 'confirm both kanta slips (or keep the computed kg)'].filter(Boolean).join(' · ')}.
+              </span>
+            )}
             <span className="text-xs text-slate-500">No challan no. here: the lot shows “Challan pending – from Tally” until the Tally job-work OUT / delivery note is linked. A packing list is made for each order. OUT only after release 4.1.</span>
           </div>
         </>
@@ -130,6 +157,11 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
             <button className="h-9 rounded bg-blue-600 px-3 font-semibold text-white disabled:opacity-50" disabled={busy || !Object.keys(pick).length || !h.challanNo || !h.vendorId} onClick={() => void save()}>
               Save IN challan
             </button>
+            {(!Object.keys(pick).length || !h.challanNo || !h.vendorId) && (
+              <span className="self-center text-xs font-semibold text-amber-800">
+                To save: {[!Object.keys(pick).length && 'tick a mark', !h.challanNo && 'the challan no.', !h.vendorId && 'the galvaniser'].filter(Boolean).join(' · ')}.
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-500">One challan per order for the ticked marks (same challan no.). IN never more than sent. Weights are taken on the challan when one order is ticked.</p>
         </>

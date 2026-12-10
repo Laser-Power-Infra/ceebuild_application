@@ -1,6 +1,8 @@
 import { counterOfferText, revisionValue } from '@/lib/orders/awaitedRevision';
 import { listAwaitedRevisions } from '@/modules/orders/server/awaitedRevision';
 import { awaitedRevisionFormAction } from '@/app/actions/awaitedRevision';
+import { isPoAwaitedNo } from '@/lib/orders/poAwaited';
+import { prisma } from '@/lib/prisma';
 
 const inr = (v: number) => v.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const dmy = (s: string | null) => (s ? s.slice(0, 10).split('-').reverse().join('-') : '–');
@@ -13,6 +15,8 @@ const field = { border: '1px solid #cbd5e1', borderRadius: 6, padding: '2px 6px'
 export async function AwaitedRevisionBox({ orderId, canDecide, money, ok, err }: { orderId: number; canDecide: boolean; money: boolean; ok?: string | null; err?: string | null }) {
   const rows = await listAwaitedRevisions(orderId).catch(() => null);
   if (!rows || (!rows.length && !ok && !err)) return null;
+  // Backlog 3.10: on a PO-awaited order the fresh PO converts the provisional lines (same lines) instead of adding one.
+  const provisional = isPoAwaitedNo((await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } }).catch(() => null))?.poNumber);
   return (
     <div id="awaited-revision" style={{ border: '1px solid #fcd34d', background: '#fffbeb', borderRadius: 10, padding: 12, margin: '12px 0' }}>
       <strong>Revision awaited – fresh PO / MC · {rows.filter((r) => r.status === 'AWAITED').length} open</strong>
@@ -49,13 +53,14 @@ export async function AwaitedRevisionBox({ orderId, canDecide, money, ok, err }:
                   Apply fresh PO to this order
                 </button>
               </form>
-              <p className="small muted" style={{ marginTop: 4 }}>Same PO no. = amendment on this order; another PO no. is saved on this order (Tally / mails map here). The revised line is added to the PO lines. Attach the PO copy / MC under Documents.</p>
+              <p className="small muted" style={{ marginTop: 4 }}>{provisional ? 'The provisional lines become the PO lines (same lines, every entry kept) and the fresh PO no. replaces the PO AWAITED placeholder (the old no. still finds the order). Attach the PO copy / MC under Documents.' : 'Same PO no. = amendment on this order; another PO no. is saved on this order (Tally / mails map here). The revised line is added to the PO lines. Attach the PO copy / MC under Documents.'}</p>
               <form action={awaitedRevisionFormAction} style={{ display: 'flex', gap: 6, marginTop: 4 }}>
                 <input type="hidden" name="id" value={r.id} />
                 <input type="hidden" name="orderId" value={orderId} />
                 <input type="hidden" name="op" value="cancel" />
                 <input name="reason" placeholder="reason to cancel the revision" style={{ ...field, minWidth: 220 }} />
                 <button type="submit" className="small" style={{ border: '1px solid #cbd5e1', background: '#fff', borderRadius: 6, padding: '2px 8px' }}>Cancel revision</button>
+                {provisional && <span className="small muted">Cancelling lists every entry made on the provisional lines for the Admin to decide (My tasks › To do).</span>}
               </form>
             </>
           )}

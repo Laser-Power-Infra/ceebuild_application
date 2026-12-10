@@ -4,6 +4,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { poNoKey } from '@/lib/orders/poNumber';
 import { freshPoPlan, type AwaitedRevision, type CounterOffer, type FreshPoInput, type RevisionStatus } from '@/lib/orders/awaitedRevision';
+import { convertProvisionalLines, flagEntriesForAdmin } from './poAwaited';
 
 // Revision awaited – fresh PO / MC (Puja 08-12-2026): see src/lib/orders/awaitedRevision.ts. Raw SQL – the table comes with
 // migration 20261213110000_order_awaited_revision and is not in the generated client.
@@ -95,18 +96,24 @@ export async function applyFreshPo(id: number, input: FreshPoInput, user: AuthUs
     if (alias[0] && Number(alias[0].order_id) !== order.id) throw new UserError(`PO ${plan.poNo} is already saved on another order (alias).`);
   }
   const note = `Fresh PO applied ${new Date().toISOString().slice(0, 10)}: ${plan.summary}.`;
+  let conv: { converted: number; oldPo: string } | null = null;
   await prisma.$transaction(async (tx) => {
-    const last = await tx.orderPoLine.aggregate({ where: { orderId: order.id }, _max: { lineNo: true } });
-    await tx.orderPoLine.create({
-      data: { orderId: order.id, lineNo: (last._max.lineNo ?? 0) + 1, description: plan.poLine.description, unit: plan.poLine.unit, qty: plan.poLine.qty, unitRate: plan.poLine.unitRate, lineValue: plan.poLine.lineValue },
-    });
+    // Backlog 3.10 (Puja 08-12-2026): on a PO-awaited order the provisional lines BECOME the PO lines (same ids,
+    // entries kept) and the fresh PO no. replaces the placeholder – never a second line for the same supply.
+    conv = await convertProvisionalLines(tx, order.id, plan, user);
+    if (!conv) {
+      const last = await tx.orderPoLine.aggregate({ where: { orderId: order.id }, _max: { lineNo: true } });
+      await tx.orderPoLine.create({
+        data: { orderId: order.id, lineNo: (last._max.lineNo ?? 0) + 1, description: plan.poLine.description, unit: plan.poLine.unit, qty: plan.poLine.qty, unitRate: plan.poLine.unitRate, lineValue: plan.poLine.lineValue },
+      });
+    }
     const data: { remarks: string; amendmentNo?: string; amendmentDate?: Date } = { remarks: [order.remarks, note].filter(Boolean).join(' | ').slice(0, 5000) };
     if (plan.samePo) {
       data.amendmentNo = plan.mcNo ? `${plan.poNo} / MC ${plan.mcNo}` : plan.poNo;
       data.amendmentDate = new Date(`${plan.poDate}T00:00:00Z`);
     }
     await tx.order.update({ where: { id: order.id }, data });
-    if (plan.aliasKey) {
+    if (plan.aliasKey && !conv) {
       await tx.$executeRaw`INSERT INTO order_ref_aliases (order_id, alias, alias_key, source, set_by_name) VALUES (${order.id}, ${plan.poNo}, ${plan.aliasKey}, 'FRESH_PO', ${user.name}) ON CONFLICT (alias_key) DO NOTHING`;
     }
     await tx.$executeRaw`UPDATE order_awaited_revisions SET status = 'APPLIED', fresh_po_no = ${plan.poNo}, fresh_po_date = ${new Date(`${plan.poDate}T00:00:00Z`)}, fresh_mc_no = ${plan.mcNo}, applied_rate = ${plan.rate}, applied_by_name = ${user.name}, applied_at = now() WHERE id = ${id} AND status = 'AWAITED'`;
@@ -114,6 +121,8 @@ export async function applyFreshPo(id: number, input: FreshPoInput, user: AuthUs
       data: { tableName: 'order_awaited_revisions', recordId: id, fieldName: 'apply_fresh_po', oldValue: `AWAITED ${rev.qty} ${rev.unit} @ ${rev.rate} (${rev.basis})`.slice(0, 5000), newValue: `${note} ${plan.samePo ? `Amendment on order ${order.poNumber} (was ${order.amendmentNo ?? '–'})` : `Alias ${plan.poNo} -> order ${order.poNumber}`}`.slice(0, 5000), ...auditUser(user) },
     });
   });
+  const done = conv as { converted: number; oldPo: string } | null;
+  if (done) return `${note} Provisional lines are now the PO lines (same lines, every entry kept); PO no. ${done.oldPo} -> ${plan.poNo} (the old no. still finds the order).`;
   return `${note}${plan.samePo ? ' Amendment recorded on the order.' : ` ${plan.poNo} saved on order ${order.poNumber}.`}`;
 }
 
@@ -122,8 +131,11 @@ export async function cancelAwaitedRevision(id: number, reason: string | null, u
   if (!(await ready())) throw new UserError(`Apply migration ${AWAITED_REVISION_MIGRATION} first (Admin › Maintenance).`);
   const why = (reason ?? '').trim();
   if (why.length < 5) throw new UserError('Give the reason (at least 5 characters).');
+  const [rev] = await prisma.$queryRaw<{ order_id: number }[]>`SELECT order_id FROM order_awaited_revisions WHERE id = ${id}`;
   const n = await prisma.$executeRaw`UPDATE order_awaited_revisions SET status = 'CANCELLED', note = concat_ws(' | ', note, ${`Cancelled: ${why}`}) WHERE id = ${id} AND status = 'AWAITED'`;
   if (!n) throw new UserError('Only an awaited revision can be cancelled.');
   await prisma.editLog.create({ data: { tableName: 'order_awaited_revisions', recordId: id, fieldName: 'status', oldValue: 'AWAITED', newValue: `CANCELLED – ${why}`.slice(0, 5000), ...auditUser(user) } });
-  return 'Revision cancelled.';
+  // Backlog 3.10: on a PO-awaited order every entry made against the provisional lines goes to the Admin to decide.
+  const flagged = rev ? await flagEntriesForAdmin(Number(rev.order_id), why, user).catch((e: Error) => ` Entries not flagged: ${e.message}`) : '';
+  return `Revision cancelled.${flagged}`;
 }

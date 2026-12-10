@@ -109,6 +109,7 @@ export async function applyStockAssign(orderId: number, p: Record<string, unknow
   if ((s.reservedIndentNo ?? null) !== ((p.fromIndent as string | null) ?? null)) throw new UserError('The stock changed since the request (assigned / reassigned meanwhile) – ask again.');
   const pcs = Math.min(Number(p.pcs) || s.qty, s.qty);
   const ind = assignedIndentNo(orderId);
+  let splitNote = '';
   await prisma.$transaction(async (tx) => {
     if (pcs === s.qty) {
       await tx.rmStoreStock.update({ where: { id: s.id }, data: { reservedIndentNo: ind, updatedByName: admin.name } });
@@ -117,10 +118,15 @@ export async function applyStockAssign(orderId: number, p: Record<string, unknow
       await tx.rmStoreStock.create({ data: { section: s.section, sectionKey: s.sectionKey, lengthMm: s.lengthMm, qty: pcs, kind: s.kind, location: s.location, note: `Assigned from stock row #${s.id}`, reservedIndentNo: ind, createdByName: admin.name, updatedByName: admin.name } });
     }
     await tx.editLog.create({ data: { tableName: 'rm_store_stock', recordId: s.id, fieldName: 'reserved_indent_no', oldValue: s.reservedIndentNo, newValue: `${pcs} bar(s) to ${ind} (approved: ${remark})`.slice(0, 500), ...auditUser(admin) } });
+    // Backlog 3.10 (Puja 08-12-2026): the request carries an indent line – only these bars of it become From stock.
+    if (Number(p.indentLineId) > 0) {
+      const { applyIndentLineSplit } = await import('@/modules/rm/server/indentSplit');
+      splitNote = await applyIndentLineSplit(tx, Number(p.indentLineId), pcs, `Store row #${s.id} (${ind})`, admin);
+    }
   });
   const { generateProductionPlan } = await import('@/modules/production/server/jobs');
   await generateProductionPlan(orderId, admin, 'INCREMENTAL').catch(() => null);
-  return `${pcs} bar(s) ${s.section} ${s.lengthMm} mm assigned to the order (${ind}).`;
+  return `${pcs} bar(s) ${s.section} ${s.lengthMm} mm assigned to the order (${ind}).${splitNote ? ` ${splitNote}` : ''}`;
 }
 
 export interface AutoAssignRow {

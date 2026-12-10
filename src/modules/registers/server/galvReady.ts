@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { addRegisterEntry } from './mutations';
+import { blockReasons, isPoAwaitedNo, type BlockReason } from '@/lib/orders/poAwaited';
 
 // Galvanising job work entry (user 04-12-2026): the material live for an entry, picked from a searchable multi-select
 // list instead of typed – OUT = pieces made at the last in-house stage of the mark less pieces already sent; IN =
@@ -12,7 +13,10 @@ import { addRegisterEntry } from './mutations';
 // Puja 09-12-2026 (OZ26826-003 M1 / M2 not offered): pieces made on DRAFT-plan cards and manual entries mapped to a BOM
 // mark count as made too (orderMarkStages forGalv) – only the pieces made, never planned ones.
 
-export interface GalvReadyRow { orderId: number; poNumber: string; markNo: string; section: string | null; unitWtKg: number | null; readyOut: number; pendingIn: number; with: string | null }
+// Backlog 3.10 (Puja 08-12-2026): pieces cut outside that passed the receipt check are ready too; every row carries the
+// exact reasons its pieces cannot all go out (not cleared at 4.1 / BOM balance 0 / receipt check pending) – shown on the
+// pick list instead of a silent refusal on save.
+export interface GalvReadyRow { orderId: number; poNumber: string; markNo: string; section: string | null; unitWtKg: number | null; readyOut: number; pendingIn: number; with: string | null; outsideReady?: number; reasons?: BlockReason[] }
 
 export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id: number; name: string }[] }> {
   const [orders, vendors] = await Promise.all([
@@ -21,7 +25,15 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
       WHERE p.status IN ('DRAFT', 'RELEASED', 'CLOSED') AND o.cancel_status IS NULL`),
     prisma.partyMaster.findMany({ where: { vendorCode: { not: null }, vendorTypes: { hasSome: ['GALVANISER', 'JOB_WORKER'] } }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
   ]);
+  // Orders with pieces cut outside (job work back IN / passed receipt checks) are listed even without a card line.
+  const outsideOrders = await prisma.$queryRaw<{ orderId: number; poNumber: string }[]>(Prisma.sql`SELECT DISTINCT j.order_id AS "orderId", o.po_number AS "poNumber"
+      FROM outside_challan_lines l JOIN outside_challans c ON c.id = l.challan_id JOIN outside_job_cards j ON j.id = l.card_id JOIN orders o ON o.id = j.order_id
+      WHERE c.direction = 'IN' AND c.kind = 'JOB_WORK' AND o.cancel_status IS NULL`).catch(() => [] as { orderId: number; poNumber: string }[]);
+  for (const x of outsideOrders) if (!orders.some((o) => o.orderId === x.orderId)) orders.push(x);
   if (!orders.length) return { rows: [], vendors };
+  const { outsideCutTotals } = await import('@/modules/qa/server/outsideCut');
+  const outside = await outsideCutTotals(orders.map((o) => o.orderId)).catch(() => new Map<string, { passed: number; pending: number }>());
+  const { getFabReleases } = await import('@/modules/qa/server/phase2');
   const totals = await prisma.$queryRaw<{ orderId: number; mark: string; out: number; inn: number; with: string | null }[]>(Prisma.sql`SELECT c.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark,
       coalesce(sum(l.pieces) FILTER (WHERE c.direction = 'OUT'), 0)::int AS out,
       coalesce(sum(l.pieces) FILTER (WHERE c.direction = 'IN'), 0)::int AS inn,
@@ -33,13 +45,38 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
   const rows: GalvReadyRow[] = [];
   for (const o of orders) {
     const marks = await orderMarkStages(o.orderId, { forGalv: true }).catch(() => []);
-    for (const m of marks) {
-      const last = m.stages[m.stages.length - 1];
-      const made = last?.doneNos ?? 0;
-      const t = T.get(`${o.orderId}|${m.markNo.trim().toUpperCase()}`);
-      const readyOut = Math.max(0, made - (t?.out ?? 0));
-      const pendingIn = Math.max(0, (t?.out ?? 0) - (t?.inn ?? 0));
-      if (readyOut || pendingIn) rows.push({ orderId: o.orderId, poNumber: o.poNumber, markNo: m.markNo, section: m.section, unitWtKg: m.unitWtKg, readyOut, pendingIn, with: t?.with ?? null });
+    const fab = await getFabReleases(o.orderId).catch(() => null);
+    const relBy = new Map((fab?.byMark ?? []).map((b) => [b.markNo.toUpperCase(), b.released]));
+    const seen = new Set<string>();
+    const push = (markNo: string, section: string | null, unitWtKg: number | null, made: number, bomQty: number | null) => {
+      const key = markNo.trim().toUpperCase();
+      seen.add(key);
+      const t = T.get(`${o.orderId}|${key}`);
+      const oc = outside.get(`${o.orderId}|${key}`);
+      const sent = t?.out ?? 0;
+      const readyOut = Math.max(0, made + (oc?.passed ?? 0) - sent);
+      const pendingIn = Math.max(0, sent - (t?.inn ?? 0));
+      // Reasons only for pieces that exist: ready ones (4.1 / BOM balance) or outside-cut ones waiting for the check.
+      const reasons =
+        readyOut > 0 || (oc?.pending ?? 0) > 0
+          ? blockReasons('GALV_OUT', {
+              poAwaited: isPoAwaitedNo(o.poNumber),
+              poLines: 1,
+              markNo,
+              bomQty: readyOut > 0 ? bomQty : null,
+              sentOut: sent,
+              wanted: readyOut,
+              qap41: readyOut > 0 && fab?.hasCheckpoint ? { applies: true, orderReleased: !!fab.orderReleased, released: relBy.get(key) ?? 0 } : null,
+              receiptCheckPending: oc?.pending ?? 0,
+            })
+          : [];
+      if (readyOut || pendingIn || reasons.length) rows.push({ orderId: o.orderId, poNumber: o.poNumber, markNo, section, unitWtKg, readyOut, pendingIn, with: t?.with ?? null, outsideReady: oc?.passed ?? 0, reasons });
+    };
+    for (const m of marks) push(m.markNo, m.section, m.unitWtKg, m.stages[m.stages.length - 1]?.doneNos ?? 0, m.required);
+    // Marks with outside-cut pieces only (no card line, e.g. cut wholly by a job worker).
+    for (const [k, oc] of outside) {
+      const [oid, mark] = [Number(k.split('|')[0]), k.split('|').slice(1).join('|')];
+      if (oid === o.orderId && !seen.has(mark) && (oc.passed || oc.pending)) push(mark, null, null, 0, null);
     }
   }
   rows.sort((a, b) => a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));

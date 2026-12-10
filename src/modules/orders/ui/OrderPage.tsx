@@ -34,6 +34,7 @@ import { OrderPoTab } from '@/modules/poIntake/ui/OrderPoTab';
 import { ChangeDocket } from './ChangeDocket';
 import { CancelOrder } from './CancelOrder';
 import { clientLabel, orderRefFlags, projectRef } from '@/lib/orders/clientRef';
+import { blockReasons, isPoAwaitedNo, PROVISIONAL_LABEL } from '@/lib/orders/poAwaited';
 import { InspectionCallsPanel } from '@/modules/inspection/ui/InspectionCallsPanel';
 import { NominationsPanel } from '@/modules/inspection/ui/NominationsPanel';
 import { ParentReworks, ReworkPanel } from '@/modules/rework/ui/ReworkPanel';
@@ -171,6 +172,8 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
   if (order.onHold)
     flags.push({ key: 'hold', tone: 'amber', text: `${HOLD_STATUS}${order.holdReason ? `: ${order.holdReason}` : ''} (open PO details to release)`, onClick: canViewOrderTab(role, 'po') ? () => goTo('po') : undefined });
   if (!order.state) flags.push({ key: 'state', tone: 'red', text: 'State missing' });
+  // Backlog 3.10 (Puja 08-12-2026): an order booked before the client's PO – its lines are provisional.
+  if (isPoAwaitedNo(order.poNumber)) flags.push({ key: 'poawaited', tone: 'amber', text: `${PROVISIONAL_LABEL}: planned, indented and produced on provisional lines; dispatch / invoice after the fresh PO is applied (box above)` });
   if (refFlags.projectMissing) flags.push({ key: 'project', tone: 'red', text: 'Project ref. missing' });
 
   return (
@@ -415,6 +418,11 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
         )}
         {tab === 'inspection' && <NominationsPanel orderId={order.id} role={role} />}
         {(tab === 'dispatch' || tab === 'di') && <SupplyHoldNote orderId={order.id} context="dispatch" />}
+        {(tab === 'dispatch' || tab === 'billing') && isPoAwaitedNo(order.poNumber) && (
+          <p className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900" role="status">
+            {blockReasons(tab === 'billing' ? 'INVOICE' : 'DISPATCH', { poAwaited: true, poLines: 1 }).map((r) => `${r.text} To clear: ${r.clears}`).join(' ')}
+          </p>
+        )}
         {REGISTER_TABS.includes(tab) && (
           <RegisterTable key={tab === 'inspection' ? `${tab}-${inspTick}` : tab} register={tab as RegisterKey} orderId={order.id} role={role} onChanged={reloadOrder} />
         )}
