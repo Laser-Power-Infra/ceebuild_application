@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Stage entry › Cutting: section and cut-length filter (10-12-2026, Puja)
+- Factory › Stage entry › Cutting: a filter bar at the top of the cutting lists – Section (sections present on the cards / lines, "All" by default) and Cut length (mm) (lengths present, of the chosen section when one is chosen), with "N of M lines · n of m bar cards" and Clear. URL `fsec` / `flen` (keeps home / stage); a new section clears the length.
+- Applies to the bar cards (section matches and an open line has the cut length; a card finished today by any of its lines) and the "pcs done today" table (section + cut length of the line). Sections match by section key (case, spaces, "x" / "×", Angle = ISA …), lengths exact mm. In memory on the rows already loaded – no extra query.
+- Every Save / machine / undo form keeps the filter in its back link (also the card `&op=…#entry-…` link), so after Save the same filter stays on.
+- Code: src/lib/factory/cutFilter.ts (pure helper), src/modules/factory/ui/CutFilterBar.tsx, src/modules/factory/ui/CardEntryTable.tsx, src/app/(ops)/receive/page.tsx; test tests/cutFilter.test.ts.
+- How to test: Stage entry › Cutting, pick a section → only its cards / lines, the length list shows its cut lengths; pick a length → only cards with an open line of that length; + Entry on a card and Save → back on the same card with the filter still on; Clear → all.
+
 ### Stage entry › Cutting: column "Remaining balance" (10-12-2026, Puja)
 - Factory › Stage entry › Cutting, table "pcs done today": the column "Ready now" is renamed "Remaining balance" and shows planned − done of the card line. Later stages keep "Ready now" (pieces ready from the previous stage).
 - Code: src/app/(ops)/receive/page.tsx.
