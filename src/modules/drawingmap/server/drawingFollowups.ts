@@ -1,0 +1,463 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import type { AuthUser } from '@/lib/auth/server';
+import { isAdminRole } from '@/lib/auth/session';
+import { drawingKey } from '@/lib/drawingmap/mapping';
+import { approvalRefText, approvedByLetter } from '@/lib/drawingmap/approvedRef';
+import { isLaserClient } from '@/lib/orders/clientRef';
+import { boolSetting, textSetting } from '@/lib/orderExec/settings';
+import {
+  DRAWING_FOLLOWUP_TEMPLATE,
+  FOLLOWUP_CC,
+  OPEN_FOLLOWUP,
+  attachPlan,
+  dueAt,
+  followupDecision,
+  followupIdOf,
+  followupMail,
+  isDue,
+  istDate,
+  pendingDays,
+  pickFollowupRecipients,
+  type FollowupFile,
+  type FollowupItem,
+  type FollowupKind,
+  type FollowupStatus,
+} from '@/lib/drawingmap/drawingFollowup';
+
+// Drawing follow-up mails to the client (Puja 10-12-2026) – rows in drawing_followups (migration
+// 20261216090000_drawing_followups), built daily by the scheduler job 'drawing-followups' from the library gaps (the
+// linking rule of src/lib/drawingmap/approvedLink.ts), sent only by n8n (GET / POST /api/n8n/drawing-followups).
+
+const sql = Prisma.sql;
+const BY = 'Scheduler (automatic)';
+const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+interface Row {
+  id: number;
+  order_id: number;
+  kind: FollowupKind;
+  items: FollowupItem[];
+  files: FollowupFile[];
+  to_emails: string | null;
+  cc_emails: string | null;
+  recipients_source: string | null;
+  recipients_edited: boolean;
+  subject: string | null;
+  body: string | null;
+  status: FollowupStatus;
+  pending_since: Date;
+  send_count: number;
+  last_sent_on: Date | null;
+  sent_at: Date | null;
+  next_due: Date | null;
+  queued_on: Date | null;
+  would_send_on: Date | null;
+  message_id: string | null;
+  thread_id: string | null;
+  error: string | null;
+  hold_reason: string | null;
+  held_by_name: string | null;
+  closed_reason: string | null;
+  created_at: Date;
+}
+
+async function log(tableName: string, recordId: number, fieldName: string, oldValue: unknown, newValue: unknown, userName: string, userId: number | null = null) {
+  const s = (v: unknown) => (v === null || v === undefined ? null : typeof v === 'string' ? v : JSON.stringify(v));
+  await prisma.editLog.create({ data: { tableName, recordId, fieldName, oldValue: s(oldValue)?.slice(0, 4000) ?? null, newValue: (s(newValue) ?? '').slice(0, 5000), userId, userName } }).catch(() => undefined);
+}
+
+/** The table exists (migration 20261216090000_drawing_followups applied). */
+export async function followupsReady(): Promise<boolean> {
+  const r = await prisma.$queryRaw<{ ok: boolean }[]>(sql`SELECT to_regclass('drawing_followups') IS NOT NULL AS ok`).catch(() => [{ ok: false }]);
+  return !!r[0]?.ok;
+}
+
+async function settings() {
+  const { execSettings } = await import('@/modules/orderExec/server/common');
+  const s = await execSettings();
+  return { autoSend: boolSetting(s, 'DRAWING_FOLLOWUP_AUTO_SEND'), sendTime: textSetting(s, 'DRAWING_FOLLOWUP_SEND_TIME') || '10:00' };
+}
+
+// ---------------------------------------------------------------- gaps of an order
+
+/**
+ * What the client still has to send: NOT_AVAILABLE = marks whose approved drawing is neither on file nor approved by
+ * letter and that have no file attached to confirm (grouped by drawing no., else "approved drawing / GA for <item>");
+ * TO_CONFIRM = the client files attached "to confirm".
+ */
+export async function orderFollowupGaps(orderId: number): Promise<{ notAvailable: FollowupItem[]; toConfirm: FollowupFile[] }> {
+  const { approvedForOrderMarks, toConfirmFiles } = await import('./approvedLink');
+  const [marks, tcf, poLines] = await Promise.all([
+    approvedForOrderMarks(orderId),
+    toConfirmFiles(orderId).catch(() => []),
+    prisma.orderPoLine.findMany({ where: { orderId }, orderBy: { lineNo: 'asc' }, select: { description: true } }).catch(() => []),
+  ]);
+  const itemText = poLines.map((l) => l.description.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 3).join('; ').slice(0, 200) || null;
+  const groups = new Map<string, FollowupItem>();
+  for (const m of marks.values()) {
+    const r = m.ref;
+    if (r?.state === 'AVAILABLE' || approvedByLetter(r ? { ...r, ref: approvalRefText(r) } : null)) continue;
+    if (m.toConfirm.length) continue; // asked in the TO_CONFIRM mail
+    const k = m.drawingNo ? drawingKey(m.drawingNo) : '';
+    const g = groups.get(k) ?? { drawingNo: m.drawingNo, item: m.drawingNo ? null : itemText, marks: [] };
+    g.marks.push(m.markNo);
+    groups.set(k, g);
+  }
+  const sizes = tcf.length ? new Map((await prisma.drawingFile.findMany({ where: { id: { in: tcf.map((t) => t.fileId) } }, select: { id: true, sizeBytes: true } })).map((f) => [f.id, f.sizeBytes])) : new Map<number, number | null>();
+  return {
+    notAvailable: [...groups.values()].sort((a, b) => (a.drawingNo ?? '~').localeCompare(b.drawingNo ?? '~', undefined, { numeric: true })),
+    toConfirm: tcf.map((t) => ({ fileId: t.fileId, fileName: t.fileName, sizeBytes: sizes.get(t.fileId) ?? null, marks: t.scope === 'ORDER' ? [] : t.marks })),
+  };
+}
+
+async function recipientsFor(orderId: number) {
+  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { client: true, contactEmail: true, docket: { select: { partyName: true } } } });
+  const threads = await prisma.orderMailThread.findMany({ where: { orderId, removed: false }, select: { category: true, lastSender: true, participants: true, lastDate: true } });
+  return pickFollowupRecipients({
+    laserOrder: isLaserClient(o?.client || o?.docket?.partyName),
+    threads: threads.map((t) => ({ category: t.category, lastSender: t.lastSender, participants: t.participants, lastDate: t.lastDate?.toISOString() ?? null })),
+    contactEmail: o?.contactEmail ?? null,
+  });
+}
+
+// ---------------------------------------------------------------- daily job
+
+/**
+ * Scheduler 'drawing-followups' (daily 09:30 IST): one row per open order + kind with something missing / to confirm,
+ * refreshed (items, files, reminder no., "pending since") and due at DRAWING_FOLLOWUP_SEND_TIME today; closed the day
+ * nothing is missing any more (or the order is no longer open). Queued for n8n only when the switch is on AND the mail
+ * text is approved AND there is a To address; else DRAFT with "would send" logged once a day.
+ */
+export async function runDrawingFollowups(by = BY, now = new Date()) {
+  if (!(await followupsReady())) return { note: 'Migration 20261216090000_drawing_followups not applied – nothing built.' };
+  const s = await settings();
+  const today = istDate(now);
+  const { openOrders } = await import('@/modules/orderExec/server/common');
+  const orders = await openOrders();
+  const openIds = new Set(orders.map((o) => o.id));
+  const rows = await prisma.$queryRaw<Row[]>(sql`SELECT * FROM drawing_followups WHERE status <> 'CLOSED'`);
+  const byKey = new Map(rows.map((r) => [`${r.order_id}|${r.kind}`, r]));
+  const out = { orders: orders.length, created: 0, refreshed: 0, closed: 0, queued: 0, wouldSend: 0, held: 0, noRecipient: 0 };
+
+  // Orders no longer open: their rows close.
+  for (const r of rows.filter((x) => !openIds.has(x.order_id))) {
+    await prisma.$executeRaw(sql`UPDATE drawing_followups SET status = 'CLOSED', closed_reason = 'Order no longer open', closed_at = now(), updated_at = now() WHERE id = ${r.id}`);
+    await log('drawing_followups', r.id, 'status', r.status, 'CLOSED – order no longer open', by);
+    out.closed++;
+  }
+
+  for (const o of orders) {
+    let gaps: Awaited<ReturnType<typeof orderFollowupGaps>>;
+    try {
+      gaps = await orderFollowupGaps(o.id);
+    } catch (e) {
+      console.error('[drawing follow-ups] gaps', o.id, e);
+      continue;
+    }
+    const rec = await recipientsFor(o.id);
+    for (const kind of ['NOT_AVAILABLE', 'TO_CONFIRM'] as FollowupKind[]) {
+      const cur = byKey.get(`${o.id}|${kind}`) ?? null;
+      const items = kind === 'NOT_AVAILABLE' ? gaps.notAvailable : [];
+      const files = kind === 'TO_CONFIRM' ? gaps.toConfirm : [];
+      const to = cur?.recipients_edited ? (cur.to_emails ?? '') : rec.to.join(', ');
+      const d = followupDecision({
+        gaps: items.length > 0 || files.length > 0,
+        current: cur ? { status: cur.status, lastSentOn: ymd(cur.last_sent_on), queuedOn: ymd(cur.queued_on) } : null,
+        autoSend: s.autoSend,
+        templateApproved: DRAWING_FOLLOWUP_TEMPLATE.approved,
+        hasTo: !!to.trim(),
+        today,
+      });
+      if (d.action === 'NONE') {
+        if (cur?.status === 'HELD') out.held++;
+        continue;
+      }
+      if (d.action === 'CLOSE') {
+        await prisma.$executeRaw(sql`UPDATE drawing_followups SET status = 'CLOSED', closed_reason = ${d.reason}, closed_at = now(), updated_at = now() WHERE id = ${cur!.id}`);
+        await log('drawing_followups', cur!.id, 'status', cur!.status, `CLOSED – ${d.reason}`, by);
+        out.closed++;
+        continue;
+      }
+      const sentToday = cur ? ymd(cur.last_sent_on) === today : false;
+      const nextDue = sentToday ? dueAt(addDays(today, 1), s.sendTime) : dueAt(today, s.sendTime);
+      const cc = cur?.recipients_edited ? (cur.cc_emails ?? FOLLOWUP_CC.join(', ')) : FOLLOWUP_CC.join(', ');
+      if (!to.trim()) out.noRecipient++;
+      if (d.action === 'CREATE') {
+        const [{ id }] = await prisma.$queryRaw<{ id: number }[]>(sql`
+          INSERT INTO drawing_followups (order_id, kind, items, files, to_emails, cc_emails, recipients_source, status, pending_since, next_due, queued_on, queued_at, queued_by_name, would_send_on, template_version, created_by_name)
+          VALUES (${o.id}, ${kind}, ${JSON.stringify(items)}::jsonb, ${JSON.stringify(files)}::jsonb, ${to || null}, ${cc}, ${rec.source}, ${d.status}, ${today}::date, ${nextDue},
+                  ${d.status === 'QUEUED' ? today : null}::date, ${d.status === 'QUEUED' ? now : null}, ${d.status === 'QUEUED' ? by : null}, ${d.wouldSend ? today : null}::date, ${DRAWING_FOLLOWUP_TEMPLATE.version}, ${by})
+          RETURNING id`);
+        const m = followupMail({ id, kind, poNumber: o.po, client: o.client, items, files, pendingSince: today, today, reminderNo: 1 });
+        await prisma.$executeRaw(sql`UPDATE drawing_followups SET subject = ${m.subject}, body = ${m.body} WHERE id = ${id}`);
+        await log('drawing_followups', id, 'ALL_FIELDS', 'NONE (New Record)', { order: o.po, kind, status: d.status, to, items: items.length, files: files.length, note: d.wouldSend ? whyDraft(s.autoSend, !!to.trim()) : 'queued for n8n' }, by);
+        out.created++;
+        if (d.status === 'QUEUED') out.queued++;
+        else out.wouldSend++;
+        continue;
+      }
+      // REFRESH
+      const r = cur!;
+      const since = ymd(r.pending_since) ?? today;
+      const m = followupMail({ id: r.id, kind, poNumber: o.po, client: o.client, items, files, pendingSince: since, today, reminderNo: r.send_count + (sentToday ? 0 : 1) });
+      const queuedNow = d.status === 'QUEUED' && r.status !== 'QUEUED';
+      const firstWould = d.wouldSend && ymd(r.would_send_on) !== today;
+      await prisma.$executeRaw(sql`
+        UPDATE drawing_followups SET items = ${JSON.stringify(items)}::jsonb, files = ${JSON.stringify(files)}::jsonb, to_emails = ${to || null}, cc_emails = ${cc},
+          recipients_source = ${r.recipients_edited ? r.recipients_source : rec.source}, subject = ${m.subject}, body = ${m.body}, status = ${d.status}, next_due = ${nextDue},
+          queued_on = ${queuedNow ? today : ymd(r.queued_on)}::date, queued_at = CASE WHEN ${queuedNow} THEN now() ELSE queued_at END, queued_by_name = CASE WHEN ${queuedNow} THEN ${by} ELSE queued_by_name END,
+          would_send_on = ${d.wouldSend ? today : ymd(r.would_send_on)}::date, template_version = ${DRAWING_FOLLOWUP_TEMPLATE.version}, updated_at = now()
+        WHERE id = ${r.id}`);
+      if (queuedNow || firstWould || r.status !== d.status)
+        await log('drawing_followups', r.id, 'status', r.status, `${d.status} – ${queuedNow ? 'queued for n8n (due ' + s.sendTime + ' IST)' : d.wouldSend ? `would send (${whyDraft(s.autoSend, !!to.trim())})` : 'refreshed'}; ${items.length} item(s), ${files.length} file(s), pending ${pendingDays(since, today)} day(s)`, by);
+      out.refreshed++;
+      if (d.status === 'QUEUED') out.queued++;
+      else if (d.wouldSend) out.wouldSend++;
+    }
+  }
+  return out;
+}
+
+const whyDraft = (autoSend: boolean, hasTo: boolean) =>
+  !hasTo ? 'no client e-mail – add the recipient on the screen' : !autoSend ? 'DRAWING_FOLLOWUP_AUTO_SEND is off' : `mail text (${DRAWING_FOLLOWUP_TEMPLATE.version}) not approved by Puja yet`;
+
+// ---------------------------------------------------------------- n8n
+
+/** GET /api/n8n/drawing-followups: rows to send now (QUEUED, due today at the send time, not sent today). */
+export async function followupMailsForN8n(origin: string, now = new Date()) {
+  if (!(await followupsReady())) return { mailbox: 'laser', mails: [], note: 'migration not applied' };
+  const s = await settings();
+  const rows = await prisma.$queryRaw<(Row & { po_number: string })[]>(sql`
+    SELECT f.*, o.po_number FROM drawing_followups f JOIN orders o ON o.id = f.order_id WHERE f.status = 'QUEUED' AND f.to_emails IS NOT NULL AND btrim(f.to_emails) <> '' ORDER BY f.id LIMIT 50`);
+  const due = rows.filter((r) => isDue({ status: r.status, lastSentOn: ymd(r.last_sent_on), queuedOn: ymd(r.queued_on) }, now, s.sendTime));
+  return {
+    mailbox: 'laser',
+    sendTime: s.sendTime,
+    note: 'Send from Puja\'s Laser mailbox only, at or after the send time (IST), at most once a day per row; attach each attachments[].url (GET with x-api-key) and POST { followupId, status: "SENT", messageId, threadId } or { followupId, status: "FAILED", error }.',
+    mails: due.map((r) => {
+      const plan = attachPlan(r.files ?? []);
+      const named = plan.named.length ? `\n\nToo large to attach (we will share them separately): ${plan.named.map((f) => f.fileName).join(', ')}.` : '';
+      return {
+        followupId: r.id,
+        po: r.po_number,
+        kind: r.kind,
+        to: r.to_emails,
+        cc: r.cc_emails,
+        subject: r.subject,
+        body: `${r.body ?? ''}${named}`,
+        reminderNo: r.send_count + 1,
+        attachments: plan.attach.map((f) => ({ fileName: f.fileName, sizeBytes: f.sizeBytes, url: `${origin}/api/n8n/drawing-followups?row=${r.id}&file=${f.fileId}` })),
+      };
+    }),
+  };
+}
+
+/** A file listed on a follow-up row (n8n downloads it to attach); any other file = null. */
+export async function followupFileForN8n(rowId: number, fileId: number) {
+  if (!(await followupsReady())) return null;
+  const [r] = await prisma.$queryRaw<{ files: FollowupFile[] }[]>(sql`SELECT files FROM drawing_followups WHERE id = ${rowId} AND status <> 'CLOSED'`);
+  if (!r || !(r.files ?? []).some((f) => f.fileId === fileId)) return null;
+  return prisma.drawingFile.findUnique({ where: { id: fileId }, select: { s3Key: true, fileName: true, mimeType: true } });
+}
+
+/**
+ * POST /api/n8n/drawing-followups: n8n confirms a mail sent (or failed). Idempotent per row + IST day (a second "sent"
+ * the same day changes nothing). The thread is linked to the order (order_mail_threads, Drawings) so the client's reply
+ * shows on the order; confirming the drawing no. stays a person's action.
+ */
+export async function markFollowupFromN8n(body: Record<string, unknown>, now = new Date()) {
+  const id = Number(body.followupId ?? followupIdOf(String(body.subject ?? '')));
+  if (!Number.isInteger(id) || id <= 0) throw new UserError('followupId is needed.');
+  const status = String(body.status ?? 'SENT').toUpperCase();
+  if (status !== 'SENT' && status !== 'FAILED') throw new UserError('status must be SENT or FAILED.');
+  const from = String(body.from ?? '').trim().toLowerCase();
+  if (from && /thepptsolution\.com$/.test(from)) throw new UserError('Drawing follow-ups go only from the Laser mailbox – not info@thepptsolution.com.');
+  const [r] = await prisma.$queryRaw<Row[]>(sql`SELECT * FROM drawing_followups WHERE id = ${id}`);
+  if (!r) throw new UserError(`Follow-up ${id} not found.`);
+  const today = istDate(now);
+  const who = 'n8n (automatic)';
+  if (status === 'FAILED') {
+    await prisma.$executeRaw(sql`UPDATE drawing_followups SET status = 'FAILED', error = ${String(body.error ?? 'not sent').slice(0, 500)}, updated_at = now() WHERE id = ${id} AND status = 'QUEUED'`);
+    await log('drawing_followups', id, 'status', r.status, `FAILED: ${String(body.error ?? '')}`, who);
+    return { followupId: id, status: 'FAILED' };
+  }
+  const messageId = String(body.messageId ?? '') || null;
+  const threadId = String(body.threadId ?? '') || null;
+  const ins = await prisma.$executeRaw(sql`
+    INSERT INTO drawing_followup_sends (followup_id, sent_on, reminder_no, to_emails, subject, message_id, thread_id)
+    VALUES (${id}, ${today}::date, ${r.send_count + 1}, ${r.to_emails}, ${r.subject}, ${messageId}, ${threadId}) ON CONFLICT (followup_id, sent_on) DO NOTHING`);
+  if (!ins) return { followupId: id, status: 'SENT', unchanged: true };
+  const s = await settings();
+  await prisma.$executeRaw(sql`
+    UPDATE drawing_followups SET status = CASE WHEN status = 'QUEUED' THEN 'SENT' ELSE status END, send_count = send_count + 1, last_sent_on = ${today}::date, sent_at = now(),
+      next_due = ${dueAt(addDays(today, 1), s.sendTime)}, message_id = ${messageId}, thread_id = COALESCE(${threadId}, thread_id), error = NULL, updated_at = now()
+    WHERE id = ${id}`);
+  await log('drawing_followups', id, 'status', r.status, `SENT by n8n (Laser mailbox), reminder ${r.send_count + 1}${messageId ? `, message ${messageId}` : ''}`, who);
+  if (threadId)
+    await prisma.orderMailThread
+      .upsert({
+        where: { orderId_threadId: { orderId: r.order_id, threadId } },
+        create: { orderId: r.order_id, threadId, subject: r.subject, category: 'Drawings', source: 'N8N', matchReason: 'DRG_FOLLOWUP', lastDate: now, lastSender: 'puja.agarwal@laserpowerinfra.com', createdByName: who },
+        update: {},
+      })
+      .catch((e) => console.error('[drawing follow-ups] thread link', id, e));
+  return { followupId: id, status: 'SENT' };
+}
+
+// ---------------------------------------------------------------- screen
+
+export interface FollowupView {
+  id: number;
+  orderId: number;
+  po: string;
+  client: string | null;
+  kind: FollowupKind;
+  items: FollowupItem[];
+  files: (FollowupFile & { href: string })[];
+  to: string | null;
+  cc: string | null;
+  recipientsSource: string | null;
+  canEditRecipients: boolean;
+  subject: string | null;
+  body: string | null;
+  status: FollowupStatus;
+  pendingSince: string;
+  pendingDays: number;
+  sendCount: number;
+  lastSent: string | null;
+  nextDue: string | null;
+  overdue: boolean;
+  holdReason: string | null;
+  error: string | null;
+  closedReason: string | null;
+}
+
+export async function listFollowups(opts: { all?: boolean } = {}, now = new Date()) {
+  const s = await settings();
+  if (!(await followupsReady())) return { ready: false, autoSend: s.autoSend, sendTime: s.sendTime, templateApproved: DRAWING_FOLLOWUP_TEMPLATE.approved, templateVersion: DRAWING_FOLLOWUP_TEMPLATE.version, rows: [] as FollowupView[] };
+  const { CLIENT_LABEL_SQL } = await import('@/modules/orders/server/query');
+  const rows = await prisma.$queryRaw<(Row & { po_number: string; client: string | null })[]>(sql`
+    SELECT f.*, o.po_number, ${CLIENT_LABEL_SQL} AS client FROM drawing_followups f JOIN orders o ON o.id = f.order_id
+    WHERE ${opts.all ? sql`TRUE` : sql`f.status <> 'CLOSED'`} ORDER BY (f.status = 'CLOSED'), f.pending_since, f.id LIMIT 500`);
+  const today = istDate(now);
+  const { fileLink } = await import('@/lib/drawingmap/links');
+  return {
+    ready: true,
+    autoSend: s.autoSend,
+    sendTime: s.sendTime,
+    templateApproved: DRAWING_FOLLOWUP_TEMPLATE.approved,
+    templateVersion: DRAWING_FOLLOWUP_TEMPLATE.version,
+    rows: rows.map<FollowupView>((r) => {
+      const since = ymd(r.pending_since) ?? today;
+      return {
+        id: r.id,
+        orderId: r.order_id,
+        po: r.po_number,
+        client: r.client,
+        kind: r.kind,
+        items: r.items ?? [],
+        files: (r.files ?? []).map((f) => ({ ...f, href: fileLink(f.fileId) })),
+        to: r.to_emails,
+        cc: r.cc_emails,
+        recipientsSource: r.recipients_source,
+        canEditRecipients: r.send_count === 0 && r.status !== 'CLOSED',
+        subject: r.subject,
+        body: r.body,
+        status: r.status,
+        pendingSince: since,
+        pendingDays: pendingDays(since, today),
+        sendCount: r.send_count,
+        lastSent: ymd(r.last_sent_on),
+        nextDue: r.next_due?.toISOString() ?? null,
+        overdue: OPEN_FOLLOWUP.includes(r.status) && r.status !== 'HELD' && ymd(r.last_sent_on) !== today && now.getTime() >= dueAt(today, s.sendTime).getTime(),
+        holdReason: r.hold_reason,
+        error: r.error,
+        closedReason: r.closed_reason,
+      };
+    }),
+  };
+}
+
+async function rowOf(id: number) {
+  if (!(await followupsReady())) throw new UserError('The drawing follow-ups table is not there yet – apply migration 20261216090000_drawing_followups (Admin › Maintenance).');
+  const [r] = await prisma.$queryRaw<Row[]>(sql`SELECT * FROM drawing_followups WHERE id = ${id}`);
+  if (!r) throw new UserError('Follow-up not found.');
+  return r;
+}
+const adminOnly = (u: AuthUser) => {
+  if (!isAdminRole(u.role)) throw new UserError('Only an Admin sends, holds or closes drawing follow-ups.');
+};
+
+/** Send (Admin): DRAFT / FAILED -> QUEUED for today; n8n sends it at / after the send time, once a day. */
+export async function sendFollowup(id: number, user: AuthUser, now = new Date()) {
+  adminOnly(user);
+  const r = await rowOf(id);
+  if (!['DRAFT', 'FAILED', 'SENT'].includes(r.status)) throw new UserError(`This follow-up is ${r.status.toLowerCase()}.`);
+  const today = istDate(now);
+  if (ymd(r.last_sent_on) === today) throw new UserError('Already sent today – the next reminder goes tomorrow.');
+  if (!r.to_emails?.trim()) throw new UserError('Add the client e-mail (To) first.');
+  const s = await settings();
+  await prisma.$executeRaw(sql`UPDATE drawing_followups SET status = 'QUEUED', queued_on = ${today}::date, queued_at = now(), queued_by_name = ${user.name}, next_due = ${dueAt(today, s.sendTime)}, error = NULL, updated_at = now() WHERE id = ${id}`);
+  await log('drawing_followups', id, 'status', r.status, `QUEUED by ${user.name} – n8n sends it at / after ${s.sendTime} IST (Laser mailbox)`, user.name, user.id);
+  return `Queued – n8n sends it from the Laser mailbox at / after ${s.sendTime} IST today.`;
+}
+
+/** Hold (Admin, reason): no reminders until resumed. */
+export async function holdFollowup(id: number, reason: unknown, user: AuthUser) {
+  adminOnly(user);
+  const why = String(reason ?? '').trim().slice(0, 500);
+  if (why.length < 5) throw new UserError('Give the reason for the hold.');
+  const r = await rowOf(id);
+  if (r.status === 'CLOSED') throw new UserError('This follow-up is closed.');
+  await prisma.$executeRaw(sql`UPDATE drawing_followups SET status = 'HELD', hold_reason = ${why}, held_by_name = ${user.name}, held_at = now(), updated_at = now() WHERE id = ${id}`);
+  await log('drawing_followups', id, 'status', r.status, `HELD by ${user.name}: ${why}`, user.name, user.id);
+  return 'On hold – no reminders until resumed.';
+}
+
+/** Resume a held row (Admin): back to DRAFT; the daily job queues it when the switch allows. */
+export async function resumeFollowup(id: number, user: AuthUser) {
+  adminOnly(user);
+  const r = await rowOf(id);
+  if (r.status !== 'HELD') throw new UserError('Only a held follow-up can be resumed.');
+  await prisma.$executeRaw(sql`UPDATE drawing_followups SET status = 'DRAFT', hold_reason = NULL, updated_at = now() WHERE id = ${id}`);
+  await log('drawing_followups', id, 'status', 'HELD', `DRAFT – resumed by ${user.name}`, user.name, user.id);
+  return 'Resumed.';
+}
+
+/** Close (Admin, reason) – e.g. drawings received outside the app. The daily job opens a new row if gaps remain. */
+export async function closeFollowup(id: number, reason: unknown, user: AuthUser) {
+  adminOnly(user);
+  const why = String(reason ?? '').trim().slice(0, 500);
+  if (why.length < 5) throw new UserError('Give the reason for closing.');
+  const r = await rowOf(id);
+  if (r.status === 'CLOSED') return 'Already closed.';
+  await prisma.$executeRaw(sql`UPDATE drawing_followups SET status = 'CLOSED', closed_reason = ${`Closed by ${user.name}: ${why}`}, closed_at = now(), updated_at = now() WHERE id = ${id}`);
+  await log('drawing_followups', id, 'status', r.status, `CLOSED by ${user.name}: ${why}`, user.name, user.id);
+  return 'Closed.';
+}
+
+/** Recipients typed on the screen (Admin, before the first send); the daily job keeps them. */
+export async function setFollowupRecipients(id: number, input: { to?: unknown; cc?: unknown }, user: AuthUser) {
+  adminOnly(user);
+  const r = await rowOf(id);
+  if (r.send_count > 0) throw new UserError('Recipients can be changed only before the first send.');
+  const list = (v: unknown) => [...new Set(String(v ?? '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+  const to = list(input.to);
+  const cc = list(input.cc);
+  const bad = [...to, ...cc].filter((e) => !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(e));
+  if (bad.length) throw new UserError(`Not an e-mail address: ${bad.join(', ')}`);
+  if (!to.length) throw new UserError('Give at least one To address.');
+  await prisma.$executeRaw(sql`UPDATE drawing_followups SET to_emails = ${to.join(', ')}, cc_emails = ${cc.join(', ') || null}, recipients_edited = TRUE, recipients_source = ${`typed by ${user.name}`}, updated_at = now() WHERE id = ${id}`);
+  await log('drawing_followups', id, 'recipients', { to: r.to_emails, cc: r.cc_emails }, { to, cc }, user.name, user.id);
+  return 'Recipients saved.';
+}
+
+/** Cockpit "Needs you today": open follow-ups not sent today after the send time (overdue). */
+export async function overdueFollowups(now = new Date()) {
+  const l = await listFollowups({}, now);
+  return l.rows.filter((r) => r.overdue);
+}

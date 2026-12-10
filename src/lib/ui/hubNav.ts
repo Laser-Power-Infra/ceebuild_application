@@ -162,6 +162,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   order: [
     L('New order', '/orders/setup', ['Order Set-up', 'Contract Review', 'Order Set-up / Contract Review']),
     L('Drawing & QAP approvals', '/planning/approvals', ['Drawing & QAP Approvals', 'Drawings & QAP']),
+    // Puja 10-12-2026: daily follow-up mails to the client – approved drawings not available / drawings to confirm.
+    L('Drawing follow-ups', '/orders/drawing-followups', ['Approved drawing follow-ups', 'Drawing reminders', 'Drawings to confirm']),
     L('Pending orders', '/home/pending-orders', ['Pending Orders', 'Order status']),
     L('Order trace', '/execution/order-trace'),
     L('Client reports', '/client-reports', ['Client execution reports']),

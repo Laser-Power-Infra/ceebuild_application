@@ -222,7 +222,7 @@ export async function runApprovedDrg1012(ctx: JobCtx): Promise<JobReport> {
         const hint = capHint(f) ?? (p.drawingNo ? `${p.drawingNo}${p.revision ? ` rev ${p.revision}` : ''} (file name)` : null);
         if (apply && !m) {
           const meta = { ...((f.meta ?? {}) as Record<string, unknown>), toConfirm: { scope: sc.scope, marks: sc.marks, why, hint, from: sc.from } };
-          await prisma.drawingFile.update({ where: { id: f.id }, data: { meta } });
+          await prisma.drawingFile.update({ where: { id: f.id }, data: { meta: meta as import('@prisma/client').Prisma.InputJsonValue } });
           await logRow(prisma, who, 'drawing_files', f.id, 'meta.toConfirm', null, meta.toConfirm);
         }
       }
@@ -266,7 +266,7 @@ export async function runApprovedDrg1012(ctx: JobCtx): Promise<JobReport> {
         linkedMarks.push(norm(p.markNo));
         if (apply) {
           const raw = { ...((p.raw ?? {}) as Record<string, unknown>), approvedDrawingNo: l.drawingNo, approvedDrawingSource: l.source, approvedDrawingSetBy: who.userName };
-          await prisma.bomPiece.update({ where: { id: p.id }, data: { raw } });
+          await prisma.bomPiece.update({ where: { id: p.id }, data: { raw: raw as import('@prisma/client').Prisma.InputJsonValue } });
           await logRow(prisma, who, 'bom_pieces', p.id, 'raw.approvedDrawingNo', null, { drawingNo: l.drawingNo, source: l.source, why: l.why });
         }
       }

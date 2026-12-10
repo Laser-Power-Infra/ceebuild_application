@@ -243,6 +243,23 @@ export async function listActions(
         source: 'Drawings',
       }));
     }),
+    // Drawing follow-ups to clients (Puja 10-12-2026): open rows not sent today after the send time (Draft = press Send).
+    safe('Drawing follow-ups', warnings, async () => {
+      const { overdueFollowups } = await import('@/modules/drawingmap/server/drawingFollowups');
+      const rows = await overdueFollowups();
+      return rows.map<Base>((r) => ({
+        key: `drgfu:${r.id}`,
+        orderId: r.orderId,
+        order: r.po,
+        client: r.client,
+        action: r.kind === 'TO_CONFIRM' ? 'Ask the client to confirm the drawing no. / rev' : 'Ask the client for the approved drawings',
+        detail: `${r.status === 'DRAFT' ? 'Draft – would send' : r.status === 'FAILED' ? 'Failed' : 'Not sent today'} · pending since ${r.pendingSince.split('-').reverse().join('-')} (${r.pendingDays} days) · ${r.sendCount} reminder(s)`,
+        due: r.pendingSince,
+        href: '/orders/drawing-followups',
+        button: 'Open',
+        source: 'Drawings',
+      }));
+    }),
     // QAP: draft / internal review to send, or client comments to answer.
     safe('QAP', warnings, async () => {
       const rows = await prisma.$queryRaw<{ id: number; order_id: number; po: string; client: string | null; rev: number; status: string; created_at: Date; comments_date: Date | null }[]>(sql`

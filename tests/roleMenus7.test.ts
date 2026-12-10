@@ -40,7 +40,8 @@ test('Office menu: Today · Sales · Orders · Client inspection · Dispatch, no
   assert.deepEqual(Object.keys(m), ['Today', 'Sales', 'Orders', 'Client inspection', 'Dispatch']);
   assert.deepEqual(m.Today, ['My tasks', 'Approvals', 'How the app works (workflow)']);
   assert.deepEqual(m.Sales, ['Enquiries', 'Costing & offers', 'Sales pipeline']);
-  assert.deepEqual(m.Orders, ['New order', 'Drawing & QAP approvals', 'Pending orders', 'Order trace', 'Client reports']);
+  // Drawing follow-ups (Puja 10-12-2026): daily mails to the client for approved drawings / drawings to confirm.
+  assert.deepEqual(m.Orders, ['New order', 'Drawing & QAP approvals', 'Drawing follow-ups', 'Pending orders', 'Order trace', 'Client reports']);
   assert.deepEqual(m['Client inspection'], ['Inspection offer', 'Inspection report · signed copy', 'Internal TC']);
   assert.ok(m.Dispatch.includes('Vehicles') && m.Dispatch.includes('Packing & weight lists'));
   const h = hrefs('office');
