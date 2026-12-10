@@ -4,6 +4,7 @@ import { code39Bars } from '@/lib/code39';
 import { PrintButton } from './PrintButton';
 import { markLabel } from '@/lib/assembly/partNo';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
+import { orderMcHeader } from '@/modules/orders/server/mfgClearance';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Job card · Ceebuild' };
@@ -29,6 +30,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <div>
             PO <b>{c.poNumber}</b> · {c.client ?? ''} · Job {c.jobNo}
           </div>
+          <div className="font-bold">{await orderMcHeader({ poNumbers: c.orders.map((o) => o.poNumber) })}</div>
           {c.orders.length > 1 && <div className="font-bold">COMBINED CARD – {c.section} @ {c.barLengthMm} mm for {c.orders.length} orders (each piece tagged with its PO and mark)</div>}
           {c.orders.map((o) => (
             <div key={o.poNumber}>

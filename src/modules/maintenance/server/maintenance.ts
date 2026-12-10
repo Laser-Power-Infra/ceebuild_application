@@ -41,6 +41,7 @@ import { MAIL_JOBCARDS_33_INPUT_HELP, MAIL_JOBCARDS_33_LABEL, runMailJobCards33 
 import { ORDER29_LABEL, runOrder29Drawings } from './jobOrder29Drawings';
 import { ZINC_MAP_LABEL, runZincMap } from './jobZincMap';
 import { ABS_PARTS_INPUT_HELP, ABS_PARTS_LABEL, runAbsPartsReuse } from './jobAbsPartsReuse';
+import { MC_BACKFILL_LABEL, runMcBackfill } from './jobMcBackfill';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -89,6 +90,7 @@ export const JOBS = {
   BOM_VALIDATE_TASKS_0912: { label: BOM_TASKS_LABEL, files: [] as string[], run: runBomValidateTasks, tag: 'bom-validate-tasks', backup: ['admin_tasks', 'approval_requests', 'rm_store_stock'] },
   ORDER9_M1M2_0912: { label: ORDER9_M1M2_LABEL, files: [] as string[], run: runOrder9M1M2, tag: 'order9-m1m2', input: ORDER9_M1M2_INPUT_HELP, backup: ['bom_pieces', 'rm_store_stock', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'production_entry', 'scrap_entries', 'qa_fab_lot_releases'] },
   ZINC_MAP_0912: { label: ZINC_MAP_LABEL, files: [] as string[], run: runZincMap, tag: 'zinc-map', backup: ['zinc_issue_allocations'] },
+  MC_BACKFILL_1012: { label: MC_BACKFILL_LABEL, files: [] as string[], run: runMcBackfill, tag: 'mc-backfill', backup: ['order_mfg_clearances'] },
   ABS_PARTS_REUSE_0912: {
     label: ABS_PARTS_LABEL,
     files: [] as string[],
@@ -438,6 +440,12 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
             )
           : { rowCount: 0 };
         done.push(`${za.rowCount} zinc allocation row(s) of the run deleted, ${back.rowCount} row(s) from before the run restored (the next zinc issue / OUT lot save re-maps that galvaniser again)`);
+      }
+      // MC register backfill (MC_BACKFILL_1012): the run's rows go, except the ones Puja confirmed / dismissed since.
+      if (r.job === 'MC_BACKFILL_1012' && (await c.query("SELECT to_regclass('order_mfg_clearances') AS t")).rows[0]?.t) {
+        const mc = await c.query('DELETE FROM order_mfg_clearances WHERE created_by_name = $1 AND confirmed_at IS NULL', [r.run_user]);
+        const kept = await c.query('SELECT count(*)::int AS n FROM order_mfg_clearances WHERE created_by_name = $1', [r.run_user]);
+        done.push(`${mc.rowCount} MC register row(s) of the run deleted${kept.rows[0]?.n ? `, ${kept.rows[0].n} kept (confirmed / dismissed by Puja since)` : ''}`);
       }
       // Stock to indents: the run's pending requests go, the GI pipe row it added goes when nothing was assigned from it.
       // BOM tasks for Satya: the run's open tasks and the pending requests of its stock re-match go (closed ones kept).
