@@ -71,6 +71,15 @@ export interface ToValidateSummary {
   notMapped: number;
   /** Marks validated via the item sheet whose own client sheet is still awaited (Puja 09-12-2026). */
   ownSheetAwaited?: number;
+  /** The same per utility of the approval: "own SBPDCL sheet awaited" – marks + the drawings to chase (backlog 1.5). */
+  ownSheetBy?: { label: string; marks: number; drawings: string[] }[];
+}
+
+/** "own SBPDCL sheet awaited: 162" (one part per utility), empty when none (backlog 1.5). */
+export function ownSheetText(s: Pick<ToValidateSummary, 'ownSheetAwaited' | 'ownSheetBy'> | null | undefined): string {
+  if (!s?.ownSheetAwaited) return '';
+  const by = s.ownSheetBy?.length ? s.ownSheetBy : [{ label: 'own client sheet awaited', marks: s.ownSheetAwaited }];
+  return by.map((x) => `${x.label}: ${x.marks}`).join(' · ');
 }
 
 /**

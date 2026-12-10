@@ -7,6 +7,7 @@
 // drawings", annexure format; values not on the sheet print FOR APPROVAL, never invented).
 import type { JobCtx, JobReport } from './jobTypes';
 import { needUser } from './jobTypes';
+import { ownSheetText } from '@/lib/drawingValidation/sheet';
 
 type Reason = 'PART_DRAWING' | 'SHEET_MISSING' | 'NO_DRAWING';
 const FIX: Record<Reason, string> = {
@@ -26,7 +27,8 @@ export async function runNotMapped(ctx: JobCtx): Promise<JobReport> {
   for (const g of list.groups)
     for (const r of g.rows) {
       if ((r as { tab?: string }).tab !== 'NOT_MAPPED') continue;
-      const reason: Reason = r.approvedDrawing ? 'PART_DRAWING' : /no sheet mapped/i.test(r.statusText) ? 'SHEET_MISSING' : 'NO_DRAWING';
+      // Structured reason (backlog 1.6, MAP_UNMAPPED_1012 has the full list and the auto-map rules).
+      const reason: Reason = r.approvedDrawing ? 'PART_DRAWING' : r.notMapped?.reason === 'SHEET_NOT_ON_FILE' ? 'SHEET_MISSING' : 'NO_DRAWING';
       rows.push({ order: g.poNumber, orderId: g.orderId, item: g.itemLabel, mark: r.mark, reason, detail: r.approvedDrawing ? `Part drawing not generated (approved: ${r.approvedDrawing.label})` : r.statusText, fix: FIX[reason] });
     }
   const byOrder = new Map<string, Record<Reason, number>>();
@@ -54,7 +56,7 @@ export async function runNotMapped(ctx: JobCtx): Promise<JobReport> {
       { item: 'Approved sheet known – part drawing to generate (auto)', value: total('PART_DRAWING') },
       { item: 'Approved drawing no. known – sheet not on file', value: total('SHEET_MISSING') },
       { item: 'No approved drawing no. on the BOM line – tag manually', value: total('NO_DRAWING') },
-      { item: 'Banner now', value: `to validate ${list.summary.marks} · not mapped ${list.summary.notMapped}${list.summary.ownSheetAwaited ? ` · own client sheet awaited ${list.summary.ownSheetAwaited}` : ''}` },
+      { item: 'Banner now', value: `to validate ${list.summary.marks} · not mapped ${list.summary.notMapped}${list.summary.ownSheetAwaited ? ` · ${ownSheetText(list.summary)}` : ''}` },
     ],
     'By order': [...byOrder].map(([order, c]) => ({ order, 'part drawing (auto)': c.PART_DRAWING, 'sheet missing': c.SHEET_MISSING, 'tag manually': c.NO_DRAWING })),
     'Marks not mapped': rows.map(({ orderId: _o, ...r }) => r),

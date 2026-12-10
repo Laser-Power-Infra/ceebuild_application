@@ -16,8 +16,9 @@ const TABS: { key: PartApprovalStatus; label: string }[] = [
   { key: 'APPROVED', label: 'Approved' },
   { key: 'COMMENTS', label: 'Comments pending' },
   { key: 'NOT_MAPPED', label: 'Not mapped' },
+  { key: 'BOUGHT_OUT', label: 'Bought-out (no drawing)' },
 ];
-const TONE: Record<PartApprovalStatus, Tone> = { TO_APPROVE: 'amber', APPROVED: 'green', COMMENTS: 'blue', NOT_MAPPED: 'red' };
+const TONE: Record<PartApprovalStatus, Tone> = { TO_APPROVE: 'amber', APPROVED: 'green', COMMENTS: 'blue', NOT_MAPPED: 'red', BOUGHT_OUT: 'slate' };
 
 type Dialog = { kind: 'comment' | 'ask' | 'modify'; row: PartApprovalRow } | null;
 
@@ -147,7 +148,7 @@ export function PartApprovalPanel({ orderId, onChanged }: { orderId: number; onC
                         <td className="whitespace-nowrap px-2 py-2">
                           {v.canApprove && r.partDrawing && r.status !== 'APPROVED' && (
                             <div className="flex flex-wrap gap-1">
-                              {r.status !== 'NOT_MAPPED' && r.status !== 'COMMENTS' && (
+                              {r.status !== 'NOT_MAPPED' && r.status !== 'BOUGHT_OUT' && r.status !== 'COMMENTS' && (
                                 <Button size="sm" disabled={busy} onClick={() => void act(() => approvePartsAction(orderId, [r.mark]))}>
                                   Approve
                                 </Button>
