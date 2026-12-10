@@ -16,6 +16,8 @@ import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { markInfos } from './jobs';
+import { holeKey, markHoleSources } from './cutHoles';
+import type { HoleSources } from '@/lib/planning/cutNextStep';
 import { resolveLabour } from './labour';
 import { jobAllocationsFor, noteLabourVsAllocation } from './jobAllocation';
 import type { JobAllocation } from '@/lib/planning/jobAllocation';
@@ -798,7 +800,10 @@ async function cardRefs(cards: CardRow[]): Promise<Refs> {
 /** Job allocation per card stage (null = migration not applied yet). */
 type Jobs = Map<number, JobAllocation> | null;
 
-function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Refs, parts: PartIndex, jobs: Jobs): CardView {
+/** Hole data of every card line's mark (next step against each cut on the card, Puja 10-12-2026). */
+const cardHoles = (cards: CardRow[]) => markHoleSources(cards.flatMap((c) => c.lines.map((l) => ({ orderId: l.orderId, markNo: l.markNo, drawingNo: l.approvedDrawingNo, lengthMm: l.cutLengthMm }))));
+
+function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Refs, parts: PartIndex, jobs: Jobs, holes: Map<string, HoleSources> = new Map()): CardView {
   const lineApproved = (l: CardRow['lines'][number]): CardLineView['approved'] => {
     const r = l.approvedDrawingNo ? refs.get(l.orderId)?.get(drawingKey(l.approvedDrawingNo)) : undefined;
     if (!r) return { drawingNo: l.approvedDrawingNo, revision: null, ref: null, href: null, state: 'MISSING' };
@@ -846,6 +851,7 @@ function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Re
           routeSource: l.routeSource,
           routeHold: l.routeHold,
           outsideProcess: l.outsideProcess,
+          holeSources: holes.get(holeKey(l.orderId, l.markNo)) ?? null,
           priorityNote: l.priorityNote,
           priority: l.priority,
           status: l.status,
@@ -880,8 +886,9 @@ async function plansView(where: Prisma.DailyPlanWhereInput): Promise<PlanView[]>
   const refs = await cardRefs(plans.flatMap((p) => p.cards));
   const parts = await partIndexFor(plans.flatMap((p) => p.cards.flatMap((c) => c.lines.map((l) => l.orderId))));
   const jobs = await jobAllocationsFor(plans.flatMap((p) => p.cards.flatMap((c) => c.ops.map((o) => o.id)))).catch(() => null);
+  const holes = await cardHoles(plans.flatMap((p) => p.cards));
   return plans.map((p) => {
-    const cards = p.cards.map((c) => cardView(c, made, refs, parts, jobs));
+    const cards = p.cards.map((c) => cardView(c, made, refs, parts, jobs, holes));
     return {
       id: p.id,
       planNo: p.planNo,
@@ -912,7 +919,8 @@ export async function printCards(q: { cardId?: number | null; planId?: number | 
   const refs = await cardRefs(rows);
   const parts = await partIndexFor(rows.flatMap((c) => c.lines.map((l) => l.orderId)));
   const jobs = await jobAllocationsFor(rows.flatMap((c) => c.ops.map((o) => o.id))).catch(() => null);
-  return rows.map((c) => cardView(c, made, refs, parts, jobs));
+  const holes = await cardHoles(rows);
+  return rows.map((c) => cardView(c, made, refs, parts, jobs, holes));
 }
 
 // ---------------------------------------------------------------- STEP 6: entry per machine

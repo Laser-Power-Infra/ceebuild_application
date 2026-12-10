@@ -30,7 +30,7 @@ import { entryUrl } from '@/lib/planning/prodStages';
 import { overrideCardDrawingAction } from '@/app/actions/approvedDrawings';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 import { isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
-import { barPatternLines } from '@/lib/planning/dailyPlan';
+import { cardBarGroups } from '@/lib/planning/cutNextStep';
 import type { DayReport, EntryMachine, ExceptionRow, LotDecisionRow, PlanOptions, PlanView } from '../dailyPlanTypes';
 import { LotDecisions, ReceiptPlanPanel } from './ReceiptPlan';
 import { lotsAwaitingDecisionAction } from '@/app/actions/dailyPlan';
@@ -417,10 +417,17 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
                     <a className="text-blue-700 underline" href={`/api/production/cards/pdf?card=${c.id}`} target="_blank" rel="noreferrer">print</a>
                   </div>
                   <div className="mt-1 text-xs text-slate-700">
-                    Pattern (order tag [PO mark] per cut):
-                    {barPatternLines(c.pattern, c.barLengthMm).map((t, k) => (
-                      <div key={k} className="ml-2">
-                        {t} <span className="text-slate-500">scrap {c.pattern[k].scrapPct}%</span>
+                    Pattern bar by bar (cut length × pcs per bar [PO mark] → next step after cutting):
+                    {/* Puja 10-12-2026: hole count / dia or the next stage against every cut (src/lib/planning/cutNextStep.ts). */}
+                    {cardBarGroups(c).map((g) => (
+                      <div key={g.firstBar} className="ml-2">
+                        <b>{g.head}</b> {g.scrapPct !== null && <span className="text-slate-500">scrap {g.scrapMm} mm ({g.scrapPct}%)</span>}
+                        {g.cuts.map((x, k) => (
+                          <div key={k} className="ml-4">
+                            {x.lengthMm} × {x.qty} {x.tag}
+                            {x.next && <span className="font-semibold text-slate-900"> → {x.next}</span>}
+                          </div>
+                        ))}
                       </div>
                     ))}
                   </div>

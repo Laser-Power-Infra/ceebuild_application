@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { getObject, s3Configured } from '@/lib/s3';
 import type { CardView } from '../dailyPlanTypes';
 import { appBaseUrl, printCards } from './dailyPlan';
-import { barPatternLines } from '@/lib/planning/dailyPlan';
+import { barCutText, cardBarGroups } from '@/lib/planning/cutNextStep';
 import { HOLD_NOTE, markLabel } from '@/lib/assembly/partNo';
 import { entryUrl } from '@/lib/planning/prodStages';
 import { jobLabel } from '@/lib/planning/jobAllocation';
@@ -13,7 +13,8 @@ import { generatedPartPagePdf } from '@/modules/drawingValidation/server/service
 import { approvedByLetter, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 
 // Production card PDF (Puja build guide step 4): card no. (large) + QR (opens Production Entry for the card), date, section, bar length, cutting
-// pattern, then per mark: order, mark, cut length, pieces, operations with machine; a QR sheet (one QR
+// pattern bar by bar (each cut: length x pcs, PO + mark, next step with hole count / dia – Puja 10-12-2026,
+// src/lib/planning/cutNextStep.ts), then per mark: order, mark, cut length, pieces, operations with machine; a QR sheet (one QR
 // per card line, opens Production Entry for that line pre-filled on the phone); the part drawing
 // of each mark is appended (one copy per drawing file). No money / rates.
 
@@ -27,8 +28,31 @@ function drawQr(page: PDFPage, text: string, x: number, y: number, size: number)
     for (let c = 0; c < q.size; c++) if (q.modules[r][c]) page.drawRectangle({ x: x + (c + 4) * m, y: y + size - (r + 5) * m, width: m, height: m, color: rgb(0, 0, 0) });
 }
 
-// Standard PDF fonts only cover WinAnsi: replace the few typographic characters we use.
-const safe = (s: string) => s.replace(/[×]/g, 'x').replace(/[–—]/g, '-').replace(/[→]/g, '>').replace(/[·]/g, '|').replace(/[^\x20-\x7E]/g, '?');
+// Standard PDF fonts only cover WinAnsi: replace the few typographic characters we use. "Ø" (hole dia) and "°"
+// (bend angle) are WinAnsi characters the standard Helvetica draws (checked with pdf-lib 10-12-2026), so they stay.
+const safe = (s: string) => s.replace(/[×]/g, 'x').replace(/[–—]/g, '-').replace(/[→]/g, '>').replace(/[·]/g, '|').replace(/[^\x20-\x7EØ°]/g, '?');
+
+/** Rows of `s` (already safe) no wider than `maxW` points: broken at spaces, a word longer than a row is cut. */
+function wrapRows(s: string, font: PDFFont, size: number, maxW: number): string[] {
+  const rows: string[] = [];
+  let cur = '';
+  for (const word of s.split(' ')) {
+    const next = cur ? `${cur} ${word}` : word;
+    if (font.widthOfTextAtSize(next, size) <= maxW || !cur) cur = next;
+    else {
+      rows.push(cur);
+      cur = word;
+    }
+    while (font.widthOfTextAtSize(cur, size) > maxW && cur.length > 1) {
+      let k = cur.length - 1;
+      while (k > 1 && font.widthOfTextAtSize(cur.slice(0, k), size) > maxW) k--;
+      rows.push(cur.slice(0, k));
+      cur = cur.slice(k);
+    }
+  }
+  if (cur) rows.push(cur);
+  return rows;
+}
 
 export async function cardPdf(q: { cardId?: number | null; planId?: number | null }): Promise<{ bytes: Uint8Array; fileName: string }> {
   const cards = await printCards(q);
@@ -95,31 +119,29 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   y -= 14;
   text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
   y -= 18;
-  text('Cutting pattern:', 30, 10, bold);
-  // Per bar with the order tag (PO + mark) of every cut, so pieces of different orders are not mixed up.
-  const barLines = barPatternLines(c.pattern, c.barLengthMm);
-  c.pattern.forEach((p, k) => {
-    const full = `${barLines[k]}  | scrap ${p.scrapMm} mm (${p.scrapPct}%)`;
-    // Wrap long patterns at " + " (about 150 characters a line at 9 pt).
-    const rows: string[] = [];
-    let cur = '';
-    for (const part of full.split(' + ')) {
-      const next = cur ? `${cur} + ${part}` : part;
-      if (cur && next.length > 150) {
-        rows.push(`${cur} +`);
-        cur = `    ${part}`;
-      } else cur = next;
-    }
-    rows.push(cur);
-    for (const r of rows) {
-      y -= 13;
-      if (y < 40) {
-        page = doc.addPage([842, 595]);
-        y = 560;
-      }
-      text(r, 40, 9);
-    }
-  });
+  text('Cutting pattern - bar by bar: cut length x pcs per bar [PO mark] > next step after cutting', 30, 10, bold);
+  // Bar by bar, one row per distinct cut with its order tag (PO + mark) and the next step (holes with dia) from the
+  // mark's route (Puja 10-12-2026), so pieces of different orders / marks are not mixed up.
+  const newPage = () => {
+    page = doc.addPage([842, 595]);
+    y = 560;
+  };
+  /** One text block at x, wrapped to the right margin (continuation rows indented), new page when full. */
+  const block = (s: string, x: number, f: PDFFont, size = 9) => {
+    wrapRows(safe(s), f, size, 812 - x - 14).forEach((r, k) => {
+      y -= size + 4;
+      if (y < 40) newPage();
+      page.drawText(r, { x: k ? x + 14 : x, y, size, font: f, color: rgb(0, 0, 0) });
+    });
+  };
+  for (const g of cardBarGroups(c)) {
+    // Keep a bar head with its first cut on the same page.
+    if (y - 26 < 40) newPage();
+    block(`${g.head}${g.scrapMm !== null ? `  |  scrap ${g.scrapMm} mm (${g.scrapPct}%)` : ''}`, 40, bold);
+    if (!g.cuts.length) block('no cut recorded on this bar pattern', 56, font);
+    for (const cut of g.cuts) block(barCutText(cut), 56, font);
+  }
+  if (y - 16 - 13 < 40) newPage();
   y -= 16;
   text('Operations:', 30, 10, bold);
   // One line per stage with its job allocation (Puja 07-12-2026): "Job to: In-house" / "Job to: Contractor - <name>".
