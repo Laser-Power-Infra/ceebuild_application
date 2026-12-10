@@ -154,71 +154,67 @@ export async function markInstrumentNeed(raw: unknown, user: AuthUser) {
   const mismatch = check?.status === 'MISMATCH';
   const isAdmin = isAdminRole(user.role);
   const remarks = str(i.remarks, 500);
-  return prisma.$transaction(async (tx) => {
-    const before = (await tx.$queryRaw<DbNeed[]>(sql`SELECT * FROM lab_instrument_needs WHERE code = ${code}`))[0] ?? null;
-    const [row] = await tx.$queryRaw<{ id: number }[]>(sql`
-      INSERT INTO lab_instrument_needs (code, label, instrument_type, check_codes, source, required_specs, availability, instrument_id, spec_status, spec_notes, spec_approval, approval_request_id, remarks, marked_by_name, marked_at, updated_by_name, updated_at)
-      VALUES (${code}, ${need.label}, ${need.instrumentType}, ${need.inferred ? need.checkCodes.join(",") : ""}, ${need.source}, ${JSON.stringify(need.requiredSpecs)}::jsonb, ${availability}, ${instrumentId}, ${check?.status ?? null}, ${check ? check.notes.join('; ').slice(0, 1000) || null : null}, NULL, NULL, ${remarks}, ${user.name}, now(), ${user.name}, now())
-      ON CONFLICT (code) DO UPDATE SET availability = EXCLUDED.availability, instrument_id = EXCLUDED.instrument_id, spec_status = EXCLUDED.spec_status, spec_notes = EXCLUDED.spec_notes,
-        spec_approval = NULL, approval_request_id = NULL, remarks = EXCLUDED.remarks, marked_by_name = EXCLUDED.marked_by_name, marked_at = now(), updated_by_name = EXCLUDED.updated_by_name, updated_at = now()
-      RETURNING id`);
-    // An older spec request of this need is replaced by this marking.
-    const old = await tx.approvalRequest.findMany({ where: { type: 'INSTRUMENT_SPEC', status: 'PENDING', refTable: 'lab_instrument_needs', refId: row.id }, select: { id: true } });
-    for (const o of old) {
-      await tx.approvalRequest.update({ where: { id: o.id }, data: { status: 'WITHDRAWN', remark: 'Replaced by a newer marking', decidedByName: user.name, decidedAt: new Date() } });
-      await tx.editLog.create({ data: { tableName: 'approval_requests', recordId: o.id, fieldName: 'status', oldValue: 'PENDING', newValue: 'WITHDRAWN (replaced by a newer marking)', ...auditUser(user) } });
+  const before = (await prisma.$queryRaw<DbNeed[]>(sql`SELECT * FROM lab_instrument_needs WHERE code = ${code}`))[0] ?? null;
+  const [row] = await prisma.$queryRaw<{ id: number }[]>(sql`
+    INSERT INTO lab_instrument_needs (code, label, instrument_type, check_codes, source, required_specs, availability, instrument_id, spec_status, spec_notes, spec_approval, approval_request_id, remarks, marked_by_name, marked_at, updated_by_name, updated_at)
+    VALUES (${code}, ${need.label}, ${need.instrumentType}, ${need.inferred ? need.checkCodes.join(",") : ""}, ${need.source}, ${JSON.stringify(need.requiredSpecs)}::jsonb, ${availability}, ${instrumentId}, ${check?.status ?? null}, ${check ? check.notes.join('; ').slice(0, 1000) || null : null}, NULL, NULL, ${remarks}, ${user.name}, now(), ${user.name}, now())
+    ON CONFLICT (code) DO UPDATE SET availability = EXCLUDED.availability, instrument_id = EXCLUDED.instrument_id, spec_status = EXCLUDED.spec_status, spec_notes = EXCLUDED.spec_notes,
+      spec_approval = NULL, approval_request_id = NULL, remarks = EXCLUDED.remarks, marked_by_name = EXCLUDED.marked_by_name, marked_at = now(), updated_by_name = EXCLUDED.updated_by_name, updated_at = now()
+    RETURNING id`);
+  // An older spec request of this need is replaced by this marking.
+  const old = await prisma.approvalRequest.findMany({ where: { type: 'INSTRUMENT_SPEC', status: 'PENDING', refTable: 'lab_instrument_needs', refId: row.id }, select: { id: true } });
+  for (const o of old) {
+    await prisma.approvalRequest.update({ where: { id: o.id }, data: { status: 'WITHDRAWN', remark: 'Replaced by a newer marking', decidedByName: user.name, decidedAt: new Date() } });
+    await prisma.editLog.create({ data: { tableName: 'approval_requests', recordId: o.id, fieldName: 'status', oldValue: 'PENDING', newValue: 'WITHDRAWN (replaced by a newer marking)', ...auditUser(user) } });
+  }
+  let approval: string | null = null;
+  let reqId: number | null = null;
+  if (mismatch && instrument) {
+    if (isAdmin) approval = 'APPROVED';
+    else {
+      const payload = { needId: row.id, needCode: code, needLabel: need.label, instrumentId: instrument.id, instrumentNo: instrument.instrumentNo, name: instrument.name, required: need.required, notes: check!.notes.join('; ').slice(0, 500) };
+      const req = await prisma.approvalRequest.create({
+        data: { type: 'INSTRUMENT_SPEC', refTable: 'lab_instrument_needs', refId: row.id, summary: requestSummary('INSTRUMENT_SPEC', payload), payload: payload as Prisma.InputJsonValue, reason: remarks && remarks.length >= 5 ? remarks : 'Instrument available, spec does not match the required spec', requestedById: user.id, requestedByName: user.name },
+      });
+      await prisma.editLog.create({ data: { tableName: 'approval_requests', recordId: req.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ type: 'INSTRUMENT_SPEC', ...payload }), ...auditUser(user) } });
+      approval = 'PENDING';
+      reqId = req.id;
     }
-    let approval: string | null = null;
-    let reqId: number | null = null;
-    if (mismatch && instrument) {
-      if (isAdmin) approval = 'APPROVED';
-      else {
-        const payload = { needId: row.id, needCode: code, needLabel: need.label, instrumentId: instrument.id, instrumentNo: instrument.instrumentNo, name: instrument.name, required: need.required, notes: check!.notes.join('; ').slice(0, 500) };
-        const req = await tx.approvalRequest.create({
-          data: { type: 'INSTRUMENT_SPEC', refTable: 'lab_instrument_needs', refId: row.id, summary: requestSummary('INSTRUMENT_SPEC', payload), payload: payload as Prisma.InputJsonValue, reason: remarks && remarks.length >= 5 ? remarks : 'Instrument available, spec does not match the required spec', requestedById: user.id, requestedByName: user.name },
-        });
-        await tx.editLog.create({ data: { tableName: 'approval_requests', recordId: req.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ type: 'INSTRUMENT_SPEC', ...payload }), ...auditUser(user) } });
-        approval = 'PENDING';
-        reqId = req.id;
-      }
-      await tx.$executeRaw(sql`UPDATE lab_instrument_needs SET spec_approval = ${approval}, approval_request_id = ${reqId} WHERE id = ${row.id}`);
-    }
-    await logEdit(
-      tx,
-      user,
-      'lab_instrument_needs',
-      row.id,
-      'marking',
-      before ? { availability: before.availability, instrumentId: before.instrument_id, specStatus: before.spec_status, specApproval: before.spec_approval } : 'NONE (New Record)',
-      { availability, instrumentId, specStatus: check?.status ?? null, specApproval: approval, remarks },
-    );
-    const msg =
-      availability === 'NOT_AVAILABLE'
-        ? `${need.label}: not available – to arrange.`
-        : availability === 'TO_CHECK'
-          ? `${need.label}: back to "to check".`
-          : mismatch
-            ? approval === 'APPROVED'
-              ? `${need.label}: ${instrument!.instrumentNo} marked; spec mismatch accepted (Admin).`
-              : `${need.label}: ${instrument!.instrumentNo} does not meet the required spec – sent to Puja.`
-            : `${need.label}: ${instrument?.instrumentNo ?? ''} marked available.`;
-    return msg + newNote;
-  });
+    await prisma.$executeRaw(sql`UPDATE lab_instrument_needs SET spec_approval = ${approval}, approval_request_id = ${reqId} WHERE id = ${row.id}`);
+  }
+  await logEdit(
+    prisma,
+    user,
+    'lab_instrument_needs',
+    row.id,
+    'marking',
+    before ? { availability: before.availability, instrumentId: before.instrument_id, specStatus: before.spec_status, specApproval: before.spec_approval } : 'NONE (New Record)',
+    { availability, instrumentId, specStatus: check?.status ?? null, specApproval: approval, remarks },
+  );
+  const msg =
+    availability === 'NOT_AVAILABLE'
+      ? `${need.label}: not available – to arrange.`
+      : availability === 'TO_CHECK'
+        ? `${need.label}: back to "to check".`
+        : mismatch
+          ? approval === 'APPROVED'
+            ? `${need.label}: ${instrument!.instrumentNo} marked; spec mismatch accepted (Admin).`
+            : `${need.label}: ${instrument!.instrumentNo} does not meet the required spec – sent to Puja.`
+          : `${need.label}: ${instrument?.instrumentNo ?? ''} marked available.`;
+  return msg + newNote;
 }
 
 /** Puja's decision on a spec mismatch (approval request INSTRUMENT_SPEC); only for the instrument it was raised on. */
 export async function decideInstrumentSpec(p: Record<string, unknown>, approve: boolean, user: AuthUser): Promise<string> {
   const needId = Number(p.needId);
   const instrumentId = Number(p.instrumentId);
-  return prisma.$transaction(async (tx) => {
-    const [n] = await tx.$queryRaw<DbNeed[]>(sql`SELECT * FROM lab_instrument_needs WHERE id = ${needId}`);
-    if (!n) throw new UserError('Required instrument not found.');
-    if (n.instrument_id !== instrumentId || n.spec_approval !== 'PENDING') return `${n.label}: the marking has changed since – nothing to apply.`;
-    const next = approve ? 'APPROVED' : 'REJECTED';
-    await tx.$executeRaw(sql`UPDATE lab_instrument_needs SET spec_approval = ${next}, updated_by_name = ${user.name}, updated_at = now() WHERE id = ${needId}`);
-    await logEdit(tx, user, 'lab_instrument_needs', needId, 'spec_approval', 'PENDING', next);
-    return approve ? `${n.label}: spec mismatch accepted – instrument ${String(p.instrumentNo ?? '')} counts as arranged.` : `${n.label}: spec mismatch rejected – still to arrange.`;
-  });
+  const [n] = await prisma.$queryRaw<DbNeed[]>(sql`SELECT * FROM lab_instrument_needs WHERE id = ${needId}`);
+  if (!n) throw new UserError('Required instrument not found.');
+  if (n.instrument_id !== instrumentId || n.spec_approval !== 'PENDING') return `${n.label}: the marking has changed since – nothing to apply.`;
+  const next = approve ? 'APPROVED' : 'REJECTED';
+  await prisma.$executeRaw(sql`UPDATE lab_instrument_needs SET spec_approval = ${next}, updated_by_name = ${user.name}, updated_at = now() WHERE id = ${needId}`);
+  await logEdit(prisma, user, 'lab_instrument_needs', needId, 'spec_approval', 'PENDING', next);
+  return approve ? `${n.label}: spec mismatch accepted – instrument ${String(p.instrumentNo ?? '')} counts as arranged.` : `${n.label}: spec mismatch rejected – still to arrange.`;
 }
 
 /** Admin edits the required spec of a required instrument (editable master). Logged. */
@@ -234,14 +230,12 @@ export async function saveInstrumentNeedSpec(raw: unknown, user: AuthUser) {
   const specs = Object.fromEntries(Object.entries(specMap(i.requiredSpecs)).filter(([k]) => allowed.has(k)));
   const text = str(i.requiredText, 300);
   const label = str(i.label, 200) ?? need.label;
-  return prisma.$transaction(async (tx) => {
-    const before = (await tx.$queryRaw<DbNeed[]>(sql`SELECT * FROM lab_instrument_needs WHERE code = ${code}`))[0] ?? null;
-    const [row] = await tx.$queryRaw<{ id: number }[]>(sql`
-      INSERT INTO lab_instrument_needs (code, label, instrument_type, check_codes, source, required_specs, required_text, updated_by_name, updated_at)
-      VALUES (${code}, ${label}, ${need.instrumentType}, ${need.inferred ? need.checkCodes.join(",") : ""}, ${need.source}, ${JSON.stringify(specs)}::jsonb, ${text}, ${user.name}, now())
-      ON CONFLICT (code) DO UPDATE SET label = EXCLUDED.label, required_specs = EXCLUDED.required_specs, required_text = EXCLUDED.required_text, updated_by_name = EXCLUDED.updated_by_name, updated_at = now()
-      RETURNING id`);
-    await logEdit(tx, user, 'lab_instrument_needs', row.id, 'required_spec', before ? { label: before.label, requiredSpecs: before.required_specs, requiredText: before.required_text } : 'NONE (New Record)', { label, requiredSpecs: specs, requiredText: text });
-    return `${label}: required spec saved.`;
-  });
+  const before = (await prisma.$queryRaw<DbNeed[]>(sql`SELECT * FROM lab_instrument_needs WHERE code = ${code}`))[0] ?? null;
+  const [row] = await prisma.$queryRaw<{ id: number }[]>(sql`
+    INSERT INTO lab_instrument_needs (code, label, instrument_type, check_codes, source, required_specs, required_text, updated_by_name, updated_at)
+    VALUES (${code}, ${label}, ${need.instrumentType}, ${need.inferred ? need.checkCodes.join(",") : ""}, ${need.source}, ${JSON.stringify(specs)}::jsonb, ${text}, ${user.name}, now())
+    ON CONFLICT (code) DO UPDATE SET label = EXCLUDED.label, required_specs = EXCLUDED.required_specs, required_text = EXCLUDED.required_text, updated_by_name = EXCLUDED.updated_by_name, updated_at = now()
+    RETURNING id`);
+  await logEdit(prisma, user, 'lab_instrument_needs', row.id, 'required_spec', before ? { label: before.label, requiredSpecs: before.required_specs, requiredText: before.required_text } : 'NONE (New Record)', { label, requiredSpecs: specs, requiredText: text });
+  return `${label}: required spec saved.`;
 }

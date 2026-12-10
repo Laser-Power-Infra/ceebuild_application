@@ -7,7 +7,7 @@ import * as XLSX from 'xlsx';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
-import { isBoughtOut } from '@/lib/bom/checks';
+import { isNotFabricated } from '@/lib/bom/checks';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { isOperation, OPERATION_LABELS, OPERATIONS, type Operation } from '@/lib/planning/machines';
 import { autoSplit, manualSplit, piecesKg, type Allocation, type MapResult } from '@/lib/planning/autoMap';
@@ -86,7 +86,7 @@ export async function bomLines(db: Db, orderId: number): Promise<{ uploadId: num
           kgPerM: n(r.kgPerM),
           unitWtKg: n(r.unitWtKg),
           drawingNo: typeof dwg === 'string' && dwg.trim() ? dwg.trim() : null,
-          boughtOut: isBoughtOut(raw),
+          boughtOut: isNotFabricated(raw),
         };
       }),
   };

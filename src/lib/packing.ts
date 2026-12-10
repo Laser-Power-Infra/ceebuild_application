@@ -3,6 +3,7 @@
 
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { COMPANY, COMPANY_ADDRESS, COMPANY_EMAIL } from './inspection/callLetter';
+import { SALE_ITEMS_HEADING, splitSaleItems } from './bom/saleItems';
 
 export interface PackingSourceLine {
   markNo: string;
@@ -12,6 +13,10 @@ export interface PackingSourceLine {
   lengthMm?: number | null;
   unitWtKg?: number | null;
   pieces: number;
+  /** Per-piece sale item of the BOM (tag text): listed under "Sale items – supplied separately", never in the structure kg. */
+  saleItem?: string | null;
+  /** Galvanised parts reused from store (Puja 09-12-2026): "ex 108-B2 x10" – shown as "new mark (ex old mark)". */
+  exMark?: string | null;
 }
 
 export interface PackingLine extends PackingSourceLine {
@@ -30,23 +35,32 @@ export function lineWeights(unitWtKg: number | null | undefined, pieces: number,
   return { black, galv };
 }
 
-/** Lines with zero pieces dropped, numbered, weights computed, one bundle per mark by default (B-1, B-2 ...). */
+/**
+ * Lines with zero pieces dropped, numbered, weights computed, one bundle per mark by default (B-1, B-2 ...).
+ * Sale items (supplied separately per set / nos) come after the structure marks, as their own lines.
+ */
 export function buildPackingLines(src: PackingSourceLine[], zincPct: number | null): PackingLine[] {
-  return src
-    .filter((l) => l.pieces > 0)
+  const { structure, saleItems } = splitSaleItems(src.filter((l) => l.pieces > 0), (l) => l.saleItem);
+  return [...structure, ...saleItems]
     .map((l, i) => {
-      const w = lineWeights(l.unitWtKg, l.pieces, zincPct);
+      // A sale item is supplied as it is: its weight is the BOM weight, no zinc added.
+      const w = lineWeights(l.unitWtKg, l.pieces, l.saleItem ? null : zincPct);
       return { ...l, slNo: i + 1, blackKg: w.black, galvKg: w.galv, bundleNo: `B-${i + 1}` };
     });
 }
 
-export function packingTotals(lines: Pick<PackingLine, 'pieces' | 'blackKg' | 'galvKg' | 'bundleNo'>[]) {
+/** Totals: kg = structure kg only; sale-item lines are counted apart (pieces / kg) and never in the structure weight. */
+export function packingTotals(lines: (Pick<PackingLine, 'pieces' | 'blackKg' | 'galvKg' | 'bundleNo'> & { saleItem?: string | null })[]) {
+  const { structure, saleItems } = splitSaleItems(lines, (l) => l.saleItem);
   return {
     pieces: lines.reduce((a, l) => a + l.pieces, 0),
-    blackKg: r3(lines.reduce((a, l) => a + (l.blackKg ?? 0), 0)),
-    galvKg: lines.some((l) => l.galvKg !== null) ? r3(lines.reduce((a, l) => a + (l.galvKg ?? 0), 0)) : null,
+    blackKg: r3(structure.reduce((a, l) => a + (l.blackKg ?? 0), 0)),
+    galvKg: structure.some((l) => l.galvKg !== null) ? r3(structure.reduce((a, l) => a + (l.galvKg ?? 0), 0)) : null,
     bundles: new Set(lines.map((l) => (l.bundleNo ?? '').trim()).filter(Boolean)).size,
-    missingWeight: lines.filter((l) => l.blackKg === null).length,
+    missingWeight: structure.filter((l) => l.blackKg === null).length,
+    saleItemLines: saleItems.length,
+    saleItemPieces: saleItems.reduce((a, l) => a + l.pieces, 0),
+    saleItemKg: r3(saleItems.reduce((a, l) => a + (l.galvKg ?? l.blackKg ?? 0), 0)),
   };
 }
 
@@ -87,7 +101,7 @@ export async function renderPackingListPdf(d: PackingPdfData): Promise<Uint8Arra
   const cols: { h: string; w: number; right?: boolean; get: (l: PackingLine) => string }[] = [
     { h: 'Sl', w: 28, get: (l) => String(l.slNo) },
     { h: 'Part No', w: 70, get: (l) => l.partNo ?? '' },
-    { h: 'Mark', w: 80, get: (l) => l.markNo },
+    { h: 'Mark', w: 80, get: (l) => (l.exMark ? `${l.markNo} *` : l.markNo) },
     { h: 'Drawing', w: 120, get: (l) => l.drawingNo ?? '' },
     { h: 'Section', w: 110, get: (l) => l.section ?? '' },
     { h: 'Length mm', w: 60, right: true, get: (l) => (l.lengthMm ? String(l.lengthMm) : '') },
@@ -126,11 +140,17 @@ export async function renderPackingListPdf(d: PackingPdfData): Promise<Uint8Arra
     y -= 14;
   };
   header();
-  for (const l of d.lines) {
+  const { structure, saleItems } = splitSaleItems(d.lines, (l) => l.saleItem);
+  for (const l of [...structure, ...saleItems]) {
     if (y < M + 60) {
       page = pdf.addPage([W, H]);
       y = H - M;
       header();
+    }
+    if (l === saleItems[0]) {
+      y -= 4;
+      text(page, `${SALE_ITEMS_HEADING} - not part of the fabricated structure, not in the structure kg`, M, y, 8, bold);
+      y -= 13;
     }
     let x = M;
     for (const c of cols) {
@@ -143,11 +163,40 @@ export async function renderPackingListPdf(d: PackingPdfData): Promise<Uint8Arra
   }
   const t = packingTotals(d.lines);
   y -= 4;
-  text(page, `Total: ${d.lines.length} mark(s), ${t.pieces} pcs, ${t.bundles} bundle(s)    Black ${fmt(t.blackKg)} kg    Galvanised ${fmt(t.galvKg)} kg${d.zincPct !== null ? ` (zinc ${d.zincPct}%)` : ''}`, M, y, 9, bold);
+  text(page, `Total: ${d.lines.length} mark(s), ${t.pieces} pcs, ${t.bundles} bundle(s)    Structure: black ${fmt(t.blackKg)} kg    galvanised ${fmt(t.galvKg)} kg${d.zincPct !== null ? ` (zinc ${d.zincPct}%)` : ''}`, M, y, 9, bold);
   y -= 12;
+  if (t.saleItemLines) {
+    text(page, `Sale items (supplied separately, not in the structure kg): ${t.saleItemLines} line(s), ${t.saleItemPieces} pcs${t.saleItemKg ? `, ${fmt(t.saleItemKg)} kg` : ''}`, M, y, 8);
+    y -= 12;
+  }
   if (t.missingWeight) {
     text(page, `${t.missingWeight} mark(s) without unit weight: weight not included.`, M, y, 8);
     y -= 12;
+  }
+  // Galvanised parts reused from store: "* new mark (ex old mark)" – wrapped over as many lines as needed.
+  const ex = d.lines.filter((l) => l.exMark).map((l) => `${l.markNo} (${l.exMark})`);
+  if (ex.length) {
+    const words = safe(`* Galvanised parts reused from store - new mark (ex old mark): ${ex.join('; ')}`).split(' ');
+    let line = '';
+    for (const w of words) {
+      if (line && font.widthOfTextAtSize(`${line} ${w}`, 8) > W - 2 * M) {
+        if (y < M + 24) {
+          page = pdf.addPage([W, H]);
+          y = H - M;
+        }
+        text(page, line, M, y, 8);
+        y -= 11;
+        line = w;
+      } else line = line ? `${line} ${w}` : w;
+    }
+    if (line) {
+      if (y < M + 24) {
+        page = pdf.addPage([W, H]);
+        y = H - M;
+      }
+      text(page, line, M, y, 8);
+      y -= 12;
+    }
   }
   if (d.remarks) text(page, `Remarks: ${d.remarks}`, M, y, 8);
   text(page, 'Prepared by', M, M, 8);

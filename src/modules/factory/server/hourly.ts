@@ -164,13 +164,11 @@ export async function saveHourlyEntry(raw: unknown, user: AuthUser) {
 
 /** Soft delete of a wrong entry. */
 export async function deleteHourlyEntry(id: number, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
-    const e = await tx.machineHourlyEntry.findUnique({ where: { id } });
-    if (!e || e.deletedAt) throw new UserError('Entry not found.');
-    await tx.machineHourlyEntry.update({ where: { id }, data: { deletedAt: new Date() } });
-    await logEdit(tx, user, 'machine_hourly_entries', id, 'DELETED', { status: e.status, date: d10(e.entryDate), hourSlot: e.hourSlot }, null);
-    return { id };
-  });
+  const e = await prisma.machineHourlyEntry.findUnique({ where: { id } });
+  if (!e || e.deletedAt) throw new UserError('Entry not found.');
+  await prisma.machineHourlyEntry.update({ where: { id }, data: { deletedAt: new Date() } });
+  await logEdit(prisma, user, 'machine_hourly_entries', id, 'DELETED', { status: e.status, date: d10(e.entryDate), hourSlot: e.hourSlot }, null);
+  return { id };
 }
 
 // ---------------------------------------------------------------- n8n hourly check
@@ -310,23 +308,19 @@ export async function saveTool(raw: unknown, user: AuthUser) {
   const lifeUnit = String(i.lifeUnit ?? 'PCS').toUpperCase() === 'HOURS' ? 'HOURS' : 'PCS';
   const fittedOn = isoDate(i.fittedOn);
   if (!fittedOn) throw new UserError('Fitted on (date) is required.');
-  return prisma.$transaction(async (tx) => {
-    const row = await tx.machineTool.create({ data: { machineId, toolName, lifeQty, lifeUnit, fittedOn: day(fittedOn), remarks: str(i.remarks, 300), updatedByName: user.name } });
-    await logEdit(tx, user, 'machine_tools', row.id, 'CREATED', null, { machineId, toolName, lifeQty, lifeUnit, fittedOn });
-    return { id: row.id };
-  });
+  const row = await prisma.machineTool.create({ data: { machineId, toolName, lifeQty, lifeUnit, fittedOn: day(fittedOn), remarks: str(i.remarks, 300), updatedByName: user.name } });
+  await logEdit(prisma, user, 'machine_tools', row.id, 'CREATED', null, { machineId, toolName, lifeQty, lifeUnit, fittedOn });
+  return { id: row.id };
 }
 
 /** Tool taken off (worn / broken): REPLACED with the date. */
 export async function replaceTool(id: number, raw: unknown, user: AuthUser) {
   const i = obj(raw);
   const removedOn = isoDate(i.removedOn) ?? istClock(new Date()).date;
-  return prisma.$transaction(async (tx) => {
-    const t = await tx.machineTool.findUnique({ where: { id } });
-    if (!t) throw new UserError('Tool not found.');
-    if (t.status !== 'IN_USE') throw new UserError('Tool is already replaced.');
-    await tx.machineTool.update({ where: { id }, data: { status: 'REPLACED', removedOn: day(removedOn), remarks: str(i.remarks, 300) ?? t.remarks, updatedByName: user.name } });
-    await logEdit(tx, user, 'machine_tools', id, 'status', 'IN_USE', `REPLACED ${removedOn}`);
-    return { id };
-  });
+  const t = await prisma.machineTool.findUnique({ where: { id } });
+  if (!t) throw new UserError('Tool not found.');
+  if (t.status !== 'IN_USE') throw new UserError('Tool is already replaced.');
+  await prisma.machineTool.update({ where: { id }, data: { status: 'REPLACED', removedOn: day(removedOn), remarks: str(i.remarks, 300) ?? t.remarks, updatedByName: user.name } });
+  await logEdit(prisma, user, 'machine_tools', id, 'status', 'IN_USE', `REPLACED ${removedOn}`);
+  return { id };
 }

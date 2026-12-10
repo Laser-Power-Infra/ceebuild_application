@@ -54,14 +54,12 @@ export async function reorderStage(id: number, dir: -1 | 1, user: AuthUser) {
   const s = stages.find((x) => x.id === id);
   if (!s) throw new UserError('Stage not found.');
   const order = moveStage(stages, id, dir);
-  await prisma.$transaction(async (tx) => {
-    for (const [sid, n] of order) {
-      const before = stages.find((x) => x.id === sid)!.sortOrder;
-      if (before === n) continue;
-      await tx.$executeRaw(Prisma.sql`UPDATE machine_stages SET sort_order = ${n}, updated_by_name = ${user.name}, updated_at = now() WHERE id = ${sid}`);
-      await tx.editLog.create({ data: { tableName: 'machine_stages', recordId: sid, fieldName: 'sort_order', oldValue: String(before), newValue: String(n), ...auditUser(user) } });
-    }
-  });
+  for (const [sid, n] of order) {
+    const before = stages.find((x) => x.id === sid)!.sortOrder;
+    if (before === n) continue;
+    await prisma.$executeRaw(Prisma.sql`UPDATE machine_stages SET sort_order = ${n}, updated_by_name = ${user.name}, updated_at = now() WHERE id = ${sid}`);
+    await prisma.editLog.create({ data: { tableName: 'machine_stages', recordId: sid, fieldName: 'sort_order', oldValue: String(before), newValue: String(n), ...auditUser(user) } });
+  }
   return `${s.name} moved ${dir < 0 ? 'up' : 'down'}.`;
 }
 

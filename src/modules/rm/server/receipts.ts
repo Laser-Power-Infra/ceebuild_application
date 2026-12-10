@@ -36,6 +36,7 @@ import { supplyLengthStatus } from '@/lib/rm/supplyLength';
 import { lotWeights } from '@/lib/stores/inward';
 import { pendingReasonOf } from '@/lib/rm/lotAllocate';
 import { allocateAndReserve, lotAllocationViews, orderLotIds, type LotAllocView } from './lotAllocations';
+import { autoPartDrawingsAfterReceipt } from './receiptDrawings';
 
 const yesNo = (v: unknown): boolean | null => (v === true || v === 'YES' || v === 'yes' ? true : v === false || v === 'NO' || v === 'no' ? false : null);
 const sql = Prisma.sql;
@@ -266,7 +267,7 @@ export async function receiptMapping(orderId: number): Promise<ReceiptMappingVie
 }
 
 /** GRN with its lots. Every lot is saved as "Received – pending mapping", then auto-mapped (no rejection at entry). */
-export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
+export async function addReceipt(orderId: number, i: Input, user: AuthUser, opts: { partDrawings?: boolean } = {}) {
   const settings = await getPlanSettings();
   const [stepMm, weighedCol] = await Promise.all([supplyStepMm().catch(() => 0), hasWeighedKgColumn()]);
   const rawSections = (Array.isArray(i.lots) ? (i.lots as Input[]) : []).map((l) => String(l?.section ?? '').trim()).filter(Boolean);
@@ -390,7 +391,11 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
   // receipt's own order is reserved by the caller.
   const lotIds = (await prisma.rmReceiptLot.findMany({ where: { receiptId: saved.id }, select: { id: true } })).map((l) => l.id);
   const a = await allocateAndReserve(lotIds, user, [orderId]);
-  return a ? { ...saved, warning: [saved.warning, a].filter(Boolean).join(' ') } : saved;
+  // Backlog 1.9: material indented (ISSUED indent) + received = the order's missing part drawings are generated
+  // (never fails the receipt). opts.partDrawings false = the caller does it once per order (stores inward).
+  const pd = opts.partDrawings === false ? null : await autoPartDrawingsAfterReceipt(orderId, user);
+  const warning = [saved.warning, a, pd].filter(Boolean).join(' ');
+  return warning ? { ...saved, warning } : saved;
 }
 
 /**

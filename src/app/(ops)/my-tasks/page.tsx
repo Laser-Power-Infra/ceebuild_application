@@ -6,10 +6,20 @@ import { factoryPeople, missingEntries, peopleUnder } from '@/modules/satya/serv
 import type { EntryRight } from '@/lib/factory/entryRights';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 import { can } from '@/lib/auth/permissions';
-import { isAdminRole } from '@/lib/auth/session';
+import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
 import { approvedNotSentList } from '@/modules/enquiry/server/offerQueue';
 import { offerAutoSendOn } from '@/modules/offer/server/send';
 import { ApprovedNotSentPanel } from '@/modules/enquiry/ui/OfferQueuePanels';
+
+/** admin_tasks sources that are factory to-dos without a login (shown to Factory / Admin). */
+const FACTORY_TASK_SOURCES = ['AIL1340_COUNT', 'BOM_VALIDATE'] as const;
+
+/** Where a to-do task is done: the order's BOM tab for a BOM task, the order page, else the task's own screen. */
+function taskHref(t: { refTable: string | null; refId: number | null; source: string | null }): string | null {
+  if (t.refTable === 'orders' && t.refId) return t.source === 'BOM_VALIDATE' ? `/orders/${t.refId}?tab=bom` : `/orders/${t.refId}`;
+  if (t.refTable === 'rm_receipt_lots') return '/factory/rm-inward?tab=receipts';
+  return null;
+}
 
 export const metadata = { title: 'My pending tasks · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -59,13 +69,29 @@ export default async function Page() {
   // Fix 31 (Puja 06-12-2026): approved offers not yet sent to the party, with Send (Admin; auto-send off = "would send").
   const offerRole = can(user?.role, 'costing.view');
   const [notSent, autoSendOn] = offerRole ? await Promise.all([approvedNotSentList().catch(() => []), offerAutoSendOn().catch(() => false)]) : [[], false];
+  // Open to-do tasks (admin_tasks) assigned to me or my team (e.g. Satya's "Validate the BOM", closed by itself on
+  // ✓ Correct BOM); factory tasks not assigned to a login (the Flat 75x6 count of Aanchal inv 1340, a BOM task with no
+  // Satya login – Puja 09-12-2026) show for the factory and Admin.
+  const factory = hasAnyRole(user?.role, ['Production', 'Admin']);
+  const todo = user
+    ? await prisma.adminTask.findMany({ where: { status: 'OPEN', OR: [{ assignedToUserId: { in: [user.id, ...under.userIds] } }, ...(factory ? [{ assignedToUserId: null, source: { in: [...FACTORY_TASK_SOURCES] } }] : [])] }, orderBy: [{ dueDate: 'asc' }, { id: 'asc' }], take: 100 }).catch(() => [])
+    : [];
   return (
     <Screen>
-      <PageHead eyebrow={tr(lang, 'My pending tasks', 'मेरे बाकी काम')} title={`${user?.name ?? ''} · ${mine.length + requests.length + notSent.length} ${tr(lang, 'pending', 'बाकी')}`} />
+      <PageHead eyebrow={tr(lang, 'My pending tasks', 'मेरे बाकी काम')} title={`${user?.name ?? ''} · ${mine.length + requests.length + notSent.length + todo.length} ${tr(lang, 'pending', 'बाकी')}`} />
       {notSent.length > 0 && (
         <div style={{ marginBottom: 14 }}>
           <ApprovedNotSentPanel rows={notSent} isAdmin={isAdminRole(user?.role)} autoSendOn={autoSendOn} />
         </div>
+      )}
+      {todo.length > 0 && (
+        <Card icon="review" title={`${tr(lang, 'To do', 'करना है')} · ${todo.length}`} style={{ marginBottom: 14 }}>
+          <Tbl
+            head={[tr(lang, 'Task', 'काम'), tr(lang, 'Detail', 'विवरण'), tr(lang, 'For', 'किसके लिए'), tr(lang, 'Due', 'तारीख'), '']}
+            rows={todo.map((t) => [<b key="t">{t.title}</b>, t.details ?? '–', t.assignedToName ?? '–', t.dueDate ? t.dueDate.toISOString().slice(0, 10).split('-').reverse().join('-') : '–', taskHref(t) ? <Lnk key="o" href={taskHref(t)!}>{tr(lang, 'Open', 'खोलें')} →</Lnk> : '–'])}
+            empty=""
+          />
+        </Card>
       )}
       <Card icon="review" title={`${tr(lang, 'Entries to update', 'अपडेट करने वाली एंट्री')} · ${mine.length}`}>
         <Tbl

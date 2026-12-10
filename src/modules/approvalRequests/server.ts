@@ -39,6 +39,8 @@ export interface ApprovalRequestView {
   decidedAt: string | null;
   remark: string | null;
   result: string | null;
+  /** Approved by the stock-assign rule ("Auto (rule)", Puja 09-12-2026). */
+  auto?: boolean;
 }
 
 const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -82,6 +84,19 @@ export async function createApprovalRequest(input: Record<string, unknown>, user
     },
   });
   await log(prisma, user, r.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ type, orderId, summary, reason }));
+  // Puja 09-12-2026: a stock-assign request is decided by rule at once – clear = auto-approved (same approve path),
+  // confusion / wastage above the limit / anything unclear = stays pending for Puja with the reasons.
+  if (type === 'STOCK_ASSIGN') {
+    try {
+      const { autoDecideStockAssign } = await import('@/modules/satya/server/stockAssignAuto');
+      const d = await autoDecideStockAssign(r.id, { apply: true });
+      return { id: r.id, auto: d.applied, rule: d.rule };
+    } catch (e) {
+      const msg = `Auto rule check failed – Puja decides: ${(e as Error).message}`.slice(0, 1000);
+      await prisma.approvalRequest.updateMany({ where: { id: r.id, status: 'PENDING' }, data: { result: msg } }).catch(() => null);
+      return { id: r.id, auto: false, rule: msg };
+    }
+  }
   return { id: r.id };
 }
 
@@ -284,5 +299,6 @@ export async function listApprovalRequests(filter: { status?: string; orderId?: 
     decidedAt: r.decidedAt?.toISOString() ?? null,
     remark: r.remark,
     result: usedNow.has(r.id) ? [usedNow.get(r.id), r.result].filter(Boolean).join(' · ') : r.result,
+    auto: r.type === 'STOCK_ASSIGN' && r.decidedByName === 'Auto (rule)',
   }));
 }

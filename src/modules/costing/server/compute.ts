@@ -24,6 +24,8 @@ import { weldBasisForBom } from './weld';
 import { docketRateAge, type DocketRateAge } from './rateAge';
 import { rateAgeLimits, rateAgeReport, type RateAgeReport } from '@/lib/costing/rateAge';
 import { loadItem } from './itemBom';
+import { itemBomSaleItems } from '@/lib/bom/saleItems';
+import { loadSaleItemRules } from '@/modules/bom/server/saleItems';
 import { NOT_COSTED_BOM_REQUIRED, BOM_BASIS_LABEL, bomBasis, bomWtPerSet, isStructureItem, offerBomBlocker, type BomBasis } from '@/lib/offerBom';
 import { bomFinishMismatch, bomFlagsFor, detectFinish, FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish, matchEnquiryLine, offerLineBlockers, type Finish } from '@/lib/finish';
 
@@ -149,6 +151,10 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
   const quoteDate = opts.quoteDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.quoteDate) ? opts.quoteDate : today();
 
   const keys = [...new Set(bom.lines.map((l) => l.sectionKey).filter((k): k is string => !!k))];
+  // Sale items clubbed in the structure BOM (Puja 09-12-2026) are never costed with it – RM, VA, zinc, freight –
+  // whatever scope the line was given: one central rule for every costing path below.
+  const saleHits = itemBomSaleItems({ ...bom, quoteUnit: item.uom }, await loadSaleItemRules());
+  const saleIds = new Set([...saleHits.keys()].map((i) => bom.lines[i].id));
   const [sections, purchase, rates, settingsToday] = await Promise.all([
     prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true, kgPerM: true, maxBarMm: true, approved: true } }),
     prisma.rmPurchaseItem.findMany({ where: { active: true }, select: { sectionKey: true, label: true } }),
@@ -179,7 +185,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
       kgPerM: dec(l.kgPerM),
       unitWtKg: dec(l.unitWtKg),
       category: l.category,
-      scope: l.scope,
+      scope: saleIds.has(l.id) ? 'NOT_IN_SCOPE' : l.scope,
       nonBillable: l.nonBillable,
       rateKey: l.rateKey,
       sets,
@@ -235,6 +241,12 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
       const oneSet = computeCosting({ ...base, lines: bom.lines.map((l) => toLine(l, 1)), vaPct: opts.vaPct ?? null, planWastagePct: {} });
       // Enquiry / PO quantities are theoretical black weights of every supplied piece.
       const setWt = oneSet.structure.blackWtKg;
+      // No structure at all (a nuts & bolts / bought-out item in kg, CEE-000548 #5841: 553 kg N&B): the BOM line
+      // carries the kg itself, there is no structure weight to compare – no quantity check, the BOM's set count.
+      if (!(setWt > 0)) {
+        setsBasis = 'SETS';
+        lines = bom.lines.map((l) => toLine(l, given));
+      } else {
       const bomKg = given * setWt;
       const pct = qtyKgOf > 0 ? ((bomKg - qtyKgOf) / qtyKgOf) * 100 : 0;
       if (Math.abs(pct) > QTY_TOLERANCE_PCT)
@@ -242,6 +254,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
       const d = setsFromItem(qty, item.uom, setWt);
       setsBasis = qtyMismatch ? 'SETS' : d.basis;
       lines = bom.lines.map((l) => toLine(l, qtyMismatch ? given : d.sets));
+      }
     } else if (given !== null) {
       setsBasis = 'SETS';
       if (sqmSets !== null && Math.abs(sqmSets - given) > 1e-6) qtyMismatch = `BOM set count ${given} vs item quantity ${qty} sqm / ${sqmPerSet} sqm per set = ${sqmSets} sets`;
@@ -374,11 +387,18 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     sets: result.sets ?? result.totalSets,
     sqmPerSet,
     otherSell: (result.nutsBolts.sell + result.boughtOut.sell) * f,
+    totalSell: result.discount ? result.discount.finalPrice : result.grandSell,
   });
   if (offer.mismatch) {
     result.checks.ok = false;
     result.checks.messages.unshift(`BLOCKED – ${offer.mismatch.replace(/^unit/, 'Unit')}: set the enquiry unit / BOM set count before applying the price.`);
-  } else if (offer.working) result.checks.messages.push(`Offer in the enquiry unit: ${offer.working}.`);
+  } else if (offer.warning)
+    result.checks.messages.push(
+      offer.working
+        ? `Warning – ${offer.warning.replace(/^unit/, 'Unit')}: offer rate = ${offer.working}.`
+        : `Warning – ${offer.warning.replace(/^unit/, 'Unit')}: the costing has no price yet (BOM weight / rates blank).`,
+    );
+  else if (offer.working) result.checks.messages.push(`Offer in the enquiry unit: ${offer.working}.`);
   return { bomId, bomStatus: bom.status, quoteDate, itemQty: qty, itemUom: item.uom, setsBasis, destState: base.destState, destination, planNote, sectionWeights, netKg, result, offer, rateAge, weldBasis };
 }
 
@@ -472,11 +492,11 @@ export async function saveCosting(
     // per no. / per metre – with the rate converted through kg per unit (p.offer). Never per kg for an
     // enquiry in sets. No conversion = blocked (checks.ok is false, so Apply was refused above).
     const o = p.offer;
-    if (o.mismatch || o.rate === null || !o.unit) throw new UserError(`Cannot apply: ${o.mismatch ?? 'no rate in the enquiry unit'}.`);
-    const billed = o.unit === 'KG' || o.unit === 'MT' ? (r.perSet ? (r.groups[0]?.billedWtPerSet ?? 0) : r.structure.billedWtKg) : o.unit === 'MTR' ? `${o.kgPerUnit} KG/MTR` : o.unit === 'SQM' ? `${o.kgPerUnit} KG/SQM` : o.kgPerUnit;
+    if (o.mismatch || o.rate === null) throw new UserError(`Cannot apply: ${o.mismatch ?? 'the costing has no price yet (BOM weight / rates are blank)'}.`);
+    const billed = o.unit === 'KG' || o.unit === 'MT' ? (r.perSet ? (r.groups[0]?.billedWtPerSet ?? 0) : r.structure.billedWtKg) : o.unit === 'MTR' ? `${o.kgPerUnit} KG/MTR` : o.unit === 'SQM' ? `${o.kgPerUnit} KG/SQM` : o.kgPerUnit ?? '';
     return {
       price: String(o.rate),
-      uomOfQtn: o.unit,
+      uomOfQtn: o.unit ?? (String(p.itemUom ?? '').trim() || null),
       weightPerPiece: String(billed),
       priceSource: 'COSTING',
       priceApprovedBy: null as string | null,
@@ -702,11 +722,9 @@ export async function docketCosting(docketId: number) {
       uomRevision: refs[i.id]?.uomRevision ?? null,
       // Puja 30-11 (CEE-000533): never quote per kg when the enquiry is per set – a priced line whose
       // quote unit is not the enquiry unit is blocked even when it can be converted (re-apply the costing).
-      unitMismatch:
-        unit.mismatch ??
-        (toNum(i.price) !== null && unit.enquiryUnit && unit.quoteUnit && !unit.same
-          ? `quoted per ${unit.quoteUnit.toLowerCase()}, enquiry in ${unit.enquiryUnit.toLowerCase()} – quote in the enquiry unit${unit.rateInEnquiryUnit !== null ? ` (Rs ${unit.rateInEnquiryUnit}/${unit.enquiryUnit.toLowerCase()})` : ''}: re-apply the costing`
-          : null),
+      // User 09-12-2026: a unit mismatch is a soft warning, never an offer blocker (the docket costing
+      // page still shows it as an amber badge from row.unit.mismatch).
+      unitMismatch: null,
     });
     blockers.push(...finishBlockers);
     // Item 25: no price yet (an estimate is only a reference) = not costed, blocks the offer.

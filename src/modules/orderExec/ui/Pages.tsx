@@ -142,8 +142,8 @@ const SETUP_TILES: { key: string; label: string; tone: TemplateTone; test: (r: {
 ];
 
 // ------------------------------------------------------------------ /planning/master-plan
-export function MasterPlanPage({ role }: { role: string }) {
-  const { data, error, setError, reload } = useLoad(() => masterPlanAction(), []);
+export function MasterPlanPage({ role, initial }: { role: string; initial?: Awaited<ReturnType<typeof masterPlanAction>> }) {
+  const { data, error, setError, reload } = useLoad(() => masterPlanAction(), [], initial);
   const admin = can(role, 'setup.approve');
   const money = can(role, 'money.view');
   if (!data) return <div className="py-6 text-sm text-slate-500">{error || 'Loading…'}</div>;

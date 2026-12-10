@@ -353,6 +353,9 @@ export interface SummaryLine extends IndentLine {
   receivedBars: number;
 }
 
+/** Indent line label of store bars assigned to the order by Puja (IND-<order>-STOCK, Puja 09-12-2026). */
+export const STOCK_ASSIGNED_LABEL = 'From stock (assigned)';
+
 export interface SummaryStock extends StockUse {
   /** rm_store_stock id (from the store#id tag). */
   stockId: number | null;
@@ -551,17 +554,21 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       marks: marksOf(ps),
     });
   }
-  // Old stock: grouped by section + length + kind.
+  // Old stock: grouped by section + length + kind, bars assigned to the order by Puja (IND-<order>-STOCK) apart as
+  // "From stock (assigned)" (09-12-2026). Store patterns of one section + length go with the first group only.
   const stockGroups = new Map<string, SummaryStock[]>();
-  for (const s of input.stock) {
+  for (const s of [...input.stock].sort((a, b) => Number(!!b.assigned) - Number(!!a.assigned))) {
     if (!(s.barsUsed > 0)) continue;
-    const k = `${s.sectionKey}|${s.lengthMm}|${s.kind}`;
+    const k = `${s.sectionKey}|${s.lengthMm}|${s.kind}${s.assigned ? '|A' : ''}`;
     stockGroups.set(k, [...(stockGroups.get(k) ?? []), s]);
   }
+  const patsTaken = new Set<string>();
   for (const [k, ss] of stockGroups) {
     const f = ss[0];
     const k1 = kgm(f.sectionKey);
-    const ps = pats.get(patternKey(f.sectionKey, f.lengthMm, 'STOCK')) ?? [];
+    const pk = patternKey(f.sectionKey, f.lengthMm, 'STOCK');
+    const ps = patsTaken.has(pk) ? [] : (pats.get(pk) ?? []);
+    patsTaken.add(pk);
     const bars = ss.reduce((a, s) => a + s.barsUsed, 0);
     const pcs = ss.reduce((a, s) => a + s.pieces, 0);
     const kg = kgOf(f.lengthMm, k1) * bars;
@@ -582,8 +589,8 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       piecesPerBar: bars > 0 ? r1(pcs / bars) : null,
       scrapKg: r3(scrap),
       scrapPct: kg > 0 ? r1((scrap / kg) * 100) : 0,
-      orderedTo: ['From stock'],
-      suppliers: ['Old stock'],
+      orderedTo: [f.assigned ? STOCK_ASSIGNED_LABEL : 'From stock'],
+      suppliers: [f.assigned ? 'Assigned stock' : 'Old stock'],
       statuses: ['FROM_STOCK'],
       orderValue: null,
       lineIds: [],
@@ -666,7 +673,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
     .filter((s) => s.barsUsed > 0)
     .map((s) => ({
       stockId: s.stockId,
-      ref: s.stockId ? `Store #${s.stockId}` : (s.note ?? '–'),
+      ref: `${s.stockId ? `Store #${s.stockId}` : (s.note ?? '–')}${s.assigned ? ' – assigned to this order' : ''}`,
       sectionKey: s.sectionKey,
       sectionLabel: s.sectionLabel,
       lengthMm: s.lengthMm,

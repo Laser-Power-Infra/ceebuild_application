@@ -62,7 +62,10 @@ export async function groqChat(opts: {
         }
         last = (await res.text()).slice(0, 600);
         lastStatus = res.status;
-        const invalidKey = res.status === 401 || /invalid_api_key|do not have access to it|model_not_found/.test(last);
+        // Only a rejected key stops the chain. A retired / unavailable model (model_not_found, "do not have
+        // access to it" – groq/compound, 09-12-2026) just moves on to the next model; it used to stop here
+        // and answer 401, which logged the user out of the dashboard on "Autofill by AI".
+        const invalidKey = res.status === 401 || /invalid_api_key/.test(last);
         console.warn(`[groq] model ${model} failed (${res.status}): ${last.slice(0, 200)}`);
         if (invalidKey && opts.stopOnAuthError !== false) return { ok: false as const, error: last, status: res.status, invalidKey: true };
       } catch (e) {

@@ -44,8 +44,10 @@ const DEFAULTS: FactorySettingsView = {
   updatedByName: null,
 };
 
-export async function getFactorySettings(): Promise<FactorySettingsView> {
-  const r = await prisma.factorySettings.findUnique({ where: { id: 1 } }).catch(() => null);
+/** `strict` (the settings screen): a failed read is an error, never the defaults – else Save would write the defaults over the real values. */
+export async function getFactorySettings(strict = false): Promise<FactorySettingsView> {
+  const q = prisma.factorySettings.findUnique({ where: { id: 1 } });
+  const r = strict ? await q : await q.catch(() => null);
   if (!r) return DEFAULTS;
   return {
     shiftStartHour: r.shiftStartHour,
@@ -110,14 +112,12 @@ export async function updateFactorySettings(raw: unknown, user: AuthUser) {
   if ('toolAlertPct' in i) next.toolAlertPct = int(i.toolAlertPct, 1, 100, 'Tool alert %');
   const { updatedByName: _u, ...data } = next;
   void _u;
-  return prisma.$transaction(async (tx) => {
-    await tx.factorySettings.upsert({ where: { id: 1 }, create: { id: 1, ...data, updatedByName: user.name }, update: { ...data, updatedByName: user.name } });
-    for (const [k, v] of Object.entries(data)) {
-      const old = (cur as unknown as Record<string, unknown>)[k];
-      if (JSON.stringify(old) !== JSON.stringify(v)) await logEdit(tx, user, 'factory_settings', 1, k, old ?? null, v ?? null);
-    }
-    return { ok: true };
-  });
+  await prisma.factorySettings.upsert({ where: { id: 1 }, create: { id: 1, ...data, updatedByName: user.name }, update: { ...data, updatedByName: user.name } });
+  for (const [k, v] of Object.entries(data)) {
+    const old = (cur as unknown as Record<string, unknown>)[k];
+    if (JSON.stringify(old) !== JSON.stringify(v)) await logEdit(prisma, user, 'factory_settings', 1, k, old ?? null, v ?? null);
+  }
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------- idle reasons (editable master)
@@ -133,10 +133,8 @@ export async function saveIdleReason(raw: unknown, user: AuthUser) {
   if (!code || !label) throw new UserError('Code and label are required.');
   const active = !(i.active === false || i.active === 'false');
   const sortOrder = Number.isInteger(Number(i.sortOrder)) ? Number(i.sortOrder) : 0;
-  return prisma.$transaction(async (tx) => {
-    const before = await tx.idleReason.findUnique({ where: { code } });
-    const row = await tx.idleReason.upsert({ where: { code }, create: { code, label, active, sortOrder }, update: { label, active, sortOrder } });
-    await logEdit(tx, user, 'idle_reasons', row.id, 'ALL_FIELDS', before ? { label: before.label, active: before.active } : 'NONE (New Record)', { label, active, sortOrder });
-    return { id: row.id };
-  });
+  const before = await prisma.idleReason.findUnique({ where: { code } });
+  const row = await prisma.idleReason.upsert({ where: { code }, create: { code, label, active, sortOrder }, update: { label, active, sortOrder } });
+  await logEdit(prisma, user, 'idle_reasons', row.id, 'ALL_FIELDS', before ? { label: before.label, active: before.active } : 'NONE (New Record)', { label, active, sortOrder });
+  return { id: row.id };
 }

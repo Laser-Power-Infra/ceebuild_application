@@ -10,7 +10,7 @@ import type { AuthUser } from '@/lib/auth/server';
 import { flushOutbox, updateStoresSettings } from '@/modules/stores/server/common';
 import { decideLotReview, queueReceiptNote, readTcWithAi, reviewTc, saveChecklist, saveHeat, saveInward, savePurchaseEntry, uploadTc } from '@/modules/stores/server/inward';
 import { addChallanItems, saveChallanExt, saveSample } from '@/modules/stores/server/galv';
-import { addManualScrap, addScrapSale, deleteScrapEntry, generateScrapFromCuts } from '@/modules/stores/server/scrap';
+import { addScrapSale, deleteScrapEntry, generateScrapFromCuts } from '@/modules/stores/server/scrap';
 import { addComplaint, decideMinStock, deleteMove, issueItem, proposeMinStock, receiveItem, saveStoreItem, updateComplaint } from '@/modules/stores/server/storesMaster';
 import { addPurchaseRef, autoMatchPurchaseRefs, closeStockTake, confirmPurchaseRef, countLines, setStockGrade, startStockTake } from '@/modules/stores/server/trace';
 import * as wip from '@/modules/stores/server/wip';
@@ -25,6 +25,8 @@ type Fn = (user: AuthUser, input: Input, fd: FormData) => Promise<string | void>
 
 const ADMIN: Role[] = ['Admin'];
 const EDITORS: Role[] = ['Admin', 'User'];
+// Rework cost booked to the order (Admin / Management / Office, same as the Rework page shows it).
+const REWORK_COST: Role[] = ['Admin', 'User', 'Execution'];
 
 function backOf(fd: FormData) {
   const b = String(fd.get('_back') ?? '/factory/stores');
@@ -70,7 +72,21 @@ export async function saveInwardForm(fd: FormData) {
       })
       .filter((r) => r.nos > 0);
     const done = await saveInward({ vendorId: id(i.vendorId), date: String(i.date ?? ''), receiptNo: String(i.receiptNo ?? ''), vehicleNo: String(i.vehicleNo ?? '') || null, invoiceNo: String(i.invoiceNo ?? '') || null, remarks: String(i.remarks ?? '') || null, rows }, u);
-    return `Saved ${done.length} receipt(s). ${done.map((d) => d.warning).filter(Boolean).join(' ')}`.trim();
+    // Kanta slips (Puja 09-12-2026): the vehicle's empty / loaded slips go with the receipt(s).
+    const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
+    const linked = await linkMovement(i.moveKey, 'RM_RECEIPT', done.map((d) => d.receiptId), u).catch(() => 0);
+    let kanta = '';
+    if (linked) {
+      const { movementNetKg } = await import('@/modules/factory/server/kantaSlips');
+      const mv = await movementNetKg(i.moveKey);
+      const typedKg = rows.every((r) => r.wtKg) ? rows.reduce((t, r) => t + (r.wtKg ?? 0), 0) : null;
+      if (mv?.net.state === 'COMPLETE') {
+        const { weightCheck } = await import('@/lib/factory/kantaSlip');
+        const { receiptWtLimitPct } = await import('@/modules/rm/server/receiptWeight');
+        kanta = ` Kanta: ${weightCheck(mv.net.netKg, typedKg, await receiptWtLimitPct(), 'lot weights typed').text}.`;
+      } else kanta = ' Kanta slip pending – add the other slip on the receipt.';
+    }
+    return `Saved ${done.length} receipt(s). ${done.map((d) => d.warning).filter(Boolean).join(' ')}${kanta}`.trim();
   });
 }
 /** Factory purchase entry (FAC-PUR): vendorId, sectionKey, rows len_n / pcs_n, tc file or tcNot. */
@@ -96,8 +112,8 @@ export async function editReceiptLotForm(fd: FormData) {
   });
 }
 /** Factory entry stage tab: pcs done today on one card line + stage (production_entries through saveEntry). */
-export async function saveStageEntryForm(fd: FormData) {
-  await run(fd, rolesWith('production.edit'), async (u, i) => {
+/** One stage entry on a card line with its sample check (shared by the stage form and the inline "+ Entry"). */
+async function stageLineEntry(u: Parameters<Parameters<typeof run>[2]>[0], i: Record<string, unknown>, scrap: import('@/modules/production/server/dailyPlan').StageScrapExtra | null = null): Promise<string> {
     // User 04-12-2026: a sample check is mandatory with every stage entry – the sampled piece's measured LENGTH (never
     // auto-filled) against the cut length (Costing Master BOM_CHECK LEN_TOL_MM) + OK / Not OK; the piece weight is
     // calculated from the actual kg/m weighed at incoming (05-12). Not OK or out of tolerance raises an NCR to Puja.
@@ -110,6 +126,8 @@ export async function saveStageEntryForm(fd: FormData) {
       const [cl, m, op] = String(i.line).split('|');
       Object.assign(i, { cardLineId: cl, machineId: m, operation: op });
     }
+    // Card operation without a machine: the machine picked on the form.
+    if (!(Number(i.machineId) > 0) && Number(i.machinePick) > 0) i.machineId = i.machinePick;
     const { prisma } = await import('@/lib/prisma');
     const { sampleCheck } = await import('@/lib/planning/sampleCheck');
     const { pickRate } = await import('@/lib/costing/calc');
@@ -125,13 +143,107 @@ export async function saveStageEntryForm(fd: FormData) {
     const tol = (subject: string) => pickRate(rates, 'BOM_CHECK', subject, today, false)?.value ?? null;
     const sc = sampleCheck({ lengthMm, weightKg: null, weightBasis: kpm.basis === 'ACTUAL' ? `actual ${kpm.kgPerM} kg/m at incoming` : kpm.basis === 'STANDARD' ? `standard ${kpm.kgPerM} kg/m` : null, stdLengthMm: line.cutLengthMm || null, stdWeightKg: pieceKg, lenTolMm: tol('LEN_TOL_MM'), wtTolPct: tol('WT_TOL_PCT'), userResult, other: String(i.sampleOther ?? '').slice(0, 200) });
     const { saveEntry } = await import('@/modules/production/server/dailyPlan');
-    await saveEntry({ cardLineId: i.cardLineId, machineId: i.machineId, operation: i.operation, qty: i.qty, operatorName: u.name, remark: sc.text.slice(0, 1000) }, u);
+    const rejOwn = scrap ? 0 : Number(String(i.rejectedPcs ?? '').trim() || 0);
+    if (!Number.isInteger(rejOwn) || rejOwn < 0) throw new UserError('Rejected pcs must be a whole number.');
+    if (rejOwn > 0 && !String(i.rejectReason ?? '').trim()) throw new UserError('Give the reason for the rejected pieces.');
+    // Date / shift / who did it of the form go on the entry (the inline "+ Entry" sends them; the stage form defaults).
+    const saved = await saveEntry(
+      { cardLineId: i.cardLineId, machineId: i.machineId, operation: i.operation, qty: i.qty, operatorName: String(i.operatorName ?? '').trim() || u.name, date: i.date, shift: i.shift, labourBy: i.labourBy, contractorPartyId: i.contractorPartyId, remark: sc.text.slice(0, 1000) },
+      u,
+      null,
+      // Rejected pcs + reason (stage form fields, or the inline form per mark) go to the scrap row.
+      scrap ?? (rejOwn > 0 ? { rejectedPcs: rejOwn, rejectReason: String(i.rejectReason ?? '') } : null),
+    );
+    const scrapNote = saved.scrapNote ? ` ${saved.scrapNote}` : '';
     if (sc.result === 'FAIL') {
       const { raiseNcr } = await import('@/modules/qa/server/phase2');
       await raiseNcr(line.orderId, { lotType: 'ORDER', markNo: line.markNo, stage: String(i.operation ?? '').slice(0, 40), defect: `Stage sample check NOT OK on card ${line.cardNo}, mark ${line.markNo}, ${i.operation}: ${sc.text}`.slice(0, 1000) }, u);
-      return `Saved ${i.qty} pcs. ${sc.text} – NCR raised to Puja.`;
+      return `Saved ${i.qty} pcs. ${sc.text} – NCR raised to Puja.${scrapNote}`;
     }
-    return `Saved ${i.qty} pcs. ${sc.text}`;
+    return `Saved ${i.qty} pcs. ${sc.text}${scrapNote}`;
+}
+
+export async function saveStageEntryForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), (u, i) => stageLineEntry(u, i));
+}
+
+/**
+ * Inline "+ Entry" on a card row of Stage entry (Puja 09-12-2026): one save for every order · mark line of the card –
+ * pcs per mark (each ≤ its balance on the card), machine, date / shift, done by (in-house / employee / contractor),
+ * measured sample length per mark + OK / Not OK (Not OK = NCR to Puja), rejected pcs + reason, remarks. Each mark is
+ * booked through the same entry path as the stage form (order · mark, never "to be mapped").
+ */
+export async function saveCardEntryForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), async (u, i) => {
+    const lineIds = String(i.lineIds ?? '').split(',').map(Number).filter((x) => Number.isSafeInteger(x) && x > 0);
+    const all = lineIds.map((id) => ({ id, qty: Number(String(i[`qty_${id}`] ?? '').trim() || 0), rej: Number(String(i[`rej_${id}`] ?? '').trim() || 0), sample: i[`sample_${id}`], balance: Number(i[`bal_${id}`] ?? 0) }));
+    // Rejected pcs are entered per mark (backlog 3.5); the old single box counts only when one mark is saved.
+    const rows = all.filter((r) => r.qty > 0);
+    if (!rows.length) throw new UserError('Enter the pieces done for at least one mark.');
+    const oneBox = Number(i.rejectedPcs || 0);
+    if (oneBox > 0) {
+      if (rows.length > 1) throw new UserError('Enter the rejected pcs against each mark (Rejected column).');
+      rows[0].rej += oneBox;
+    }
+    for (const r of all) if (r.rej > 0 && r.qty <= 0) throw new UserError(`Line ${r.id}: rejected pcs entered without pcs done – enter the good pcs of that mark too.`);
+    for (const r of rows) {
+      if (!Number.isInteger(r.qty) || r.qty < 0) throw new UserError('Pieces must be whole numbers.');
+      if (!Number.isInteger(r.rej) || r.rej < 0) throw new UserError('Rejected pcs must be whole numbers.');
+      if (r.qty > r.balance) throw new UserError(`Line ${r.id}: ${r.qty} pcs is more than the balance ${r.balance} on the card.`);
+      // Checked for every mark before any is booked: else the first marks save and a later one stops the rest.
+      if (!(Number(r.sample) > 0)) throw new UserError(`Line ${r.id}: enter the sample check (measured length in mm) of this mark too.`);
+    }
+    if (i.sampleResult !== 'OK' && i.sampleResult !== 'FAIL') throw new UserError('Choose the sample result: OK or Not OK.');
+    const doneBy = String(i.doneBy ?? 'INHOUSE');
+    if (doneBy === 'CONTRACTOR' && !(Number(i.contractorPartyId) > 0)) throw new UserError('Choose the contractor.');
+    const rejected = rows.reduce((t, r) => t + r.rej, 0);
+    const rejectReason = String(i.rejectReason ?? '').trim().slice(0, 200);
+    if (rejected > 0 && !rejectReason) throw new UserError('Give the reason for the rejected pieces.');
+    const barsUsed = String(i.barsUsed ?? '').trim() ? Number(i.barsUsed) : null;
+    if (barsUsed !== null && !(Number.isFinite(barsUsed) && barsUsed >= 0)) throw new UserError('Bars used must be a number.');
+    const extra = [
+      barsUsed ? `bars used ${barsUsed}` : '',
+      rejected > 0 ? `rejected ${rejected} pcs – ${rejectReason}` : '',
+      doneBy === 'EMPLOYEE' ? 'done by employee' : '',
+      String(i.remarks ?? '').trim().slice(0, 300),
+    ].filter(Boolean).join(' · ');
+    // Cutting on a bar card (backlog 3.4(d)): bars used, input kg, kerf / end loss and scrap of the save are split over
+    // the order · marks cut from those bars in proportion to pcs × length – one split, one group for the check report.
+    const op = String(i.operation ?? '').toUpperCase();
+    let cut: Awaited<ReturnType<typeof import('@/modules/production/server/stageScrap').cuttingSplitForCard>> = null;
+    const group = `C${Date.now().toString(36)}-${u.id}`;
+    if (op === 'CROPPING' || op === 'SHEARING') {
+      const { prisma } = await import('@/lib/prisma');
+      const first = await prisma.planCardLine.findUnique({ where: { id: rows[0].id }, select: { cardId: true } });
+      const { cuttingSplitForCard } = await import('@/modules/production/server/stageScrap');
+      cut = first ? await cuttingSplitForCard(first.cardId, rows.map((r) => ({ cardLineId: r.id, pcs: r.qty, rejectedPcs: r.rej })), barsUsed).catch(() => null) : null;
+    }
+    const out: string[] = [];
+    for (const r of rows) {
+      const scrap = cut
+        ? { share: cut.shares.get(r.id) ?? null, group, groupBars: cut.totals.bars, groupBasis: cut.basis, rejectedPcs: r.rej, rejectReason }
+        : { rejectedPcs: r.rej, rejectReason, group };
+      const msg = await stageLineEntry(u, {
+        cardLineId: r.id,
+        machineId: i.machineId,
+        operation: i.operation,
+        qty: r.qty,
+        sampleLengthMm: r.sample,
+        sampleResult: i.sampleResult,
+        sampleOther: [String(i.sampleOther ?? ''), extra].filter(Boolean).join(' · '),
+        date: i.date,
+        shift: i.shift,
+        operatorName: i.operatorName,
+        labourBy: doneBy === 'CONTRACTOR' ? 'CONTRACTOR' : 'INHOUSE',
+        contractorPartyId: doneBy === 'CONTRACTOR' ? i.contractorPartyId : null,
+      }, scrap).catch((e: unknown) => {
+        // Marks booked before this one stay booked: say so, so they are not entered again.
+        if (out.length) throw new UserError(`${e instanceof UserError ? e.message : 'Save failed'} – already saved: ${out.length} mark(s) before this one (${out.join(' | ')}); enter only the remaining marks again.`.slice(0, 900));
+        throw e;
+      });
+      out.push(msg);
+    }
+    return `${rows.length} mark(s): ${out.join(' | ')}`.slice(0, 900);
   });
 }
 // ---------------------------------------------------------------- physical stock (factory, user 04-12-2026)
@@ -204,8 +316,9 @@ export async function machineProblemForm(fd: FormData) {
 export async function stockAssignForm(fd: FormData) {
   await run(fd, rolesWith('stock.edit'), async (u, i) => {
     const { requestStockAssign } = await import('@/modules/satya/server/assign');
-    await requestStockAssign({ stockId: id(i.stockId), orderId: id(i.orderId), pcs: Number(i.pcs) || undefined }, u);
-    return 'Sent to Puja for approval – the bars are held from plans and cards until then.';
+    const r = await requestStockAssign({ stockId: id(i.stockId), orderId: id(i.orderId), pcs: Number(i.pcs) || undefined }, u);
+    if ('auto' in r && r.auto) return 'Approved by rule (clear case, wastage within the limit) – the bars are assigned to the order; Puja reviews it.';
+    return `Sent to Puja for approval – the bars are held from plans and cards until then.${'rule' in r && r.rule ? ` ${r.rule.replace(/^To Puja: /, 'Why: ')}` : ''}`;
   });
 }
 export async function barsUsedForm(fd: FormData) {
@@ -255,7 +368,8 @@ export async function saveHeatForm(fd: FormData) {
   });
 }
 export async function reviewTcForm(fd: FormData) {
-  await run(fd, EDITORS, async (u, i) => {
+  // Same roles as the Approve / Reject buttons on /quality/tc (lot.decide).
+  await run(fd, rolesWith('lot.decide'), async (u, i) => {
     await reviewTc(id(i.tcId), String(i.status) === 'REJECTED' ? 'REJECTED' : 'APPROVED', u);
     return 'TC review saved.';
   });
@@ -321,16 +435,18 @@ export async function generateScrapForm(fd: FormData) {
     return `Scrap from cuts: ${r.cards} card(s) updated, ${r.kg} kg${r.skippedSquare ? `; ${r.skippedSquare} square bar card(s) skipped (keyway bin)` : ''}.`;
   });
 }
+/** Manual scrap only as an Admin correction with a reason (Puja 08-12-2026; edit_logs). Scrap is otherwise booked from the stage entries. */
 export async function addManualScrapForm(fd: FormData) {
-  await run(fd, rolesWith('stock.edit'), async (u, i) => {
-    await addManualScrap(i, u);
-    return 'Scrap entry saved.';
+  await run(fd, ADMIN, async (u, i) => {
+    const { adminScrapCorrection } = await import('@/modules/production/server/stageScrap');
+    await adminScrapCorrection(i, u);
+    return 'Scrap correction saved (logged with the reason).';
   });
 }
 export async function deleteScrapForm(fd: FormData) {
-  await run(fd, EDITORS, async (u, i) => {
-    await deleteScrapEntry(id(i.entryId), u);
-    return 'Scrap entry removed.';
+  await run(fd, ADMIN, async (u, i) => {
+    await deleteScrapEntry(id(i.entryId), u, String(i.reason ?? ''));
+    return 'Scrap entry removed (logged with the reason).';
   });
 }
 export async function addScrapSaleForm(fd: FormData) {
@@ -373,7 +489,8 @@ export async function receiveItemForm(fd: FormData) {
   });
 }
 export async function deleteMoveForm(fd: FormData) {
-  await run(fd, EDITORS, async (u, i) => {
+  // Same roles as the "remove" link on the stores Inward / Issue lists (stock.edit).
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
     await deleteMove(id(i.moveId), u);
     return 'Entry removed.';
   });
@@ -461,13 +578,13 @@ export async function deleteReworkItemForm(fd: FormData) {
   });
 }
 export async function addReworkCostForm(fd: FormData) {
-  await run(fd, EDITORS, async (u, i) => {
+  await run(fd, REWORK_COST, async (u, i) => {
     await addReworkItemCost(id(i.itemId), i, u);
     return 'Cost booked to the order.';
   });
 }
 export async function deleteReworkCostForm(fd: FormData) {
-  await run(fd, EDITORS, async (u, i) => {
+  await run(fd, REWORK_COST, async (u, i) => {
     await deleteReworkItemCost(id(i.costId), u);
     return 'Cost removed.';
   });

@@ -16,6 +16,7 @@ import {
   type ValidationRef,
 } from '@/lib/drawingmap/mapping';
 import { syncOrderDocuments } from './files';
+import { approvedViaMap } from './approvedRefs';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { refId } from '@/lib/planning/partCodes';
 
@@ -29,7 +30,9 @@ export interface OrderMapping extends MappingResult {
   indent: { id: number; indentNo: string; status: string; createdAt: string; validation: ReturnType<typeof indentValidation> } | null;
 }
 
-const FEATURE_FIELD: Record<string, keyof FeatureCount> = { HOLE: 'holes', SLOT: 'slots', NOTCH: 'notches', BEND: 'bends', WELD: 'welds' };
+const SYNC_BUDGET_MS = 10_000;
+
+const FEATURE_FIELD:Record<string, keyof FeatureCount> = { HOLE: 'holes', SLOT: 'slots', NOTCH: 'notches', BEND: 'bends', WELD: 'welds' };
 
 /**
  * Item mapping of an order's BOM (the latest upload, or `uploadId`): every BOM line with its
@@ -38,7 +41,13 @@ const FEATURE_FIELD: Record<string, keyof FeatureCount> = { HOLE: 'holes', SLOT:
  */
 export async function loadMapping(orderId: number, opts: { uploadId?: number; indentId?: number; db?: Db; sync?: boolean } = {}): Promise<OrderMapping> {
   const db = opts.db ?? prisma;
-  if (opts.sync !== false) await syncOrderDocuments(orderId).catch(() => null);
+  // Picking up PO-document drawings is a side step: it never holds the mapping longer than SYNC_BUDGET_MS (the
+  // sync goes on in the background) and never fails it (Puja 09-12-2026, the tab stayed at "Loading…").
+  if (opts.sync !== false) {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([syncOrderDocuments(orderId).catch(() => null), new Promise((r) => (t = setTimeout(r, SYNC_BUDGET_MS)))]);
+    if (t) clearTimeout(t);
+  }
   const order = await db.order.findUnique({ where: { id: orderId }, select: { id: true, docketId: true } });
   if (!order) throw new Error('Order not found');
 
@@ -74,6 +83,8 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
   const library = await db.approvedDrawing.findMany({
     select: { id: true, drawingNo: true, revision: true, status: true, itemType: true, lines: { select: { markNo: true, sectionKey: true, section: true, lengthMm: true, qtyPerSet: true } } },
   });
+  // Approved via (item) per library drawing (Puja 08-12-2026; raw SQL, migration 20261213100000_approved_via_item).
+  const viaMap = await approvedViaMap(db).catch(() => new Map<number, string>());
   const libByKey = new Map<string, (typeof library)[number]>();
   for (const d of library) if (!libByKey.has(drawingKey(d.drawingNo)) || d.status === 'APPROVED') libByKey.set(drawingKey(d.drawingNo), d);
   // Item BOM of the docket made from an approved drawing (production drawings of client-BOM lines).
@@ -192,7 +203,7 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
   const result = buildMapping({
     orderId,
     pieces: mapPieces,
-    library: library.map((d) => ({ id: d.id, drawingNo: d.drawingNo, revision: d.revision, status: d.status, lines: d.lines.map((l) => ({ ...l, qtyPerSet: dec(l.qtyPerSet) })) })),
+    library: library.map((d) => ({ id: d.id, drawingNo: d.drawingNo, revision: d.revision, status: d.status, approvedVia: viaMap.get(d.id) ?? null, lines: d.lines.map((l) => ({ ...l, qtyPerSet: dec(l.qtyPerSet) })) })),
     files: fileRefs,
     fabSets: fabRefs,
     features,

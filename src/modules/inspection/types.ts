@@ -37,6 +37,8 @@ export interface CallLineView {
   partNo: string | null;
   drawingNo: string | null;
   drawingRev: string | null;
+  /** Our production / part drawing no. of the mark ("CB/CEE-000532/PD-2"), printed in brackets after the client's (Puja 09-12-2026). */
+  ourDrawingNo: string | null;
   section: string | null;
   rmType: string | null;
   lengthMm: number | null;
@@ -48,6 +50,10 @@ export interface CallLineView {
   acceptedQty: number | null;
   reworkQty: number | null;
   reworkReason: string | null;
+  /** Per-piece sale item (supplied separately, tag text from the BOM); null = structure mark. Never in the structure kg. */
+  saleItem: string | null;
+  /** Galvanised parts reused from store (Puja 09-12-2026): "ex 108-B2 x10" – shown as "new mark (ex old mark)". */
+  exMark?: string | null;
 }
 
 export interface CallView {
@@ -84,6 +90,8 @@ export interface CallView {
   inspectionId: number | null;
   miccNo: string | null;
   miccDate: string | null;
+  /** Copy of the letter as sent (mailed by hand), link /api/attachments/<key>; null = none / column not there yet. */
+  sentCopy?: { key: string; name: string } | null;
   cancelReason: string | null;
   /** QAP checkpoint offered by the call (4.1 / 7.1 / witness point). */
   qapSl: string | null;
@@ -92,7 +100,10 @@ export interface CallView {
   createdAt: string;
   lines: CallLineView[];
   totalQty: number;
+  /** Structure kg (sale-item lines left out). */
   totalKg: number;
+  /** Pieces of sale-item lines in the call (supplied separately). */
+  saleItemQty: number;
   /** Checklist with today's data (only meaningful before SENT). */
   checklist: CheckItem[];
   allGreen: boolean;

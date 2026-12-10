@@ -1,6 +1,6 @@
 import 'server-only';
 import { driveIdOf } from '@/lib/driveStore';
-import { useDrive } from '@/lib/s3';
+import { driveFiles } from '@/lib/s3';
 
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
 
@@ -19,7 +19,7 @@ export function driveUrl(id: string, key: string): string {
  * (AI reads, PDF building, n8n). A file not on Drive yet (still being moved) = null, the route serves it as before.
  */
 export async function driveRedirect(key: string, req: Request): Promise<Response | null> {
-  if (!useDrive) return null;
+  if (!driveFiles) return null;
   if (new URL(req.url).searchParams.get('raw') === '1') return null;
   const id = await driveIdOf(key).catch(() => null);
   if (!id) return null;

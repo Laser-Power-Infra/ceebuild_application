@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
@@ -17,11 +18,11 @@ const STATUS: Record<string, string> = {
 };
 
 /** Machine capacity by section band (spec 7B): Satya proposes, Puja approves (Approval Requests). */
-export function CapacityPage({ role }: { role: string }) {
+export function CapacityPage({ role, initial }: { role: string; initial?: Awaited<ReturnType<typeof capacityBandsAction>> }) {
   const canPropose = can(role, 'production.edit');
   const canDelete = can(role, 'machines.edit');
-  const [data, setData] = useState<Data | null>(null);
-  const [error, setError] = useState('');
+  const [data, setData] = useState<Data | null>(okOr(initial, null));
+  const [error, setError] = useState(errOf(initial));
   const [form, setForm] = useState<Form | null>(null);
   const [showOld, setShowOld] = useState(false);
 
@@ -30,9 +31,7 @@ export function CapacityPage({ role }: { role: string }) {
     if (!r.success) return setError(r.error);
     setData(r.data);
   }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useLoadEffect(load, initial);
 
   const submit = async () => {
     if (!form) return;

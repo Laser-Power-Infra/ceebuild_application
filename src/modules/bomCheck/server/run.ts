@@ -47,6 +47,12 @@ export async function runBomCheck(docketId: number, o: RunOptions): Promise<RunS
   const by = o.byName || 'system';
   const loaded = await loadDocket(docketId, { allowAi, by });
   const { input, fingerprint } = loaded;
+  // Sale items clubbed in the structure BOM (Puja 09-12-2026): one mail per docket to the approver (claimed in
+  // sale_item_notices, never repeated; blocked in tests / when n8n mail is off). Never blocks the check.
+  if (!dry && loaded.saleLines.length) {
+    const { notifySaleItems } = await import('@/modules/bom/server/saleItems');
+    void notifySaleItems({ refKey: `DOCKET:${docketId}`, refLabel: `docket ${input.docketNo ?? docketId}`, docketId, by }, loaded.saleLines);
+  }
   if (!dry && !o.force) {
     const last = await prisma.bomCheckRun.findFirst({ where: { docketId }, orderBy: { id: 'desc' } });
     if (last && last.fingerprint === fingerprint) {

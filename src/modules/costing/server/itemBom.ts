@@ -13,6 +13,8 @@ import { resolveSection } from '@/lib/costing/mixedBom';
 import { createDrawing, lineData } from './drawings';
 import { bomFlagsFor, bomFinishMismatch, finishOfBom, isFinish, FINISH_LABEL } from '@/lib/finish';
 import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
+import { itemBomSaleItems, saleItemBadge } from '@/lib/bom/saleItems';
+import { applyItemBomSaleScope, loadSaleItemRules } from '@/modules/bom/server/saleItems';
 
 type Tx = Prisma.TransactionClient;
 const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
@@ -62,6 +64,8 @@ export interface BomLineRow {
   fabCat: string | null;
   /** Category picked from section / description / item type (null = none matches). */
   fabCatAuto: string | null;
+  /** Per-piece sale item clubbed in the structure BOM (Puja 09-12-2026): the badge, else null. */
+  saleItem?: string | null;
 }
 
 export interface BomGroupRow {
@@ -179,11 +183,14 @@ export function docketInfo(d: Awaited<ReturnType<typeof loadItem>>['docket']): D
 }
 
 export async function currentBom(itemId: number): Promise<ItemBomInfo | null> {
-  const [bom, versions] = await Promise.all([
+  const [bom, versions, saleRules] = await Promise.all([
     prisma.itemBom.findFirst({ where: { itemId }, orderBy: { id: 'desc' }, include: { lines: { orderBy: { rowNo: 'asc' } }, drawing: true, groups: { orderBy: { seq: 'asc' }, include: { _count: { select: { lines: true } } } } } }),
     prisma.itemBom.count({ where: { itemId } }),
+    loadSaleItemRules(),
   ]);
   if (!bom) return null;
+  const uom = (await prisma.itemTable.findUnique({ where: { id: itemId }, select: { uom: true } }))?.uom ?? null;
+  const sale = itemBomSaleItems({ ...bom, quoteUnit: uom }, saleRules);
   return {
     id: bom.id,
     source: bom.source,
@@ -209,8 +216,9 @@ export async function currentBom(itemId: number): Promise<ItemBomInfo | null> {
     drawing: bom.drawing
       ? { drawingNo: bom.drawing.drawingNo, revision: bom.drawing.revision, approvalLetterNo: bom.drawing.approvalLetterNo, approvalDate: ymd(bom.drawing.approvalDate), status: bom.drawing.status, fileLink: bom.drawing.fileLink }
       : null,
-    lines: bom.lines.map((l) => ({
+    lines: bom.lines.map((l, i) => ({
       id: l.id,
+      saleItem: sale.has(i) ? saleItemBadge(sale.get(i)!.unit) : null,
       rowNo: l.rowNo,
       markNo: l.markNo,
       description: l.description,
@@ -337,6 +345,9 @@ async function saveGroups(tx: Tx, bomId: number, groups: GroupDraft[], startSeq 
     });
     if (data.length) await tx.itemBomLine.createMany({ data });
   }
+  // Sale items clubbed in the structure BOM (Puja 09-12-2026): Not in scope – never costed, indented or made.
+  const sale = await applyItemBomSaleScope(tx, bomId);
+  if (sale) notes.add(`${sale} sale item line(s) set Not in scope – not part of fabricated structure, quote per set / nos`);
   return [...notes];
 }
 
@@ -557,6 +568,13 @@ export async function updateBomLine(lineId: number, field: string, value: string
       }
     } else if (field === 'scope') {
       if (!(SCOPES as readonly string[]).includes(v)) throw new UserError('Unknown scope.');
+      if (v === 'IN_SCOPE' || v === 'BOUGHT_OUT') {
+        // A sale item clubbed in the structure BOM is never costed with the structure (Puja 09-12-2026).
+        const full = await tx.itemBom.findUnique({ where: { id: ref.bomId }, select: { drawingRef: true, itemId: true, lines: { orderBy: { rowNo: 'asc' } }, groups: { select: { id: true, drawingNo: true } } } });
+        const fu = full ? ((await tx.itemTable.findUnique({ where: { id: full.itemId }, select: { uom: true } }))?.uom ?? null) : null;
+        const h = full ? itemBomSaleItems({ ...full, quoteUnit: fu }, await loadSaleItemRules(tx)).get(full.lines.findIndex((x) => x.id === lineId)) : undefined;
+        if (h) throw new UserError(`${saleItemBadge(h.unit)} (${h.reason}): it stays Not in scope – quote / supply it separately per set / nos.`);
+      }
       data.scope = v;
     } else if (field === 'nonBillable') data.nonBillable = v === 'true' || v === 'Yes';
     else {
@@ -567,6 +585,7 @@ export async function updateBomLine(lineId: number, field: string, value: string
       else data[field as 'qtyPerSet' | 'kgPerM' | 'unitWtKg'] = n;
     }
     await tx.itemBomLine.update({ where: { id: lineId }, data });
+    if (field !== 'scope' && field !== 'fabCat') await applyItemBomSaleScope(tx, ref.bomId);
     const old = (line as Record<string, unknown>)[field];
     await tx.editLog.create({ data: { tableName: 'item_bom_lines', recordId: lineId, fieldName: field, oldValue: old === null || old === undefined ? '' : String(old), newValue: v, ...auditUser(user) } });
     requestBomCheck({ bomId: ref.bomId }, 'BOM_CHANGED', `row ${line.rowNo} ${field} = ${v}`, user);

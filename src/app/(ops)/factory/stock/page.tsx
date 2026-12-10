@@ -7,6 +7,7 @@ import type { SectionListRow } from '@/modules/satya/types';
 import { storePopupData } from '@/modules/satya/server/storePopups';
 import { StorePopups } from '@/modules/satya/ui/StorePopups';
 import { StoreStockPage } from '@/modules/rm/ui/StoreStockPage';
+import { listStoreStockAction } from '@/app/actions/storeStock';
 import { entryDeleteStates } from '@/modules/stores/server/entryDelete';
 import { EntryDeleteCell } from '@/modules/stores/ui/EntryDelete';
 import { StockPending } from '@/modules/finance/ui/FlowPending';
@@ -27,16 +28,18 @@ export const dynamic = 'force-dynamic';
  * chip shows its total, the list starts with the filter line (tile rule) and ends with the total line. No money.
  */
 export default async function Page({ searchParams }: { searchParams: Promise<{ f?: string; msg?: string }> }) {
-  const sp = await searchParams;
-  const role = await currentRole();
-  const user = await getSessionUser().catch(() => null);
+  let readErr: string | null = null;
+  // Independent reads together. Steel stock = same rows and figures as the Home "Steel stock" tile (fix list 12, one function).
+  const [sp, role, user, sum, pop] = await Promise.all([
+    searchParams,
+    currentRole(),
+    getSessionUser().catch(() => null),
+    steelStock().catch((e) => ((readErr = e instanceof Error ? e.message : String(e)), null)),
+    storePopupData().catch(() => null),
+  ]);
   const { lang } = await hubContext(user);
   const sel = stockFilterOf(sp.f);
-  let readErr: string | null = null;
-  // Same rows and figures as the Home "Steel stock" tile (fix list 12, one function).
-  const sum = await steelStock().catch((e) => ((readErr = e instanceof Error ? e.message : String(e)), null));
   const rows = sum?.rows ?? [];
-  const pop = await storePopupData().catch(() => null);
   const list = rowsOfFilter(rows, sel).slice().sort((a, b) => a.section.localeCompare(b.section) || (b.lengthMm ?? 0) - (a.lengthMm ?? 0));
   const tot = stockTotals(list);
   const back = `${STOCK_PAGE}${sel ? `?f=${sel.key}` : ''}`;
@@ -56,6 +59,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   const baseAction = (r: SectionListRow) => {
     if (r.hold) return <Chip s="red">{r.hold}</Chip>;
     const assign = r.key.startsWith('STORE|') && r.sourceId ? <Lnk href={`/stock/assign?id=${r.sourceId}`}>{tr(lang, 'Assign to order', 'ऑर्डर पर दें')}</Lnk> : null;
+    // Store bars reserved to an order (Puja 09-12-2026): reassign to another order goes through Puja's approval.
+    if (r.group === 'UNCUT_ASSIGNED' && r.key.startsWith('STORE|') && r.sourceId) return <span className="flex flex-col gap-1"><span className="muted">{r.status}</span><Lnk href={`/stock/assign?id=${r.sourceId}`}>{tr(lang, 'Reassign (Puja approves)', 'दूसरे ऑर्डर पर (पूजा जी)')}</Lnk></span>;
     if (r.group === 'UNCUT_FREE') return <span className="flex gap-3">{assign}<Lnk href="/production/plan">{tr(lang, "Add to today's cutting", 'आज की कटिंग में')}</Lnk></span>;
     if (r.group === 'CUT_NOT_ASSIGNED') return r.scrapRequestId ? <Chip s="amber">{tr(lang, 'Scrap – with Puja', 'स्क्रैप – पूजा जी')}</Chip> : <span className="flex gap-3">{assign}<Lnk href="/receive?home=stock&stage=out">{tr(lang, 'Scrap', 'स्क्रैप')}</Lnk></span>;
     if (r.divertiblePcs > 0 && r.canGoTo.length) return <Lnk href={`/factory/summary?order=${r.orderId ?? ''}`}>{tr(lang, 'Reassign (Puja approves)', 'दूसरे ऑर्डर पर (पूजा जी)')}</Lnk>;
@@ -93,7 +98,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
           <div className="flex flex-col gap-2 pt-2">
             <StockPending />
           </div>
-          <StoreStockPage canEdit={can(role, 'stock.edit')} />
+          <StoreStockPage canEdit={can(role, 'stock.edit')} initial={await listStoreStockAction()} />
         </Card>
       ) : (
         <Card id="stock-list" title={`${sel ? tr(lang, sel.en, sel.hi) : tr(lang, 'All stock', 'पूरा स्टॉक')} · ${mt(tot.kg)}`} icon="stock">

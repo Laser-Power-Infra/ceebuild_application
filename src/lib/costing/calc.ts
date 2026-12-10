@@ -403,6 +403,8 @@ export interface LineResult {
   status: LineStatus;
   /** Why the line is excluded / flagged, or a remark (non-billable). */
   note: string | null;
+  /** The Costing Master rate this line needs and could not find (a "Set rate" button adds it). */
+  missingRate?: { kind: 'BOUGHT_OUT'; subject: string } | null;
   qtyPerSet: number;
   kgPerM: number | null;
   kgPerMSource: 'GTP' | 'DRAWING' | null;
@@ -818,7 +820,7 @@ export function computeCosting(input: CostInput): CostResult {
       const rate = take('BOUGHT_OUT', key, false);
       if (!rate) {
         blank.push(`${label(l)}: no bought-out rate for "${normSubject(key)}"`);
-        return { ...base, category: 'BOUGHT_OUT', status: 'FLAGGED', note: `No bought-out rate for ${normSubject(key)}` };
+        return { ...base, category: 'BOUGHT_OUT', status: 'FLAGGED', note: `No bought-out rate for ${normSubject(key)}`, missingRate: { kind: 'BOUGHT_OUT', subject: normSubject(key) } };
       }
       const purchase = qty * rate.value;
       const lc = purchase * lcbg;

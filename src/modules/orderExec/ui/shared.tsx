@@ -1,12 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ActionResult } from '@/lib/actionResult';
+import { isFresh } from '@/lib/ui/initial';
 
 /** Loads with a server action; reload() after a change. */
-export function useLoad<T>(load: () => Promise<ActionResult<T>>, deps: unknown[]) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState('');
+export function useLoad<T>(load: () => Promise<ActionResult<T>>, deps: unknown[], initial?: ActionResult<T>) {
+  const [data, setData] = useState<T | null>(initial?.success ? initial.data : null);
+  const [error, setError] = useState(initial && !initial.success ? initial.error : '');
+  const fromServer = useRef(isFresh(initial));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const reload = useCallback(async () => {
     const r = await load();
@@ -16,6 +18,11 @@ export function useLoad<T>(load: () => Promise<ActionResult<T>>, deps: unknown[]
     } else setError(r.error);
   }, deps);
   useEffect(() => {
+    // First data read by the server page: nothing to fetch until the deps change.
+    if (fromServer.current) {
+      fromServer.current = false;
+      return;
+    }
     void reload();
   }, [reload]);
   return { data, error, setError, reload };

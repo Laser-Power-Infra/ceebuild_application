@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertNoClientNames, checklistFor, checklistState, factoryLotState, groupInwardRows, lengthVsTolerance, openPoGroups, outboxStatusFor, receiptNoteText, vendorMessagesFor, type OpenPoLine } from '../src/lib/stores/inward';
+import { assertNoClientNames, checklistFor, checklistState, factoryLotState, groupInwardRows, lengthVsTolerance, openPoGroups, outboxStatusFor, receiptNoteText, vendorMessagesFor, vendorNameMatches, type OpenPoLine } from '../src/lib/stores/inward';
 import { heatClear, heatFlags, itcAllowed, parseHeatNos, tcDiff, type TcLimit } from '../src/lib/stores/tc';
 import { checkReceipt, ownVehicleTrips, sampleResult, sampleSize, searchByMark, sentTree, thicknessOf, weighbridgeDiff, zincNormFor, zincNormKg, type ZincNorm } from '../src/lib/stores/galv';
 import { cardScrap, scrapNoticeDue, scrapVoiceText, yardBalance } from '../src/lib/stores/scrap';
@@ -199,4 +199,17 @@ describe('traceability and rework', () => {
   });
   it('stock take summary', () => assert.deepEqual(stockTakeSummary([{ bookQty: 10, countedQty: 9, kgPerPiece: 2 }, { bookQty: 5, countedQty: 5, kgPerPiece: 1 }, { bookQty: 1, countedQty: null, kgPerPiece: 1 }]), { counted: 2, pending: 1, diffQty: -1, diffKg: -2, matched: 1 }));
   it('rework cost per order', () => assert.equal(reworkCostByOrder([{ orderId: 1, amount: 100 }, { orderId: 1, amount: 50.5 }, { orderId: 2, amount: -5 }]).get(1), 150.5));
+});
+
+describe('RM inward – supplier name on the indent line (Puja 08-12-2026, Aanchal "No open PO lines")', () => {
+  it('the routed short name finds the vendor master name', () => {
+    assert.equal(vendorNameMatches('Aanchal Ispat Limited', 'Aanchal'), true);
+    assert.equal(vendorNameMatches('Aanchal Ispat Limited', 'AANCHAL ISPAT LTD'), true);
+    assert.equal(vendorNameMatches('Aanchal Ispat Limited', 'M/s Aanchal Ispat Ltd.'), true);
+  });
+  it('never matches another vendor or a too-short name', () => {
+    assert.equal(vendorNameMatches('Aanchal Ispat Limited', 'Sanjay Steel'), false);
+    assert.equal(vendorNameMatches('Aanchal Ispat Limited', 'Aan'), false);
+    assert.equal(vendorNameMatches('Aanchal Ispat Limited', null), false);
+  });
 });

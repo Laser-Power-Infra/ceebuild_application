@@ -79,6 +79,7 @@ export async function deliveriesAtRisk(
         FROM dispatch_instructions x WHERE x.order_id IN (${Prisma.join(ids)})`)
     : [];
 
+  const rolling = await import('@/modules/purchase/server/rolling').then((m) => m.expectedRmByOrder()).catch(() => new Map<number, { arrival: string; earliestStart: string; sections: string[] }>());
   const out: DeliveryRisk[] = [];
   let noDueDate = 0;
   for (const r of rows) {
@@ -94,10 +95,15 @@ export async function deliveriesAtRisk(
     // (legacy orders), RM is taken as available.
     const started = r.rm_received || cut > 0.5 || disp > 0.5;
     const rmPending = r.indent_id ? Math.max(0, (r.indent_kg ?? 0) - (r.received_kg ?? 0)) : started ? 0 : fabBal;
-    const promised = r.promised ? ymd(r.promised) : null;
+    // Rolling plan (Puja 08-12-2026): sections the mill will roll – production can start the day after arrival / unloading;
+    // a later supplier promised date on the indent still wins.
+    const plan = rolling.get(r.id);
+    const indentPromised = r.promised ? ymd(r.promised) : null;
+    const promised = plan ? (indentPromised && indentPromised > plan.earliestStart ? indentPromised : plan.earliestStart) : indentPromised;
     const base = {
       rmPendingKg: rmPending,
       rmPromisedDate: promised,
+      rmNote: plan && promised === plan.earliestStart ? `RM expected ${plan.arrival.split('-').reverse().join('-')} (rolling plan: ${plan.sections.join(', ')}) – earliest start ${plan.earliestStart.split('-').reverse().join('-')}` : null,
       avgDailyKg,
       galvRequired: r.galv,
       galvTurnaroundDays,

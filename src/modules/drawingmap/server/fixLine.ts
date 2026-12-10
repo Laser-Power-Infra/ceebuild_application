@@ -462,7 +462,7 @@ async function updateDrawingRecord(tx: Prisma.TransactionClient, r: MappingRow, 
 }
 
 /** Shortfall after a fix: extra bars for the missing pieces added to the draft indent (lines + bar plan). */
-async function addShortfall(indentId: number, orderId: number, pieces: PlanPiece[], reason: string, user: AuthUser): Promise<string> {
+export async function addShortfall(indentId: number, orderId: number, pieces: PlanPiece[], reason: string, user: AuthUser): Promise<string> {
   return prisma.$transaction(
     async (tx) => {
       const ind = await tx.rmIndent.findUnique({ where: { id: indentId }, select: { id: true, indentNo: true, status: true, strategy: true, plan: true, totalBars: true, totalWtKg: true } });

@@ -30,13 +30,13 @@ When on, a hidden route disappears from the sidebar / mobile drawer, the admin i
 | `/orders/dormant` | Dormant Open Orders | HIDE (strict 2) – not in UI templates rev 1 |
 | `/orders/*/legacy` | Order legacy history | HIDE (strict 2) – not one of the 9 ORD-01 tabs |
 | `/orders/*/register` | Order planning register | HIDE (strict 2) – not one of the 9 ORD-01 tabs |
-| `/stores/traceability` | Stock Traceability & Stock Take | HIDE (strict 2) – FAC-03 Stores is `/factory/stores` |
+| `/stores/traceability` | Stock Traceability & Stock Take | SHOWN again 09-12-2026 (left panel Factory › Traceability answered 404) – was HIDE (strict 2) |
 | `/factory/dimension-checks` | Random Dimension Checks | HIDE (strict 2) – sampling readings are in SAT-03 |
 | `/admin/capex` | Capex Proposals | HIDE (strict 2) – not in ADM-00 list |
 | `/admin/contractor-quality` | Contractor Quality | HIDE (strict 2) – not in ADM-00 list |
 | `/admin/setup` | Pending setup (M-list) | HIDE (strict 2) – replaced by PIN-01 Pending inputs |
 | `/admin/leakage` | Leakage & Control Checks | HIDE (strict 2) – leakage flags are on MGT-01 Management |
-| `/admin/audit` | Audit Trail & Protection | HIDE (strict 2) – not in ADM-00 list |
+| `/admin/audit` | Audit Trail & Protection | SHOWN again 09-12-2026 (left panel Admin › Audit trail answered 404) – was HIDE (strict 2) |
 | `/admin/drawing-standards` | Drawing Standards | HIDE (strict 2) – not in ADM-00 list |
 | `/finance/tally-coverage` | Tally data coverage | HIDE (strict 2) – not in UI templates (Tally reconciliation kept) |
 | `/growth/pricing` | Growth – pricing | HIDE (strict 2) – not a GRO-01 tile |

@@ -23,8 +23,8 @@ export const sameParty = (a: string | null | undefined, b: string | null | undef
 };
 
 // ---------------------------------------------------------------- upload parsing (CSV / TSV / XLSX rows / 2B JSON)
-export type ImportKind = 'GSTR2B' | 'AS26' | 'GST_TDS' | 'GSTR1' | 'TDS_RETURN';
-export const IMPORT_KIND_LABEL: Record<ImportKind, string> = { GSTR2B: 'GSTR-2B (purchases ITC)', AS26: 'Form 26AS (TDS by clients)', GST_TDS: 'GST-TDS credit (GSTR-7 by clients)', GSTR1: 'GSTR-1 (sales filed, B2B)', TDS_RETURN: 'TDS return filed (24Q / 26Q, TDS we deducted)' };
+export type ImportKind = 'GSTR2B' | 'AS26' | 'GST_TDS' | 'GSTR1' | 'GSTR3B' | 'TDS_RETURN';
+export const IMPORT_KIND_LABEL: Record<ImportKind, string> = { GSTR2B: 'GSTR-2B (purchases ITC)', AS26: 'Form 26AS (TDS by clients)', GST_TDS: 'GST-TDS credit (GSTR-7 by clients)', GSTR1: 'GSTR-1 (sales filed, B2B)', GSTR3B: 'GSTR-3B (monthly summary return filed)', TDS_RETURN: 'TDS return filed (24Q / 26Q, TDS we deducted)' };
 /** Statements filed per financial year (period "2026-27"); the others are monthly (period "2026-11"). */
 export const FY_IMPORT_KINDS: readonly ImportKind[] = ['AS26', 'TDS_RETURN'];
 export const isFyKind = (k: string) => (FY_IMPORT_KINDS as readonly string[]).includes(k);
@@ -77,6 +77,8 @@ const HEADS: Record<ImportKind, Record<keyof ImportLine, RegExp>> = {
     taxable: /taxable/i,
     tax: /^$/,
   },
+  // GSTR-3B is a summary return: read from the portal JSON or PDF (rows = table codes, see GSTR3B_ROWS).
+  GSTR3B: { partyId: /^table$|table\s*(no|code)/i, partyName: /nature|details|description/i, docNo: /^$/, docDate: /^$/, section: /^$/, amount: /^$/, taxable: /taxable/i, tax: /^$/ },
   TDS_RETURN: {
     partyId: /pan|pan of|deductee pan/i,
     partyName: /deductee|party|name/i,
@@ -207,6 +209,44 @@ export function parse2bJson(j: unknown): ImportLine[] {
   take(root.b2ba, 'inv', 1);
   take(root.cdnr, 'nt', -1);
   return out;
+}
+
+// ---------------------------------------------------------------- GSTR-3B (summary return)
+/** GSTR-3B rows kept (partyId = code): table 3.1 outward supplies, table 4 ITC. */
+export const GSTR3B_ROWS: Record<string, string> = {
+  T31A: '3.1(a) Outward taxable supplies (other than zero / nil / exempt)',
+  T31B: '3.1(b) Outward zero-rated supplies',
+  T31C: '3.1(c) Other outward supplies (nil rated, exempted)',
+  T31D: '3.1(d) Inward supplies liable to reverse charge',
+  T31E: '3.1(e) Non-GST outward supplies',
+  T4A: '4(A) ITC available (total)',
+  T4B: '4(B) ITC reversed',
+  T4C: '4(C) Net ITC available',
+};
+/** Portal GSTR-3B JSON (sup_details / itc_elg) -> one line per table row (tax = IGST + CGST + SGST + cess). */
+export function parse3bJson(j: unknown): ImportLine[] {
+  const root = ((j as { data?: Record<string, unknown> })?.data ?? j ?? {}) as Record<string, Record<string, unknown> | undefined>;
+  const tax = (o: Record<string, unknown> | undefined) => r2((toNum(o?.iamt) ?? 0) + (toNum(o?.camt) ?? 0) + (toNum(o?.samt) ?? 0) + (toNum(o?.csamt) ?? 0));
+  const line = (code: string, o: Record<string, unknown> | undefined): ImportLine => ({ partyId: code, partyName: GSTR3B_ROWS[code], docNo: null, docDate: null, section: code.startsWith('T31') ? 'OUTWARD' : 'ITC', amount: null, taxable: toNum(o?.txval), tax: tax(o) });
+  const out: ImportLine[] = [];
+  const sup = (root.sup_details ?? {}) as Record<string, Record<string, unknown> | undefined>;
+  const map: [string, string][] = [['T31A', 'osup_det'], ['T31B', 'osup_zero'], ['T31C', 'osup_nil_exmp'], ['T31D', 'isup_rev'], ['T31E', 'osup_nongst']];
+  for (const [code, k] of map) if (sup[k]) out.push(line(code, sup[k]));
+  const itc = (root.itc_elg ?? {}) as { itc_avl?: Record<string, unknown>[]; itc_rev?: Record<string, unknown>[]; itc_net?: Record<string, unknown> };
+  const sum = (arr: Record<string, unknown>[] | undefined) => (arr ?? []).reduce<Record<string, number>>((a, x) => ({ iamt: a.iamt + (toNum(x.iamt) ?? 0), camt: a.camt + (toNum(x.camt) ?? 0), samt: a.samt + (toNum(x.samt) ?? 0), csamt: a.csamt + (toNum(x.csamt) ?? 0) }), { iamt: 0, camt: 0, samt: 0, csamt: 0 });
+  if (itc.itc_avl) out.push(line('T4A', sum(itc.itc_avl)));
+  if (itc.itc_rev) out.push(line('T4B', sum(itc.itc_rev)));
+  if (itc.itc_net) out.push(line('T4C', itc.itc_net));
+  return out;
+}
+
+export type ThreeBStatus = 'MATCHED' | 'DIFF' | 'NOT_LOADED';
+export interface ThreeBCheck { key: string; label: string; filed: number | null; against: string; other: number | null; diff: number | null; status: ThreeBStatus }
+/** One 3B figure vs the other source (GSTR-1 / GSTR-2B / Tally): matched within `tol` rupees. */
+export function threeBCheck(key: string, label: string, filed: number | null, against: string, other: number | null, tol: number): ThreeBCheck {
+  if (filed === null || other === null) return { key, label, filed, against, other, diff: null, status: 'NOT_LOADED' };
+  const diff = r2(filed - other);
+  return { key, label, filed, against, other, diff, status: Math.abs(diff) <= tol ? 'MATCHED' : 'DIFF' };
 }
 
 // ---------------------------------------------------------------- purchases vs GSTR-2B
@@ -454,6 +494,8 @@ export function pdfRowsToLines(kind: ImportKind, rows: Partial<ImportLine>[], en
     const pid = normGstin(String(x.partyId ?? ''));
     if (!pid || /TOTAL/.test(pid)) continue;
     const line: ImportLine = { partyId: pid, partyName: x.partyName?.trim() || null, docNo: x.docNo?.trim() || null, docDate: toYmd(x.docDate), section: x.section?.trim() || null, amount: pdfNum(x.amount), taxable: pdfNum(x.taxable), tax: pdfNum(x.tax) };
+    if (kind === 'GSTR3B' && !GSTR3B_ROWS[pid]) continue;
+    if (kind === 'GSTR3B') line.partyName = GSTR3B_ROWS[pid];
     if ((kind === 'GSTR2B' || kind === 'GSTR1') && !line.docNo) errors.push(`PDF row ${i + 1}: invoice no. missing`);
     else lines.push(line);
   }

@@ -284,7 +284,7 @@ ITEM_ID: [id] | TYPE OF ITEM: [Value] | Our item Name: [Value]`;
             error:
               'Your Groq API Key is invalid or expired. Please generate a new free API key at https://console.groq.com/keys and ask the administrator to update GROQ_API_KEY in the server .env file.',
           },
-          { status: 401 }
+          { status: 502 } // AI key rejected: not 401 – a 401 logs the user out (fetch guard on the dashboard)
         );
       }
       if (!r.ok) {

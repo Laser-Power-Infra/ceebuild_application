@@ -28,6 +28,8 @@ export interface OpenLine {
   reservedRank: number;
   /** Planning priority level (1 = highest), null = not set. */
   priority: number | null;
+  /** Mark priority at cutting (mark_stage_priority, 1 = highest; src/lib/planning/markPriority.ts), null / absent = none. */
+  markPriority?: number | null;
   /** Delivery due date YYYY-MM-DD, null = none. */
   deliveryDue: string | null;
   /** Planning date (planning register / order date) YYYY-MM-DD, null = unknown. */
@@ -42,11 +44,12 @@ export interface OpenLine {
 
 const last = (s: string | null) => s ?? '9999-12-31';
 
-/** Priority order: reserved bars first, priority level, delivery due date, oldest planning date, order, key. */
+/** Priority order: reserved bars first, mark priority (P1 first), order priority level, delivery due date, oldest planning date, order, key. */
 export function sortOpen<T extends OpenLine>(lines: T[]): T[] {
   return [...lines].sort(
     (a, b) =>
       a.reservedRank - b.reservedRank ||
+      (a.markPriority ?? Infinity) - (b.markPriority ?? Infinity) ||
       (a.priority ?? Infinity) - (b.priority ?? Infinity) ||
       last(a.deliveryDue).localeCompare(last(b.deliveryDue)) ||
       last(a.planDate).localeCompare(last(b.planDate)) ||
@@ -107,13 +110,14 @@ const tagOf = (l: CutTag): CutTag => ({ lengthMm: l.lengthMm, orderId: l.orderId
 
 /**
  * Pieces of the open lines (already in priority order) in cutting order. Lines of an order with a qty per
- * set are one group cut in set rounds (qty per set of every mark per round); a line without it is a
- * group of its own. Groups come in the order of their first line.
+ * set are one group cut in set rounds (qty per set of every mark per round; marks with the same mark
+ * priority together); a line without it is a group of its own. Groups come in the order of their first line.
  */
 export function setRoundSequence(lines: OpenLine[]): SeqPiece[] {
   const groups = new Map<string, OpenLine[]>();
   for (const l of lines) {
-    const g = l.qtyPerSet && l.qtyPerSet > 0 ? `o${l.orderId}` : `k${l.key}`;
+    // Marks with a mark priority (P1 …) are their own set-round group per order, so they are cut before the order's other marks.
+    const g = l.qtyPerSet && l.qtyPerSet > 0 ? `o${l.orderId}|p${l.markPriority ?? ''}` : `k${l.key}`;
     const list = groups.get(g) ?? [];
     list.push(l);
     groups.set(g, list);

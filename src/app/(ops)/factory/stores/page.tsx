@@ -1,4 +1,4 @@
-import { isAdminRole } from '@/lib/auth/session';
+import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { COMPLAINT_SOURCES, STORE_CATEGORIES } from '@/lib/stores/storesMaster';
@@ -73,7 +73,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       {tab === 'issue' && <Issue edit={edit} back={back} />}
       {tab === 'inward' && <Inward edit={edit} money={money} back={back} />}
       {tab === 'wip' && <WipTab edit={edit} back={back} orderId={Number(sp.order) > 0 ? Number(sp.order) : null} />}
-      {tab === 'count' && <CountTab edit={edit} confirm={isAdminRole(role) || role === 'Production'} back={back} />}
+      {tab === 'count' && <CountTab edit={edit} confirm={isAdminRole(role) || hasAnyRole(role, ['Production'])} back={back} />}
       {tab === 'reorder' && <Reorder money={money} rows={short} edit={edit} />}
       {tab === 'spares' && <SparesTab edit={edit} admin={admin} money={money} q={sp.q ?? ''} win={Number(sp.win) || 30} minBuys={Number(sp.buys) || 2} />}
       {tab === 'indents' && <Indents money={money} edit={edit} />}
@@ -231,7 +231,7 @@ async function Inward({ edit, money, back }: { edit: boolean; money: boolean; ba
       {edit && (
         <form action={receiveItemForm} className="flex flex-wrap gap-2">
           <Back to={back} />
-          <select name="kind" className={field} defaultValue="FASTENER_INWARD">
+          <select name="kind" className={field} defaultValue="PURCHASE">
             <option value="FASTENER_INWARD">Fasteners inward</option>
             <option value="PURCHASE">Purchase receipt</option>
             <option value="OPENING">Opening balance</option>
@@ -445,7 +445,8 @@ async function Complaints({ status, edit, back }: { status: string; edit: boolea
           },
           action: edit ? (
             <form action={updateComplaintForm} className="flex flex-wrap justify-end gap-1">
-              <Back to={`${back}&status=${status}`} />
+              {/* Back to all statuses: a complaint moved to In progress / Closed stays in view after the save. */}
+              <Back to={`${back}&status=ALL`} />
               <input type="hidden" name="complaintId" value={c.id} />
               <select name="status" defaultValue={c.status} className={field}>
                 {['OPEN', 'IN_PROGRESS', 'CLOSED'].map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}

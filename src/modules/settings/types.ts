@@ -12,6 +12,10 @@ export interface PlanSettingsValues {
   customMinBars: number;
   /** Rev 2 §10 rule: custom bar per piece length when it needs >= this many metres (0 = per-mark rule). */
   customMinMetres: number;
+  /** Puja 09-12-2026: plus supply allowance counted on when fitting pieces on a new bar (plan_settings.nest_supply_plus_mm, 20; 0 = ordered length exactly). */
+  nestPlusMm: number;
+  /** Puja 09-12-2026: a store stock / offcut bar is used only when its pieces use at least this % of it (plan_settings.stock_min_yield_pct, 60). */
+  stockMinYieldPct: number;
   bomDueDays: number;
   galvAlertDays: number;
   diAlertDays: number;

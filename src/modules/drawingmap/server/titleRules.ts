@@ -1,8 +1,8 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
-import { drawingKey, parseDrawingFileName } from '@/lib/drawingmap/mapping';
-import { isFileNameFallback, knownNosFor } from '@/lib/drawingmap/titleLink';
+import { cmpRev, drawingKey, parseDrawingFileName } from '@/lib/drawingmap/mapping';
+import { DWG_CHECK_LIST, isFileNameFallback, knownNosFor, linkProblem } from '@/lib/drawingmap/titleLink';
 import { pieceDrawingNo } from './approvedRefs';
 
 // Rule step of "approved sheets inside the PO documents" (Puja 07-12-2026, no AI): a drawing that came with the PO is
@@ -42,9 +42,17 @@ export async function fallbackOrderDocFiles(orderId: number, known: string[]) {
 export async function relabelByFileName(orderId: number, user: AuthUser | null, known?: string[]): Promise<{ relabelled: { fileId: number; drawingNo: string }[] }> {
   const nos = known ?? (await knownDrawingNosFor(orderId));
   const out: { fileId: number; drawingNo: string }[] = [];
+  const lib = new Map<string, { drawingNo: string; revision: string | null }>();
+  for (const d of (await prisma.approvedDrawing.findMany({ where: { status: 'APPROVED' }, select: { drawingNo: true, revision: true } }).catch(() => [])).sort((a, b) => cmpRev(a.revision, b.revision))) if (!lib.has(drawingKey(d.drawingNo))) lib.set(drawingKey(d.drawingNo), d);
   for (const r of await fallbackOrderDocFiles(orderId, nos)) {
     const p = parseDrawingFileName(r.fileName, nos);
     if (!p.drawingNo) continue;
+    // Validate before linking (Puja 08-12-2026): a revision in the file name that differs from the library row = Needs check.
+    const why = linkProblem({ drawingNo: p.drawingNo, revision: p.revision ?? null }, lib.get(drawingKey(p.drawingNo)) ?? null);
+    if (why) {
+      await recordDwgCheck({ fileId: r.id, fileName: r.fileName, orderId, drawingNo: p.drawingNo, revision: p.revision ?? null, why }, user).catch(() => null);
+      continue;
+    }
     const next = { drawingNo: p.drawingNo, revision: p.revision ?? r.revision, sheet: p.sheet ?? r.sheet };
     await prisma.$transaction(async (tx) => {
       await tx.drawingFile.update({ where: { id: r.id }, data: next });
@@ -62,4 +70,20 @@ export async function relabelByFileName(orderId: number, user: AuthUser | null, 
     out.push({ fileId: r.id, drawingNo: p.drawingNo });
   }
   return { relabelled: out };
+}
+
+/**
+ * "Needs check" (Puja 08-12-2026): a file whose drawing no. matches a library row but whose revision does not – not
+ * linked; one open record per file + drawing (fix_records list dwgcheck, NOTED), listed on the Approved Drawing Library.
+ */
+export async function recordDwgCheck(x: { fileId: number; fileName: string; orderId: number | null; drawingNo: string; revision: string | null; pages?: number[]; why: string }, user: AuthUser | null) {
+  const rowKey = `${x.fileId}:${drawingKey(x.drawingNo)}`;
+  const seen = await prisma.fixRecord.findFirst({ where: { listKey: DWG_CHECK_LIST, rowKey }, select: { id: true } }).catch(() => null);
+  if (seen) return;
+  const { saveFix } = await import('@/modules/fix/server/records');
+  const sys = user ?? { id: 0, username: 'scheduler', name: 'system:approved-drawing-link', role: 'User' as AuthUser['role'] };
+  await saveFix(
+    { listKey: DWG_CHECK_LIST, rowKey, action: 'CONFIRM', ruleOk: false, noted: true, targetRef: JSON.stringify({ fileId: x.fileId, orderId: x.orderId, drawingNo: x.drawingNo, revision: x.revision, pages: x.pages ?? [] }), targetLabel: `${x.drawingNo} ← ${x.fileName}`.slice(0, 300), ruleNote: x.why, owner: 'Production' },
+    sys,
+  );
 }

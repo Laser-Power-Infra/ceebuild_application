@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
@@ -34,18 +35,24 @@ type HourTile = 'RUNNING' | 'IDLE' | 'MISSING';
  * per hour - running (card no. + pcs done this hour) or idle with reason; "No ongoing production" + reason for all;
  * after the qty the IS 2500 sample size to check (readings on Random dimension checks, marker dot on sampled pieces).
  */
-export function HourlyEntryPage({ role }: { role: string }) {
+export function HourlyEntryPage({
+  role,
+  initial,
+}: {
+  role: string;
+  initial?: { date: string; grid: Awaited<ReturnType<typeof hourlyGridAction>>; alerts: Awaited<ReturnType<typeof hourlyAlertsAction>>; tools: Awaited<ReturnType<typeof toolsAction>>; missed: Awaited<ReturnType<typeof missedHourlyEntriesAction>> };
+}) {
   const canEdit = can(role, 'production.edit');
   const canTools = can(role, 'machines.status');
-  const [date, setDate] = useState(today());
-  const [grid, setGrid] = useState<HourlyGrid | null>(null);
-  const [error, setError] = useState('');
+  const [date, setDate] = useState(initial?.date ?? today());
+  const [grid, setGrid] = useState<HourlyGrid | null>(okOr(initial?.grid, null));
+  const [error, setError] = useState(errOf(initial?.grid));
   const [form, setForm] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
-  const [alerts, setAlerts] = useState<{ id: number; date: string; hourSlot: number; level: string; sent: boolean; recipients: string[]; message: string }[]>([]);
-  const [missed, setMissed] = useState<{ expected: number; missed: number; missedPct: number; responsible: string | null } | null>(null);
-  const [tools, setTools] = useState<Tool[]>([]);
+  const [alerts, setAlerts] = useState<{ id: number; date: string; hourSlot: number; level: string; sent: boolean; recipients: string[]; message: string }[]>(okOr(initial?.alerts, []));
+  const [missed, setMissed] = useState<{ expected: number; missed: number; missedPct: number; responsible: string | null } | null>(okOr(initial?.missed, null));
+  const [tools, setTools] = useState<Tool[]>(okOr(initial?.tools, []));
   const [toolForm, setToolForm] = useState<{ machineId: string; toolName: string; lifeQty: string; lifeUnit: string; fittedOn: string } | null>(null);
   const [sample, setSample] = useState<{ machine: string; pcs: number; size: number; note: string; positions: number[] } | null>(null);
   const [noProd, setNoProd] = useState<{ idleReason: string; reasonText: string } | null>(null);
@@ -59,9 +66,7 @@ export function HourlyEntryPage({ role }: { role: string }) {
     if (t.success) setTools(t.data);
     if (m.success) setMissed(m.data);
   }, [date]);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useLoadEffect(load, initial);
 
   const entryOf = (machineId: number, hour: number): Entry | undefined => grid?.entries.find((e) => e.machineId === machineId && e.hourSlot === hour);
 

@@ -57,7 +57,23 @@ export async function uploadDrawingFile(form: FormData, user: AuthUser) {
   if (kind === 'APPROVED' && approvedDrawingId && lib && cmpRev(revision, lib.revision) < 0) {
     masterId = await newMasterRevision(approvedDrawingId, revision, { letterNo: t(form.get('approvalLetterNo'), 200), letterDate: t(form.get('approvalDate'), 10) }, user);
   }
-  return saveDrawingFile({ kind, orderId, approvedDrawingId: masterId, drawingNo, basisDrawingNo, revision, sheet, marks, fileName: file.name, s3Key: key, mimeType: file.type || null, sizeBytes: file.size, source: 'UPLOAD', orderDocumentId: null }, user);
+  const saved = await saveDrawingFile({ kind, orderId, approvedDrawingId: masterId, drawingNo, basisDrawingNo, revision, sheet, marks, fileName: file.name, s3Key: key, mimeType: file.type || null, sizeBytes: file.size, source: 'UPLOAD', orderDocumentId: null }, user);
+  // Puja 09-12-2026 (Lanarsy PO 112 annexure, 58 part drawings in one PDF): an uploaded part-drawing PDF with exactly
+  // as many pages as marks typed = page n is mark n; each mark's link then opens only its own page.
+  if (kind === 'PRODUCTION' && marks.length > 1 && /\.pdf$/i.test(file.name)) {
+    const pages = await pdfPageCount(Buffer.from(await file.arrayBuffer()));
+    if (pages === marks.length) await prisma.drawingFile.update({ where: { id: saved.id }, data: { meta: { pageMarks: marks } } });
+  }
+  return saved;
+}
+
+async function pdfPageCount(bytes: Buffer): Promise<number | null> {
+  try {
+    const { PDFDocument } = await import('pdf-lib');
+    return (await PDFDocument.load(bytes, { ignoreEncryption: true })).getPageCount();
+  } catch {
+    return null;
+  }
 }
 
 /** New revision row of an approved drawing (copy of `fromId`), older APPROVED revisions -> SUPERSEDED. */

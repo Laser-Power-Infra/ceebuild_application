@@ -198,7 +198,7 @@ const nums = (s: string | null) =>
 function holesFrom(fs: Feature[]): Hole[] | null {
   const hs = fs.filter((f) => f.kind === 'HOLE');
   if (!hs.length) return null;
-  return hs.flatMap((f) => nums(f.positions).map((p) => ({ diaMm: f.diaMm?.toNumber() ?? 0, positionMm: p, gaugeMm: f.offsetMm?.toNumber() ?? null }))).filter((h) => h.diaMm > 0);
+  return hs.flatMap((f) => nums(f.positions).map((p) => ({ diaMm: f.diaMm?.toNumber() ?? 0, positionMm: p, gaugeMm: f.offsetMm?.toNumber() ?? null, source: f.source, note: f.note ?? null }))).filter((h) => h.diaMm > 0);
 }
 function bendsFrom(fs: Feature[]): Bend[] | null {
   const bs = fs.filter((f) => f.kind === 'BEND');
@@ -216,7 +216,7 @@ export function partFeaturesFrom(fs: Feature[]): PartFeature[] {
   for (const f of fs) {
     if (f.kind !== 'SLOT' && f.kind !== 'NOTCH' && f.kind !== 'WELD') continue;
     const ps = nums(f.positions);
-    const base = { kind: f.kind as PartFeature['kind'], gaugeMm: d(f.offsetMm), face: f.face ?? null, note: f.note ?? null, toConfirm: !!f.toConfirm };
+    const base = { kind: f.kind as PartFeature['kind'], gaugeMm: d(f.offsetMm), face: f.face ?? null, note: f.note ?? null, toConfirm: !!f.toConfirm, source: f.source };
     const one = f.kind === 'WELD'
       ? { ...base, sizeMm: d(f.weldSize), lengthMm: d(f.weldLength), weldType: f.weldType ?? 'FILLET', weldPitchMm: d(f.weldPitch) }
       : { ...base, sizeMm: d(f.diaMm), lengthMm: d(f.weldLength) };
@@ -1100,7 +1100,9 @@ export async function partApprovalView(orderId: number, user: AuthUser): Promise
     const v = cur ? vals.find((x) => norm(x.markNo) === m && x.drawingRef === cur.ref) : null;
     const req = reqs.find((x) => norm(x.markNo) === m);
     const apprFile = r0.approved?.file ?? null;
-    const approvedDrawing = apprFile ? { label: `${r0.approved!.drawingNo} r${apprFile.revision}${apprFile.sheet ? ` · sheet ${apprFile.sheet}` : ''} · mark ${r0.approved!.mark}`, url: `/api/drawings/open?id=${apprFile.id}` } : null;
+    // Approved via (item) (Puja 09-12-2026): the item sheet stands in for the drawing's own sheet, which is still awaited.
+    const viaItem = r0.approved?.via ?? null;
+    const approvedDrawing = apprFile ? { label: viaItem ? `${viaItem} r${apprFile.revision} (validated via item – own sheet ${r0.approved!.drawingNo} awaited) · mark ${r0.approved!.mark}` : `${r0.approved!.drawingNo} r${apprFile.revision}${apprFile.sheet ? ` · sheet ${apprFile.sheet}` : ''} · mark ${r0.approved!.mark}`, url: `/api/drawings/open?id=${apprFile.id}` } : null;
     let status: PartApprovalStatus;
     let statusText: string;
     if (!approvedDrawing) {
@@ -1356,7 +1358,9 @@ export async function dvValidationList(user: AuthUser, orderId: number | null): 
   const sheets = sheetsOf(groups);
   // Fix 24: not-mapped marks join the one count line, due = the order's delivery date.
   const notMapped = groups.map((g) => ({ orderId: g.orderId, due: g.due, marks: g.rows.filter((r) => r.tab === 'NOT_MAPPED').length }));
-  const summary = toValidateSummary(sheets, notMapped);
+  // Own client sheet still awaited (validated via the item sheet) – kept as its own count so it is chased (Puja 09-12-2026).
+  const ownSheetAwaited = groups.reduce((t, g) => t + g.rows.filter((r) => /own sheet .* awaited/.test(r.approvedDrawing?.label ?? '')).length, 0);
+  const summary = { ...toValidateSummary(sheets, notMapped), ownSheetAwaited };
   summaryCache = orderId ? summaryCache : { at: Date.now(), value: summary };
   return { groups, counts, canValidate, isAdmin: isAdminRole(user.role), orders: orders.map((o) => ({ id: o.id, poNumber: o.po, client: o.client })), sheets, summary };
 }

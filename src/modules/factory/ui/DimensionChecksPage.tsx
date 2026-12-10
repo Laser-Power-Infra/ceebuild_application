@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
@@ -18,11 +19,11 @@ const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 1
 const n = (s: string) => (s.trim() === '' || !Number.isFinite(Number(s)) ? null : Number(s));
 
 /** Random dimension checks (spec 7B): IS 2500 Pt 1 level II sample from pieces processed, QAP quantum overrides. */
-export function DimensionChecksPage({ role }: { role: string }) {
+export function DimensionChecksPage({ role, initial }: { role: string; initial?: { rows: Awaited<ReturnType<typeof dimensionChecksAction>>; opts: Awaited<ReturnType<typeof dimensionFormOptionsAction>> } }) {
   const canEdit = can(role, 'qa.edit');
-  const [rows, setRows] = useState<Row[]>([]);
-  const [opts, setOpts] = useState<Opts | null>(null);
-  const [error, setError] = useState('');
+  const [rows, setRows] = useState<Row[]>(okOr(initial?.rows, []));
+  const [opts, setOpts] = useState<Opts | null>(okOr(initial?.opts, null));
+  const [error, setError] = useState(errOf(initial?.rows));
   const [open, setOpen] = useState(false);
   const [head, setHead] = useState({ checkDate: today(), orderId: '', machineId: '', stage: 'CUTTING', markNo: '', partCode: '', section: '', pcsProcessed: '', qapSampleQty: '', qapPerPcs: '', instrumentNo: '', remarks: '' });
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -37,9 +38,7 @@ export function DimensionChecksPage({ role }: { role: string }) {
     setRows(r.data);
     if (o.success) setOpts(o.data);
   }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useLoadEffect(load, initial);
 
   useEffect(() => {
     if (!open || !n(head.pcsProcessed)) return setPreview(null);

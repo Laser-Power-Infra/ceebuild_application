@@ -11,6 +11,7 @@
 // Tests: tests/machineDays.test.ts.
 
 import { OPERATION_LABELS, isOperation, type Operation } from './machines';
+import { compareMarkPriority } from './markPriority';
 
 export type CapBasis = 'KG' | 'PCS';
 
@@ -88,6 +89,8 @@ export interface DayStage {
   ready: number;
   /** Rate units per piece (holes, bends …) for machines rated per unit; cuts / pieces = 1. */
   perPiece: number;
+  /** Mark priority at this stage (mark_stage_priority, 1 = highest), null / absent = none: takes the machine first each day. */
+  markPriority?: number | null;
 }
 
 export interface DayItem {
@@ -97,6 +100,8 @@ export interface DayItem {
   markNo: string;
   /** Production priority rank: 1 High, 2 Normal, 3 Low. */
   priority: number;
+  /** Mark priority for all stages (1 = highest), null / absent = none: before the order priority. */
+  markPriority?: number | null;
   due: string | null;
   unitKg: number | null;
   /** Stages in route order. */
@@ -172,9 +177,9 @@ function addOrder(a: Acc, it: DayItem, pcs: number) {
 const outOrders = (a: Acc): CellOrder[] =>
   [...a.orders.values()].map((o) => ({ ...o, kg: Math.round(o.kg), pcs: Math.round(o.pcs) })).filter((o) => o.pcs > 0 || o.kg > 0).sort((x, y) => y.kg - x.kg || y.pcs - x.pcs);
 
-/** Items in plan order: priority (High first), due date, PO, mark. */
+/** Items in plan order: mark priority (P1 first), order priority (High first), due date, PO, mark. */
 export function sortItems(items: DayItem[]): DayItem[] {
-  return [...items].sort((a, b) => a.priority - b.priority || (a.due ?? '9999').localeCompare(b.due ?? '9999') || a.po.localeCompare(b.po) || a.markNo.localeCompare(b.markNo));
+  return [...items].sort((a, b) => compareMarkPriority(a.markPriority, b.markPriority) || a.priority - b.priority ||(a.due ?? '9999').localeCompare(b.due ?? '9999') || a.po.localeCompare(b.po) || a.markNo.localeCompare(b.markNo));
 }
 
 const EPS = 1e-9;
@@ -220,6 +225,11 @@ export function machineDays(input: { days: string[]; machines: DayMachine[]; ite
     runs.push({ it, stages });
   }
 
+  // Each day the machines take stage work in this order: stages with a mark priority first (P1 …, backlog 3.9),
+  // then the items in plan order, stages in route order (no mark priority = exactly the plan order).
+  const queue = runs
+    .flatMap((r, ri) => r.stages.map((s, i) => ({ r, s, i, ri })))
+    .sort((a, b) => compareMarkPriority(a.s.markPriority, b.s.markPriority) || a.ri - b.ri || a.i - b.i);
   const free = new Map<number, number>();
   for (let d = 0; d < n; d++) {
     for (const m of machines) free.set(m.id, m.cap.perDay);
@@ -228,9 +238,9 @@ export function machineDays(input: { days: string[]; machines: DayMachine[]; ite
         s.avail = Math.min(s.remaining, s.avail + s.arrivals[d]);
         s.arrivals[d] = 0;
       }
-    for (const r of runs) {
-      r.stages.forEach((s, i) => {
-        if (s.avail <= EPS) return;
+    for (const { r, s, i } of queue) {
+      {
+        if (s.avail <= EPS) continue;
         let left = s.avail;
         for (const m of byOp.get(s.op) ?? []) {
           if (left <= EPS) break;
@@ -259,7 +269,7 @@ export function machineDays(input: { days: string[]; machines: DayMachine[]; ite
           const c = cells.get(m.id)![d];
           c.waiting += pcs * per;
         });
-      });
+      }
     }
   }
   // Open after the last day: every stage's remaining pieces, shared over the operation's machines by capacity.

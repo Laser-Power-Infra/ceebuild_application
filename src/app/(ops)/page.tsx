@@ -1524,7 +1524,13 @@ export default function Dashboard() {
       let matchesCount = 0;
       const tempMap: { [key: number]: string } = {};
 
+      // A data row is never a header (user 09-12-2026: "Item…Length 2340 mm | NOS | 426" was taken as the
+      // header – NOS mapped to Qty, "Length" to length – so the unit went into qty). Header rows have no
+      // number cells, and a header cell has no digits.
+      const isNum = (v: string) => /^[+-]?[\d,]*\.?\d+$/.test(String(v ?? '').trim());
+      if (row.some((cell) => isNum(cell))) continue;
       row.forEach((cell, cIndex) => {
+        if (/\d/.test(String(cell ?? ''))) return;
         const norm = normalizeHeader(cell || '');
         if (!norm) return;
 
@@ -1651,8 +1657,15 @@ export default function Dashboard() {
         }
       } else {
         const itemName = row[0] ? String(row[0]).trim() : '';
-        const uom = row[1] ? String(row[1]).trim() : '';
-        const qty = row[2] ? String(row[2]).trim() : '';
+        let uom = row[1] ? String(row[1]).trim() : '';
+        let qty = row[2] ? String(row[2]).trim() : '';
+        // Sheet in Name | Qty | Unit order: put the number in qty and the unit word in UOM.
+        const num = (v: string) => /^[+-]?[\d,]*\.?\d+$/.test(v);
+        if (num(uom) && qty && !num(qty)) [uom, qty] = [qty, uom];
+        else if (num(uom) && !qty) [uom, qty] = ['', uom];
+        // "426 Nos" in one cell.
+        const both = (qty || uom).match(/^([\d,]*\.?\d+)\s*([A-Za-z][A-Za-z. ]*)$/);
+        if (both && (!uom || uom === qty)) [qty, uom] = [both[1], both[2].trim()];
         const ourItemNot = row[3] ? String(row[3]).trim() : '';
         const ourItemName = row[4] ? String(row[4]).trim() : '';
         const size = row[5] ? String(row[5]).trim() : '';

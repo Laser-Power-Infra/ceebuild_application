@@ -139,8 +139,7 @@ export async function freezeQuotation(
     .filter((x) => x.b.length);
   if (finishBlocked.length)
     throw new UserError(`Offer cannot be frozen: ${finishBlocked.map(({ r, b }) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)}: ${b.join('; ')}`).join(' | ')}`);
-  const mismatch = dc.rows.filter((r) => r.unit.mismatch && !(input.prices && input.prices[r.itemId]));
-  if (mismatch.length) throw new UserError(`Unit mismatch – conversion missing: ${mismatch.map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)} (${r.unit.mismatch})`).join('; ')}. Give the weight per unit or quote in the enquiry's unit.`);
+  // User 09-12-2026: unit mismatch / conversion missing no longer stops the freeze (soft warning only).
   // Puja 30-11 (P2): structure items must be quoted on a BOM / assembly; an Admin may override with a remark (logged).
   const noBom = dc.rows.filter((r) => r.offerBom.blocker);
   const override = typeof input.bomOverride === 'string' ? input.bomOverride.trim().slice(0, 500) : '';

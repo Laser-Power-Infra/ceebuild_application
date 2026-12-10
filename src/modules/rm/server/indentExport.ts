@@ -134,7 +134,8 @@ export async function exportIndentSupplierCopy(id: number): Promise<{ fileName: 
     lines,
     sections,
     rule: { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm },
-    settings: { stdBarMm: settings.stdBarMm ?? ps.stdBarMm, tolPlusMm: settings.tolPlusMm ?? ps.tolPlusMm },
+    // Old indents (no nestPlusMm in their settings) were planned on the ordered length: no note.
+    settings: { stdBarMm: settings.stdBarMm ?? ps.stdBarMm, tolPlusMm: settings.tolPlusMm ?? ps.tolPlusMm, nestPlusMm: settings.nestPlusMm ?? 0 },
     approvedSources,
   });
   const o = ind.order;

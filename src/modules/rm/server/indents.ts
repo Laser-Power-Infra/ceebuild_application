@@ -6,7 +6,7 @@ import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { fetchFacet, fetchPage, plain, type FieldSql, type TableSpec } from '@/lib/serverTable';
-import { planWithComparison, type BarPattern, type IndentPlan, type PlanComparison, type StockUse, type Strategy } from '@/lib/planning/cutting';
+import { planWithComparison, type BarPattern, type IndentPlan, type PlanComparison, type StockLot, type StockUse, type Strategy } from '@/lib/planning/cutting';
 import type { TablePage, TableQuery } from '@/components/data-table/types';
 import type { IndentDetail, IndentLineView, IndentRow, IndentSettingsSnapshot, IndentsMeta } from '../columns';
 import { getPlanSettings } from '@/modules/settings/server';
@@ -29,7 +29,7 @@ import { netFromStock } from '@/lib/satya/openStock';
 import { fromStockForOrder } from '@/modules/satya/server/openStock';
 import { capSectionsToMaxBar } from '@/lib/planning/indentView';
 import { checkIndent, cutsFromPatterns, type IndentMiss } from '@/lib/rm/indentCheck';
-import { isBoughtOut } from '@/lib/bom/checks';
+import { isNotFabricated } from '@/lib/bom/checks';
 import { requireVendor, resolveVendorByName } from '@/modules/vendor/server/master';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 
@@ -150,35 +150,48 @@ export async function saveIndent(
   return indent;
 }
 
+/**
+ * The plan of a PRIMARY indent from the order's "✓ Correct" BOM, nothing saved (generateIndent saves it; the
+ * FLAT50X6_SURPLUS_0912 job shows it in its dry run). `excludeStockIds` = store rows never offered (no longer
+ * available to the order); `extraLots` = bars counted as the order's own (e.g. "if Puja approves" – report only).
+ */
+export async function planOrderIndent(tx: Tx, orderId: number, strategy: Strategy, opts: { excludeStockIds?: number[]; extraLots?: StockLot[] } = {}) {
+  const input = await loadPlanningInput(tx, orderId);
+  // Open stock allocated to the order and approved by Puja (spec 7D): "From stock", netted off the indent.
+  const fromStock = netFromStock(input.pieces, await fromStockForOrder(tx, orderId));
+  if (fromStock.netted.length) {
+    input.pieces = fromStock.pieces;
+    input.warnings.push(`From stock: ${fromStock.netted.map((n) => `${n.markNo} ${n.lengthMm} mm × ${n.pcs}`).join(', ')} – netted off this indent (approved open-stock allocation).`);
+    if (!input.pieces.length) throw new UserError('Every piece is covered from stock (approved allocations): nothing to indent.');
+  }
+  await assertItemsVerified(tx, input.pieces);
+  const ps = await getPlanSettings();
+  const rule: SupplierRule = { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm };
+  let result;
+  try {
+    // Store stock of the order's sections first (Rev 2 §10); deducted from the register on issue. Puja 09-12-2026:
+    // bars assigned to this order (IND-<order>-STOCK) come first, whatever the yield, and stay reserved on issue.
+    const skip = new Set(opts.excludeStockIds ?? []);
+    const lots = (await stockLotsFor(tx, Object.keys(input.sections), orderId)).filter((l) => !skip.has(Number(STORE_TAG.exec(String(l.note ?? ''))?.[1])));
+    const stock = [...(opts.extraLots ?? []), ...lots];
+    // Multi-piece custom bars never longer than the max bar (7 m).
+    result = planWithComparison(input.pieces, capSectionsToMaxBar(input.sections, input.settings.maxCustomMm, rule), input.settings, strategy, stock);
+  } catch (e) {
+    throw new UserError(`Plan failed: ${(e as Error).message}`);
+  }
+  // Supplier length rule (plan settings): custom / over-length bars rounded up to the step; a
+  // full-length member above the max bar stays one piece (flagged), every other bar <= max bar.
+  const ruled = applySupplierRule(result.plan, rule, input.sections);
+  const plan = { ...ruled, warnings: [...input.warnings, ...ruled.warnings] };
+  return { input, plan, comparison: result.comparison };
+}
+
 /** Draft PRIMARY indent from the order's "✓ Correct" BOM. Both strategies are computed for the comparison. */
 export async function generateIndent(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser) {
   const strategy: Strategy = strategyIn === 'STANDARD' ? 'STANDARD' : strategyIn === 'MIXED' ? 'MIXED' : (() => { throw new UserError('Choose Mixed or 6 m only.'); })();
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
-    const input = await loadPlanningInput(tx, orderId);
-    // Open stock allocated to the order and approved by Puja (spec 7D): "From stock", netted off the indent.
-    const fromStock = netFromStock(input.pieces, await fromStockForOrder(tx, orderId));
-    if (fromStock.netted.length) {
-      input.pieces = fromStock.pieces;
-      input.warnings.push(`From stock: ${fromStock.netted.map((n) => `${n.markNo} ${n.lengthMm} mm × ${n.pcs}`).join(', ')} – netted off this indent (approved open-stock allocation).`);
-      if (!input.pieces.length) throw new UserError('Every piece is covered from stock (approved allocations): nothing to indent.');
-    }
-    await assertItemsVerified(tx, input.pieces);
-    const ps = await getPlanSettings();
-    const rule: SupplierRule = { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm };
-    let result;
-    try {
-      // Store stock of the order's sections first (Rev 2 §10); deducted from the register on issue.
-      const stock = await stockLotsFor(tx, Object.keys(input.sections));
-      // Multi-piece custom bars never longer than the max bar (7 m).
-      result = planWithComparison(input.pieces, capSectionsToMaxBar(input.sections, input.settings.maxCustomMm, rule), input.settings, strategy, stock);
-    } catch (e) {
-      throw new UserError(`Plan failed: ${(e as Error).message}`);
-    }
-    // Supplier length rule (plan settings): custom / over-length bars rounded up to the step; a
-    // full-length member above the max bar stays one piece (flagged), every other bar <= max bar.
-    const ruled = applySupplierRule(result.plan, rule, input.sections);
-    const plan = { ...ruled, warnings: [...input.warnings, ...ruled.warnings] };
+    const { input, plan, comparison } = await planOrderIndent(tx, orderId, strategy);
     return saveIndent(
       tx,
       orderId,
@@ -186,7 +199,7 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
       {
         kind: 'PRIMARY',
         settings: { ...input.settings, confirmed: input.settingsConfirmed },
-        comparison: result.comparison,
+        comparison,
         bomUploadId: input.uploadId,
         remarks: String(remarks ?? '').trim().slice(0, 1000) || null,
       },
@@ -222,7 +235,7 @@ export async function indentCheckFor(indentId: number): Promise<{ misses: Indent
     fromStockForOrder(prisma, ind.orderId),
   ]);
   const n = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
-  const bom = pieces.filter((p) => p.markNo?.trim()).map((p) => ({ markNo: p.markNo!.trim(), sectionKey: p.sectionKey, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: n(p.sets), totalQty: n(p.totalQty), boughtOut: isBoughtOut((p.raw ?? null) as Record<string, unknown> | null) }));
+  const bom = pieces.filter((p) => p.markNo?.trim()).map((p) => ({ markNo: p.markNo!.trim(), sectionKey: p.sectionKey, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: n(p.sets), totalQty: n(p.totalQty), boughtOut: isNotFabricated((p.raw ?? null) as Record<string, unknown> | null) }));
   const capLines = caps.flatMap((c) => (((c.bom as { lines?: { mark?: string; category?: string }[] } | null)?.lines ?? []).filter((l) => l.category !== 'BOUGHT_OUT').map((l) => String(l.mark ?? '').trim()).filter(Boolean)));
   const fromStock = new Map<string, number>();
   for (const s of stock) fromStock.set(s.markNo.toUpperCase().replace(/\s+/g, ''), (fromStock.get(s.markNo.toUpperCase().replace(/\s+/g, '')) ?? 0) + s.pcs);

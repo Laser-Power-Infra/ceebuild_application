@@ -28,7 +28,8 @@ export const STOCK_FILTERS: StockFilter[] = [
   { key: 'sf', en: 'Semi-finished (cut, in process)', hi: 'अधूरा (कटा, काम चालू)', groups: ['CUT_ASSIGNED', 'FOR_MODIFICATION'], color: '#7e22ce' },
   { key: 'store', en: 'Offcut stock (store register)', hi: 'ऑफकट स्टॉक (स्टोर)', groups: null, color: '#92400e' },
   // Fix list 13 (Puja 06-12-2026): not to be cut (wrong material / to return) or proposed for an order – never free.
-  { key: 'hold', en: 'On hold (not free)', hi: 'होल्ड (फ्री नहीं)', groups: ['UNCUT_FREE', 'CUT_NOT_ASSIGNED'], color: '#b91c1c', hold: true },
+  // Puja 09-12-2026: a store row reserved to an order can be on hold too (reassign pending / delete pending).
+  { key: 'hold', en: 'On hold (not free)', hi: 'होल्ड (फ्री नहीं)', groups: ['UNCUT_FREE', 'CUT_NOT_ASSIGNED', 'UNCUT_ASSIGNED'], color: '#b91c1c', hold: true },
 ];
 
 export const STOCK_PAGE = '/factory/stock';

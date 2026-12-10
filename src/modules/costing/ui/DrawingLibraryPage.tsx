@@ -9,7 +9,9 @@ import {
   approveDrawingAction,
   createDrawingAction,
   deleteDrawingAction,
+  drawingChecksAction,
   drawingLinesAction,
+  linkDrawingFromMailAction,
   listDrawingsAction,
   setDrawingEditorAction,
   technicalUsersAction,
@@ -17,11 +19,10 @@ import {
 } from '@/app/actions/costing';
 import { CATEGORY_LABELS, type Category } from '@/lib/costing/calc';
 import type { BomLineDraft } from '@/lib/costing/drawings';
-import type { DrawingLineRow, DrawingRow } from '../server/drawings';
+import type { DrawingCheckRow, DrawingLineRow, DrawingRow } from '../server/drawings';
 import { Badge, DraftLinesEditor, DrawingExtractor, card, inr, td, th } from './shared';
 import { latestLink } from '@/lib/drawingmap/links';
 import { drawingKey } from '@/lib/drawingmap/mapping';
-import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
 import { UploadDrawingDialog } from '@/modules/drawingmap/ui/UploadDrawingDialog';
 
 const empty = { utility: '', state: '', itemType: '', drawingNo: '', revision: '0', approvalLetterNo: '', approvalDate: '', remarks: '', supersedePrevious: true };
@@ -32,6 +33,8 @@ export function DrawingLibraryPage({ role }: { role: string }) {
   const [canEdit, setCanEdit] = useState(false);
   const [techUsers, setTechUsers] = useState<null | { id: number; name: string; username: string; role: string; drawingEditor: boolean }[]>(null);
   const [rows, setRows] = useState<DrawingRow[]>([]);
+  // Remarks edited on the screen (Puja 09-12-2026): text box per row, no browser prompt; saved with user + date (edit_logs).
+  const [remEdit, setRemEdit] = useState<null | { id: number; text: string; saving: boolean }>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
   const [showSuperseded, setShowSuperseded] = useState(false);
@@ -44,12 +47,25 @@ export function DrawingLibraryPage({ role }: { role: string }) {
   const [uploadFor, setUploadFor] = useState<DrawingRow | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [uploadDone, setUploadDone] = useState(false);
+  // Puja 08-12-2026: files not linked because the revision differs (Needs check) + Link from mail per missing sheet.
+  const [checks, setChecks] = useState<DrawingCheckRow[]>([]);
+  const [mailMsg, setMailMsg] = useState('');
+  const [mailBusy, setMailBusy] = useState<string | null>(null);
+  const linkFromMail = async (no: string) => {
+    setMailBusy(no);
+    const r = await linkDrawingFromMailAction(no);
+    setMailBusy(null);
+    setMailMsg(r.success ? r.data : r.error);
+    void load();
+  };
 
   const load = useCallback(async () => {
     const r = await listDrawingsAction();
     if (!r.success) return setError(r.error);
     setRows(r.data.drawings);
     setCanEdit(r.data.canAdd);
+    const c = await drawingChecksAction();
+    if (c.success) setChecks(c.data);
     setLoaded(true);
   }, []);
   const openTechUsers = async () => {
@@ -134,6 +150,57 @@ export function DrawingLibraryPage({ role }: { role: string }) {
         </div>
       </div>
       <FormError error={error} />
+      {mailMsg && <p className="rounded bg-blue-50 px-2 py-1 text-xs text-blue-900">{mailMsg}</p>}
+      {/* Puja 08-12-2026: files read as a library drawing but not linked (revision differs) – a person checks them. */}
+      {checks.length > 0 && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+          <div className="mb-1 font-semibold">Needs check – {checks.length} file(s) not linked (drawing no. matches, revision does not)</div>
+          <table className="min-w-full">
+            <thead>
+              <tr className="text-left">
+                <th className="pr-3">Drawing no.</th>
+                <th className="pr-3">File</th>
+                <th className="pr-3">Why</th>
+                <th className="pr-3">Found</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {checks.map((c) => (
+                <tr key={c.recordId} className="border-t border-amber-200">
+                  <td className="pr-3 font-semibold">{c.drawingNo}</td>
+                  <td className="pr-3">
+                    {c.fileId ? (
+                      <a className="text-blue-800 underline" href={`/api/drawings/open?id=${c.fileId}`} target="_blank" rel="noreferrer">
+                        {c.fileName || 'open file'}
+                      </a>
+                    ) : (
+                      c.fileName
+                    )}
+                  </td>
+                  <td className="pr-3">{c.why}</td>
+                  <td className="pr-3">{c.at.split('-').reverse().join('-')}</td>
+                  <td>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        className="rounded bg-amber-600 px-1.5 py-0.5 font-semibold text-white hover:bg-amber-700"
+                        onClick={() => {
+                          const d = rows.find((x) => drawingKey(x.drawingNo) === drawingKey(c.drawingNo) && x.status === 'APPROVED');
+                          if (d) setUploadFor(d);
+                        }}
+                      >
+                        Fix – upload the right sheet
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-1 text-[11px]">A sheet is linked only when its drawing no. and revision match the library row. Check the file: if the library revision is out of date, change the row&apos;s revision first; otherwise upload the right sheet.</p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <input className={`${fieldCls} max-w-sm`} placeholder="Search utility, state, item type, drawing no, letter" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="flex items-center gap-2 text-xs text-slate-700">
@@ -153,6 +220,7 @@ export function DrawingLibraryPage({ role }: { role: string }) {
               <th className={th}>Drawing no.</th>
               <th className={th}>Rev</th>
               <th className={th}>Approval letter</th>
+              <th className={th}>Approved via (item)</th>
               <th className={th}>Status</th>
               <th className={`${th} text-right`}>Lines</th>
               <th className={`${th} text-right`}>Set wt (kg)</th>
@@ -164,7 +232,7 @@ export function DrawingLibraryPage({ role }: { role: string }) {
           <tbody>
             {filtered.length === 0 && (
               <tr>
-                <td className={`${td} py-6 text-center text-slate-700`} colSpan={13}>No drawings yet. Add the approved drawings (e.g. SBPDCL letter 2333 dt 28-07-2025) with their BOM.</td>
+                <td className={`${td} py-6 text-center text-slate-700`} colSpan={14}>No drawings yet. Add the approved drawings (e.g. SBPDCL letter 2333 dt 28-07-2025) with their BOM.</td>
               </tr>
             )}
             {filtered.map((d) => (
@@ -177,13 +245,86 @@ export function DrawingLibraryPage({ role }: { role: string }) {
                   </td>
                   <td className={td}>{d.utility}</td>
                   <td className={td}>{d.state ?? '–'}</td>
-                  <td className={`${td} font-semibold`}>{d.itemType}</td>
-                  <td className={td}>{d.drawingNo}</td>
+                  <td className={`${td} font-semibold`}>
+                    {d.itemType}
+                    {d.saleUnit ? <span className="ml-1 rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800" title="Per-piece sale item: indent and offer in sets / nos, never bars / kg">PC / set item ({d.saleUnit === 'SET' ? 'set' : 'nos'})</span> : null}
+                    {canEdit && (
+                      <select
+                        aria-label="Sale unit"
+                        className="ml-1 rounded border border-slate-300 px-1 text-[11px] font-normal"
+                        value={d.saleUnit ?? ''}
+                        onChange={async (e) => {
+                          const r = await updateDrawingFieldAction(d.id, 'saleUnit', e.target.value);
+                          if (!r.success) return setError(r.error);
+                          void load();
+                        }}
+                      >
+                        <option value="">kg / structure</option>
+                        <option value="SET">PC / set item – set</option>
+                        <option value="NOS">PC / set item – nos</option>
+                      </select>
+                    )}
+                  </td>
+                  <td className={td}>
+                    {d.drawingNo}
+                    {remEdit?.id === d.id ? (
+                      <div className="mt-1 flex flex-col gap-1">
+                        <textarea
+                          className="w-72 rounded border border-slate-300 p-1 text-xs"
+                          rows={3}
+                          maxLength={1000}
+                          value={remEdit.text}
+                          onChange={(e) => setRemEdit({ ...remEdit, text: e.target.value })}
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={remEdit.saving}
+                            className="rounded bg-blue-700 px-2 py-0.5 text-xs font-semibold text-white disabled:opacity-50"
+                            onClick={async () => {
+                              setRemEdit({ ...remEdit, saving: true });
+                              const r = await updateDrawingFieldAction(d.id, 'remarks', remEdit.text);
+                              if (!r.success) {
+                                setRemEdit({ ...remEdit, saving: false });
+                                return setError(r.error);
+                              }
+                              setRemEdit(null);
+                              void load();
+                            }}
+                          >
+                            Save remark
+                          </button>
+                          <button type="button" className="text-xs text-slate-600 hover:underline" onClick={() => setRemEdit(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-0.5 max-w-xs text-[11px] text-slate-600">
+                        {d.remarks ? <span title={d.remarks}>{d.remarks.length > 90 ? `${d.remarks.slice(0, 90)}…` : d.remarks}</span> : null}
+                        {d.remarks && d.remarksBy ? <span className="text-slate-400"> – {d.remarksBy}, {d.remarksAt?.split('-').reverse().join('-')}</span> : null}
+                        {canEdit && (
+                          <button type="button" className="ml-1 text-xs text-blue-800 hover:underline" onClick={() => setRemEdit({ id: d.id, text: d.remarks ?? '', saving: false })}>
+                            {d.remarks ? 'edit remark' : '+ remark'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </td>
                   <td className={td}>{d.revision}</td>
                   <td className={td}>
                     {[d.approvalLetterNo, d.approvalDate && `dt ${d.approvalDate}`].filter(Boolean).join(' ') || '–'}
                     {canEdit && (
                       <button type="button" className="ml-1 text-xs text-blue-800 hover:underline" onClick={() => void edit(d, 'approvalLetterNo', d.approvalLetterNo, 'Approval letter no.')}>
+                        edit
+                      </button>
+                    )}
+                  </td>
+                  {/* Puja 08-12-2026: the approval reference shown apart from the drawing no. (letter 2333 approves the item drawing). */}
+                  <td className={td}>
+                    {d.approvedVia ?? '–'}
+                    {isAdmin && (
+                      <button type="button" className="ml-1 text-xs text-blue-800 hover:underline" onClick={() => void edit(d, 'approvedVia', d.approvedVia, 'Approved via (item) – drawing no. of the approved item drawing (blank = none)')}>
                         edit
                       </button>
                     )}
@@ -221,18 +362,51 @@ export function DrawingLibraryPage({ role }: { role: string }) {
                   <td className={`${td} text-right`}>{inr(d.setWtKg, 3)}</td>
                   <td className={`${td} text-right`}>{d.usedBy}</td>
                   <td className={td}>
+                    {/* Puja 08-12-2026: a plain Open button on every linked drawing; none = red File missing + Fix. */}
                     {d.fileCount > 0 ? (
-                      <DrawingLink href={latestLink('APPROVED', d.drawingNo)}>
-                        open{d.fileRev !== null ? ` (rev ${d.fileRev})` : ''}
-                        {d.fileCount > 1 ? ` · ${d.fileCount} sheets` : ''}
-                      </DrawingLink>
+                      <span className="inline-flex items-center gap-1">
+                        <a className="inline-flex h-6 items-center rounded bg-blue-700 px-2 text-xs font-semibold text-white hover:bg-blue-800" href={latestLink('APPROVED', d.drawingNo)} target="_blank" rel="noreferrer">
+                          Open
+                        </a>
+                        <span className="text-[11px] text-slate-500">
+                          {d.fileRev !== null ? `rev ${d.fileRev}` : ''}
+                          {d.fileCount > 1 ? ` · ${d.fileCount} sheets` : ''}
+                        </span>
+                        {canEdit && (
+                          <button type="button" className="text-[11px] text-blue-800 hover:underline" onClick={() => setUploadFor(d)}>
+                            replace
+                          </button>
+                        )}
+                      </span>
+                    ) : d.status === 'APPROVED' && (d.approvedVia || /^https?:\/\//i.test(d.fileLink ?? '')) ? (
+                      // Approved via (item) / the approval's Drive copy: Open shows that sheet (Puja 08-12-2026).
+                      <span className="inline-flex items-center gap-1">
+                        <a className="inline-flex h-6 items-center rounded bg-blue-700 px-2 text-xs font-semibold text-white hover:bg-blue-800" href={latestLink('APPROVED', d.drawingNo)} target="_blank" rel="noreferrer">
+                          Open
+                        </a>
+                        <span className="text-[11px] text-slate-500">{d.approvedVia ? `via ${d.approvedVia}` : 'Drive copy'}</span>
+                        {canEdit && (
+                          <button type="button" className="text-[11px] text-blue-800 hover:underline" onClick={() => setUploadFor(d)}>
+                            upload own sheet
+                          </button>
+                        )}
+                      </span>
+                    ) : d.status === 'APPROVED' ? (
+                      <span className="inline-flex flex-wrap items-center gap-1">
+                        <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800">{/letter 375 sheet awaited/i.test(d.remarks ?? '') ? 'File missing – letter 375 sheet awaited' : 'File missing'}</span>
+                        {canEdit && (
+                          <>
+                            <button type="button" className="rounded bg-amber-600 px-1.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700" onClick={() => setUploadFor(d)}>
+                              Fix – Upload
+                            </button>
+                            <button type="button" disabled={mailBusy === d.drawingNo} className="rounded bg-amber-600 px-1.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50" onClick={() => void linkFromMail(d.drawingNo)}>
+                              {mailBusy === d.drawingNo ? 'Searching…' : 'Link from mail'}
+                            </button>
+                          </>
+                        )}
+                      </span>
                     ) : (
-                      <span className={`text-xs ${d.status === 'APPROVED' ? 'font-semibold text-rose-700' : 'text-slate-500'}`}>{d.status === 'APPROVED' ? 'awaiting file' : 'no file'}</span>
-                    )}
-                    {canEdit && (
-                      <button type="button" className="ml-1 text-xs text-blue-800 hover:underline" onClick={() => setUploadFor(d)}>
-                        upload
-                      </button>
+                      <span className="text-xs text-slate-500">no file</span>
                     )}
                   </td>
                   {isAdmin && (
@@ -255,7 +429,7 @@ export function DrawingLibraryPage({ role }: { role: string }) {
                 </tr>
                 {open === d.id && (
                   <tr>
-                    <td colSpan={13} className="bg-slate-50 p-3">
+                    <td colSpan={14} className="bg-slate-50 p-3">
                       {d.remarks && <p className="mb-2 text-xs text-slate-700">{d.remarks}</p>}
                       <table className="w-full border-collapse bg-white">
                         <thead>

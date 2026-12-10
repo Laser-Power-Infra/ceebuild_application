@@ -95,6 +95,10 @@ export const CAPABILITIES = {
   'orders.edit': EDITORS,
   'po.edit': EDITORS,
   'bom.edit': EDITORS,
+  // "✓ Correct BOM" (validate the BOM): office editors + Satya (Production) – "the BOM stays a draft until Satya
+  // validates it"; rows with issues still need an Admin with a note (confirmBom). Puja 09-12-2026: the button showed
+  // only for Admin / Management / a plain "User" login – not for Factory, Office (Execution) or combined logins.
+  'bom.validate': ['Admin', 'User', 'Execution', 'Production'],
   'indent.edit': EDITORS, // generate / issue / cancel indents
   'drawings.edit': EDITORS,
   // Drawing approvals (user 07-12-2026: drawings are approved by Satya – Production): drawing for approval generate /

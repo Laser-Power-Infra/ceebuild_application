@@ -183,6 +183,8 @@ export interface OfferRateInput {
    * barbed wire, danger board, earthing pipe, bolts were left out); a kg / MT rate stays the structure rate.
    */
   otherSell?: number | null;
+  /** The item's whole price (all sets, after discount): the fallback when the kg per unit is missing. */
+  totalSell?: number | null;
 }
 
 export interface OfferRate {
@@ -194,8 +196,10 @@ export interface OfferRate {
   rate: number | null;
   /** qty x rate. */
   value: number | null;
-  /** "unit mismatch – conversion missing (...)": the offer is blocked. */
+  /** "unit mismatch – conversion missing (...)": only when there is nothing to price at all (blocked). */
   mismatch: string | null;
+  /** Conversion missing but the item total is known: rate = item total / enquiry qty, shown as a warning (user 09-12-2026). */
+  warning?: string | null;
   /** e.g. "20.168 kg/set x Rs 91.22/kg = Rs 1,839.72/set; 36 set x Rs 1,839.72 = Rs 66,229.92". */
   working: string | null;
   /** SQM enquiry: the rate per set (enclosure) the per-sqm rate comes from. */
@@ -205,7 +209,7 @@ export interface OfferRate {
 /**
  * Unit of quote = unit of the enquiry (Puja 30-11). The costing is per kg; the offer rate is turned
  * into the enquiry's unit: kg as is, MT x 1000, set / no. x kg per set (BOM billable weight / sets),
- * metre x kg per metre (BOM billable weight / quantity in metres). No factor: conversion missing (blocked).
+ * metre x kg per metre (BOM billable weight / quantity in metres). No factor: item total / qty, with a warning.
  */
 export function offerRate(i: OfferRateInput): OfferRate {
   const unit = quoteUnit(i.enquiryUom);
@@ -243,6 +247,22 @@ export function offerRate(i: OfferRateInput): OfferRate {
       otherPerUnit = r2(other / per);
     } else if (unit === 'MTR') mismatch = 'unit mismatch – conversion missing (enquiry in m: no kg per m – quantity or BOM weight is blank)';
     else mismatch = `unit mismatch – conversion missing (enquiry in ${LABEL[unit]}: no kg per ${LABEL[unit]} – BOM set count or weight is blank)`;
+  }
+  if (mismatch) {
+    // User 09-12-2026: a missing conversion is generic – not a block. Quote the item total in the enquiry unit
+    // (total / enquiry qty; no qty = one lump) and show the mismatch as a warning.
+    const parts = r2((ratePerKg > 0 && i.billedWtKg > 0 ? ratePerKg * i.billedWtKg : 0) + other);
+    const total = i.totalSell && i.totalSell > parts ? r2(i.totalSell) : parts;
+    if (total > 0) {
+      const q = i.qty !== null && i.qty > 0 ? i.qty : null;
+      const rate = q ? r2(total / q) : total;
+      const value = q ? r2(q * rate) : total;
+      const L = unit ? LABEL[unit] : String(i.enquiryUom ?? '').trim() || 'lot';
+      const working = q ? `item total Rs ${fmt(total)} ÷ ${fmt(q)} ${L} = Rs ${fmt(rate)}/${L}` : `item total Rs ${fmt(total)} (lump)`;
+      return { unit, kgPerUnit: null, ratePerKg, rate, value, mismatch: null, warning: mismatch, working };
+    }
+    // Nothing priced yet (no BOM weight / rates): still only a warning – Apply asks for a price.
+    return { unit, kgPerUnit: null, ratePerKg, rate: null, value: null, mismatch: null, warning: mismatch, working: null };
   }
   const steel = kgPerUnit !== null && ratePerKg > 0 ? r2(ratePerKg * kgPerUnit) : null;
   const rate = mismatch ? null : steel === null && otherPerUnit === 0 ? null : r2((steel ?? 0) + otherPerUnit);

@@ -1,9 +1,8 @@
-import { SectionReleasePage } from '@/modules/factory/ui/SectionReleasePage';
+import { redirect } from 'next/navigation';
+import { queryOf } from '@/lib/ui/factoryScreens';
+import { productionPlanHref } from '@/lib/factory/productionPlanTabs';
 
-export const metadata = { title: 'Section release · Ceebuild' };
-
-/** Section release (Puja 06-12-2026): part list & bar lengths · part drawings to validate · production order (both drawings). */
-export default async function Page({ searchParams }: { searchParams: Promise<{ step?: string; order?: string; mark?: string }> }) {
-  const sp = await searchParams;
-  return <SectionReleasePage step={sp.step} order={sp.order} mark={sp.mark} />;
+// Moved into Production plan & machines (Puja 08-12-2026, Factory menu): old links keep working (query kept).
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  redirect(productionPlanHref('/factory/section-release', queryOf(await searchParams)));
 }

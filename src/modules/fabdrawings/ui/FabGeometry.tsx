@@ -150,6 +150,7 @@ function GeometryEditor({ bomId, onClose }: { bomId: number; onClose: () => void
               Source
               <select className={fieldCls} value={String(form.source)} onChange={set('source')}>
                 <option value="DRAWING">Approved drawing</option>
+                <option value="REFERENCE">Earlier approved drawing (write its no. in the note)</option>
                 <option value="STANDARD">Standard rule</option>
                 <option value="MANUAL">Entered by hand</option>
               </select>

@@ -5,7 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getPlanSettings, type PlanSettingsValues } from '@/modules/settings/server';
 import type { CutSettings, PlanPiece, SectionInfo } from '@/lib/planning/cutting';
-import { isBoughtOut } from '@/lib/bom/checks';
+import { isNotFabricated } from '@/lib/bom/checks';
 import { itemKey } from '@/lib/legacy/masters';
 
 export type Tx = Prisma.TransactionClient;
@@ -50,6 +50,9 @@ export function cutSettingsOf(s: PlanSettingsValues): CutSettings {
     customMinBars: s.customMinBars,
     // Rev 2 §10 (Puja's Rev 3 indent): custom bar per piece length; 0 keeps the per-mark rule.
     customMinMetres: s.customMinMetres > 0 ? s.customMinMetres : undefined,
+    // Puja 09-12-2026: pieces per bar on ordered length + the plus supply allowance; store bars only at >= min yield.
+    nestPlusMm: s.nestPlusMm,
+    stockMinYieldPct: s.stockMinYieldPct,
   };
 }
 
@@ -86,7 +89,7 @@ export async function loadPlanningInput(tx: Tx | typeof import('@/lib/prisma').p
   const held = rows.filter((r) => r.supplyHold);
   rows = rows.filter((r) => !r.supplyHold);
   // Bought-out lines (bolts, nuts, washers, anchor bolts, junction boxes) are not fabricated: no RM, no cutting.
-  rows = rows.filter((r) => !isBoughtOut(r.raw));
+  rows = rows.filter((r) => !isNotFabricated(r.raw));
   if (rows.length === 0) throw new UserError(held.length ? `Every fabricated BOM line is on hold (${HOLD_NOTE}): nothing to plan.` : 'The BOM has only bought-out lines: nothing to fabricate.');
 
   const keys = [...new Set(rows.map((r) => r.sectionKey).filter((k): k is string => !!k))];

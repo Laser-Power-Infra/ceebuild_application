@@ -46,18 +46,16 @@ export async function savePmTemplate(raw: unknown, user: AuthUser) {
     active: !(i.active === false || i.active === 'false'),
     updatedByName: user.name,
   };
-  return prisma.$transaction(async (tx) => {
-    if (id) {
-      const before = await tx.pmTemplate.findUnique({ where: { id } });
-      if (!before) throw new UserError('Template not found.');
-      await tx.pmTemplate.update({ where: { id }, data });
-      await logEdit(tx, user, 'pm_templates', id, 'ALL_FIELDS', { machineType: before.machineType, task: before.task, frequencyDays: before.frequencyDays, stdMinutes: before.stdMinutes, active: before.active }, data);
-      return { id };
-    }
-    const row = await tx.pmTemplate.create({ data });
-    await logEdit(tx, user, 'pm_templates', row.id, 'ALL_FIELDS', 'NONE (New Record)', data);
-    return { id: row.id };
-  });
+  if (id) {
+    const before = await prisma.pmTemplate.findUnique({ where: { id } });
+    if (!before) throw new UserError('Template not found.');
+    await prisma.pmTemplate.update({ where: { id }, data });
+    await logEdit(prisma, user, 'pm_templates', id, 'ALL_FIELDS', { machineType: before.machineType, task: before.task, frequencyDays: before.frequencyDays, stdMinutes: before.stdMinutes, active: before.active }, data);
+    return { id };
+  }
+  const row = await prisma.pmTemplate.create({ data });
+  await logEdit(prisma, user, 'pm_templates', row.id, 'ALL_FIELDS', 'NONE (New Record)', data);
+  return { id: row.id };
 }
 
 // ---------------------------------------------------------------- daily job card
@@ -179,69 +177,65 @@ export async function generateJobCard(raw: unknown, user: AuthUser) {
 export async function updateJobLine(id: number, raw: unknown, user: AuthUser) {
   const i = obj(raw);
   const action = String(i.action ?? '');
-  return prisma.$transaction(async (tx) => {
-    const l = await tx.maintenanceJobLine.findUnique({ where: { id }, include: { card: { select: { deletedAt: true, cardDate: true } } } });
-    if (!l || l.card.deletedAt) throw new UserError('Line not found.');
-    const now = new Date();
-    let data: Prisma.MaintenanceJobLineUpdateInput;
-    if (action === 'start') {
-      if (l.startedAt) throw new UserError('Already started.');
-      data = { startedAt: now };
-    } else if (action === 'finish') {
-      if (!l.startedAt) throw new UserError('Start the task first.');
-      data = { finishedAt: now, actualMinutes: Math.max(1, minutesBetween(l.startedAt, now)), done: true, remarks: str(i.remarks, 300) ?? l.remarks };
-    } else if (action === 'manual') {
-      const mins = reqNum(i.actualMinutes, 'Actual minutes', { min: 1, max: 1440 });
-      data = { actualMinutes: mins, done: true, finishedAt: l.finishedAt ?? now, remarks: str(i.remarks, 300) ?? l.remarks };
-    } else if (action === 'times') {
-      // User 04-12-2026: start / end time written on the printed day job card, entered afterwards (HH:MM, card date, IST).
-      const hm = (v: unknown, label: string) => {
-        const m = String(v ?? '').trim().match(/^([01]?\d|2[0-3])[:.]([0-5]\d)$/);
-        if (!m) throw new UserError(`${label}: write the time as HH:MM.`);
-        return new Date(`${d10(l.card.cardDate)}T${m[1].padStart(2, '0')}:${m[2]}:00+05:30`);
-      };
-      const st = hm(i.start, 'Start');
-      const en = hm(i.end, 'End');
-      if (en <= st) throw new UserError('End must be after start.');
-      data = { startedAt: st, finishedAt: en, actualMinutes: workMinutes(d10(l.card.cardDate)!, st, en), done: true, remarks: str(i.remarks, 300) ?? l.remarks };
-    } else if (action === 'reopen') {
-      data = { done: false, finishedAt: null, actualMinutes: null };
-    } else if (action === 'notdone') {
-      // Template FAC-04 "Done / Not done + remark": not done needs the remark; the line stays open on the card.
-      const remark = str(i.remarks, 300);
-      if (!remark) throw new UserError('Give the remark (why not done).');
-      data = { done: false, finishedAt: null, actualMinutes: null, remarks: remark };
-    } else throw new UserError('Unknown action.');
-    await tx.maintenanceJobLine.update({ where: { id }, data });
-    if (action === 'notdone' || action === 'finish' || action === 'manual' || action === 'times' || action === 'reopen') {
-      const notDone = action === 'notdone';
-      await tx.maintenanceLineOutcome.upsert({
-        where: { lineId: id },
-        create: { lineId: id, notDone, remark: notDone ? str(i.remarks, 300) : null, updatedByName: user.name },
-        update: { notDone, ...(notDone ? { remark: str(i.remarks, 300) } : {}), updatedByName: user.name, updatedAt: new Date() },
-      });
-    }
-    await logEdit(tx, user, 'maintenance_job_lines', id, action, { done: l.done, actualMinutes: l.actualMinutes }, { ...(data as Record<string, unknown>) });
-    const open = await tx.maintenanceJobLine.count({ where: { cardId: l.cardId, done: false } });
-    await tx.maintenanceJobCard.update({ where: { id: l.cardId }, data: { status: open ? 'OPEN' : 'DONE' } });
-    return { id };
-  });
+  const l = await prisma.maintenanceJobLine.findUnique({ where: { id }, include: { card: { select: { deletedAt: true, cardDate: true } } } });
+  if (!l || l.card.deletedAt) throw new UserError('Line not found.');
+  const now = new Date();
+  let data: Prisma.MaintenanceJobLineUpdateInput;
+  if (action === 'start') {
+    if (l.startedAt) throw new UserError('Already started.');
+    data = { startedAt: now };
+  } else if (action === 'finish') {
+    if (!l.startedAt) throw new UserError('Start the task first.');
+    data = { finishedAt: now, actualMinutes: Math.max(1, minutesBetween(l.startedAt, now)), done: true, remarks: str(i.remarks, 300) ?? l.remarks };
+  } else if (action === 'manual') {
+    const mins = reqNum(i.actualMinutes, 'Actual minutes', { min: 1, max: 1440 });
+    data = { actualMinutes: mins, done: true, finishedAt: l.finishedAt ?? now, remarks: str(i.remarks, 300) ?? l.remarks };
+  } else if (action === 'times') {
+    // User 04-12-2026: start / end time written on the printed day job card, entered afterwards (HH:MM, card date, IST).
+    const hm = (v: unknown, label: string) => {
+      const m = String(v ?? '').trim().match(/^([01]?\d|2[0-3])[:.]([0-5]\d)$/);
+      if (!m) throw new UserError(`${label}: write the time as HH:MM.`);
+      return new Date(`${d10(l.card.cardDate)}T${m[1].padStart(2, '0')}:${m[2]}:00+05:30`);
+    };
+    const st = hm(i.start, 'Start');
+    const en = hm(i.end, 'End');
+    if (en <= st) throw new UserError('End must be after start.');
+    data = { startedAt: st, finishedAt: en, actualMinutes: workMinutes(d10(l.card.cardDate)!, st, en), done: true, remarks: str(i.remarks, 300) ?? l.remarks };
+  } else if (action === 'reopen') {
+    data = { done: false, finishedAt: null, actualMinutes: null };
+  } else if (action === 'notdone') {
+    // Template FAC-04 "Done / Not done + remark": not done needs the remark; the line stays open on the card.
+    const remark = str(i.remarks, 300);
+    if (!remark) throw new UserError('Give the remark (why not done).');
+    data = { done: false, finishedAt: null, actualMinutes: null, remarks: remark };
+  } else throw new UserError('Unknown action.');
+  await prisma.maintenanceJobLine.update({ where: { id }, data });
+  if (action === 'notdone' || action === 'finish' || action === 'manual' || action === 'times' || action === 'reopen') {
+    const notDone = action === 'notdone';
+    await prisma.maintenanceLineOutcome.upsert({
+      where: { lineId: id },
+      create: { lineId: id, notDone, remark: notDone ? str(i.remarks, 300) : null, updatedByName: user.name },
+      update: { notDone, ...(notDone ? { remark: str(i.remarks, 300) } : {}), updatedByName: user.name, updatedAt: new Date() },
+    });
+  }
+  await logEdit(prisma, user, 'maintenance_job_lines', id, action, { done: l.done, actualMinutes: l.actualMinutes }, { ...(data as Record<string, unknown>) });
+  const open = await prisma.maintenanceJobLine.count({ where: { cardId: l.cardId, done: false } });
+  await prisma.maintenanceJobCard.update({ where: { id: l.cardId }, data: { status: open ? 'OPEN' : 'DONE' } });
+  return { id };
 }
 
 /** Photo of a job card line (template FAC-04 "Photo"): stored in S3 by the action, key kept per line. */
 export async function saveJobLinePhoto(id: number, photo: { key: string; name: string }, user: AuthUser) {
   const l = await prisma.maintenanceJobLine.findUnique({ where: { id }, include: { card: { select: { deletedAt: true } } } });
   if (!l || l.card.deletedAt) throw new UserError('Line not found.');
-  return prisma.$transaction(async (tx) => {
-    const before = await tx.maintenanceLineOutcome.findUnique({ where: { lineId: id } });
-    await tx.maintenanceLineOutcome.upsert({
-      where: { lineId: id },
-      create: { lineId: id, photoKey: photo.key, photoName: photo.name, updatedByName: user.name },
-      update: { photoKey: photo.key, photoName: photo.name, updatedByName: user.name, updatedAt: new Date() },
-    });
-    await logEdit(tx, user, 'maintenance_line_outcomes', id, 'photo', before?.photoName ?? 'NONE', photo.name);
-    return { id };
+  const before = await prisma.maintenanceLineOutcome.findUnique({ where: { lineId: id } });
+  await prisma.maintenanceLineOutcome.upsert({
+    where: { lineId: id },
+    create: { lineId: id, photoKey: photo.key, photoName: photo.name, updatedByName: user.name },
+    update: { photoKey: photo.key, photoName: photo.name, updatedByName: user.name, updatedAt: new Date() },
   });
+  await logEdit(prisma, user, 'maintenance_line_outcomes', id, 'photo', before?.photoName ?? 'NONE', photo.name);
+  return { id };
 }
 
 /** Maintenance efficiency per person over a period (Σ std / Σ actual on done lines). */
@@ -318,14 +312,12 @@ export async function raiseTicket(raw: unknown, user: AuthUser) {
 export async function assignTicket(id: number, raw: unknown, user: AuthUser) {
   const assignedTo = str(obj(raw).assignedTo, 100);
   if (!assignedTo) throw new UserError('Give the maintenance person.');
-  return prisma.$transaction(async (tx) => {
-    const b = await tx.machineBreakdown.findUnique({ where: { id } });
-    if (!b || b.deletedAt) throw new UserError('Ticket not found.');
-    if (b.toAt) throw new UserError('Ticket is closed.');
-    await tx.machineBreakdown.update({ where: { id }, data: { assignedTo, status: 'ASSIGNED' } });
-    await logEdit(tx, user, 'machine_breakdowns', id, 'assigned_to', b.assignedTo, assignedTo);
-    return { id };
-  });
+  const b = await prisma.machineBreakdown.findUnique({ where: { id } });
+  if (!b || b.deletedAt) throw new UserError('Ticket not found.');
+  if (b.toAt) throw new UserError('Ticket is closed.');
+  await prisma.machineBreakdown.update({ where: { id }, data: { assignedTo, status: 'ASSIGNED' } });
+  await logEdit(prisma, user, 'machine_breakdowns', id, 'assigned_to', b.assignedTo, assignedTo);
+  return { id };
 }
 
 /** Close: machine back in service now, with root cause / action / spares. */
@@ -333,15 +325,13 @@ export async function closeTicket(id: number, raw: unknown, user: AuthUser) {
   const i = obj(raw);
   const actionTaken = str(i.actionTaken, 300);
   if (!actionTaken) throw new UserError('Write the action taken.');
-  return prisma.$transaction(async (tx) => {
-    const b = await tx.machineBreakdown.findUnique({ where: { id } });
-    if (!b || b.deletedAt) throw new UserError('Ticket not found.');
-    if (b.toAt) throw new UserError('Ticket is already closed.');
-    const toAt = new Date();
-    await tx.machineBreakdown.update({ where: { id }, data: { toAt, actionTaken, rootCause: str(i.rootCause, 300), sparesUsed: str(i.sparesUsed, 300), status: 'CLOSED' } });
-    await logEdit(tx, user, 'machine_breakdowns', id, 'CLOSED', null, { toAt: toAt.toISOString(), actionTaken });
-    return { id };
-  });
+  const b = await prisma.machineBreakdown.findUnique({ where: { id } });
+  if (!b || b.deletedAt) throw new UserError('Ticket not found.');
+  if (b.toAt) throw new UserError('Ticket is already closed.');
+  const toAt = new Date();
+  await prisma.machineBreakdown.update({ where: { id }, data: { toAt, actionTaken, rootCause: str(i.rootCause, 300), sparesUsed: str(i.sparesUsed, 300), status: 'CLOSED' } });
+  await logEdit(prisma, user, 'machine_breakdowns', id, 'CLOSED', null, { toAt: toAt.toISOString(), actionTaken });
+  return { id };
 }
 
 /**

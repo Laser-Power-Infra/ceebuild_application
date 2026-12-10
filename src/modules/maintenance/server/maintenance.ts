@@ -13,12 +13,38 @@ import { matchMaintFile } from '@/lib/maintenance/fileName';
 import { GALV_FILES, runGalvMasters } from './jobGalvMasters';
 import { runTallyHistory } from '@/modules/finance/server/tallyHistoryOrders';
 import { runRoles7 } from './jobRoles7';
+import { runOrderReport } from './jobOrderReport';
+import { runOz26826Split } from './jobOz26826Split';
+import { runPartDrawingsMarks } from './jobPartDrawingsMarks';
+import { runNotMapped } from './jobNotMapped';
+import { runBarSplitCheck } from './jobBarSplitCheck';
+import { runScrapRebook } from './jobScrapRebook';
+import { runSectionMachineHistory } from './jobSectionMachineHistory';
+import { runLot1Priority } from './jobLot1Priority';
+import { runPcSetItems } from './jobPcSetItems';
+import { runHingeParts } from './jobHingeParts';
 import { JW_LEGACY_FILES, runJwLegacyLoad } from './jobJwLegacy';
 import { runRmFix } from './jobRmFix';
 import { runAilRemap } from './jobAilRemap';
 import { runBomBackfill } from './jobBomBackfill';
 import { REKEY_BACKUP, runSectionRekey } from './jobSectionRekey';
 import { runLotAlloc } from './jobLotAlloc';
+import { runIndentBalance, runStockToIndents } from './jobStockToIndents';
+import { runStockAssignAuto } from './jobStockAssignAuto';
+import { runFencingReady65 } from './jobFencingReady65';
+import { FLAT50X6_SURPLUS_LABEL, runFlat50x6Surplus } from './jobFlat50x6Surplus';
+import { LCC_PLATES_LABEL, runLccPlatesStock, undoLccPlatesStock } from './jobLccPlatesStock';
+import { AIL1340_INPUT_HELP, AIL1340_LABEL, runAil1340 } from './jobAil1340';
+import { ORDER9_M1M2_LABEL, runOrder9M1M2 } from './jobOrder9M1M2';
+import { BOM_TASKS_LABEL, runBomValidateTasks } from './jobBomValidateTasks';
+import { MAIL_JOBCARDS_33_INPUT_HELP, MAIL_JOBCARDS_33_LABEL, runMailJobCards33 } from './jobMailJobCards33';
+import { ORDER29_LABEL, runOrder29Drawings } from './jobOrder29Drawings';
+import { ZINC_MAP_LABEL, runZincMap } from './jobZincMap';
+import { ABS_PARTS_INPUT_HELP, ABS_PARTS_LABEL, runAbsPartsReuse } from './jobAbsPartsReuse';
+import { parseJobInput } from '@/lib/maintenance/jobInput';
+
+/** Format of ORDER9_M1M2_0912's box (key=value). */
+const ORDER9_M1M2_INPUT_HELP = 'fill=true – posts the balance to 225 M1 / 90 M2 dated today (or date=yyyy-mm-dd; M1=pcs; M2=pcs), row27=used / free (was entry #10 cut from store row #27), E<entry no.>=M1 / M2 (mark of a found entry), shift, operator, labour=inhouse, M1short / M2short. Empty = the dry run lists the balance and what is missing.';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -42,7 +68,44 @@ export const JOBS = {
   BOM_BACKFILL_0612: { label: 'BOM backfill: every order gets a BOM (register > quotation > Tally sales, DRAFT – not validated) + LEGACY / DRAFT indent, and the old cycle of LEGACY indents closed: PO (Tally purchase) -> stock assigned -> sold (Tally sales) – needs migration 20261211210000_legacy_cycle_entries', files: [] as string[], run: runBomBackfill, tag: 'bom-backfill-0612', backup: ['bom_uploads', 'bom_pieces', 'register_lines', 'rm_indents', 'rm_indent_lines', 'legacy_cycle_entries'] },
   SECTION_REKEY_0612: { label: 'Section names the same everywhere: every stored section key re-keyed with the current key function (FT / FL decided by the section master), section master duplicates listed / merged, then receipt lot weights typed in MT -> standard kg; report of changed keys and sections that cannot be mapped', files: [] as string[], run: runSectionRekey, tag: 'section-rekey-0612', backup: REKEY_BACKUP },
   LOT_ALLOC_0612: { label: 'RM lots -> orders: every received lot (not rejected, no allocation yet) split over the indent line\'s order, then other live orders by priority (High > Normal > Low, due date), the rest Free stock – needs migration 20261211230000_rm_lot_allocations', files: [] as string[], run: runLotAlloc, tag: 'lot-alloc-0612', backup: ['rm_lot_allocations'] },
+  ORDER9_REPORT_0912: { label: 'Order 9 (OZ26826-003, Assam DTR fencing) – REPORT ONLY (Dry run): every table row of order 9, rows anywhere naming OZ26826-003 / CEE-000538 / CEE-000542 / M926Y-101 / 133 set / LG-9-CIND164, BOM pieces (M1/M2), indent lines, stock-assign approvals, production entry #10, and what makes up the 36,220 kg "dispatched" (old dispatch register / Tally / app). Apply is refused.', files: [] as string[], run: runOrderReport, tag: 'order9-report' },
+  OZ26826_SPLIT_0912: { label: 'Badarpur DTR fencing (Tally order OZ26826-003) – Puja 09-12-2026: Cachar / Rangia challans off OZ26826-003; OZ26826-003 = 100 sets (M1 / M2 short supply); 33-set revision rejected; new order "PO AWAITED – ADV-33SETS" for 33 sets @ Rs 25,500 (offer CEE-000542, BOM Rev 2 × 33, fresh PO applied there); pending stock-assign requests + allocated bars moved to it (not approved); Satya entry #10 split 20 M1 + 8 M2 and mapped. Cutting jobs of 08-12 listed for re-planning.', files: [] as string[], run: runOz26826Split, tag: 'oz26826-split', backup: ['orders', 'order_po_lines', 'order_lines', 'order_awaited_revisions', 'bom_uploads', 'bom_pieces', 'lg_dispatch', 'approval_requests', 'rm_lot_allocations', 'production_entry', 'production_entries'] },
+  OZ26826_M1M2_DRAWINGS: { label: 'Part drawings for OZ26826-003 M1 / M2 (mesh clamp strips, Flat 75x6 × 1450, short supply) – own part drawing per mark although the assembly-level sheet CB/CEE-000538/PD lists them; holes not captured = standard IS end holes, FOR APPROVAL (Puja 09-12-2026)', files: [] as string[], run: runPartDrawingsMarks, tag: 'm1m2-drawings' },
+  NOT_MAPPED_0912: { label: 'Drawings not mapped (backlog 1.6): every not-mapped mark by order and reason – approved sheet known (apply = generate the part drawing), sheet not on file (upload / chase), no drawing no. on the BOM line (tag manually); dry run = the list only', files: [] as string[], run: runNotMapped, tag: 'not-mapped' },
+  BAR_SPLIT_CHECK_0912: { label: 'Bar card → orders split (backlog 3.4(d)) – REPORT ONLY (Dry run): every cutting save on a bar card – bars, input kg and pieces kg of the order · mark scrap rows must add up to the card; MISMATCH / NOT BOOKED / OVER CARD flagged. Apply is refused.', files: [] as string[], run: runBarSplitCheck, tag: 'bar-split-check' },
+  SCRAP_REBOOK_0912: { label: 'Scrap for older stage entries (Puja 09-12-2026): every entry saved before the auto-scrap went live without a scrap row gets its row through the live entry path – cutting split per bar card save over order · marks, holing / notching from the drawing features (size missing never guessed), rejected pcs only if recorded; an entry already in a manual / "Book scrap from older cuts" row is reported and skipped (never two rows); dry run = report per entry + totals by stage / order, apply = rows (edit_logs), Undo deletes them; then BAR_SPLIT_CHECK_0912 shows them OK', files: [] as string[], run: runScrapRebook, tag: 'scrap-rebook', backup: ['scrap_entries'] },
+  SECTION_MACHINE_FROM_ENTRIES: { label: 'Section → machine from the work done (Puja 09-12-2026): for each section + machine type, the machine on which most pieces were entered (tie = latest); fills only sections without a mapping, never changes one set by hand; dry run = proposal, apply = mapping (edit_logs)', files: [] as string[], run: runSectionMachineHistory, tag: 'section-machine-history' },
+  LOT1_PRIORITY_PO112: { label: 'Lanarsy PO 112 – Lot 1: inspection call recorded (sent by hand 08-12-2026, no mail / reminders) + its marks = Priority 1, all stages (Puja 09-12-2026): the 58 lines of the inspection call letter of 08-12-2026 (drawing no. + mark + length) matched to the BOM marks; dry run = match list, apply = P1 (edit_logs); unmatched lines listed, never guessed', files: [] as string[], run: runLot1Priority, tag: 'lot1-priority' },
+  PC_SET_ITEMS_0912: { label: 'Approved Drawing Library – per-piece sale items (Puja 09-12-2026): remark on CCPL/ES/01, CB/2025/COIL-ER-24, CCPL/EP/01 (+ letter 375 PDF awaited) and CB/2025/GI-PIP-ER-40x3M-24, and flag them PC / set item (set / nos – never bars / kg); existing remarks kept; needs migration 20261214160000', files: [] as string[], run: runPcSetItems, tag: 'pc-set-items' },
+  HINGE_PARTS_OZ26826: { label: 'Assam DTR fencing – hinge parts added to the BOM (Satya planning 65, mail 03-12-2026): OZ26826-003 (100 sets, short supply) and "PO AWAITED – ADV-33SETS" (33 sets) get BOM Rev 3 = Rev 2 lines + A1-KIT2 (RD 20 × 90, 2/set), A1-KIT (Flat 50x6 × 50, 2/set), K1 (Flat 50x6 × 300, 2/set, length TO CONFIRM); standard weights, Rev 2 kept as history, Rev 3 DRAFT for Satya; then part drawings for the 3 marks (unvalidated, hinge hole Ø21–22 TO CONFIRM). No indent / card.', files: [] as string[], run: runHingeParts, tag: 'hinge-parts', backup: ['bom_uploads', 'bom_pieces', 'part_validations', 'drawing_files'] },
+  STOCK_TO_INDENTS_0912: { label: 'Free stock against open indents (Puja 09-12-2026): open demand = indent lines of live orders not on a PO (app / Tally / ERP / mail POs incl. R-PO-138), supplied from offcuts, then free stock, then GI pipe 40 NB × 1200 × 248 (store Q) – same section or the order\'s approved substitution (section_substitutions), nested with the cutting optimizer, scrap above plan_settings.stock_match_max_scrap_pct (15 %) = option only; Flat 75x6 6000 × 7 kept for OZ26826-003. Dry run = report (per line, final indent to buy with supplier split, stock used / left, options, substitutions, legacy lines); apply = one stock-assign request per stock row → order (pending Puja) + the GI pipe row. Indents / POs not changed – needs migration 20261214200000_stock_to_indents for substitutions', files: [] as string[], run: runStockToIndents, tag: 'stock-to-indents', backup: ['approval_requests', 'rm_store_stock'] },
+  INDENT_BALANCE_0912: { label: 'After Puja approves the STOCK_TO_INDENTS_0912 requests: new balance per indent line + PO amendments needed (per supplier, listed only – no mail); apply reduces only Draft / not-ordered indent lines to the balance (fully covered = From stock), edit_logs; Undo restores the lines', files: [] as string[], run: runIndentBalance, tag: 'indent-balance', backup: ['rm_indent_lines'] },
+  STOCK_ASSIGN_AUTO_0912: { label: 'Stock assign requests – auto rule over the requests already pending (Puja 09-12-2026): dry run = decision per pending request with reasons (wastage > plan_settings.stock_assign_auto_max_scrap_pct (5 %), confusion – another order within stock_assign_tie_pct (1 pt) or another request on the row, over-assignment, substitution, kept row, draft BOM / not live / supply hold); apply = the clear ones approved through the same approve path by "Auto (rule)" (edit_logs, Puja\'s review: not OK = bars back to free), the rest stay pending with the reasons – needs migration 20261214210000_stock_assign_auto for the settings (else 5 % / 1 pt)', files: [] as string[], run: runStockAssignAuto, tag: 'stock-assign-auto', backup: ['approval_requests', 'rm_store_stock'] },
+  FENCING_READY_65_0912: { label: 'Assam DTR fencing – Satya "Fencing - planning 65" finished parts (Cachar planning CPL0000065, PO OZ25120-001, mail 03-12-2026; Puja 09-12-2026): loaded mark-wise as finished-part stock (standard kg from the BOM line), allocated to "PO AWAITED – ADV-33SETS" through ONE stock-allocation request for Puja (B1 +14 free, L2 on hold – cut 50 mm vs BOM 65 mm, above the open qty = free + flagged; mark not on the BOM = not loaded); on approval the pieces count as done (daily plan, RM indent From stock). Dry run also compares Satya\'s "BOM Rev1 (2)" with the order\'s BOM Rev 2 mark by mark – flag only, not applied.', files: [] as string[], run: runFencingReady65, tag: 'fencing-ready-65', backup: ['cut_piece_stock', 'stock_allocations', 'approval_requests'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
+  FLAT50X6_SURPLUS_0912: { label: FLAT50X6_SURPLUS_LABEL, files: [] as string[], run: runFlat50x6Surplus, tag: 'flat50x6-surplus', backup: ['approval_requests', 'rm_store_stock'] },
+  LCC_PLATES_STOCK_0912: { label: LCC_PLATES_LABEL, files: [] as string[], run: runLccPlatesStock, tag: 'lcc-plates-stock', backup: ['approval_requests', 'rm_store_stock', 'section_substitutions', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation'] },
+  AANCHAL_1340_0912: { label: AIL1340_LABEL, files: [] as string[], input: AIL1340_INPUT_HELP, run: runAil1340, tag: 'aanchal-1340', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_lot_allocations'] },
+  BOM_VALIDATE_TASKS_0912: { label: BOM_TASKS_LABEL, files: [] as string[], run: runBomValidateTasks, tag: 'bom-validate-tasks', backup: ['admin_tasks', 'approval_requests', 'rm_store_stock'] },
+  ORDER9_M1M2_0912: { label: ORDER9_M1M2_LABEL, files: [] as string[], run: runOrder9M1M2, tag: 'order9-m1m2', input: ORDER9_M1M2_INPUT_HELP, backup: ['bom_pieces', 'rm_store_stock', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'production_entry', 'scrap_entries', 'qa_fab_lot_releases'] },
+  ZINC_MAP_0912: { label: ZINC_MAP_LABEL, files: [] as string[], run: runZincMap, tag: 'zinc-map', backup: ['zinc_issue_allocations'] },
+  ABS_PARTS_REUSE_0912: {
+    label: ABS_PARTS_LABEL,
+    files: [] as string[],
+    run: runAbsPartsReuse,
+    tag: 'abs-parts-reuse',
+    input: ABS_PARTS_INPUT_HELP,
+    backup: ['cut_piece_stock', 'stock_allocations', 'approval_requests', 'exec_plan_log', 'rework_items', 'production_job_lines', 'production_card_line', 'card_operation', 'production_card', 'qa_fab_lot_releases'],
+  },
+  MAIL_JOBCARDS_33SETS_0912: { label: MAIL_JOBCARDS_33_LABEL, files: [] as string[], run: runMailJobCards33, tag: 'mail-jobcards-33sets', input: MAIL_JOBCARDS_33_INPUT_HELP },
+  ORDER29_DRAWINGS_0912: {
+    label: ORDER29_LABEL,
+    files: [] as string[],
+    run: runOrder29Drawings,
+    tag: 'order29-drawings',
+    input: 'library=create – also make the Approved Drawing Library row RDSS/ASSAM/22 (APPROVED, sheet = the file found; only when the file is found; its line list / hole details are then entered from the sheet). Empty = file linked to both orders at order level only.',
+    backup: ['drawing_files', 'bom_pieces', 'section_master', 'item_master', 'approved_drawings'],
+  },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -222,15 +285,22 @@ export async function runReport(id: number): Promise<{ name: string; bytes: Buff
 }
 
 /** Starts a job in the background (one at a time); the page shows its status. Apply copies the tables first. */
-export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUser, from?: string | null): Promise<string> {
+export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUser, from?: string | null, inputText?: string | null): Promise<string> {
   await ensureMaintTables();
   const def = JOBS[job];
   if (!def) throw new UserError('Unknown job.');
+  // One optional input box per job that declares `input` (its format text): JSON when it starts with "{", else
+  // key=value; … – checked here so a typing mistake is shown before the run starts; raw text + parsed value saved.
+  const hasInput = !!(def as { input?: string }).input;
+  const raw = hasInput ? String(inputText ?? '').trim() || null : null;
+  const parsed = parseJobInput(raw);
+  if (parsed.error) throw new UserError(parsed.error);
+  const input = parsed.value;
   const files = await loadFiles(def.files, (def as { optional?: boolean }).optional === true);
   const id = await withPg(async (c) => {
     const busy = (await c.query(`SELECT id FROM app_maintenance_runs WHERE status = 'RUNNING' AND started_at > now() - make_interval(mins => ${STALE_MIN})`)).rows[0];
     if (busy) throw new UserError(`Run #${busy.id} is still running – wait for it to finish.`);
-    return (await c.query<{ id: number }>(`INSERT INTO app_maintenance_runs (job, mode, status, by_name, params) VALUES ($1, $2, 'RUNNING', $3, $4) RETURNING id`, [job, mode, user.name, { from: from ?? null }])).rows[0].id;
+    return (await c.query<{ id: number }>(`INSERT INTO app_maintenance_runs (job, mode, status, by_name, params) VALUES ($1, $2, 'RUNNING', $3, $4) RETURNING id`, [job, mode, user.name, { from: from ?? null, input, inputText: raw }])).rows[0].id;
   });
   const runUser = mode === 'APPLY' ? { id: user.id, name: `system:maint#${id} ${def.tag} (${user.name})` } : null;
   await log(user, `run #${id} ${job} ${mode}`, null, { job, mode });
@@ -251,7 +321,7 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
           await c.query('UPDATE app_maintenance_runs SET backup_tables = $2 WHERE id = $1', [id, backups]);
         });
       }
-      const ctx: JobCtx = { apply: mode === 'APPLY', user: runUser, files, from: from ?? undefined };
+      const ctx: JobCtx = { apply: mode === 'APPLY', user: runUser, files, from: from ?? undefined, input, inputText: raw ?? undefined };
       const report: JobReport = await def.run(ctx);
       await withPg((c) => c.query(`UPDATE app_maintenance_runs SET status = 'OK', finished_at = now(), summary = $2, report = $3 WHERE id = $1`, [id, JSON.stringify(report.Summary ?? []), reportBuffer(report)]));
     } catch (e) {
@@ -274,6 +344,9 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
     if (!r.run_user) throw new UserError('The run made no changes (it failed before starting).');
     const bk = (t: string) => (r.backup_tables as string[]).find((x) => x === `bk_maint${id}_${t}`);
     const done: string[] = [];
+    // LCC plates from stock: auto-approved bars back to free and the run's plans / cards deleted go through the app
+    // first (same path as Puja's "not OK"); the rest below in the transaction.
+    if (r.job === 'LCC_PLATES_STOCK_0912') done.push(...(await undoLccPlatesStock(r.run_user, user)));
     await c.query('BEGIN');
     try {
       const cr = await c.query('DELETE FROM cost_rates WHERE created_by_name = $1', [r.run_user]);
@@ -316,10 +389,252 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
           done.push(`${du.rowCount} BOM uploads (with their pieces) deleted`);
         }
       }
+      // Hinge parts (HINGE_PARTS_OZ26826): the run's Rev 3 BOM uploads go (pieces with them, carried line validations
+      // too) – Rev 2 is the latest BOM again. The generated part-drawing sheet stays on file (marks no longer on the BOM).
+      if (r.job === 'HINGE_PARTS_OZ26826') {
+        const ups = (await c.query<{ id: number }>('SELECT id FROM bom_uploads WHERE uploaded_by_name = $1', [r.run_user])).rows.map((x) => x.id);
+        if (ups.length) {
+          const pv = await c.query('DELETE FROM part_validations WHERE bom_upload_id = ANY($1::int[])', [ups]);
+          const du = await c.query('DELETE FROM bom_uploads WHERE id = ANY($1::int[])', [ups]);
+          done.push(`${du.rowCount} BOM Rev 3 upload(s) (with their pieces) and ${pv.rowCount} carried line validation(s) deleted`);
+        }
+      }
+      // Order 29 drawings (ORDER29_DRAWINGS_0912): linked drawing rows / library row go; BOM lines, section master rows
+      // and items it changed come back from the run's copy (ids from its edit-logs).
+      if (r.job === 'ORDER29_DRAWINGS_0912') {
+        const ids = async (t: string) => (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND user_name = $2 AND old_value IS DISTINCT FROM 'NONE (New Record)'`, [t, r.run_user])).rows.map((x) => x.id);
+        const df = await c.query('DELETE FROM drawing_files WHERE uploaded_by_name = $1', [r.run_user]);
+        const ad = await c.query('DELETE FROM approved_drawings WHERE created_by_name = $1', [r.run_user]);
+        const sn = await c.query('DELETE FROM section_master WHERE source = $1', [r.run_user]);
+        let bp = 0;
+        let sm = 0;
+        let im = 0;
+        const bbp = bk('bom_pieces');
+        const pids = await ids('bom_pieces');
+        if (bbp && pids.length) bp = (await c.query(`UPDATE bom_pieces x SET raw = b.raw, kg_per_m = b.kg_per_m, unit_wt_kg = b.unit_wt_kg, total_wt_kg = b.total_wt_kg FROM ${bbp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [pids])).rowCount ?? 0;
+        const bsm = bk('section_master');
+        const sids = await ids('section_master');
+        if (bsm && sids.length) sm = (await c.query(`UPDATE section_master x SET kg_per_m = b.kg_per_m, std_basis = b.std_basis, kg_locked = b.kg_locked, updated_at = now() FROM ${bsm} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [sids])).rowCount ?? 0;
+        const bim = bk('item_master');
+        const iids = await ids('item_master');
+        if (bim && iids.length) im = (await c.query(`UPDATE item_master x SET status = b.status, section_key = b.section_key, confirmed_by = b.confirmed_by, confirmed_at = b.confirmed_at, updated_at = now() FROM ${bim} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [iids])).rowCount ?? 0;
+        done.push(`${df.rowCount} linked drawing row(s) and ${ad.rowCount} library row(s) deleted; ${bp} BOM line(s), ${sm + (sn.rowCount ?? 0)} section master row(s) (${sn.rowCount} added deleted) and ${im} item(s) restored (BOM issue flags refresh on the next re-check / Correct BOM)`);
+      }
       // RM lot allocation (LOT_ALLOC_0612): the rows the run wrote go (the lots fall back to their receipt's order).
       if (r.job === 'LOT_ALLOC_0612' && (await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
         const la = await c.query('DELETE FROM rm_lot_allocations WHERE created_by_name = $1', [r.run_user]);
         done.push(`${la.rowCount} lot allocation rows deleted`);
+      }
+      // Zinc issued -> lots (ZINC_MAP_0912): the run's AUTO rows go, the rows from before the run come back from the copy.
+      if (r.job === 'ZINC_MAP_0912' && (await c.query("SELECT to_regclass('zinc_issue_allocations') AS t")).rows[0]?.t) {
+        const za = await c.query('DELETE FROM zinc_issue_allocations WHERE created_by_name = $1', [r.run_user]);
+        const bz = bk('zinc_issue_allocations');
+        const back = bz
+          ? await c.query(
+              `INSERT INTO zinc_issue_allocations (id, zinc_issue_id, out_challan_id, party_id, kg, basis, reason, created_by_name, created_at)
+               SELECT b.id, b.zinc_issue_id, b.out_challan_id, b.party_id, b.kg, b.basis, b.reason, b.created_by_name, b.created_at FROM ${bz} b
+               WHERE NOT EXISTS (SELECT 1 FROM zinc_issue_allocations x WHERE x.id = b.id)
+                 AND EXISTS (SELECT 1 FROM zinc_issues z WHERE z.id = b.zinc_issue_id) AND EXISTS (SELECT 1 FROM galv_challans g WHERE g.id = b.out_challan_id)`,
+            )
+          : { rowCount: 0 };
+        done.push(`${za.rowCount} zinc allocation row(s) of the run deleted, ${back.rowCount} row(s) from before the run restored (the next zinc issue / OUT lot save re-maps that galvaniser again)`);
+      }
+      // Stock to indents: the run's pending requests go, the GI pipe row it added goes when nothing was assigned from it.
+      // BOM tasks for Satya: the run's open tasks and the pending requests of its stock re-match go (closed ones kept).
+      if (r.job === 'BOM_VALIDATE_TASKS_0912') {
+        const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'BOM_VALIDATE'", [r.run_user]);
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        done.push(`${tk.rowCount} open BOM task(s) and ${ar.rowCount} pending stock-assign request(s) deleted (closed tasks / decided requests kept; the re-match is not re-fired – run STOCK_TO_INDENTS_0912 if needed)`);
+      }
+      if (r.job === 'STOCK_TO_INDENTS_0912') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        const sr = await c.query("DELETE FROM rm_store_stock s WHERE s.created_by_name = $1 AND s.reserved_indent_no IS NULL AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.ref_table = 'rm_store_stock' AND a.ref_id = s.id AND a.status <> 'PENDING')", [r.run_user]);
+        done.push(`${ar.rowCount} pending stock-assign requests and ${sr.rowCount} added store row(s) deleted (approved / decided ones kept)`);
+      }
+      // Planning 65 finished parts: the pending request, its allocations and the stock rows go (an approved one is kept).
+      if (r.job === 'FENCING_READY_65_0912') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ALLOCATION' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        const sa = await c.query("DELETE FROM stock_allocations WHERE created_by_name = $1 AND status IN ('PENDING', 'WITHDRAWN', 'REJECTED')", [r.run_user]);
+        const cp = await c.query("DELETE FROM cut_piece_stock p WHERE p.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM stock_allocations a WHERE a.source_kind = 'CUT_PIECE' AND a.source_id = p.id)", [r.run_user]);
+        const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
+        done.push(`${ar.rowCount} pending request(s), ${sa.rowCount} allocation(s), ${cp.rowCount} finished-part stock row(s), ${el.rowCount} plan log row(s) deleted (approved ones kept)`);
+      }
+      // Galvanised parts reuse (ABS_PARTS_REUSE_0912). First run: pending requests, their allocations, the store rows no
+      // approved allocation uses, the plan log and the rework items of requests not approved go (an approved request =
+      // Puja's decision, kept). Later run: job / card / Draft indent lines, card operations, cards and rework items it
+      // changed come back from the run's copy; its 4.1 releases go.
+      if (r.job === 'ABS_PARTS_REUSE_0912') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ALLOCATION' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        const sa = await c.query("DELETE FROM stock_allocations WHERE created_by_name = $1 AND status IN ('PENDING', 'WITHDRAWN', 'REJECTED')", [r.run_user]);
+        const cp = await c.query("DELETE FROM cut_piece_stock p WHERE p.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM stock_allocations a WHERE a.source_kind = 'CUT_PIECE' AND a.source_id = p.id)", [r.run_user]);
+        const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
+        const rw = await c.query(
+          "DELETE FROM rework_items w WHERE w.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.type = 'STOCK_ALLOCATION' AND a.status = 'APPROVED' AND strpos(w.description, 'request #' || a.id || '.') > 0)",
+          [r.run_user],
+        );
+        const logged = async (t: string) => (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND user_name = $2 AND old_value IS DISTINCT FROM 'NONE (New Record)'`, [t, r.run_user])).rows.map((x) => x.id);
+        let back = 0;
+        const restore = async (t: string, key: string, cols: string[]) => {
+          const b = bk(t);
+          const ids = await logged(t);
+          if (!b || !ids.length) return;
+          back += (await c.query(`UPDATE ${t} x SET ${cols.map((k) => `${k} = b.${k}`).join(', ')} FROM ${b} b WHERE x.${key} = b.${key} AND x.${key} = ANY($1::int[])`, [ids])).rowCount ?? 0;
+        };
+        await restore('production_job_lines', 'id', ['pieces_planned', 'hold_reason']);
+        await restore('production_card_line', 'card_line_id', ['planned_pcs', 'priority_note', 'status', 'closed_at']);
+        await restore('card_operation', 'id', ['planned_pcs', 'planned_kg']);
+        await restore('production_card', 'card_id', ['pieces']);
+        await restore('rework_items', 'id', ['status', 'approved_by_name']);
+        await restore('rm_indent_lines', 'id', ['bars', 'wt_kg', 'ordered_to_kind', 'order_note']);
+        const fr = (await c.query("SELECT to_regclass('qa_fab_lot_releases') AS t")).rows[0]?.t ? await c.query('DELETE FROM qa_fab_lot_releases WHERE released_by_name = $1', [r.run_user]) : { rowCount: 0 };
+        done.push(
+          `${ar.rowCount} pending request(s), ${sa.rowCount} allocation(s), ${cp.rowCount} galvanised store row(s), ${el.rowCount} plan log row(s), ${rw.rowCount} rework item(s) deleted (approved ones kept); ${back} job / card / operation / indent / rework row(s) restored from the copy; ${fr.rowCount} 4.1 release(s) deleted`,
+        );
+      }
+      // Flat 50x6 surplus: the run's pending requests go (approved / decided ones kept); the regenerated KESCo draft goes
+      // and the draft it replaced comes back from the run's copy (same id / number; line approvals of the old draft are
+      // not restored – press Generate / approve again if needed).
+      if (r.job === 'FLAT50X6_SURPLUS_0912') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        const ni = await c.query("DELETE FROM rm_indents WHERE created_by_name = $1 AND status = 'DRAFT'", [r.run_user]);
+        const bi = bk('rm_indents');
+        const bl = bk('rm_indent_lines');
+        let back = 0;
+        if (bi && bl) {
+          const ids = (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM \"edit-logs\" WHERE table_name = 'rm_indents' AND field_name = 'DELETED' AND strpos(user_name, $1) = 1", [r.run_user])).rows.map((x) => x.id);
+          if (ids.length) {
+            back = (await c.query(`INSERT INTO rm_indents SELECT b.* FROM ${bi} b WHERE b.id = ANY($1::int[]) AND NOT EXISTS (SELECT 1 FROM rm_indents x WHERE x.id = b.id OR x.indent_no = b.indent_no)`, [ids])).rowCount ?? 0;
+            await c.query(`INSERT INTO rm_indent_lines SELECT b.* FROM ${bl} b WHERE b.indent_id = ANY($1::int[]) AND EXISTS (SELECT 1 FROM rm_indents x WHERE x.id = b.indent_id) AND NOT EXISTS (SELECT 1 FROM rm_indent_lines x WHERE x.id = b.id)`, [ids]);
+          }
+        }
+        done.push(`${ar.rowCount} pending stock-assign request(s) deleted (decided ones kept), ${ni.rowCount} regenerated draft indent(s) deleted, ${back} old draft(s) restored from the copy`);
+      }
+      // LCC plates from stock: pending requests and the substitutions of the run go; IND-5-1 lines back from the copy.
+      if (r.job === 'LCC_PLATES_STOCK_0912') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        let subs = 0;
+        if ((await c.query("SELECT to_regclass('section_substitutions') AS t")).rows[0]?.t) subs = (await c.query('DELETE FROM section_substitutions WHERE created_by_name = $1', [r.run_user])).rowCount ?? 0;
+        const bil = bk('rm_indent_lines');
+        let lines = 0;
+        if (bil)
+          lines =
+            (
+              await c.query(
+                `UPDATE rm_indent_lines x SET bars = b.bars, wt_kg = b.wt_kg, ordered_to_kind = b.ordered_to_kind, order_note = b.order_note FROM ${bil} b WHERE x.id = b.id AND coalesce(x.order_note, '') LIKE '%LCC_PLATES_STOCK_0912%' AND (x.bars IS DISTINCT FROM b.bars OR x.ordered_to_kind IS DISTINCT FROM b.ordered_to_kind OR x.order_note IS DISTINCT FROM b.order_note)`,
+              )
+            ).rowCount ?? 0;
+        // Plans of an earlier run whose cards this run updated (re-apply): lines / cards / operations back from the copy.
+        let back = 0;
+        const [bp, bpl, bc, bcl, bco] = ['daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation'].map(bk);
+        if (bp && bpl && bc && bcl && bco) {
+          const ids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'daily_plan' AND field_name = 'cards updated (LCC_PLATES_STOCK_0912)' AND strpos(user_name, $1) = 1`, [r.run_user])).rows.map((x) => x.id);
+          if (ids.length) {
+            const booked = (await c.query(`SELECT 1 FROM production_entry e JOIN production_card k ON k.card_id = e.card_id WHERE k.plan_id = ANY($1::int[]) LIMIT 1`, [ids])).rowCount;
+            if (booked) done.push('updated plan(s) kept – production entered on their cards');
+            else {
+              await c.query('DELETE FROM daily_plan_line WHERE plan_id = ANY($1::int[])', [ids]);
+              await c.query(`UPDATE daily_plan x SET status = b.status, note = b.note, released_by = b.released_by, released_at = b.released_at FROM ${bp} b WHERE x.plan_id = b.plan_id AND x.plan_id = ANY($1::int[])`, [ids]);
+              await c.query(`INSERT INTO daily_plan_line SELECT * FROM ${bpl} WHERE plan_id = ANY($1::int[])`, [ids]);
+              await c.query(`INSERT INTO production_card SELECT * FROM ${bc} WHERE plan_id = ANY($1::int[])`, [ids]);
+              await c.query(`INSERT INTO production_card_line SELECT * FROM ${bcl} WHERE card_id IN (SELECT card_id FROM ${bc} WHERE plan_id = ANY($1::int[]))`, [ids]);
+              await c.query(`INSERT INTO card_operation SELECT * FROM ${bco} WHERE card_id IN (SELECT card_id FROM ${bc} WHERE plan_id = ANY($1::int[]))`, [ids]);
+              back = ids.length;
+            }
+          }
+        }
+        done.push(`${ar.rowCount} pending stock-assign request(s) deleted, ${subs} substitution(s) deleted, ${lines} IND-5-1 line(s) restored, ${back} updated plan(s) restored with their earlier cards`);
+      }
+      // Aanchal invoice 1340: allocations of the run go (rows it switched off come back), the lots / receipts it made go,
+      // lots of the touched orders (length, kg, decision, mapping) and the GRN headers / indent lines it changed come
+      // back from the run's copy. Reservation: press Re-plan on the orders (listed in the note).
+      if (r.job === 'AANCHAL_1340_0912') {
+        const logged = async (table: string, like = '%') =>
+          (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM \"edit-logs\" WHERE table_name = $1 AND field_name LIKE $2 AND strpos(user_name, $3) = 1", [table, like, r.run_user])).rows.map((x) => x.id);
+        const touched = (await c.query<{ v: string }>("SELECT new_value AS v FROM \"edit-logs\" WHERE table_name = 'app_maintenance' AND field_name = 'AANCHAL_1340_0912 orders touched' AND user_name = $1", [r.run_user])).rows.flatMap((x) => (JSON.parse(x.v || '[]') as number[]));
+        const bal = bk('rm_lot_allocations');
+        if ((await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
+          const del = await c.query('DELETE FROM rm_lot_allocations WHERE created_by_name = $1', [r.run_user]);
+          const back = bal ? await c.query(`UPDATE rm_lot_allocations x SET active = b.active FROM ${bal} b WHERE x.id = b.id AND x.active IS DISTINCT FROM b.active`) : { rowCount: 0 };
+          done.push(`${del.rowCount} lot allocation rows deleted, ${back.rowCount} restored`);
+        }
+        // Factory count task: made by the run = deleted, closed by the run = open again.
+        const tk = await c.query('DELETE FROM admin_tasks WHERE created_by_name = $1', [r.run_user]);
+        const tr = await c.query("UPDATE admin_tasks SET status = 'OPEN', closed_at = NULL, closed_by_name = NULL WHERE closed_by_name = $1", [r.run_user]);
+        if (tk.rowCount || tr.rowCount) done.push(`${tk.rowCount} factory task(s) deleted, ${tr.rowCount} reopened`);
+        const madeLots = await logged('rm_receipt_lots', 'created (AIL 1340%');
+        const bl = bk('rm_receipt_lots');
+        const dl = madeLots.length ? await c.query(`DELETE FROM rm_receipt_lots WHERE id = ANY($1::int[])${bl ? ` AND id NOT IN (SELECT id FROM ${bl})` : ''}`, [madeLots]) : { rowCount: 0 };
+        const dr = await c.query('DELETE FROM rm_receipts WHERE created_by_name = $1', [r.run_user]);
+        done.push(`${dl.rowCount} added lots and ${dr.rowCount} added receipts deleted`);
+        if (bl && touched.length) {
+          const cols = ['ordered_length_mm', 'measured_length_mm', 'nos', 'wt_kg', 'length_status', 'decision', 'auto_decision', 'decision_reason', 'override_remark', 'override_by_name', 'mapping', 'debit_kg', 'debit_amount', 'remarks', 'indent_line_id', 'heat_no'];
+          if ((await c.query(`SELECT 1 FROM information_schema.columns WHERE table_name = $1 AND column_name = 'weighed_kg'`, [bl])).rowCount) cols.push('weighed_kg');
+          const lr = await c.query(
+            `UPDATE rm_receipt_lots x SET ${cols.map((k) => `${k} = b.${k}`).join(', ')} FROM ${bl} b WHERE x.id = b.id AND x.receipt_id IN (SELECT id FROM rm_receipts WHERE order_id = ANY($1::int[])) AND (${cols.map((k) => `x.${k}::text IS DISTINCT FROM b.${k}::text`).join(' OR ')})`,
+            [touched],
+          );
+          done.push(`${lr.rowCount} lots restored (length / kg / decision / mapping)`);
+        }
+        const br = bk('rm_receipts');
+        const recIds = await logged('rm_receipts');
+        if (br && recIds.length) {
+          const rr = await c.query(`UPDATE rm_receipts x SET invoice_no = b.invoice_no, vehicle_no = b.vehicle_no, invoice_rate = b.invoice_rate, remarks = b.remarks, receipt_date = b.receipt_date FROM ${br} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [recIds]);
+          done.push(`${rr.rowCount} GRN headers restored`);
+        }
+        const bil = bk('rm_indent_lines');
+        const lineIds = await logged('rm_indent_lines');
+        if (bil && lineIds.length) {
+          const il = await c.query(
+            `UPDATE rm_indent_lines x SET order_ref = b.order_ref, ordered_to_kind = b.ordered_to_kind, ordered_to_name = b.ordered_to_name, vendor_id = b.vendor_id, order_date = b.order_date, ordered_bars = b.ordered_bars, order_note = b.order_note, ordered_by_name = b.ordered_by_name, ordered_at = b.ordered_at FROM ${bil} b WHERE x.id = b.id AND x.id = ANY($1::int[])`,
+            [lineIds],
+          );
+          done.push(`${il.rowCount} indent lines back to not placed / old PO (orders ${touched.join(', ') || '–'}: press Re-plan for the bar reservation)`);
+        }
+      }
+      // Indent balance: the lines it changed come back from the run's copy.
+      if (r.job === 'INDENT_BALANCE_0912') {
+        const bil = bk('rm_indent_lines');
+        if (bil) {
+          const w = await c.query(
+            `UPDATE rm_indent_lines x SET bars = b.bars, wt_kg = b.wt_kg, ordered_to_kind = b.ordered_to_kind, order_note = b.order_note FROM ${bil} b WHERE x.id = b.id AND coalesce(x.order_note, '') LIKE '%INDENT_BALANCE_0912%' AND (x.bars IS DISTINCT FROM b.bars OR x.ordered_to_kind IS DISTINCT FROM b.ordered_to_kind OR x.order_note IS DISTINCT FROM b.order_note)`,
+          );
+          done.push(`${w.rowCount} indent lines restored`);
+        }
+      }
+      // Scrap re-booked for older entries (SCRAP_REBOOK_0912): the run's STAGE_AUTO rows go (the entries show NOT BOOKED again).
+      if (r.job === 'SCRAP_REBOOK_0912') {
+        const sr = await c.query("DELETE FROM scrap_entries WHERE source = 'STAGE_AUTO' AND created_by_name = $1", [r.run_user]);
+        done.push(`${sr.rowCount} re-booked scrap rows deleted`);
+      }
+      // OZ26826-003 M1 / M2 (ORDER9_M1M2_0912): entries the run made (new cutting / punching) + scrap rows, its plans (cards with
+      // it), its 4.1 release go; store row #27, the M1 / M2 BOM drawing nos. and the old job lines come back from the copy.
+      if (r.job === 'ORDER9_M1M2_0912') {
+        const plans = (await c.query<{ id: number }>('SELECT plan_id AS id FROM daily_plan WHERE created_by = $1', [r.run_user])).rows.map((x) => x.id);
+        const logged = async (table: string) => (await c.query<{ id: number }>('SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND user_name = $2', [table, r.run_user])).rows.map((x) => x.id);
+        const se = await c.query('DELETE FROM scrap_entries WHERE created_by_name = $1', [r.run_user]);
+        // Entries that existed before the run (entry #10, entries moved onto M1 / M2): every field back from the copy,
+        // with the production rows the run removed; entries the run made (new cutting, punching) go.
+        const bce = bk('production_entry');
+        const bpe = bk('production_entries');
+        let moved = 0;
+        if (bce) {
+          const ids = await logged('production_entry');
+          const cols = (await c.query<{ c: string }>(`SELECT column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name <> 'entry_id'`, [bce])).rows.map((x) => x.c);
+          moved = (await c.query(`UPDATE production_entry x SET ${cols.map((k) => `"${k}" = b."${k}"`).join(', ')} FROM ${bce} b WHERE x.entry_id = b.entry_id AND x.entry_id = ANY($1::int[])`, [ids])).rowCount ?? 0;
+          if (bpe) await c.query(`INSERT INTO production_entries SELECT p.* FROM ${bpe} p WHERE p.id IN (SELECT b.production_entries_id FROM ${bce} b WHERE b.entry_id = ANY($1::int[])) AND NOT EXISTS (SELECT 1 FROM production_entries x WHERE x.id = p.id)`, [ids]);
+        }
+        const ce = await c.query(`DELETE FROM production_entry WHERE (entered_by = $1 OR card_id IN (SELECT card_id FROM production_card WHERE plan_id = ANY($2::int[])))${bce ? ` AND entry_id NOT IN (SELECT entry_id FROM ${bce})` : ''}`, [r.run_user, plans]);
+        const pe2 = await c.query('DELETE FROM production_entries WHERE created_by_name = $1', [r.run_user]);
+        const dp = await c.query('DELETE FROM daily_plan WHERE plan_id = ANY($1::int[])', [plans]);
+        const fr = (await c.query("SELECT to_regclass('qa_fab_lot_releases') AS t")).rows[0]?.t ? await c.query('DELETE FROM qa_fab_lot_releases WHERE released_by_name = $1', [r.run_user]) : { rowCount: 0 };
+        let back = moved;
+        const bs = bk('rm_store_stock');
+        if (bs) back += (await c.query(`UPDATE rm_store_stock x SET qty = b.qty, active = b.active, reserved_indent_no = b.reserved_indent_no, for_piece_length_mm = b.for_piece_length_mm, note = b.note, updated_by_name = b.updated_by_name FROM ${bs} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [await logged('rm_store_stock')])).rowCount ?? 0;
+        const bp = bk('bom_pieces');
+        if (bp) back += (await c.query(`UPDATE bom_pieces x SET raw = b.raw FROM ${bp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [await logged('bom_pieces')])).rowCount ?? 0;
+        const bj = bk('production_job_lines');
+        if (bj) back += (await c.query(`UPDATE production_job_lines x SET pieces_planned = b.pieces_planned, hold_reason = b.hold_reason FROM ${bj} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [await logged('production_job_lines')])).rowCount ?? 0;
+        done.push(`${ce.rowCount} card entries, ${pe2.rowCount} production entries, ${se.rowCount} scrap rows, ${dp.rowCount} plan(s) with their card, ${fr.rowCount} 4.1 release(s) deleted; ${back} entry / store / BOM / job-line row(s) restored from the copy`);
       }
       const pe = await c.query('DELETE FROM production_entries WHERE created_by_name = $1', [r.run_user]);
       done.push(`${pe.rowCount} production entries deleted`);

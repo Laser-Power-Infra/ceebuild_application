@@ -63,9 +63,15 @@ test('offer rate in kg / MT / nos / metre, and blocked when no conversion', () =
   const m = offerRate({ qty: 100, enquiryUom: 'MTR', ratePerKg: 96, billedWtKg: 236, sets: 100 });
   assert.equal(m.kgPerUnit, 2.36);
   assert.equal(m.rate, 226.56);
-  assert.match(offerRate({ qty: 36, enquiryUom: 'SET', ratePerKg: 91.22, billedWtKg: 726.06, sets: 0 }).mismatch ?? '', /conversion missing/);
-  assert.match(offerRate({ qty: 1, enquiryUom: 'LOT', ratePerKg: 91.22, billedWtKg: 726.06, sets: 1 }).mismatch ?? '', /conversion missing/);
-  assert.equal(offerRate({ qty: 1, enquiryUom: null, ratePerKg: 91.22, billedWtKg: 726.06, sets: 1 }).rate, null);
+  // User 09-12-2026: conversion missing is a warning – rate = item total / enquiry qty.
+  const w = offerRate({ qty: 36, enquiryUom: 'SET', ratePerKg: 91.22, billedWtKg: 726.06, sets: 0 });
+  assert.equal(w.mismatch, null);
+  assert.match(w.warning ?? '', /conversion missing/);
+  assert.equal(w.rate, 1839.76);
+  const lot = offerRate({ qty: 1, enquiryUom: 'LOT', ratePerKg: 91.22, billedWtKg: 726.06, sets: 1 });
+  assert.match(lot.warning ?? '', /conversion missing/);
+  assert.equal(lot.rate, 66231.19);
+  assert.equal(offerRate({ qty: 1, enquiryUom: null, ratePerKg: 91.22, billedWtKg: 726.06, sets: 1 }).mismatch, null);
 });
 
 test('quoted in the enquiry unit (set): kg working still shown', () => {
@@ -184,7 +190,7 @@ test('quote unit SQM: per set <-> per sqm via sqm per set (KESCo DTR fencing 28.
   assert.equal(o.value, 7520000);
   assert.match(o.working ?? '', /÷ 28.8 sqm\/set = Rs 1,000\/sqm/);
   // No sqm per set: blocked.
-  assert.match(offerRate({ qty: 7520, enquiryUom: 'SQM', ratePerKg: 100, billedWtKg: 1000, sets: 262 }).mismatch ?? '', /sqm per set not set/);
+  assert.match(offerRate({ qty: 7520, enquiryUom: 'SQM', ratePerKg: 100, billedWtKg: 1000, sets: 262 }).warning ?? '', /sqm per set not set/);
   // Price per set, enquiry per sqm (and back).
   const c = unitCheck({ qty: 7520, enquiryUom: 'SQM', price: 28540.8, quoteUom: 'SET', sqmPerSet: 28.8 });
   assert.equal(c.rateInEnquiryUnit, 991);
@@ -211,6 +217,13 @@ test('CEE-000545: an item quoted per set carries its bolts / bought-out; a pure 
   assert.equal(d.value, 6337.26);
   // kg / MT stay the structure rate.
   assert.equal(offerRate({ qty: 2.5, enquiryUom: 'MT', ratePerKg: 80, billedWtKg: 2500, sets: 1, otherSell: 9999 }).rate, 80000);
-  // Nothing at all: still blocked.
-  assert.match(offerRate({ qty: 18, enquiryUom: 'SET', ratePerKg: 0, billedWtKg: 0, sets: 18, otherSell: 0 }).mismatch ?? '', /conversion missing/);
+  // Nothing at all: a warning only (user 09-12-2026), no rate.
+  const none = offerRate({ qty: 18, enquiryUom: 'SET', ratePerKg: 0, billedWtKg: 0, sets: 18, otherSell: 0 });
+  assert.equal(none.mismatch, null);
+  assert.match(none.warning ?? '', /conversion missing/);
+  assert.equal(none.rate, null);
+  // No kg per no. but the item has a total: rate = total / qty.
+  const nos = offerRate({ qty: 426, enquiryUom: 'NOS', ratePerKg: 0, billedWtKg: 0, sets: 0, otherSell: 0, totalSell: 42600 });
+  assert.equal(nos.mismatch, null);
+  assert.equal(nos.rate, 100);
 });

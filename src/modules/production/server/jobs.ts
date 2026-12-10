@@ -20,6 +20,7 @@ import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { drawingKey } from '@/lib/drawingmap/mapping';
 import { parseLabour } from '@/lib/planning/entryDetails';
 import { resolveLabour } from './labour';
+import { reservedToOther } from '@/lib/stores/stockReservation';
 import type { FeatureInput, JobCardPrint, JobLineView, JobStatus, JobView, NotToBeCut, PlanSummary, ProductionPlanView, StartOption, StepProgress } from '../jobTypes';
 
 // Stock-based production plan (Puja 28-11-2026): store stock first, then accepted receipt lots,
@@ -210,7 +211,8 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
         already.set(k, already.get(k)! - covered);
         let need = u.barsUsed - covered;
         if (need <= 0) continue;
-        for (const s of stock.filter((x) => x.sectionKey === u.sectionKey && x.lengthMm === u.lengthMm)) {
+        // Puja 09-12-2026: never a row reserved to another order (IND-<other>-…).
+        for (const s of stock.filter((x) => x.sectionKey === u.sectionKey && x.lengthMm === u.lengthMm && !reservedToOther(x.reservedIndentNo, orderId))) {
           const n = Math.min(need, left.get(s.id) ?? 0);
           if (n <= 0) continue;
           left.set(s.id, left.get(s.id)! - n);
@@ -817,7 +819,8 @@ export async function generatedDrawingLinks(orderId: number): Promise<{ parts: R
     // Approved drawings with an uploaded sheet (same lookup as /api/drawings/open): no sheet = red "Approved drawing not available".
     prisma.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT', OR: [{ orderId: null }, { orderId }] }, select: { drawingNo: true } }),
     // Approved by the client's letter (no sheet yet) counts as approved – its link opens the approval page (Puja 07-12-2026).
-    prisma.approvedDrawing.findMany({ where: { status: 'APPROVED', OR: [{ approvalLetterNo: { not: null } }, { approvalDate: { not: null } }] }, select: { drawingNo: true } }),
+    // Approved via (item) / with the approval's Drive copy count too (Puja 08-12-2026).
+    prisma.approvedDrawing.findMany({ where: { status: 'APPROVED', OR: [{ approvalLetterNo: { not: null } }, { approvalDate: { not: null } }, { fileLink: { startsWith: 'http' } }] }, select: { drawingNo: true } }),
   ]);
   const parts: Record<string, number> = {};
   for (const r of rows) if (r.kind === 'PART' && r.markNo && !parts[r.markNo.toUpperCase()]) parts[r.markNo.toUpperCase()] = r.id;

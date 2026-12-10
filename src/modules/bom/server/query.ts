@@ -35,6 +35,7 @@ const piecesSpec = (uploadId: number): TableSpec => ({
     totalWtKg: numField('total_wt_kg'),
     flagged: { text: sql`(CASE WHEN ${ANY_FLAG} THEN 'Yes' ELSE 'No' END)`, raw: ANY_FLAG, kind: 'boolean', searchable: false },
     issues: { text: sql`p.issues`, kind: 'text' },
+    saleItem: { text: sql`(p.raw ->> 'Sale item')`, kind: 'text' },
   },
 });
 

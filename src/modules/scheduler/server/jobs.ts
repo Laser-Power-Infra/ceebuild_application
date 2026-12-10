@@ -47,6 +47,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   },
   // Puja 06-12-2026: old uploads move from S3 to Google Drive (Drive only), 300 files per run.
   'drive-move': async () => (await import('@/modules/files/server/driveMove')).runDriveMove(),
+  // Minmoy 08-12-2026: old uploads move from MinIO to Neon (FILE_DB_URL), 300 files per run; MinIO never deleted by the app.
+  'neon-move': async () => (await import('@/modules/files/server/neonMove')).runNeonMove(),
   // Puja 07-12-2026 (CEE-000545): every open enquiry line gets its BOM by rule (plain section / single piece by section +
   // length / repeat product) without a page visit; one BOM check per docket; our proposal drawing; offer flow when it passes.
   'auto-bom': async () => (await import('@/modules/costing/server/autoBomDocket')).runAutoBomJob(),
@@ -69,7 +71,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const unbilled = await (await import('@/modules/dispatch/server/unbilled')).runUnbilledAutoLink(u);
     // Fix list 9 (Puja 06-12-2026): Tally delivery notes -> orders (one order by the rules = linked, rest on Fix).
     const deliveryNotes = await (await import('@/modules/dispatch/server/dnOrders')).runDnOrderAutoLink(u).catch((e) => ({ error: String(e) }));
-    return { ...unbilled, deliveryNotes };
+    // Puja 09-12-2026: galvanising OUT lots saved with kanta slips take their challan from Tally (one fit = linked).
+    const galvChallans = await (await import('@/modules/registers/server/galvTallyLink')).runGalvTallyChallanMatch(u).catch((e) => ({ error: String(e) }));
+    return { ...unbilled, deliveryNotes, galvChallans };
   },
   // Steel rate logic (Puja 06-12-2026): stale firm rate per family -> one enquiry, one mail per regular supplier, queued
   // for n8n (Laser mailbox) only when RM_ENQUIRY_AUTOSEND is on and the template is approved; else DRAFT.

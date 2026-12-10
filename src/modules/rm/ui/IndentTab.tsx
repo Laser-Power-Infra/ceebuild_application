@@ -107,7 +107,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
       >
         <p className="mb-3 text-xs text-slate-500">
           Made from the order&apos;s ✓ Correct BOM. High-volume marks get custom bars that are an exact multiple of the piece (+ end allowance); the rest is nested on 6 m bars
-          (first-fit decreasing). Supply tolerance is +0/+{settings?.tolPlusMm ?? 20} mm only, so plans use the ordered length exactly.
+          (first-fit decreasing). Supply tolerance is plus only, never negative. Pieces per bar are decided on the ordered length + {settings?.nestPlusMm ?? 20} mm (the supplier gives +20 to +30 mm); store / offcut bars are used only at {settings?.stockMinYieldPct ?? 60}% yield or more.
         </p>
         {settings && <SettingsNote settings={settings} confirmed={settings.confirmed} isAdmin={isAdminRole(role)} />}
         <div className="mt-3">

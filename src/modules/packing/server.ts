@@ -6,8 +6,11 @@ import { partFor } from '@/lib/assembly/partNo';
 import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { actualZincPct, buildPackingLines, lineWeights, packingTotals, renderPackingListPdf, type PackingLine, type PackingSourceLine } from '@/lib/packing';
+import { saleItemsToPack } from '@/lib/bom/saleItems';
+import { saleBomMarksOfOrder, saleMarksOfOrder, saleMarksOfOrders } from '@/modules/bom/server/saleItems';
 
-export type PackingSource = 'CALL' | 'DI' | 'DISPATCH';
+/** GALV_OUT = galvanising OUT lot saved with kanta slips (Puja 09-12-2026), made by saveGalvOutLot. */
+export type PackingSource = 'CALL' | 'DI' | 'DISPATCH' | 'GALV_OUT';
 
 export interface PackingListView {
   id: number;
@@ -25,6 +28,8 @@ export interface PackingListView {
   createdByName: string | null;
   lines: (PackingLine & { id: number })[];
   totals: ReturnType<typeof packingTotals>;
+  /** Kanta slips of the dispatch vehicle (Puja 09-12-2026): empty / loaded / net + slip nos.; null = none attached. */
+  kanta: string | null;
 }
 
 const num = (v: { toNumber(): number } | number | null | undefined) => (v === null || v === undefined ? null : typeof v === 'number' ? v : v.toNumber());
@@ -59,7 +64,11 @@ async function inspectedMarks(orderId: number, exceptListId?: number): Promise<P
     const m = by.get(up(p.markNo));
     if (m) m.pieces = Math.max(0, m.pieces - p.pieces);
   }
-  return [...by.values()].filter((m) => m.pieces > 0);
+  // Sale items of the BOM (supplied separately per set / nos, never fabricated or galvanised here) are not held back
+  // by the "inspected pieces" rule: BOM qty less what earlier DI / dispatch lists packed, as their own lines.
+  const saleBom = await saleBomMarksOfOrder(orderId);
+  const extra = saleItemsToPack([...saleBom.values()], packed, new Set(by.keys()));
+  return [...[...by.values()].filter((m) => m.pieces > 0), ...extra];
 }
 
 async function nextListNo(orderId: number, po: string) {
@@ -104,8 +113,11 @@ export async function createPackingList(input: Record<string, unknown>, user: Au
   if (dup) throw new UserError(`Packing list ${dup.listNo} already exists for this ${source === 'CALL' ? 'inspection lot' : source === 'DI' ? 'DI' : 'dispatch'}.`);
   if (!src.length) throw new UserError(source === 'CALL' ? 'The call has no marks.' : 'No inspected (accepted) pieces left to pack on this order: make the list from the inspection lot, or record the inspection result first.');
   const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: { poNumber: true } });
-  const parts = await partIndexFor([orderId]);
-  for (const l of src) l.partNo = partFor(parts, orderId, l.markNo)?.partNo ?? null;
+  const [parts, sale] = await Promise.all([partIndexFor([orderId]), saleMarksOfOrder(orderId)]);
+  for (const l of src) {
+    l.partNo = partFor(parts, orderId, l.markNo)?.partNo ?? null;
+    l.saleItem = sale.get(up(l.markNo)) ?? null;
+  }
   const zincPct = await orderZincPct(orderId);
   const lines = buildPackingLines(src, zincPct);
   const listNo = await nextListNo(orderId, order.poNumber);
@@ -139,13 +151,15 @@ export async function updatePackingList(id: number, input: Record<string, unknow
   }
   const given = new Map<number, Record<string, unknown>>();
   for (const l of Array.isArray(input.lines) ? input.lines : []) given.set(Number((l as Record<string, unknown>)?.id), l as Record<string, unknown>);
+  const sale = await saleMarksOfOrder(pl.orderId);
   await prisma.$transaction(async (tx) => {
     for (const l of pl.lines) {
       const g = given.get(l.id);
       const pieces = g && 'pieces' in g ? Number(g.pieces) : l.pieces;
       if (!Number.isInteger(pieces) || pieces < 0) throw new UserError(`${l.markNo}: pieces must be a whole number.`);
       const bundleNo = g && 'bundleNo' in g ? String(g.bundleNo ?? '').trim().slice(0, 40) || null : l.bundleNo;
-      const w = lineWeights(num(l.unitWtKg), pieces, zinc);
+      // Sale items are supplied as they are: no zinc added to their weight.
+      const w = lineWeights(num(l.unitWtKg), pieces, sale.has(up(l.markNo)) ? null : zinc);
       await tx.packingListLine.update({ where: { id: l.id }, data: { pieces, bundleNo, blackKg: w.black, galvKg: w.galv } });
     }
     await tx.packingList.update({ where: { id }, data: { zincPct: zinc, ...('remarks' in input ? { remarks: String(input.remarks ?? '').trim().slice(0, 1000) || null } : {}) } });
@@ -162,12 +176,18 @@ export async function deletePackingList(id: number, user: AuthUser) {
   return { id };
 }
 
-async function sourceLabels(rows: { callId: number | null; diId: number | null; dispatchId: number | null; sourceType: string }[]) {
+async function sourceLabels(rows: { id?: number; callId: number | null; diId: number | null; dispatchId: number | null; sourceType: string }[]) {
+  const galvIds = rows.filter((r) => r.sourceType === 'GALV_OUT' && r.id).map((r) => r.id!);
+  const galv = galvIds.length ? await (await import('@/modules/registers/server/galvOutLots')).galvOutLots({ packingListIds: galvIds }).catch(() => []) : [];
   const calls = await prisma.inspectionCall.findMany({ where: { id: { in: rows.map((r) => r.callId).filter((x): x is number => !!x) } }, select: { id: true, callNo: true } });
   const dis = await prisma.dispatchInstruction.findMany({ where: { id: { in: rows.map((r) => r.diId).filter((x): x is number => !!x) } }, select: { id: true, diNo: true } });
   const ds = await prisma.dispatch.findMany({ where: { id: { in: rows.map((r) => r.dispatchId).filter((x): x is number => !!x) } }, select: { id: true, invoiceNo: true, dispatchDate: true, vehicleNo: true } });
-  return (r: { callId: number | null; diId: number | null; dispatchId: number | null; sourceType: string }) => {
+  return (r: { id?: number; callId: number | null; diId: number | null; dispatchId: number | null; sourceType: string }) => {
     if (r.sourceType === 'CALL') return `Inspection lot ${calls.find((c) => c.id === r.callId)?.callNo ?? `call #${r.callId}`}`;
+    if (r.sourceType === 'GALV_OUT') {
+      const g = galv.find((x) => r.id && x.packingListIds.includes(r.id));
+      return g ? `Galvanising OUT ${g.tallyChallanNo ? `challan ${g.tallyChallanNo}` : `lot TP-G${g.id} (challan pending – from Tally)`} to ${g.galvaniser} dt ${g.date}${g.vehicleNo ? ` (${g.vehicleNo})` : ''}` : 'Galvanising OUT';
+    }
     if (r.sourceType === 'DI') return `DI ${dis.find((d) => d.id === r.diId)?.diNo ?? `#${r.diId}`}`;
     const d = ds.find((x) => x.id === r.dispatchId);
     return `Dispatch ${d?.invoiceNo ? `inv ${d.invoiceNo}` : `#${r.dispatchId}`}${d ? ` dt ${ymd(d.dispatchDate)}` : ''}${d?.vehicleNo ? ` (${d.vehicleNo})` : ''}`;
@@ -176,10 +196,17 @@ async function sourceLabels(rows: { callId: number | null; diId: number | null; 
 
 export async function listPackingLists(filter: { orderId?: number } = {}): Promise<PackingListView[]> {
   const rows = await prisma.packingList.findMany({ where: filter.orderId ? { orderId: filter.orderId } : {}, include: { lines: { orderBy: { slNo: 'asc' } } }, orderBy: { id: 'desc' }, take: 300 });
-  const orders = await prisma.order.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.orderId))] } }, select: { id: true, poNumber: true } });
+  const orderIds = [...new Set(rows.map((r) => r.orderId))];
+  const { reuseExMarks } = await import('@/modules/satya/server/exMarks');
+  const [orders, sale, exMarks] = await Promise.all([prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }), saleMarksOfOrders(orderIds), reuseExMarks(orderIds)]);
   const label = await sourceLabels(rows);
+  const { movementsOf } = await import('@/modules/factory/server/kantaSlips');
+  const { kantaText } = await import('@/lib/factory/kantaSlip');
+  const dispMoves = await movementsOf('DISPATCH', rows.map((r) => r.dispatchId).filter((x): x is number => !!x)).catch(() => new Map());
   return rows.map((r) => {
-    const lines = r.lines.map((l) => ({ id: l.id, slNo: l.slNo, partNo: l.partNo, markNo: l.markNo, drawingNo: l.drawingNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: num(l.unitWtKg), blackKg: num(l.blackKg), galvKg: num(l.galvKg), bundleNo: l.bundleNo }));
+    const sm = sale.get(r.orderId);
+    const em = exMarks.get(r.orderId);
+    const lines = r.lines.map((l) => ({ id: l.id, slNo: l.slNo, partNo: l.partNo, markNo: l.markNo, drawingNo: l.drawingNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: num(l.unitWtKg), blackKg: num(l.blackKg), galvKg: num(l.galvKg), bundleNo: l.bundleNo, saleItem: sm?.get(up(l.markNo)) ?? null, exMark: em?.get(up(l.markNo))?.ex || null }));
     return {
       id: r.id,
       listNo: r.listNo,
@@ -196,6 +223,7 @@ export async function listPackingLists(filter: { orderId?: number } = {}): Promi
       createdByName: r.createdByName,
       lines,
       totals: packingTotals(lines),
+      kanta: r.sourceType === 'DISPATCH' && r.dispatchId ? ((dispMoves.get(r.dispatchId) ?? []) as { net: Parameters<typeof kantaText>[0] }[]).map((m) => kantaText(m.net)).join(' | ') || null : null,
     };
   });
 }
@@ -234,7 +262,7 @@ export async function packingListPdf(id: number) {
     client: clientLabel({ ...o, client: o.client || o.docket.partyName }),
     project: projectRef(o) || o.docket.utility || null,
     zincPct: view.zincPct,
-    remarks: view.remarks,
+    remarks: [view.remarks, view.kanta].filter(Boolean).join(' · ') || null,
     lines: view.lines,
   });
   return { fileName: `${view.listNo.replace(/[^A-Za-z0-9-]+/g, '_')}.pdf`, base64: Buffer.from(bytes).toString('base64') };

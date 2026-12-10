@@ -1,6 +1,8 @@
 'use client';
 
 import { isAdminRole } from '@/lib/auth/session';
+import { can } from '@/lib/auth/permissions';
+import { guardedLoad } from '@/lib/ui/loadGuard';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, RotateCcw, Upload } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
@@ -16,7 +18,10 @@ import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number; role: string; quotedMt: number | null; onChanged: () => void }) {
-  const canEdit = isAdminRole(role) || role === 'User';
+  // Puja 09-12-2026: role checks by capability (combined logins such as "User+Purchase" and Office count); the
+  // "✓ Correct BOM" button also for Satya (Factory) – bom.validate, the same roles the server accepts.
+  const canEdit = can(role, 'bom.edit');
+  const canValidate = can(role, 'bom.validate');
   const [upload, setUpload] = useState<UploadSummary | null | undefined>(undefined);
   const [error, setError] = useState('');
   const [importing, setImporting] = useState(false);
@@ -27,9 +32,12 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
   const [drg, setDrg] = useState<Map<number, MarkBoardRow>>(new Map());
 
   const refresh = useCallback(async () => {
-    const r = await currentUploadAction(orderId);
-    if (r.success) setUpload(r.data);
-    else setError(r.error);
+    // A thrown / timed-out call shows its reason + Retry, never an endless "Loading BOM…" (which also hid the button).
+    const r = await guardedLoad(() => currentUploadAction(orderId), { what: 'the BOM' });
+    if (r.ok) {
+      setUpload(r.data);
+      setError('');
+    } else setError(r.error);
   }, [orderId]);
   useEffect(() => {
     void refresh();
@@ -52,6 +60,8 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
         if (!d) return <span className="text-slate-400">–</span>;
         return (
           <div className="flex flex-col gap-0.5 text-[11px]">
+            {/* Puja 09-12-2026: the drawing no. as printed for the client – approved no. with ours in brackets. */}
+            {d.drawingRef && <span className="font-semibold text-slate-800" title="Client's approved drawing no. (our part drawing no.)">{d.drawingRef}</span>}
             {d.partDrawing ? <DrawingLink href={d.partDrawing.href} title="Generated production drawing">{`Production drawing ${d.partDrawing.drawingNo} r${d.partDrawing.revision}`}</DrawingLink> : <span className="text-amber-700">Production drawing not generated</span>}
             <ApprovedDrawingCell a={d.approved ? { ...d.approved, ref: d.approvalRef } : { drawingNo: d.drawingNo, revision: null, ref: null, href: null, state: 'MISSING' }} />
           </div>
@@ -77,7 +87,17 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
     afterChange();
   };
 
-  if (upload === undefined) return <p className="text-sm text-slate-500">Loading BOM…</p>;
+  if (upload === undefined)
+    return error ? (
+      <div className="flex flex-col items-start gap-2">
+        <FormError error={error} />
+        <Button size="sm" variant="outline" onClick={() => void refresh()}>
+          <RotateCcw /> Retry
+        </Button>
+      </div>
+    ) : (
+      <p className="text-sm text-slate-500">Loading BOM…</p>
+    );
 
   return (
     <div className="flex flex-col gap-4">
@@ -105,9 +125,15 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
           <p className="text-sm text-slate-600">No BOM yet. Upload the client BOM (xlsx) to build the piece list.</p>
         )}
         <div className="flex-1" />
+        {upload && !locked && canValidate && !canEdit && (
+          <Button onClick={() => setConfirming(true)}>
+            <CheckCircle2 /> Correct BOM
+          </Button>
+        )}
+        {upload && !locked && !canValidate && <span className="text-xs text-amber-800">Validated (✓ Correct BOM) by Satya / Office / Admin – not by this login</span>}
         {canEdit ? (
           <div className="flex gap-2">
-            {upload && !locked && (
+            {upload && !locked && canValidate && (
               <Button onClick={() => setConfirming(true)}>
                 <CheckCircle2 /> Correct BOM
               </Button>

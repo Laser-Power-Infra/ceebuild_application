@@ -5,6 +5,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import * as XLSX from 'xlsx';
 import { GREY, Sheet } from '../fabdrawing/primitives';
+import { drawingRefLabel } from '../drawings/drawingRef';
 
 export const COMPANY = 'CEEBUILD COMPANY PRIVATE LIMITED';
 export const COMPANY_ADDRESS = 'CLIPCON COMPLEX, NH-16, DHULAGARH, SANKRAIL, HOWRAH, WEST BENGAL, 711302';
@@ -16,6 +17,8 @@ export const WEEKLY_OFF = 'Sunday';
 export interface CallLetterLine {
   drawingNo: string | null;
   drawingRev: string | null;
+  /** Our production / part drawing no. ("CB/CEE-000532/PD-2"): printed in brackets after the client's (Puja 09-12-2026). */
+  ourDrawingNo?: string | null;
   markNo: string;
   /** Part No. (4P-5 / BO-n / JB-n): printed with the mark when set. */
   partNo?: string | null;
@@ -27,6 +30,10 @@ export interface CallLetterLine {
   bomKg: number | null;
   inspQty: number;
   inspKg: number | null;
+  /** Per-piece sale item (supplied separately): printed "(sale item)" after the mark, its kg never in the structure total. */
+  saleItem?: boolean;
+  /** Galvanised parts reused from store (Puja 09-12-2026): "ex 108-B2 x10", printed after the mark. */
+  exMark?: string | null;
 }
 
 export interface CallLetterData {
@@ -68,13 +75,15 @@ const fixed2 = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
 export function callTotals(lines: CallLetterLine[]) {
   return {
     bomQty: lines.reduce((s, l) => s + (l.bomQty ?? 0), 0),
-    bomKg: lines.reduce((s, l) => s + (l.bomKg ?? 0), 0),
+    // Structure kg: sale-item lines (supplied separately) never count in it.
+    bomKg: lines.reduce((s, l) => s + (l.saleItem ? 0 : (l.bomKg ?? 0)), 0),
     inspQty: lines.reduce((s, l) => s + l.inspQty, 0),
-    inspKg: lines.reduce((s, l) => s + (l.inspKg ?? 0), 0),
+    inspKg: lines.reduce((s, l) => s + (l.saleItem ? 0 : (l.inspKg ?? 0)), 0),
   };
 }
 
-const drg = (l: CallLetterLine) => [l.drawingNo, l.drawingRev ? `R${l.drawingRev}` : ''].filter(Boolean).join(' / ');
+/** Client's drawing no. / rev with ours in brackets: "EPC-PD-2023-HT-011 / R01 (CB/CEE-000532/PD-2)" (Puja 09-12-2026). */
+export const drg = (l: CallLetterLine, sep = ' ') => drawingRefLabel([l.drawingNo, l.drawingRev ? `R${l.drawingRev}` : ''].filter(Boolean).join(' / '), l.ourDrawingNo, sep);
 
 /** Annexure-A rows (header + lines + total), shared by the PDF and the Excel file. */
 export function annexureRows(d: CallLetterData): { head: string[]; rows: (string | number)[][]; total: (string | number)[] } {
@@ -84,7 +93,7 @@ export function annexureRows(d: CallLetterData): { head: string[]; rows: (string
     d.poNo,
     d.planningNo ?? '',
     drg(l),
-    l.partNo?.trim() && l.partNo.trim().toUpperCase() !== l.markNo.trim().toUpperCase() ? `${l.partNo.trim()} / ${l.markNo}` : l.markNo,
+    (l.partNo?.trim() && l.partNo.trim().toUpperCase() !== l.markNo.trim().toUpperCase() ? `${l.partNo.trim()} / ${l.markNo}` : l.markNo) + (l.exMark ? ` (${l.exMark})` : '') + (l.saleItem ? ' (sale item)' : ''),
     l.rmType ?? '',
     l.section ?? '',
     l.lengthMm ?? '',
@@ -112,7 +121,7 @@ export function annexureXlsx(d: CallLetterData): Buffer {
     total,
   ];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [18, 16, 14, 18, 12, 9, 12, 9, 10, 10, 12, 11, 12].map((wch) => ({ wch }));
+  ws['!cols'] = [18, 16, 14, 36, 12, 9, 12, 9, 10, 10, 12, 11, 12].map((wch) => ({ wch }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Annexure-A');
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx', compression: true }) as Buffer;
@@ -141,7 +150,7 @@ function table(
   x: number,
   y: number,
   widths: number[],
-  rows: { cells: string[]; h?: number; bold?: boolean; fill?: boolean; align?: ('left' | 'center' | 'right')[]; size?: number; wrap?: boolean }[],
+  rows: { cells: string[]; h?: number; bold?: boolean; fill?: boolean; align?: ('left' | 'center' | 'right')[]; size?: number; wrap?: boolean; lineBreaks?: boolean }[],
 ) {
   for (const r of rows) {
     const h = r.h ?? 6;
@@ -151,7 +160,8 @@ function table(
       const t = r.cells[i] ?? '';
       const size = r.size ?? 7.5;
       const align = r.align?.[i] ?? 'left';
-      if (r.wrap && t.includes('\n')) {
+      // lineBreaks: only cells with an explicit "\n" go on two lines (the drawing no. with ours below it).
+      if ((r.wrap || r.lineBreaks) && t.includes('\n')) {
         const parts = t.split('\n');
         const lead = size * 0.42;
         let ty = y - h / 2 + ((parts.length - 1) * lead) / 2 - size * 0.12;
@@ -290,7 +300,8 @@ export async function renderCallLetterPdf(d: CallLetterData): Promise<Uint8Array
 
   // ---------------- page 2+: Annexure-A
   const { head, rows, total } = annexureRows(d);
-  const aw = [19, 17, 14, 19, 15, 11, 13, 11, 11, 13, 15, 14, 14];
+  // Drg No. column wider (client's no. with ours in brackets below it, Puja 09-12-2026); total width unchanged.
+  const aw = [16, 17, 13, 23, 15, 11, 13, 11, 11, 13, 15, 14, 14];
   const ax = ML + (width - aw.reduce((a, b) => a + b, 0)) / 2;
   const heads = ['Project', 'Party PO\nNo.', 'Planning\nNo.', 'Drg No.\n/Rev', 'Drg Mark\nNo.', 'RM\nType', 'Section', 'Length\nmm', 'Unit wt\nper pc', 'BOM Qty\n(nos)', 'BOM Qty\n(kg)', 'Insp. Qty\n(nos)', 'Insp. Qty\n(kg)'];
   void head;
@@ -306,10 +317,15 @@ export async function renderCallLetterPdf(d: CallLetterData): Promise<Uint8Array
     y = table(s, ax, y, aw, [{ cells: heads, h: 9, bold: true, fill: true, size: 6.5, wrap: true, align: numAlign }]);
   };
   startAnnexure(true);
-  for (const r of rows) {
-    if (y - 5.5 < 30) startAnnexure(false);
-    y = table(s, ax, y, aw, [{ cells: r.map(cellText), h: 5.5, size: 6.5, align: numAlign }]);
-  }
+  rows.forEach((r, i) => {
+    // Our drawing no. goes on a second line in the Drg No. cell (the Excel annexure keeps it on one line).
+    const two = drg(d.lines[i], '\n');
+    const h = two.includes('\n') ? 8 : 5.5;
+    if (y - h < 30) startAnnexure(false);
+    const cells = r.map(cellText);
+    cells[3] = two;
+    y = table(s, ax, y, aw, [{ cells, h, size: 6.5, align: numAlign, lineBreaks: true }]);
+  });
   if (y - 6 < 30) startAnnexure(false);
   y = table(s, ax, y, aw, [{ cells: total.map(cellText), h: 6, size: 7, bold: true, fill: true, align: numAlign }]);
   y -= 14;

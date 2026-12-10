@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { errOf, isFresh, okOr } from '@/lib/ui/initial';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { instrumentNeedsAction, markInstrumentNeedAction, saveInstrumentNeedSpecAction } from '@/app/actions/factory';
@@ -18,9 +19,10 @@ const NEW: NewInst = { name: '', instrumentNo: '', make: '', makerSerial: '', ra
  * each with its required spec. Satya marks each available (instrument from the register, or a new one with make /
  * serial / range / calibration) or not; missing / not matching = TO ARRANGE; a spec mismatch goes to Puja.
  */
-export function InstrumentNeedsCard({ canEdit, isAdmin, instruments, onChanged }: { canEdit: boolean; isAdmin: boolean; instruments: LabInstrumentView[]; onChanged: () => void }) {
-  const [v, setV] = useState<View | null>(null);
-  const [error, setError] = useState('');
+export function InstrumentNeedsCard({ canEdit, isAdmin, instruments, onChanged, initial }: { canEdit: boolean; isAdmin: boolean; instruments: LabInstrumentView[]; onChanged: () => void; initial?: Awaited<ReturnType<typeof instrumentNeedsAction>> }) {
+  const [v, setV] = useState<View | null>(okOr(initial, null));
+  const [error, setError] = useState(errOf(initial));
+  const fromServer = useRef(isFresh(initial));
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [mark, setMark] = useState<{ need: InstrumentNeedView; availability: string; instrumentId: string; isNew: boolean; inst: NewInst; remarks: string } | null>(null);
@@ -32,6 +34,11 @@ export function InstrumentNeedsCard({ canEdit, isAdmin, instruments, onChanged }
     setV(r.data);
   }, []);
   useEffect(() => {
+    // The server sent the first list; reload only when the instrument register changes after that.
+    if (fromServer.current) {
+      fromServer.current = false;
+      return;
+    }
     void load();
   }, [load, instruments]);
 
