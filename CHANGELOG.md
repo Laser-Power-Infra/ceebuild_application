@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Production card: no QR codes on the printed card (10-12-2026, Puja)
+- Card PDF (Factory › Daily Plan › print / Print cards): the card QR next to the card no. and the QR sheet (one QR per mark) are removed; the card no. stays in large type. Approved-by-letter note now says "see the approval register".
+- Code: src/modules/production/server/cardPdf.ts. The on-screen card keeps its per-line QR button.
+- How to test: print a card – page 1 has no QR, no QR page follows; part drawings / approved drawings still appended.
+
 ### Part drawings for every order with RM ordered / in stock (10-12-2026, Puja)
 - Admin › Maintenance job PART_DRAWINGS_1012. Scope: live orders (not cancelled / superseded / short-closed / closed / supply history) with (a) RM ordered – an ISSUED indent line or a PO on an indent line (LEGACY / CANCELLED indents left out), (b) received lots allocated to them (rm_lot_allocations, lot not rejected) or (c) stock reserved / allocated (stock_allocations PENDING / APPROVED – free bars, offcuts, cut pieces – and store bars reserved for one of their indents). Sheet "Orders in scope (why)" gives the reason per order.
 - Dry run (nothing written), per mark of the latest BOM (draft or validated): part drawing on file (drawing no. / rev / page; older ones counted as superseded), validated vs the approved sheet (factory validation of the CURRENT drawing), approved drawing link (library row with sheet, approved by letter – sheet not uploaded, or not available), assembly drawing (AD-<prefix> approved / not, drawing capture, item drawing), common part code (suggested = Satya to confirm, never merged), action.
