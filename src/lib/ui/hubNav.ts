@@ -79,6 +79,8 @@ export const PAGE_TABS: Record<string, NavLeaf[]> = {
     T('Stock grades', '/stores/traceability'),
     T('Purchase reference (old indent × PO)', '/stores/traceability?tab=refs'),
     T('Stock take', '/stores/traceability?tab=take'),
+    // Backlog 3.2 (Puja 08/09-12-2026): heat no. / RM lot / mark / PO -> receipt -> bars -> stages -> galv -> inspection -> dispatch.
+    T('Material trail (heat no. / lot / mark / PO)', '/stores/traceability?tab=trail', { aka: ['Heat no.', 'Heat number', 'Material trail', 'Lot trace', 'Mark trace'] }),
   ],
   '/planning/purchase': [
     T('RM purchase plan', '/planning/purchase'),
@@ -162,6 +164,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   order: [
     L('New order', '/orders/setup', ['Order Set-up', 'Contract Review', 'Order Set-up / Contract Review']),
     L('Drawing & QAP approvals', '/planning/approvals', ['Drawing & QAP Approvals', 'Drawings & QAP']),
+    // Puja 10-12-2026: daily follow-up mails to the client – approved drawings not available / drawings to confirm.
+    L('Drawing follow-ups', '/orders/drawing-followups', ['Approved drawing follow-ups', 'Drawing reminders', 'Drawings to confirm']),
     L('Pending orders', '/home/pending-orders', ['Pending Orders', 'Order status']),
     L('Order trace', '/execution/order-trace'),
     L('Client reports', '/client-reports', ['Client execution reports']),

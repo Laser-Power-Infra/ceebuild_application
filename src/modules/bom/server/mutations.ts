@@ -13,6 +13,7 @@ import { afterOrderBomSaved, loadSaleItemRules } from './saleItems';
 import { EDITABLE_PIECE_FIELDS, type EditablePieceField } from '../columns';
 import { activeAcceptances, loadAcceptances } from './acceptances';
 import { confirmBomDecision } from '@/lib/bom/flagAccept';
+import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
 const sql = Prisma.sql;
 type Tx = Prisma.TransactionClient;
@@ -361,6 +362,7 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser)
   const { afterBomCorrect } = await import('@/modules/rm/server/receipts');
   const rmNote = await afterBomCorrect(done.orderId, user);
   if (rmNote) console.warn(`[bom] confirm #${uploadId}: ${rmNote}`);
+  autoPartDrawingsOnEvent({ kind: 'BOM_CONFIRMED', orderId: done.orderId, status: 'CORRECT' }); // backlog 1.9: after the commit, in the background
   // Puja 09-12-2026: Satya's BOM task closed, and stock re-matched for the order when an earlier stock-assign request
   // was rejected for the draft BOM – in the background, never blocking the confirm (failures in edit_logs).
   void import('@/modules/satya/server/bomValidatedRematch')

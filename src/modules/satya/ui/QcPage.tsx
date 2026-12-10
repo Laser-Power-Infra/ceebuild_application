@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { fieldCls } from '@/components/Modal';
@@ -117,7 +118,12 @@ export function QcPage({ role, orderId, orders, overview }: { role: string; orde
             tags: [s.checked < s.required ? 'due' : 'done', ...(s.ncr ? ['ncr'] : []), ...(s.flags ? ['flag'] : [])],
             tone: s.ncr ? 'blocked' : s.checked < s.required ? 'due' : undefined,
             cells: {
-              order: <Link className="font-semibold text-blue-700 hover:underline" href={`/factory/qc?order=${s.orderId}`}>{s.poNumber}</Link>,
+              order: (
+                <span className="flex flex-col items-start gap-0.5">
+                  <Link className="font-semibold text-blue-700 hover:underline" href={`/factory/qc?order=${s.orderId}`}>{s.poNumber}</Link>
+                  <BomChip orderId={s.orderId} />
+                </span>
+              ),
               checked: <span className={s.checked < s.required ? 'font-semibold text-amber-700' : 'text-emerald-700'}>{s.checked}</span>,
               ncr: s.ncr ? <StatusPill status="NCR open" tone="blocked">{s.ncr}</StatusPill> : '–',
               flag: s.flags ? <StatusPill status="to be arranged" tone="due">{s.flags}</StatusPill> : '–',

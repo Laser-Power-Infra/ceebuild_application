@@ -2,31 +2,59 @@
 // inspection call (e.g. Lanarsy PO 112 – first offer) get priority 1, and a mark can be pushed at one stage only
 // ("stage-wise priority marking"). Table mark_stage_priority (order_id, mark_no, stage NULL = all stages, priority 1 =
 // highest). Used before the order's own priority (High / Normal / Low) in the daily plan / cutting optimizer, the Stage
-// entry lists and the machine plan queue. Pure functions, tests in tests/markPriority.test.ts.
+// entry lists and the machine plan queue, and (10-12-2026) the galvanising OUT pick list, the inspection call marks,
+// packing and dispatch – one resolution for all of them in src/lib/planning/stagePriority.ts (stagePriority /
+// sortStageRows). Pure functions, tests in tests/markPriority.test.ts and tests/stagePriority.test.ts.
 
 /** Highest priority level (1 = first); levels 1..MAX_MARK_PRIORITY. */
 export const MAX_MARK_PRIORITY = 5;
 
-/** Stages a priority can be set for (NULL / '' = all stages). Cutting covers both cut operations. */
+/**
+ * Stages a priority can be set for (NULL / '' = all stages). Cutting covers both cut operations. From galvanising OUT on
+ * (backlog 3.9 extension, Puja 08/09-12-2026: "stage wise priority marking") the stages are per mark, not per machine:
+ * galvanising OUT pick list, inspection call (marks offered), packing list, dispatch.
+ */
 export const PRIORITY_STAGES = [
   { key: 'CUTTING', label: 'Cutting' },
-  { key: 'PUNCHING', label: 'Punching' },
-  { key: 'DRILLING', label: 'Drilling' },
+  { key: 'PUNCHING', label: 'Punching (holing)' },
+  { key: 'DRILLING', label: 'Drilling (holing)' },
   { key: 'NOTCHING', label: 'Notching' },
   { key: 'BENDING', label: 'Bending' },
   { key: 'WELDING', label: 'Welding' },
+  { key: 'ANNEALING', label: 'Annealing' },
   { key: 'THREADING', label: 'Threading' },
   { key: 'NUMBERING', label: 'Marking / numbering' },
+  { key: 'GALVANISING', label: 'Galvanising OUT' },
+  { key: 'INSPECTION', label: 'Inspection call' },
+  { key: 'PACKING', label: 'Packing' },
+  { key: 'DISPATCH', label: 'Dispatch' },
 ] as const;
+
+export type PriorityStage = (typeof PRIORITY_STAGES)[number]['key'];
 
 const STAGE_KEYS = new Set<string>(PRIORITY_STAGES.map((s) => s.key));
 
-/** Stage key of an operation: CROPPING / SHEARING / CUTTING = CUTTING; '' / null / ALL = all stages (null). */
+/** Other names of a stage (operations, screens, spellings) -> its key. */
+const STAGE_ALIAS: Record<string, string> = {
+  CROPPING: 'CUTTING',
+  SHEARING: 'CUTTING',
+  CUT: 'CUTTING',
+  MARKING: 'NUMBERING',
+  STAMPING: 'NUMBERING',
+  GALV: 'GALVANISING',
+  GALV_OUT: 'GALVANISING',
+  GALVANIZING: 'GALVANISING',
+  GALVANISING_OUT: 'GALVANISING',
+  CALL: 'INSPECTION',
+  INSPECTION_CALL: 'INSPECTION',
+  DESPATCH: 'DISPATCH',
+};
+
+/** Stage key of an operation: CROPPING / SHEARING / CUTTING = CUTTING, GALV = GALVANISING …; '' / null / ALL = all stages (null). */
 export function priorityStageKey(op: string | null | undefined): string | null {
-  const s = String(op ?? '').trim().toUpperCase();
+  const s = String(op ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
   if (!s || s === 'ALL') return null;
-  if (s === 'CROPPING' || s === 'SHEARING' || s === 'CUTTING') return 'CUTTING';
-  return s;
+  return STAGE_ALIAS[s] ?? s;
 }
 
 /** A stage value from a form: null = all stages; throws on an unknown stage. */
@@ -84,11 +112,16 @@ export function buildMarkPriorityMap(rows: readonly MarkPriorityRow[]): MarkPrio
  * Without a stage (whole-mark view): the all-stages priority, else null.
  */
 export function markPriorityAt(map: MarkPriorityMap | null | undefined, orderId: number, markNo: string, stage?: string | null): number | null {
+  return markPriorityEntry(map, orderId, markNo, stage)?.priority ?? null;
+}
+
+/** As markPriorityAt, with where it came from: `stageOnly` = set for this stage, else the all-stages priority. */
+export function markPriorityEntry(map: MarkPriorityMap | null | undefined, orderId: number, markNo: string, stage?: string | null): { priority: number; stageOnly: boolean } | null {
   const m = map?.get(mk(orderId, markNo));
   if (!m) return null;
   const s = priorityStageKey(stage ?? null);
-  if (s !== null && m.has(s)) return m.get(s)!;
-  return m.get('') ?? null;
+  if (s !== null && m.has(s)) return { priority: m.get(s)!, stageOnly: true };
+  return m.has('') ? { priority: m.get('')!, stageOnly: false } : null;
 }
 
 /** Highest (smallest) priority of a mark at any stage, null = none (machine plan / overview). */

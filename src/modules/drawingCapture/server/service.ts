@@ -501,6 +501,8 @@ export async function releaseCapture(id: number, replaceBom: boolean, user: Auth
   if (current && !replaceBom) throw new UserError(`The order already has a BOM (${current.fileName}, ${current.status}). Confirm to replace it with this drawing BOM as the new version.`);
   const dws = await prisma.generatedDrawing.findMany({ where: { captureId: id, kind: 'PART', status: { not: 'SUPERSEDED' } }, select: { markNo: true, drawingNo: true } });
   const saleRules = await (await import('@/modules/bom/server/saleItems')).loadSaleItemRules();
+  const hdr = ((r.capture as unknown as CaptureResult) ?? blankCapture()).header.drawingNo;
+  const clientDrawingNo = hdr?.value && (hdr.confidence ?? 0) >= LOW_CONFIDENCE ? String(hdr.value).trim().slice(0, 150) : null;
   let saleLines: import('@/lib/bom/saleItems').SaleLine[] = [];
   const res = await prisma.$transaction(
     async (tx) => {
@@ -524,7 +526,9 @@ export async function releaseCapture(id: number, replaceBom: boolean, user: Auth
           kgPerM: l.kgPerM,
           unitWtKg: l.unitWtKg,
           totalWtKg: l.totalWtKg,
-          raw: { Drawing: dws.find((d) => d.markNo === l.mark.toUpperCase())?.drawingNo ?? null, source: `drawing capture #${id}`, basis: l.basis } as Record<string, unknown>,
+          // Puja 10-12-2026: "Drawing" is the CLIENT's approved drawing no. (title block of the captured sheet, when read
+          // with confidence); our generated part drawing no. is kept apart as partDrawingNo – never the approved drawing.
+          raw: { Drawing: clientDrawingNo, partDrawingNo: dws.find((d) => d.markNo === l.mark.toUpperCase())?.drawingNo ?? null, source: `drawing capture #${id}`, basis: l.basis } as Record<string, unknown>,
         })),
         saleRules,
       );

@@ -1,4 +1,5 @@
 import { isAdminRole } from '@/lib/auth/session';
+import { BomChip } from '@/components/BomChip';
 import Link from 'next/link';
 import { getSessionUser } from '@/lib/auth/server';
 import { hubContext } from '@/lib/ui/hubServer';
@@ -87,7 +88,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
           <Tbl
             head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Client', 'क्लाइंट'), tr(lang, 'Pcs ready', 'तैयार पीस'), 'kg', tr(lang, 'Marks', 'मार्क'), tr(lang, 'Blocks the offer', 'रुकावट'), tr(lang, 'Open calls', 'खुली कॉल'), '']}
             rows={rows.map((r) => [
-              <b key="o">{r.poNumber}</b>,
+              <span key="o"><b>{r.poNumber}</b> <BomChip orderId={r.orderId} /></span>,
               r.client ?? '–',
               <b key="p">{r.availablePcs}</b>,
               r.availableKg ? r.availableKg.toLocaleString('en-IN') : '–',
@@ -114,7 +115,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
           <Tbl
             head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Client', 'क्लाइंट'), tr(lang, 'Pcs ready', 'तैयार पीस'), tr(lang, 'Open items', 'बाकी'), '']}
             rows={rows.map((r) => [
-              <b key="o">{r.poNumber}</b>,
+              <span key="o"><b>{r.poNumber}</b> <BomChip orderId={r.orderId} /></span>,
               r.client ?? '–',
               r.availablePcs,
               r.blockers.length ? <span key="b" style={{ color: 'var(--bad)' }}>{r.blockers.join(' · ')}</span> : '–',
@@ -137,7 +138,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
             rows={qaps.map((q) => [
               <b key="n">{q.qapNo}</b>,
               q.rev,
-              q.order.poNumber,
+              <span key="po">{q.order.poNumber} <BomChip orderId={q.orderId} /></span>,
               `${q.template.templateId} v${q.template.version}`,
               <Chip key="s" s={q.status === 'APPROVED' ? 'green' : q.status === 'COMMENTS_RECEIVED' ? 'red' : 'amber'}>{q.status.replace(/_/g, ' ')}</Chip>,
               isAdminRole(user?.role) ? (
@@ -161,7 +162,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
           <Tbl
             head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Call', 'कॉल'), tr(lang, 'Call date', 'तारीख'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Inspector', 'इंस्पेक्टर'), tr(lang, 'Inspected', 'जाँच हुई'), 'MICC', '']}
             rows={calls.map((c) => [
-              <b key="o">{c.poNumber}</b>,
+              <span key="o"><b>{c.poNumber}</b> <BomChip orderId={c.orderId} /></span>,
               c.callNo ?? `#${c.id}`,
               dmy(c.callDate),
               <Chip key="s" s={DONE.includes(c.status) ? 'green' : 'amber'}>{c.status}</Chip>,

@@ -1,6 +1,7 @@
 'use client';
 
 import { GalvEntryPane } from './GalvEntryPane';
+import { BomChip } from '@/components/BomChip';
 import { useCallback, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
@@ -178,6 +179,13 @@ export function GalvLotsPage({ role, lotNos = {}, initial }: { role: string; /**
                   <span>
                     {lotNos[l.id] && <b className="mr-1 text-blue-900">{lotNos[l.id]}</b>}
                     <span className={lotNos[l.id] ? 'text-xs text-slate-600' : 'font-bold'}>{l.challanNo}</span>
+                  </span>
+                ),
+                // Puja 10-12-2026: BOM status + link of the lot's order.
+                order: (
+                  <span className="flex flex-col items-start gap-0.5">
+                    {l.poNumber}
+                    <BomChip orderId={l.orderId} />
                   </span>
                 ),
                 sent: kg(l.figures.blackSentKg),

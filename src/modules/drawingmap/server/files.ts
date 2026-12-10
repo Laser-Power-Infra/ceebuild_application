@@ -163,7 +163,7 @@ export async function saveDrawingFile(f: NewFile, user: AuthUser | null) {
  * Drawings that came with the PO (order_documents kind DRAWING) become approved drawing files when
  * the file name carries a known drawing no. Runs when the mapping / PO documents are opened.
  */
-export async function syncOrderDocuments(orderId: number) {
+export async function syncOrderDocuments(orderId: number, user: AuthUser | null = null) {
   const docs = await prisma.orderDocument.findMany({ where: { orderId, kind: 'DRAWING', s3Key: { not: null } }, select: { id: true, fileName: true, s3Key: true, mimeType: true, sizeBytes: true } });
   if (docs.length === 0) return 0;
   const done = new Set((await prisma.drawingFile.findMany({ where: { orderDocumentId: { in: docs.map((d) => d.id) } }, select: { orderDocumentId: true } })).map((d) => d.orderDocumentId));
@@ -171,7 +171,7 @@ export async function syncOrderDocuments(orderId: number) {
   const known = await knownDrawingNos(orderId);
   // Rule step (Puja 07-12-2026): rows stored earlier under their file name are re-checked against the master + the
   // order's BOM drawing nos. and relabelled when the name now matches (edit_logs).
-  const recheck = async () => (await relabelByFileName(orderId, null, known).catch(() => ({ relabelled: [] }))).relabelled.length;
+  const recheck = async () => (await relabelByFileName(orderId, user, known).catch(() => ({ relabelled: [] }))).relabelled.length;
   if (todo.length === 0) return recheck();
   let n = 0;
   for (const d of todo) {
@@ -183,7 +183,7 @@ export async function syncOrderDocuments(orderId: number) {
     try {
       await saveDrawingFile(
         { kind: gtp ? 'GTP' : 'APPROVED', orderId, approvedDrawingId: null, drawingNo, basisDrawingNo: null, revision: p.revision ?? '0', sheet: p.sheet, marks: [], fileName: d.fileName, s3Key: d.s3Key!, mimeType: d.mimeType, sizeBytes: d.sizeBytes, source: 'ORDER_DOCUMENT', orderDocumentId: d.id },
-        null,
+        user,
       );
       n++;
     } catch {
@@ -269,6 +269,10 @@ export async function orderDrawingDocs(orderId: number, drawingNos: string[], it
       label: 'Approved drawings',
       docs: [
         ...relevant.filter((f) => f.kind === 'APPROVED').map(fileDoc),
+        // Client drawings attached to confirm (Puja 10-12-2026): drawing no. / revision not clear – never counted approved.
+        ...relevant
+          .filter((f) => f.kind === 'APPROVED_TO_CONFIRM' && f.status === 'CURRENT')
+          .map((f) => ({ key: `f${f.id}`, title: `Approved drawing (to confirm) – ${f.fileName}`, revision: null, superseded: false, href: fileLink(f.id), note: 'drawing no. / revision to confirm (Confirm drawing no. / rev on the BOM / part drawings)' })),
         ...docs.filter((d) => d.kind === 'DRAWING' && d.s3Key && !fromDrawingDocs.has(d.id)).map((d) => ({ key: `d${d.id}`, title: d.fileName, revision: null, superseded: false, href: attach(d.s3Key!), note: 'drawing no. not recognised in the file name – not linked to BOM lines' })),
       ],
     },

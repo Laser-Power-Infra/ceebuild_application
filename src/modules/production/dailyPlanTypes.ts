@@ -182,6 +182,8 @@ export interface EntryLine {
   cardLineId: number;
   cardNo: string;
   cardDate: string;
+  /** Order of the card line (BOM chip, Puja 10-12-2026). */
+  orderId?: number;
   poNumber: string;
   markNo: string;
   /** Part No. (4P-5 / BO-n / JB-n) shown next to the mark when set. */
@@ -191,6 +193,9 @@ export interface EntryLine {
   cutLengthMm: number;
   operation: string;
   opLabel: string;
+  /** The mark's own route on the card line (cutting first, stage order) – Stage entry shows it per line item (backlog 3.4). */
+  route?: { op: string; label: string }[];
+  routeSource?: string | null;
   plannedPcs: number;
   made: number;
   balance: number;

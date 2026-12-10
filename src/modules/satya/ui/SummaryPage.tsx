@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { useRouter } from 'next/navigation';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -129,6 +130,7 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
             {r.poNumber}
           </button>
           {r.markNo && <span className="block text-[11px] text-slate-500">{r.markNo}</span>}
+          <BomChip orderId={r.orderId} />
         </span>
       ) : (
         <span className="text-slate-500">Free{r.markNo ? <span className="block text-[11px]">{r.markNo}</span> : null}</span>
@@ -178,6 +180,7 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
             {o.poNumber}
           </button>
           <span className="block text-[11px] text-slate-500">{o.party}</span>
+          <BomChip orderId={o.orderId} />
         </span>
       ),
       pct: (

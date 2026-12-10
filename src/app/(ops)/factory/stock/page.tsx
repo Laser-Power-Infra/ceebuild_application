@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { BomChip } from '@/components/BomChip';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { getSessionUser } from '@/lib/auth/server';
@@ -125,7 +126,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                 <b key="p">{r.pcs}</b>,
                 r.kg.toLocaleString('en-IN', { maximumFractionDigits: 1 }),
                 <span key="o" className="flex flex-col">
-                  <span>{r.poNumber ? `${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}` : r.hold ? tr(lang, 'on hold', 'होल्ड') : tr(lang, 'free', 'फ्री')}</span>
+                  {r.poNumber ? (
+                    <span>
+                      {`${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}`}
+                      {r.orderId ? (
+                        <>
+                          {' '}
+                          <BomChip orderId={r.orderId} />
+                        </>
+                      ) : null}
+                    </span>
+                  ) : (
+                    <span>{r.hold ? tr(lang, 'on hold', 'होल्ड') : tr(lang, 'free', 'फ्री')}</span>
+                  )}
+                  {/* Stock first (Puja 10-12-2026): reserved / allocated to an order – PO + mark. */}
                   {refsOf(r).map((t) => (
                     <span key={t} className="small muted">{t}</span>
                   ))}

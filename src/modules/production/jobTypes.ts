@@ -127,6 +127,18 @@ export interface StartOption {
   jobs: { jobId: number; jobNo: string; poNumber: string; source: string; location: string | null; freeBars: number; pattern: number[]; remnantMm: number; marks: string[] }[];
 }
 
+/** Approved drawing of a job-card mark, printed next to its part drawing (Puja 10-12-2026). */
+export interface JobCardApproved {
+  /** "Approved drawing EPC-PD-2023-HT-011 r1" / "Approved drawing not available (…)". */
+  label: string;
+  href: string | null;
+  /** AVAILABLE = sheet on file; LETTER = approved by the client's letter, sheet to upload; MISSING = red. */
+  state: 'AVAILABLE' | 'LETTER' | 'MISSING';
+  uploadHref: string;
+  superseded: { revision: string; href: string }[];
+  toConfirm: { fileName: string; href: string; orderLevel: boolean }[];
+}
+
 export interface JobCardPrint {
   /** Open "NABL TEST TO BE ARRANGED" flags of the steel lots this card uses (never a block). */
   qaFlags: string[];
@@ -152,8 +164,8 @@ export interface JobCardPrint {
   scrapMm: number;
   /** Combined card: one per section + bar length, with every order's pieces (each tagged PO + mark). */
   combinedNo: string | null;
-  orders: { poNumber: string; client: string | null; projectRef: string | null; state: string | null }[];
-  lines: { poNumber: string; jobNo: string; cardNo: string; partDrawingId: number | null; assemblyDrawingId: number | null; markNo: string; partNo: string | null; drawingNo: string | null; drawingRev: string | null; memberName: string | null; lengthMm: number | null; pieces: number; steps: JobStep[]; holdReason: string | null; partCode: string | null }[];
+  orders: { id: number; poNumber: string; client: string | null; projectRef: string | null; state: string | null }[];
+  lines: { poNumber: string; jobNo: string; cardNo: string; partDrawingId: number | null; assemblyDrawingId: number | null; markNo: string; partNo: string | null; drawingNo: string | null; drawingRev: string | null; memberName: string | null; lengthMm: number | null; pieces: number; steps: JobStep[]; holdReason: string | null; partCode: string | null; approved?: JobCardApproved | null }[];
   /** Confirmed part codes on the card (cutting / punching / drilling / bending by part code), with the mark / PO split. */
   partCodes: { code: string; lengthMm: number | null; pieces: number; split: { poNumber: string; markNo: string; partNo: string | null; pieces: number }[] }[];
   /**

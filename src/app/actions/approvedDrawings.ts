@@ -22,6 +22,14 @@ export async function recordFirstOffAction(orderId: unknown, markNo: unknown, bl
 export async function findSheetsInPoDocsAction(orderId: unknown) {
   return write(async (user) => (await import('@/modules/drawingmap/server/titleLink')).findSheetsInPoDocs(toId(orderId, 'order'), user), { roles: rolesWith('production.edit'), fallback: 'Could not look for the sheets in the PO documents' });
 }
+/**
+ * "Confirm drawing no. / rev" of a client file attached to confirm (Puja 10-12-2026): Admin or the BOM owner, with a
+ * reason – the file becomes the approved drawing, the library row is added where missing, its marks are linked.
+ */
+export async function confirmApprovedFileAction(fileId: unknown, input: unknown) {
+  const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  return write(async (user) => (await import('@/modules/drawingmap/server/approvedLink')).confirmApprovedFile(toId(fileId, 'file'), o, user), { roles: rolesWith('bom.edit'), fallback: 'Could not confirm the drawing no. / revision' });
+}
 export async function overrideCardDrawingAction(cardId: unknown, reason: unknown) {
   return write((user) => overrideCardDrawing(toId(cardId, 'card'), reason, user), { roles: ['Admin'], fallback: 'Could not save the override' });
 }

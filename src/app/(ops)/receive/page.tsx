@@ -1,4 +1,5 @@
 import { ToValidateStrip } from '@/modules/drawingValidation/ui/ToValidateStrip';
+import { BomChip } from '@/components/BomChip';
 import { isAdminRole } from '@/lib/auth/session';
 import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
@@ -41,6 +42,9 @@ import { ENTRY_STAGES, pickStage } from '@/lib/factory/stageEntry';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
 import { CardEntryTable } from '@/modules/factory/ui/CardEntryTable';
 import { LineItemTable } from '@/modules/factory/ui/LineItemTable';
+import { GalvReadyTable } from '@/modules/factory/ui/GalvReadyTable';
+import { galvReadyView, stageCheckLines } from '@/modules/factory/server/stageFlow';
+import { istDay } from '@/lib/factory/stageFlow';
 import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 import { entryPeopleLists } from '@/modules/production/server/entryPeople';
 import { entriesByLine } from '@/modules/production/server/lineEntries';
@@ -85,7 +89,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   // Stock check over everything Management Review counts (Puja 06-12-2026).
   const chk = (home === 'stock' && (sp.stage ?? 'count') === 'count') || home === 'summary' ? await stockCheckView().catch(() => null) : null;
   const stage = pickStage(sp.stage);
-  const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
+  // Backlog 3.4: lines finished on the last 7 days come too (Completed section of the stage).
+  const stageLines = home === 'production' ? await entryLines({ operations: stage.ops, completedDays: 7 }).catch(() => []) : [];
+  const todayIst = istDay(new Date());
+  // Ready for galvanising (4.1) list and the stage's QA check lines (test grid on + Entry).
+  const galvView = home === 'production' && stage.view === 'galvReady' ? await galvReadyView().catch(() => null) : null;
+  const stageTestLines = home === 'production' ? await stageCheckLines(stage.ops).catch(() => ({})) : {};
+  const undoCtx = { user: { id: user?.id ?? 0, isAdmin }, today: todayIst };
   const rLog = home === 'purchase' && sp.tab === 'history' ? await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => []) : [];
   const sCards = home === 'production' ? await stageCards(stage.ops).catch(() => ({ cards: [], machines: [] })) : { cards: [], machines: [] };
   // Done-by names for the inline entry: fabrication contractors (party master) and active users.
@@ -93,7 +103,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const lineEntries = home === 'production' ? await entriesByLine([...stageLines.map((l) => l.cardLineId), ...sCards.cards.flatMap((c) => c.lineItems.map((l) => l.id))], [...new Set<string>(stage.ops)]).catch(() => ({})) : {};
   const waitingCut = home === 'production' ? await cutWaiting(stage.ops).catch(() => []) : [];
   const aq = home === 'indent' ? await approvalQueue().catch(() => ({ lines: [], orders: 0 })) : { lines: [], orders: 0 };
-  const stageLog = home === 'production' ? await productionEntryLog(stage.ops.length ? stage.ops : null).catch(() => []) : [];
+  const stageLog = home === 'production' && stage.ops.length ? await productionEntryLog(stage.ops).catch(() => []) : [];
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
   // Orders in hand date sort (user 05-12-2026): due (default) / PO / MC received / indent / production start; blanks last.
   const osort = cleanInHandSort(sp.osort);
@@ -431,13 +441,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             </div>
           )}
           {stage.ops.length > 0 && (
-            <Card title={stage.key !== 'cut' ? `${tr(lang, 'Line items at this stage (order · mark)', 'इस स्टेज की लाइन (ऑर्डर · मार्क)')} · ${stageLines.filter((l) => l.balance > 0).length}` : `${tr(lang, 'Cards for this stage', 'इस स्टेज के कार्ड')} · ${sCards.cards.length}${sCards.cards.some((c) => !c.machineId) ? ` · ${sCards.cards.filter((c) => !c.machineId).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
+            <Card title={stage.key !== 'cut' ? `${tr(lang, 'Line items at this stage (order · mark)', 'इस स्टेज की लाइन (ऑर्डर · मार्क)')} · ${stageLines.filter((l) => l.balance > 0).length}` : `${tr(lang, 'Bar cards for this stage', 'इस स्टेज के बार कार्ड')} · ${sCards.cards.filter((c) => !c.completed).length}${sCards.cards.some((c) => !c.machineId && !c.completed) ? ` · ${sCards.cards.filter((c) => !c.machineId && !c.completed).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
               {/* Puja 09-12-2026: inline "+ Entry" under every card row (one save for all marks of the card). */}
               {/* Puja 09-12-2026: cutting stays bar-wise; after cutting every stage works on order · mark line items. */}
               {stage.key === 'cut' ? (
-                <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} />
+                <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} undo={undoCtx} />
               ) : (
-                <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} />
+                <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} tests={stageTestLines} undo={undoCtx} />
               )}
               {sCards.machines.length > 0 && (
                 <p className="small" style={{ margin: '6px 0 0' }}>{tr(lang, 'Job card per machine (print):', 'मशीन जॉब कार्ड (प्रिंट):')} {sCards.machines.map((m) => <Link key={m.id} className="lnk" style={{ marginRight: 10 }} href={`/machine-card?m=${m.id}`} target="_blank">{m.code}</Link>)}</p>
@@ -445,13 +455,18 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               {sCards.machines.length === 0 && <p className="small" style={{ color: 'var(--bad)', margin: '6px 0 0' }}>{tr(lang, 'No working machine for this stage in the machine master – add one so cards get a machine.', 'इस स्टेज की कोई मशीन मास्टर में नहीं।')}</p>}
             </Card>
           )}
+          {stage.view === 'galvReady' && (
+            <Card title={`${tr(lang, 'Ready for galvanising – hold point 4.1 (order · mark)', 'गैल्वनाइजिंग के लिए तैयार – 4.1')} · ${galvView?.rows.length ?? 0}`} icon="card">
+              {galvView ? <GalvReadyTable rows={galvView.rows} atGalvaniser={galvView.atGalvaniser} isAdmin={isAdmin} today={todayIst} back={`/receive?home=production&stage=${stage.key}`} /> : <p className="small" style={{ color: 'var(--bad)' }}>{tr(lang, 'The list could not be read – reload the page.', 'सूची नहीं पढ़ी जा सकी।')}</p>}
+            </Card>
+          )}
           {waitingCut.length > 0 && (
             <Card title={`${tr(lang, 'Cut pieces in stock waiting for this stage (not on a card)', 'स्टॉक में कटे पीस – इस स्टेज के लिए')} · ${waitingCut.reduce((t, r) => t + r.waiting, 0)} pcs`} icon="stock">
               <Tbl
                 head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Cut', 'कटे'), tr(lang, 'Done here', 'यहाँ हुए'), tr(lang, 'Waiting', 'बाकी'), tr(lang, 'Enter pcs + sample check', 'पीस + सैंपल')]}
                 rows={waitingCut.map((w) => [
-                  w.poNumber,
-                  <span key="m">{w.markNo}{!w.routeKnown && <div className="small muted">{tr(lang, 'route not defined', 'रूट तय नहीं')}</div>}</span>,
+                  <span key="o">{w.poNumber} <BomChip orderId={w.orderId} /></span>,
+                  <span key="m"><PriorityBadge p={w.markPriority} title={w.priorityWhy} /> {w.markNo}{!w.routeKnown && <div className="small muted">{tr(lang, 'route not defined', 'रूट तय नहीं')}</div>}</span>,
                   `${w.section} × ${w.lengthMm ?? '–'}`,
                   w.cutPcs,
                   w.doneHere,
@@ -475,11 +490,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <p className="small muted" style={{ margin: '6px 0 0' }}>{tr(lang, 'Pieces cut outside a production card (old stock / catch-up) and assigned to the order. Each entry is booked to the order + mark (its BOM line) and shows in the log; never more than the pieces cut and waiting.', 'कार्ड के बाहर कटे पीस; ऑर्डर + मार्क पर बुक।')}</p>
             </Card>
           )}
+          {stage.ops.length > 0 && (
           <Card title={`${tr(lang, stage.en, stage.hi)} · ${tr(lang, 'pcs done today', 'आज के पीस')}`} icon="plan">
             <Tbl
               head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample length check', 'आज के पीस + सैंपल लंबाई जाँच')]}
-              rows={stageLines.map((l) => [
-                l.poNumber,
+              rows={stageLines.filter((l) => l.balance > 0 || (!!l.lastAt && istDay(l.lastAt) === todayIst)).map((l) => [
+                <span key="o">{l.poNumber} <BomChip orderId={l.orderId} /></span>,
                 <span key="m">
                   <PriorityBadge p={l.markPriority} /> {l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}
                   <div className="small muted">{l.cardNo}</div>
@@ -529,6 +545,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             <EntryLog rows={stageLog} admin={isAdminRole(user?.role)} canMap={edit || isAdminRole(user?.role)} deletable />
             <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Enter only the pieces done today with the sample check: measured length of the sampled piece (never copied), checked against the cut length (Costing Master tolerance); the weight is calculated from the actual kg/m weighed at incoming. A stage cannot take more than the previous stage has made; the app books it to the order and part. Sample Not OK = NCR to Puja.', 'सिर्फ़ आज के पीस भरें। पिछली स्टेज से ज़्यादा नहीं; ऑर्डर और पार्ट में ऐप ख़ुद जोड़ेगा।')}</p>
           </Card>
+          )}
         </>
       )}
       {home === 'stock' && phys && (

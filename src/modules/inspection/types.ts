@@ -132,7 +132,8 @@ export interface OrderInspectionView {
   };
   /** Marks of the latest BOM with ready / called / available qty. */
   /** partNo = Part No. (4P-5 / BO-n) shown next to the mark; supplyHold = DISCLAIMER line, on hold until the client confirms. */
-  marks: (MarkReadiness & { partNo: string | null; supplyHold: boolean })[];
+  /** markPriority / priorityWhy = stage priority at the inspection call (backlog 3.9: marks offered first = P1), "P1" badge, P1 first in the new-call list. */
+  marks: (MarkReadiness & { partNo: string | null; supplyHold: boolean; markPriority?: number | null; priorityWhy?: string })[];
   /** Pieces in the Inspection / MC register entered without a call (not split by mark). */
   clearedOutsideCalls: number;
   bomMissing: boolean;

@@ -12,6 +12,7 @@ import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { drawingKey, norm, type MappingRow } from '@/lib/drawingmap/mapping';
 import { approvalRefText, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
+import { toConfirmForMark, type ToConfirmFile } from '@/lib/drawingmap/toConfirm';
 import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type DrawingRef, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { applyChanges, featureOperations, fieldDiff, sameGeometry, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
@@ -1036,6 +1037,8 @@ export interface PartApprovalRow {
   qty: number | null;
   partDrawing: { label: string; url: string } | null;
   approvedDrawing: { label: string; url: string } | null;
+  /** Client files attached "to confirm" (unclear drawing no. / revision) for this mark or order-level (Puja 10-12-2026). */
+  approvedToConfirm?: ToConfirmFile[];
   status: PartApprovalStatus;
   statusText: string;
   approvedBy: string | null;
@@ -1127,6 +1130,8 @@ export async function partApprovalView(orderId: number, user: AuthUser): Promise
       qty: rows.reduce((t, r) => t + (r.totalQty ?? 0), 0) || null,
       partDrawing: cur ? { label: `${cur.drawingNo} r${cur.revision}`, url: drawingUrl(cur) } : null,
       approvedDrawing,
+      // Client files attached to this mark / the order "to confirm" (Puja 10-12-2026) – shown amber, never approved.
+      approvedToConfirm: toConfirmForMark(mapping.toConfirm ?? [], r0.markNo),
       status,
       statusText,
       approvedBy: v?.status === 'VALIDATED' ? v.validatedByName : null,

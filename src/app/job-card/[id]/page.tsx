@@ -5,6 +5,9 @@ import { PrintButton } from './PrintButton';
 import { markLabel } from '@/lib/assembly/partNo';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { orderMcHeader } from '@/modules/orders/server/mfgClearance';
+import { BomChip } from '@/components/BomChip';
+import { bomStatusFor } from '@/lib/bom/statusDb';
+import { bomPrintText, type BomStatus } from '@/lib/bom/chip';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Job card · Ceebuild' };
@@ -20,6 +23,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   if (!Number.isInteger(n) || n <= 0) notFound();
   const c = await jobCardPrint(n).catch(() => null);
   if (!c) notFound();
+  const bom = await bomStatusFor(c.orders.map((o) => o.id)).catch(() => new Map<number, BomStatus>());
   const bc = code39Bars(c.cardNo);
   const cell = 'border border-black px-1.5 py-1 align-top';
   return (
@@ -35,6 +39,20 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             PO <b>{c.poNumber}</b> · {c.client ?? ''} · Job {c.jobNo}
           </div>
           <div className="font-bold">{await orderMcHeader({ poNumbers: c.orders.map((o) => o.poNumber) })}</div>
+          {/* Puja 10-12-2026: BOM of the order(s) right after the MC line – text in print, the link on screen only. */}
+          {c.orders.map((o) => {
+            const s = bom.get(o.id);
+            if (!s) return null;
+            const po = c.orders.length > 1 ? o.poNumber : null;
+            return (
+              <div key={`bom-${o.id}`}>
+                <span className="hidden print:inline">{bomPrintText(s, { po })}</span>
+                <span className="no-print">
+                  <BomChip orderId={o.id} status={s} po={po} />
+                </span>
+              </div>
+            );
+          })}
           {c.orders.length > 1 && <div className="font-bold">COMBINED CARD – {c.section} @ {c.barLengthMm} mm for {c.orders.length} orders (each piece tagged with its PO and mark)</div>}
           {c.orders.map((o) => (
             <div key={o.poNumber}>
@@ -177,6 +195,15 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                         {l.partDrawingId && <a className="text-blue-700 underline" href={`/api/generated-drawings/${l.partDrawingId}`}>part drg</a>}{' '}
                         {l.assemblyDrawingId && <a className="text-blue-700 underline" href={`/api/generated-drawings/${l.assemblyDrawingId}`}>assembly drg</a>}
                       </div>
+                      {/* Approved drawing next to the part drawing (Puja 10-12-2026): latest revision, older ones superseded. */}
+                      {l.approved && (
+                        <div className={l.approved.state === 'MISSING' ? 'font-bold text-red-700' : l.approved.state === 'LETTER' ? 'text-amber-700' : ''}>
+                          {l.approved.href ? <a className="underline" href={l.approved.href}>{l.approved.label}</a> : l.approved.label}
+                          {l.approved.state !== 'AVAILABLE' && <span className="no-print"> – <a className="underline" href={l.approved.uploadHref}>upload</a></span>}
+                          {l.approved.superseded.map((s) => <span key={s.revision} className="no-print text-[9px] text-gray-500"> <a href={s.href}>r{s.revision} Superseded</a></span>)}
+                          {l.approved.toConfirm.map((f) => <div key={f.href} className="text-amber-700"><a className="underline" href={f.href}>Approved drawing (to confirm) – {f.fileName}</a>{f.orderLevel ? ' (order-level, to confirm)' : ''}</div>)}
+                        </div>
+                      )}
                       {l.holdReason && <div className="font-bold">HOLD: {l.holdReason}</div>}
                     </td>
                     <td className={cell} rowSpan={l.steps.length}>{l.memberName}</td>
