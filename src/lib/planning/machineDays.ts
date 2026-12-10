@@ -12,6 +12,7 @@
 
 import { OPERATION_LABELS, isOperation, type Operation } from './machines';
 import { compareMarkPriority } from './markPriority';
+import { comparePriorityKey } from './stagePriority';
 
 export type CapBasis = 'KG' | 'PCS';
 
@@ -113,6 +114,8 @@ export interface CellOrder {
   po: string;
   client: string | null;
   marks: string[];
+  /** Mark priority at this machine's stage per mark ("P1" badge, backlog 3.9); marks without one are not listed. */
+  prio?: Record<string, number>;
   kg: number;
   pcs: number;
 }
@@ -165,21 +168,25 @@ interface Acc {
 }
 const acc = (): Acc => ({ load: 0, waiting: 0, kg: 0, pcs: 0, orders: new Map() });
 
-function addOrder(a: Acc, it: DayItem, pcs: number) {
+function addOrder(a: Acc, it: DayItem, pcs: number, markPriority?: number | null) {
   const kg = pcs * (it.unitKg ?? 0);
   const o = a.orders.get(it.orderId) ?? { orderId: it.orderId, po: it.po, client: it.client, marks: [], kg: 0, pcs: 0 };
   if (!o.marks.includes(it.markNo)) o.marks.push(it.markNo);
+  if (markPriority) o.prio = { ...o.prio, [it.markNo]: Math.min(o.prio?.[it.markNo] ?? Infinity, markPriority) };
   o.kg += kg;
   o.pcs += pcs;
   a.orders.set(it.orderId, o);
 }
 
 const outOrders = (a: Acc): CellOrder[] =>
-  [...a.orders.values()].map((o) => ({ ...o, kg: Math.round(o.kg), pcs: Math.round(o.pcs) })).filter((o) => o.pcs > 0 || o.kg > 0).sort((x, y) => y.kg - x.kg || y.pcs - x.pcs);
+  [...a.orders.values()].map((o) => ({ ...o, kg: Math.round(o.kg), pcs: Math.round(o.pcs) })).filter((o) => o.pcs > 0 || o.kg > 0).sort((x, y) => bestPrio(x) - bestPrio(y) || y.kg - x.kg || y.pcs - x.pcs);
+
+/** Best mark priority of a cell order (orders with P1 marks listed first), Infinity = none. */
+const bestPrio = (o: CellOrder) => Math.min(Infinity, ...Object.values(o.prio ?? {}));
 
 /** Items in plan order: mark priority (P1 first), order priority (High first), due date, PO, mark. */
 export function sortItems(items: DayItem[]): DayItem[] {
-  return [...items].sort((a, b) => compareMarkPriority(a.markPriority, b.markPriority) || a.priority - b.priority ||(a.due ?? '9999').localeCompare(b.due ?? '9999') || a.po.localeCompare(b.po) || a.markNo.localeCompare(b.markNo));
+  return [...items].sort((a, b) => comparePriorityKey({ markPriority: a.markPriority ?? null, orderRank: a.priority, due: a.due }, { markPriority: b.markPriority ?? null, orderRank: b.priority, due: b.due }) || a.po.localeCompare(b.po) || a.markNo.localeCompare(b.markNo));
 }
 
 const EPS = 1e-9;
@@ -254,7 +261,7 @@ export function machineDays(input: { days: string[]; machines: DayMachine[]; ite
           c.load += take * per;
           c.pcs += take;
           c.kg += take * (r.it.unitKg ?? 0);
-          addOrder(c, r.it, take);
+          addOrder(c, r.it, take, s.markPriority);
         }
         const made = s.avail - left;
         s.avail = left;
@@ -281,7 +288,7 @@ export function machineDays(input: { days: string[]; machines: DayMachine[]; ite
         a.load += pcs * per;
         a.pcs += pcs;
         a.kg += pcs * (r.it.unitKg ?? 0);
-        addOrder(a, r.it, pcs);
+        addOrder(a, r.it, pcs, s.markPriority);
       });
     }
 

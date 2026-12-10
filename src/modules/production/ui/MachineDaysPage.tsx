@@ -7,6 +7,7 @@ import { OPERATION_LABELS, isOperation } from '@/lib/planning/machines';
 import { AlertTable, type AlertColumn } from '@/components/ui/AlertTable';
 import { McTag } from '@/modules/orders/ui/McTag';
 import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
+import { MarksWithPriority } from '@/modules/production/ui/MarkPriorityBadge';
 
 const dmy = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -159,7 +160,7 @@ export function MachineDaysPage({ data, error }: { data: MachineDayPlan | null; 
                     <div><McTag mc={mc.get(o.orderId)} orderId={o.orderId} /></div>
                   </td>
                   <td className="p-1">{o.client ?? '–'}</td>
-                  <td className="p-1">{o.marks.join(', ')}</td>
+                  <td className="p-1"><MarksWithPriority marks={o.marks} prio={o.prio} /></td>
                   <td className="p-1 tabular-nums">{n0(o.pcs)}</td>
                   <td className="p-1 tabular-nums">{o.kg > 0 ? `${n0(o.kg)} kg` : '–'}</td>
                 </tr>

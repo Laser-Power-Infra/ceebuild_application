@@ -37,7 +37,9 @@ import { orderPriorities, priorityRows, type OrderPriority } from './priority';
 import { sectionMachineMap } from './sectionMachines';
 import { mappedMachine } from '@/lib/factory/machineTypeBoard';
 import { markPriorityMap } from './markPriority';
-import { compareMarkPriority, markPriorityAt, sortByMarkPriority } from '@/lib/planning/markPriority';
+import { markPriorityAt } from '@/lib/planning/markPriority';
+import { rankStageRows, sortStageRows } from '@/lib/planning/stagePriority';
+import { stagePriorityCtx } from './stagePriority';
 import { markGates } from '@/modules/drawingValidation/server/service';
 import { stockMissingRows, type SmLot } from './stockMissing';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
@@ -1022,9 +1024,9 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       job: jobs?.get(o.id) ?? null,
     });
   }
-  const pr = (p: string | null) => (p === 'HIGH' ? 1 : p === 'LOW' ? 3 : 2);
-  // Ready work first (mark priority P1 first, then order priority), then waiting lines; a card / QR view keeps the stage order.
-  if (!cardNo && !q.cardLineId) return out.sort((a, b) => Number(b.ready > 0) - Number(a.ready > 0) || compareMarkPriority(a.markPriority, b.markPriority) || pr(a.priority) - pr(b.priority));
+  // Ready work first, each part in stage priority (sortStageRows: mark priority at this stage P1 first, then the card
+  // line's order priority High / Normal / Low); a card / QR view keeps the stage order.
+  if (!cardNo && !q.cardLineId) return sortStageRows(out, { key: (l) => ({ markPriority: l.markPriority, orderPriority: l.priority }) }).sort((a, b) => Number(b.ready > 0) - Number(a.ready > 0));
   return out;
 }
 
@@ -2074,12 +2076,11 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
   // Mark priority at this stage (backlog 3.9): P1 marks first on the card and cards with P1 marks first.
   const markPrio = await markPriorityMap([...new Set(ops.flatMap((o) => o.card.lines.map((l) => l.orderId)))]);
   const cards: StageCardRow[] = ops.map((o) => {
-    const lineItems = sortByMarkPriority(
+    const lineItems = sortStageRows(
       o.card.lines.map((l) => {
         const made = made2(l.id, o.operation);
         return { id: l.id, poNumber: l.poNumber, markNo: l.markNo, cutLengthMm: l.cutLengthMm, planned: l.plannedPcs, made, balance: Math.max(0, l.plannedPcs - made), markPriority: markPriorityAt(markPrio, l.orderId, l.markNo, o.operation) };
       }),
-      (l) => l.markPriority,
     );
     const best = lineItems.filter((l) => l.balance > 0 && l.markPriority !== null).map((l) => l.markPriority!);
     return {
@@ -2103,10 +2104,10 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
       markPriority: best.length ? Math.min(...best) : null,
     };
   });
-  return { machines, cards: sortByMarkPriority(cards, (c) => c.markPriority) };
+  return { machines, cards: sortStageRows(cards) };
 }
 
-export interface CutWaitingRow { orderId: number; poNumber: string; markNo: string; sectionKey: string | null; section: string; lengthMm: number | null; cutPcs: number; doneHere: number; waiting: number; routeKnown: boolean }
+export interface CutWaitingRow { orderId: number; poNumber: string; markNo: string; sectionKey: string | null; section: string; lengthMm: number | null; cutPcs: number; doneHere: number; waiting: number; routeKnown: boolean; markPriority?: number | null; priorityWhy?: string }
 
 /**
  * Cut pieces (assigned to an order) waiting for this stage that are NOT on a production card line (old stock / catch-up /
@@ -2181,7 +2182,10 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
     if (waiting <= 0) continue;
     out.push({ orderId: Number(oid), poNumber: O.get(Number(oid)) ?? '', markNo: mark, sectionKey: v.sectionKey, section: v.sectionKey ? (sm.get(v.sectionKey) ?? v.sectionKey) : '–', lengthMm: v.lengthMm, cutPcs: v.done[0], doneHere: v.done[here], waiting, routeKnown: known });
   }
-  return out.sort((a, b) => a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
+  out.sort((a, b) => a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
+  // Stage priority (backlog 3.9): P1 marks first, then the order priority (Admin's, else the forecast), with a "P1" badge.
+  const ctx = await stagePriorityCtx<CutWaitingRow>(out.map((r) => r.orderId), operations[0]);
+  return rankStageRows(out, ctx).map(({ row, priority }) => ({ ...row, markPriority: priority.markPriority, priorityWhy: priority.why }));
 }
 
 export interface MachineJobRow { cardNo: string; planNo: string; planStatus: string; cardDate: string; seq: number; operation: string; section: string; barLengthMm: number; bars: number; lines: { poNumber: string; markNo: string; partCode: string | null; cutLengthMm: number; planned: number; made: number; lineId: number }[] }

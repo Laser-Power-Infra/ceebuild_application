@@ -13,6 +13,7 @@
 
 import { bestFill, consumedMm } from './lotMapping';
 import type { Operation } from './machines';
+import { comparePriorityKey } from './stagePriority';
 
 /** One open BOM line of the section (demand still to cut). */
 export interface OpenLine {
@@ -49,9 +50,8 @@ export function sortOpen<T extends OpenLine>(lines: T[]): T[] {
   return [...lines].sort(
     (a, b) =>
       a.reservedRank - b.reservedRank ||
-      (a.markPriority ?? Infinity) - (b.markPriority ?? Infinity) ||
-      (a.priority ?? Infinity) - (b.priority ?? Infinity) ||
-      last(a.deliveryDue).localeCompare(last(b.deliveryDue)) ||
+      // One priority rule for every stage (src/lib/planning/stagePriority.ts): mark priority at cutting, order priority, due.
+      comparePriorityKey({ markPriority: a.markPriority ?? null, orderRank: a.priority, due: a.deliveryDue }, { markPriority: b.markPriority ?? null, orderRank: b.priority, due: b.deliveryDue }) ||
       last(a.planDate).localeCompare(last(b.planDate)) ||
       a.orderId - b.orderId ||
       a.key.localeCompare(b.key, undefined, { numeric: true }),

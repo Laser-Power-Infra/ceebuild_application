@@ -451,7 +451,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Cut', 'कटे'), tr(lang, 'Done here', 'यहाँ हुए'), tr(lang, 'Waiting', 'बाकी'), tr(lang, 'Enter pcs + sample check', 'पीस + सैंपल')]}
                 rows={waitingCut.map((w) => [
                   w.poNumber,
-                  <span key="m">{w.markNo}{!w.routeKnown && <div className="small muted">{tr(lang, 'route not defined', 'रूट तय नहीं')}</div>}</span>,
+                  <span key="m"><PriorityBadge p={w.markPriority} title={w.priorityWhy} /> {w.markNo}{!w.routeKnown && <div className="small muted">{tr(lang, 'route not defined', 'रूट तय नहीं')}</div>}</span>,
                   `${w.section} × ${w.lengthMm ?? '–'}`,
                   w.cutPcs,
                   w.doneHere,

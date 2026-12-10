@@ -18,6 +18,7 @@ import {
 } from '@/app/actions/packing';
 import type { PackingListView } from '../server';
 import { CopiesCell } from '@/modules/registers/ui/CopyUpload';
+import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 
 type Sources = { calls: { id: number; label: string }[]; dis: { id: number; label: string }[]; dispatches: { id: number; label: string }[] };
 
@@ -181,6 +182,7 @@ function PackingEditor({ list, canEdit, onSaved, onError }: { list: PackingListV
                   <td className="px-2 py-1">{l.slNo}</td>
                   <td className="px-2 py-1">{l.partNo ?? ''}</td>
                   <td className="px-2 py-1 font-medium">
+                    {l.markPriority ? <><PriorityBadge p={l.markPriority} title={l.priorityWhy} />{' '}</> : null}
                     {l.markNo}
                     {l.exMark && <span className="ml-1 text-[11px] font-normal text-slate-500" title="Galvanised parts reused from store (old mark)">({l.exMark})</span>}
                   </td>

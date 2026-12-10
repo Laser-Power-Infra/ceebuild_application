@@ -26,7 +26,14 @@ test('stage keys: cutting covers cropping / shearing; empty = all stages; unknow
   assert.equal(priorityStageKey('ALL'), null);
   assert.equal(parsePriorityStage('Bending'), 'BENDING');
   assert.equal(parsePriorityStage(null), null);
-  assert.throws(() => parsePriorityStage('GALVANISING'));
+  // 10-12-2026: the stages after fabrication take a priority too (galvanising OUT, inspection call, packing, dispatch).
+  assert.equal(parsePriorityStage('Galvanising'), 'GALVANISING');
+  assert.equal(parsePriorityStage('galv out'), 'GALVANISING');
+  assert.equal(parsePriorityStage('inspection call'), 'INSPECTION');
+  assert.equal(parsePriorityStage('PACKING'), 'PACKING');
+  assert.equal(parsePriorityStage('despatch'), 'DISPATCH');
+  assert.equal(parsePriorityStage('marking'), 'NUMBERING');
+  assert.throws(() => parsePriorityStage('PAINTING'));
   assert.equal(stagePriorityLabel(null), 'All stages');
   assert.equal(stagePriorityLabel('NUMBERING'), 'Marking / numbering');
 });
