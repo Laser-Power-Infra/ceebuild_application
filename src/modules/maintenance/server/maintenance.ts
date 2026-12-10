@@ -41,6 +41,7 @@ import { MAIL_JOBCARDS_33_INPUT_HELP, MAIL_JOBCARDS_33_LABEL, runMailJobCards33 
 import { ORDER29_LABEL, runOrder29Drawings } from './jobOrder29Drawings';
 import { ZINC_MAP_LABEL, runZincMap } from './jobZincMap';
 import { ABS_PARTS_INPUT_HELP, ABS_PARTS_LABEL, runAbsPartsReuse } from './jobAbsPartsReuse';
+import { PART_DRAWINGS_INPUT_HELP, PART_DRAWINGS_LABEL, runPartDrawings1012 } from './jobPartDrawings1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -105,6 +106,14 @@ export const JOBS = {
     tag: 'order29-drawings',
     input: 'library=create – also make the Approved Drawing Library row RDSS/ASSAM/22 (APPROVED, sheet = the file found; only when the file is found; its line list / hole details are then entered from the sheet). Empty = file linked to both orders at order level only.',
     backup: ['drawing_files', 'bom_pieces', 'section_master', 'item_master', 'approved_drawings'],
+  },
+  PART_DRAWINGS_1012: {
+    label: PART_DRAWINGS_LABEL,
+    files: [] as string[],
+    run: runPartDrawings1012,
+    tag: 'part-drawings-1012',
+    input: PART_DRAWINGS_INPUT_HELP,
+    backup: ['drawing_files', 'bom_pieces', 'admin_tasks'],
   },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -419,6 +428,23 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const iids = await ids('item_master');
         if (bim && iids.length) im = (await c.query(`UPDATE item_master x SET status = b.status, section_key = b.section_key, confirmed_by = b.confirmed_by, confirmed_at = b.confirmed_at, updated_at = now() FROM ${bim} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [iids])).rowCount ?? 0;
         done.push(`${df.rowCount} linked drawing row(s) and ${ad.rowCount} library row(s) deleted; ${bp} BOM line(s), ${sm + (sn.rowCount ?? 0)} section master row(s) (${sn.rowCount} added deleted) and ${im} item(s) restored (BOM issue flags refresh on the next re-check / Correct BOM)`);
+      }
+      // Part drawings (PART_DRAWINGS_1012): drawing files the run made go (part-drawing sheets, assembly drawings + their
+      // compressed copies; a row they superseded is CURRENT again from the run's copy); BOM line assembly prefix / part
+      // no. / supply hold set by the assembly step come back from the copy; the run's open validation tasks go. The PDFs
+      // stay in S3 (unlinked); validations made on the deleted sheets stay (audit).
+      if (r.job === 'PART_DRAWINGS_1012') {
+        const made = (await c.query<{ id: number }>("SELECT id FROM drawing_files WHERE uploaded_by_name = $1 AND source = 'GENERATED' AND kind IN ('PRODUCTION', 'ASSEMBLY', 'ASSEMBLY_LITE')", [r.run_user])).rows.map((x) => x.id);
+        const bdf = bk('drawing_files');
+        let back = 0;
+        if (bdf && made.length)
+          back = (await c.query(`UPDATE drawing_files x SET status = b.status, superseded_by_id = b.superseded_by_id FROM ${bdf} b WHERE x.id = b.id AND x.superseded_by_id = ANY($1::int[])`, [made])).rowCount ?? 0;
+        const df = made.length ? await c.query('DELETE FROM drawing_files WHERE id = ANY($1::int[])', [made]) : { rowCount: 0 };
+        const bbp = bk('bom_pieces');
+        const pids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'bom_pieces' AND strpos(user_name, $1) = 1`, [r.run_user])).rows.map((x) => x.id);
+        const bp = bbp && pids.length ? ((await c.query(`UPDATE bom_pieces x SET assembly_prefix = b.assembly_prefix, part_no = b.part_no, supply_hold = b.supply_hold, supply_hold_reason = b.supply_hold_reason FROM ${bbp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [pids])).rowCount ?? 0) : 0;
+        const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'PART_DRAWING_VALIDATE'", [r.run_user]);
+        done.push(`${df.rowCount} generated drawing file(s) deleted (${back} superseded row(s) current again), ${bp} BOM line(s) back to their assembly prefix / part no. / supply hold, ${tk.rowCount} open validation task(s) deleted (closed ones kept)`);
       }
       // RM lot allocation (LOT_ALLOC_0612): the rows the run wrote go (the lots fall back to their receipt's order).
       if (r.job === 'LOT_ALLOC_0612' && (await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
