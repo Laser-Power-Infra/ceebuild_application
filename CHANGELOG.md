@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Stage entry › Cutting: column "Remaining balance" (10-12-2026, Puja)
+- Factory › Stage entry › Cutting, table "pcs done today": the column "Ready now" is renamed "Remaining balance" and shows planned − done of the card line. Later stages keep "Ready now" (pieces ready from the previous stage).
+- Code: src/app/(ops)/receive/page.tsx.
+
 ### Stage entry: the Save result shows inside the + Entry form (10-12-2026, fix – factory could not see why an entry was not saved)
 - Factory › Stage entry (cutting card and later-stage lines): after Save the page comes back to the same + Entry form, opened, with "Not saved – <reason>" (red) or the saved message (green) inside it, instead of only a banner at the top of the page. Form actions keep the #anchor of their back link.
 - Cutting card "Print" link is a plain link (it was prefetched as a page and answered 400 in the browser console).

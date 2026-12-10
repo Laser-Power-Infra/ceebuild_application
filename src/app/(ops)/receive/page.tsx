@@ -493,7 +493,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           {stage.ops.length > 0 && (
           <Card title={`${tr(lang, stage.en, stage.hi)} · ${tr(lang, 'pcs done today', 'आज के पीस')}`} icon="plan">
             <Tbl
-              head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample length check', 'आज के पीस + सैंपल लंबाई जाँच')]}
+              head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), stage.key === 'cut' ? tr(lang, 'Remaining balance', 'बाकी बैलेंस') : tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample length check', 'आज के पीस + सैंपल लंबाई जाँच')]}
               rows={stageLines.filter((l) => l.balance > 0 || (!!l.lastAt && istDay(l.lastAt) === todayIst)).map((l) => [
                 <span key="o">{l.poNumber} <BomChip orderId={l.orderId} /></span>,
                 <span key="m">
@@ -512,7 +512,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 `${l.sectionLabel} × ${l.cutLengthMm}`,
                 l.plannedPcs,
                 l.made,
-                <b key="r">{l.ready}</b>,
+                <b key="r">{stage.key === 'cut' ? l.balance : l.ready}</b>,
                 l.ready > 0 ? (
                   <form key="f" action={saveStageEntryForm} className="flex gap-1">
                     <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
