@@ -68,7 +68,7 @@ type Tab = 'enter' | 'check' | 'tc' | 'history';
  * PO / indent lines in the background and shows the result back (length check, balance, TC pending).
  * Layout rule: one table per tab, never stacked.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string; osort?: string; odir?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string; op?: string; ln?: string; osort?: string; odir?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
@@ -445,9 +445,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               {/* Puja 09-12-2026: inline "+ Entry" under every card row (one save for all marks of the card). */}
               {/* Puja 09-12-2026: cutting stays bar-wise; after cutting every stage works on order · mark line items. */}
               {stage.key === 'cut' ? (
-                <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} undo={undoCtx} />
+                <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} undo={undoCtx} msg={sp.msg ?? null} openOp={Number(sp.op) || null} />
               ) : (
-                <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} tests={stageTestLines} undo={undoCtx} />
+                <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} tests={stageTestLines} undo={undoCtx} msg={sp.msg ?? null} openLine={sp.ln ?? null} />
               )}
               {sCards.machines.length > 0 && (
                 <p className="small" style={{ margin: '6px 0 0' }}>{tr(lang, 'Job card per machine (print):', 'मशीन जॉब कार्ड (प्रिंट):')} {sCards.machines.map((m) => <Link key={m.id} className="lnk" style={{ marginRight: 10 }} href={`/machine-card?m=${m.id}`} target="_blank">{m.code}</Link>)}</p>

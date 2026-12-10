@@ -43,7 +43,7 @@ async function run(fd: FormData, roles: Role[], fn: Fn) {
   const msg = r.success ? (r.data || 'Saved.') : `ERR:${r.error}`;
   const u = new URL(back, 'http://x');
   u.searchParams.set('msg', msg.slice(0, 600));
-  redirect(u.pathname + u.search);
+  redirect(u.pathname + u.search + u.hash);
 }
 const id = (v: unknown) => Number(v) || 0;
 

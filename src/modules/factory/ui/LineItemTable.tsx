@@ -29,6 +29,8 @@ export function LineItemTable({
   entries,
   tests,
   undo,
+  msg = null,
+  openLine = null,
 }: {
   lines: EntryLine[];
   entries: Record<string, LineEntry[]>;
@@ -41,6 +43,9 @@ export function LineItemTable({
   /** QA check lines per operation of this stage (test grid). */
   tests: Record<string, CheckLine[]>;
   undo: Omit<UndoCtx, 'back'>;
+  /** Result of the last Save (?msg=, "ERR:" = refused) and the line it belongs to (?ln=<card line>-<operation>). */
+  msg?: string | null;
+  openLine?: string | null;
 }) {
   const back = `/receive?home=production&stage=${stageKey}`;
   const today = undo.today;
@@ -110,15 +115,20 @@ export function LineItemTable({
                 can ? (
                   <tr key={`e${l.cardLineId}-${l.operation}`}>
                     <td colSpan={head.length} style={{ padding: 0, borderTop: 'none' }}>
-                      <details style={{ background: '#f8fafc', borderLeft: '3px solid #c2410c', padding: '0 10px' }}>
+                      <details id={`entry-${l.cardLineId}-${l.operation}`} open={openLine === `${l.cardLineId}-${l.operation}`} style={{ background: '#f8fafc', borderLeft: '3px solid #c2410c', padding: '0 10px' }}>
                         <summary style={{ cursor: 'pointer', padding: '6px 0', fontWeight: 700, color: '#c2410c' }}>
                           + Entry{' '}
                           <span style={{ fontWeight: 400, color: '#334155' }}>
                             – {stageLabel} · {l.poNumber} · {l.markNo} · {l.ready} pcs available
                           </span>
                         </summary>
+                        {openLine === `${l.cardLineId}-${l.operation}` && msg ? (
+                          <p role="status" style={{ margin: '6px 0 0', padding: '6px 8px', borderRadius: 6, fontWeight: 700, background: msg.startsWith('ERR:') ? '#fee2e2' : '#dcfce7', color: msg.startsWith('ERR:') ? '#991b1b' : '#166534' }}>
+                            {msg.startsWith('ERR:') ? `Not saved – ${msg.slice(4)}` : msg}
+                          </p>
+                        ) : null}
                         <form action={saveCardEntryForm} style={{ display: 'grid', gap: 8, padding: '6px 0 12px' }}>
-                          <input type="hidden" name="_back" value={back} />
+                          <input type="hidden" name="_back" value={`${back}&ln=${l.cardLineId}-${l.operation}#entry-${l.cardLineId}-${l.operation}`} />
                           <input type="hidden" name="operation" value={l.operation} />
                           <input type="hidden" name="lineIds" value={l.cardLineId} />
                           <input type="hidden" name={`bal_${l.cardLineId}`} value={Math.min(l.ready, l.balance)} />

@@ -28,6 +28,8 @@ export function CardEntryTable({
   employees,
   entries,
   undo,
+  msg = null,
+  openOp = null,
 }: {
   cards: StageCardRow[];
   entries: Record<string, LineEntry[]>;
@@ -39,6 +41,9 @@ export function CardEntryTable({
   contractors: { id: number; name: string }[];
   employees: string[];
   undo: Omit<UndoCtx, 'back'>;
+  /** Result of the last Save (?msg=, "ERR:" = refused) and the card op it belongs to (?op=) – shown inside that form. */
+  msg?: string | null;
+  openOp?: number | null;
 }) {
   const back = `/receive?home=production&stage=${stageKey}`;
   const today = undo.today;
@@ -120,21 +125,27 @@ export function CardEntryTable({
                     )}
                   </td>
                   <td style={cell}>
-                    <Link className="lnk small" href={`/api/production/cards/pdf?card=${c.cardId}`} target="_blank">
-                      Print / QR
-                    </Link>
+                    {/* Plain link: a <Link> to an API route is prefetched as a page and answers 400 in the console. */}
+                    <a className="lnk small" href={`/api/production/cards/pdf?card=${c.cardId}`} target="_blank" rel="noreferrer">
+                      Print
+                    </a>
                   </td>
                   <td style={cell}>{canEntry && openLines.length ? <span className="small muted">▼ below</span> : <span className="small muted">{openLines.length ? '–' : 'done'}</span>}</td>
                 </tr>,
                 canEntry && openLines.length ? (
                   <tr key={`e${c.opId}`}>
                     <td colSpan={9} style={{ padding: 0, borderTop: 'none' }}>
-                      <details id={`entry-${c.opId}`} style={{ background: '#f8fafc', borderLeft: '3px solid #c2410c', padding: '0 10px' }}>
+                      <details id={`entry-${c.opId}`} open={openOp === c.opId} style={{ background: '#f8fafc', borderLeft: '3px solid #c2410c', padding: '0 10px' }}>
                         <summary style={{ cursor: 'pointer', padding: '6px 0', fontWeight: 700, color: '#c2410c' }}>
                           + Entry <span style={{ fontWeight: 400, color: '#334155' }}>– {stageLabel} · {c.cardNo} · {c.section} × {c.barLengthMm} · {openLines.length} mark(s) open</span>
                         </summary>
+                        {openOp === c.opId && msg ? (
+                          <p role="status" style={{ margin: '6px 0 0', padding: '6px 8px', borderRadius: 6, fontWeight: 700, background: msg.startsWith('ERR:') ? '#fee2e2' : '#dcfce7', color: msg.startsWith('ERR:') ? '#991b1b' : '#166534' }}>
+                            {msg.startsWith('ERR:') ? `Not saved – ${msg.slice(4)}` : msg}
+                          </p>
+                        ) : null}
                         <form action={saveCardEntryForm} style={{ display: 'grid', gap: 8, padding: '6px 0 12px' }}>
-                          <input type="hidden" name="_back" value={back} />
+                          <input type="hidden" name="_back" value={`${back}&op=${c.opId}#entry-${c.opId}`} />
                           <input type="hidden" name="operation" value={c.operation} />
                           <input type="hidden" name="lineIds" value={openLines.map((l) => l.id).join(',')} />
                           <table style={{ width: '100%', fontSize: 13 }}>

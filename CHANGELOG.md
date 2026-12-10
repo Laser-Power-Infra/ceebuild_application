@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Stage entry: the Save result shows inside the + Entry form (10-12-2026, fix – factory could not see why an entry was not saved)
+- Factory › Stage entry (cutting card and later-stage lines): after Save the page comes back to the same + Entry form, opened, with "Not saved – <reason>" (red) or the saved message (green) inside it, instead of only a banner at the top of the page. Form actions keep the #anchor of their back link.
+- Cutting card "Print" link is a plain link (it was prefetched as a page and answered 400 in the browser console).
+- Code: src/modules/factory/ui/CardEntryTable.tsx, src/modules/factory/ui/LineItemTable.tsx, src/app/(ops)/receive/page.tsx, src/app/actions/stores.ts (redirect keeps the hash).
+- How to test: Stage entry › Cutting, open + Entry on a card, Save without the sample result → the form stays open with the red reason; Save correctly → green message under the card.
+
 ### Part drawings like the Lanarsy part drawing for every company – per-mark sheets (rule 216, 10-12-2026, Puja)
 - "I want the part drawing like the Lanarsy part drawing, same for all company part drawings." A mark's part drawing is now always its own per-mark sheet in the Lanarsy format (one A3 sheet per mark: ~70 % dimensional view, part data, hole / feature schedule with source, final view, process stages, section view, title block with the order's PO / party / project / state and the approved drawing reference – the existing renderer).
 - Rule: a combined / multi-mark production drawing (a file linked to more than one mark with no page of its own for the mark – LCC PO 42008150 has all 109 fabricated marks on one "CB/CEE-000523/PD r0") is a REFERENCE only and never counts as the mark's part drawing: not for "Generate missing part drawings", the automatic part drawings (daily / triggers), PART_DRAWINGS_1012 (new action "Per-mark sheet (only a combined drawing)") or the part-drawing copy job's "never overwrite". Page-mapped files (generator batches, the Lanarsy PO 112 annexure upload), one-mark files and common part code drawings stay per-mark sheets. Validation history of the combined drawing is kept untouched.
