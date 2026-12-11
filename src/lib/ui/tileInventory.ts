@@ -254,6 +254,12 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Dispatch lines – PO to be updated', '/admin/legacy/dispatch-po', 'filter'],
     ['Parties / aliases', null, 'none', 'master counts; no party list on this page yet'],
   ]),
+  // Rule 245 (Puja 11-12-2026): tiles of the selected inner tab (sheet table) of the snapshot shown.
+  ...T('/sales/laser-purchases', 'Project purchase history (Laser)', 'src/app/(ops)/sales/laser-purchases/page.tsx', [
+    ['Rows / POs / Items / Parties', '#lp-rows', 'filter', 'the whole tab below; heading = tile + rows, list = tile check (distinct POs / rows)'],
+    ['Value columns (ORDER VALUE, BAL … VALUE, Investment in Pipeline – Rs Cr)', '?f=v:<column>#lp-rows', 'filter', 'rows with a value in that column; total line = tile (sum as exported, crore)'],
+    ['Ceebuild orders', '?f=ceebuild#lp-rows', 'filter', 'rows of POs mapped to exactly one app order; distinct POs = tile; order value under it'],
+  ]),
   ...T('/admin/legacy/dispatch-po', 'Legacy dispatch PO confirm', 'src/modules/legacy/ui/LegacyPoConfirmPage.tsx', [['Lines without PO / Confirmed / Still to confirm', '?show=…', 'filter']]),
   // Record pages: figures of one record (order, vendor, challan …); the record's own tabs hold the detail.
   ...T('/orders/:id', 'Order page', 'src/modules/orders/ui/OrderPage.tsx', [

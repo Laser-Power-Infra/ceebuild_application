@@ -62,6 +62,7 @@ import { GALV_REUSE_FILES, GALV_REUSE_INPUT_HELP, GALV_REUSE_LABEL, runGalvReuse
 import { ORDER9_SPLIT_INPUT_HELP, ORDER9_SPLIT_LABEL, runOrder9Split1112, undoOrder9Split } from './jobOrder9Split1112';
 import { MET_FROM_STOCK_LABEL, runMetFromStock1112, undoMetFromStock1112 } from './jobMetFromStock1112';
 import { INDENT_ALL_OPEN_INPUT_HELP, INDENT_ALL_OPEN_LABEL, runIndentAllOpen1112, undoIndentAllOpen1112 } from './jobIndentAllOpen1112';
+import { LASER_PURCHASE_FILES, LASER_PURCHASE_INPUT_HELP, LASER_PURCHASE_LABEL, runLaserPurchaseHist1112, undoLaserPurchaseHist } from './jobLaserPurchaseHist1112';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -262,6 +263,9 @@ export const JOBS = {
     input: INDENT_ALL_OPEN_INPUT_HELP,
     backup: ['rm_indents', 'rm_indent_lines', 'stock_allocations', 'approval_requests', 'part_validations'],
   },
+  // Rule 245 (Puja 11-12-2026): Laser's Power BI "Project Purchase Execution Tracking" sheet loaded as-is (one snapshot per
+  // file, never deleted but by this Undo), PO nos. mapped to app orders by rules – page Sales › Project purchase history (Laser).
+  LASER_PURCHASE_HIST_1112: { label: LASER_PURCHASE_LABEL, files: LASER_PURCHASE_FILES, run: runLaserPurchaseHist1112, tag: 'laser-purchase-hist', input: LASER_PURCHASE_INPUT_HELP },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -1018,6 +1022,7 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // Indent against every open order (INDENT_ALL_OPEN_1112): refused if one of its drafts was issued since; else its
       // drafts go, the drafts a refresh replaced come back from the copy, purchase-split releases back to Held.
       if (r.job === 'INDENT_ALL_OPEN_1112') done.push(await undoIndentAllOpen1112(c, r.run_user, bk));
+      if (r.job === 'LASER_PURCHASE_HIST_1112') done.push(await undoLaserPurchaseHist(c, r.run_user));
       // Stage entry re-booking (STAGE_REBOOK_1012): its correction entries + scrap re-split rows go (their order / mark
       // bookings with the production_entries delete below); line / card status and OVERRUN flags back from the run's copy.
       if (r.job === 'STAGE_REBOOK_1012') {
