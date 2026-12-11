@@ -37,6 +37,14 @@ async function accessToken(): Promise<string> {
   return cached.token;
 }
 
+/** Drive read access on the mailbox sign-in (`npm run gmail-auth -- --drive`, then GMAIL_DRIVE=on; scope drive.readonly). */
+export const mailboxDriveEnabled = () => mailboxConfigured() && env('GMAIL_DRIVE') === 'on';
+/** Short-lived access token of the mailbox sign-in for a Drive read (rule 245 sheet fallback); never logged. */
+export async function mailboxDriveToken(): Promise<string> {
+  if (!mailboxDriveEnabled()) throw new UserError(`Drive access on the ${mailboxName()} sign-in is not on (GMAIL_DRIVE=on after "npm run gmail-auth -- --drive").`);
+  return accessToken();
+}
+
 async function gmail<T>(path: string): Promise<T> {
   const res = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers: { Authorization: `Bearer ${await accessToken()}` } });
   if (!res.ok) throw new UserError(`Mailbox error ${res.status}: ${(await res.text()).slice(0, 200)}`);
