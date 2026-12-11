@@ -33,10 +33,10 @@ test('orders: cancelled / superseded / balance moved / closed / dispatched / bil
 
 test('supplied: app packing lists + the highest legacy record (never added twice); made = max(cut, supplied)', () => {
   const s = combineSupplied([
-    { orderId: 9, mark: 'B2', pieces: 120, source: 'LEGACY_MARKS' },
+    { orderId: 9, mark: 'B2', pieces: 120, source: 'LEGACY_MARK_SUPPLY' },
     { orderId: 9, mark: 'B2', pieces: 100, source: 'LEGACY_TRACE' },
     { orderId: 9, mark: 'B2', pieces: 10, source: 'APP' },
-    { orderId: 9, mark: 'M1', pieces: 0, source: 'LEGACY_MARKS' },
+    { orderId: 9, mark: 'M1', pieces: 0, source: 'LEGACY_MARK_SUPPLY' },
   ]);
   assert.equal(s.byMark.get('9|B2'), 130);
   assert.equal(s.byMark.has('9|M1'), false);
@@ -44,6 +44,10 @@ test('supplied: app packing lists + the highest legacy record (never added twice
   const made = madeByMark(new Map([['9|B2', 40], ['9|M1', 20]]), s.byMark, new Map(), new Map());
   assert.deepEqual(made.get('9|B2'), { made: 130, supplied: 130, cut: 40, assumed: false });
   assert.deepEqual(made.get('9|M1'), { made: 20, supplied: 0, cut: 20, assumed: false });
+  // order_mark_supply SHORT_SUPPLY only (0 supplied pcs): the order is mark-wise (no pro rata), nothing supplied.
+  const short = combineSupplied([{ orderId: 12, mark: 'M1', pieces: 0, source: 'LEGACY_MARK_SUPPLY' }]);
+  assert.deepEqual([...short.markWise], [12]);
+  assert.equal(short.byMark.size, 0);
   // Pro rata: no mark-wise record, half the kg dispatched.
   assert.equal(proRataShare(5000, 10000), 0.5);
   assert.equal(proRataShare(0, 10000), null);
@@ -81,8 +85,8 @@ test('Puja case 1 (+ 11-12 update): Flat 75x6 – order 9 keeps only its M1 / M2
     piece(o29, 'M2', sk, 1450, 66),
   ];
   const sup = combineSupplied([
-    { orderId: o9, mark: 'B2', pieces: 200, source: 'LEGACY_MARKS' },
-    { orderId: o9, mark: 'B3', pieces: 200, source: 'LEGACY_MARKS' },
+    { orderId: o9, mark: 'B2', pieces: 200, source: 'LEGACY_MARK_SUPPLY' },
+    { orderId: o9, mark: 'B3', pieces: 200, source: 'LEGACY_MARK_SUPPLY' },
   ]);
   const f = facts({
     supplied: sup.byMark,

@@ -9,14 +9,14 @@ import { indentLinePieces, type PatternIn } from '@/lib/rm/stockToIndents';
 import { parseEarmarkSetting, type EarmarkOrder, type EarmarkSetting } from '@/lib/stores/earmark';
 import { getPlanSettings } from '@/modules/settings/server';
 import { cutPiecesByMark } from './cutSoFar';
-import { suppliedPcsByMark } from './suppliedSoFar';
+import { suppliedSourcesByMark } from './suppliedSoFar';
 import { openDemand, type Demand } from './dailyPlan';
 import type { OrderPriority } from './priority';
 
 // Open need – ONE netting for Assign to order (/stock/assign), Auto-assign free stock, the Home "Can start now from
 // stock" tile (open-stock match) and the RM indent stock first (Puja 11-12-2026). Rules: src/lib/satya/openNeed.ts.
 // Reads: live orders (orders STATUS_SQL / cancel status / balance moved to), the daily plan's open BOM lines
-// (openDemand, every line + pieces on open cards), cut so far (cutPiecesByMark), supplied so far (suppliedPcsByMark),
+// (openDemand, every line + pieces on open cards), cut so far (cutPiecesByMark), supplied so far (suppliedSourcesByMark),
 // cutting jobs on reserved / received bars, store bars reserved to the order, pending stock allocations / stock-assign
 // requests and issued indent lines not yet received. Nothing is written – allocations, cards and indents never change.
 
@@ -145,7 +145,7 @@ export async function openNeeds(opts: OpenNeedOpts = {}): Promise<OpenNeedResult
   for (const l of demand) (bom.get(l.orderId) ?? bom.set(l.orderId, []).get(l.orderId)!).push({ markNo: l.markNo, lengthMm: l.bomLengthMm, qty: l.bomQty ?? 0 });
   const [cut, supplied, jobs, stockJobs, reserved, pendAlloc, pendAssign, onIndent] = await Promise.all([
     cutPiecesByMark(prisma, ids),
-    suppliedPcsByMark(prisma, ids),
+    suppliedSourcesByMark(prisma, ids),
     prisma.$queryRaw<{ orderId: number; mark: string; pcs: number }[]>(sql`
       SELECT j.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, coalesce(sum(l.pieces_planned), 0)::int AS pcs
       FROM production_job_lines l JOIN production_jobs j ON j.id = l.job_id
@@ -212,7 +212,7 @@ export async function openNeeds(opts: OpenNeedOpts = {}): Promise<OpenNeedResult
  * Safe inside the indent transaction (optional tables looked up first).
  */
 export async function madePiecesByMark(db: Db, orderId: number): Promise<Map<string, MadeOfMark>> {
-  const [cut, supplied] = await Promise.all([cutPiecesByMark(db, [orderId]), suppliedPcsByMark(db, [orderId])]);
+  const [cut, supplied] = await Promise.all([cutPiecesByMark(db, [orderId]), suppliedSourcesByMark(db, [orderId])]);
   const cutMap = new Map(cut.map((c) => [`${orderId}|${needMarkKey(c.mark)}`, c.pieces]));
   const sup = combineSupplied(supplied);
   const proRata = new Map<number, number>();

@@ -57,7 +57,7 @@ export function orderEligibility(o: OrderOpenState, closed: readonly string[]): 
 
 // ------------------------------------------------------------------ supplied pieces
 
-/** One supply record row (suppliedPcsByMark): APP = packing lists of dispatches, LEGACY_* = old supply records. */
+/** One supply record row (suppliedSourcesByMark): APP = packing lists of dispatches, LEGACY_* = old supply records. */
 export interface SuppliedRow {
   orderId: number;
   /** upper(btrim(mark_no)) */
@@ -68,8 +68,9 @@ export interface SuppliedRow {
 
 /**
  * Pieces supplied per order + mark: app dispatch records (packing lists of dispatches) + the highest of the legacy
- * records (supplied_trace, legacy supply rows – they describe the same old supply, never added together).
- * `markWise` = orders with at least one mark-wise record (no pro rata for them).
+ * records (supplied_trace, order_mark_supply SUPPLIED rows – they describe the same old supply, never added together).
+ * `markWise` = orders with at least one mark-wise record, a 0-pcs row too (e.g. only short supply recorded) – no pro
+ * rata for them.
  */
 export function combineSupplied(rows: SuppliedRow[]): { byMark: Map<string, number>; markWise: Set<number> } {
   const app = new Map<string, number>();
@@ -77,9 +78,10 @@ export function combineSupplied(rows: SuppliedRow[]): { byMark: Map<string, numb
   const markWise = new Set<number>();
   for (const r of rows) {
     const pcs = Math.max(0, Math.floor(Number(r.pieces) || 0));
-    if (!pcs || !needMarkKey(r.mark)) continue;
-    const k = orderMarkKey(r.orderId, r.mark);
+    if (!needMarkKey(r.mark)) continue;
     markWise.add(r.orderId);
+    if (!pcs) continue;
+    const k = orderMarkKey(r.orderId, r.mark);
     if (r.source === 'APP') app.set(k, (app.get(k) ?? 0) + pcs);
     else {
       const m = legacy.get(k) ?? new Map<string, number>();
