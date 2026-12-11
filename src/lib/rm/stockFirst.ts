@@ -9,10 +9,11 @@
 //  - A PENDING stock allocation of the order blocks Generate for everyone (Admin decides it on Approvals first).
 import { markKey } from '@/lib/factory/readyParts';
 import { proposalScrap } from '@/lib/production/stockPlanReduce';
+import type { ReceivedBarRow } from './receivedBars';
 
 export const STOCK_FIRST_REMARK = 'Stock first at indent creation (Puja 11-12-2026)';
 /** Thrown by planOrderIndent when approved stock covers every piece (no indent to make). */
-export const ALL_FROM_STOCK = 'Every piece is covered from stock (approved allocations): nothing to indent.';
+export const ALL_FROM_STOCK = 'Every piece is covered from stock (approved allocations / received bars given to this order): nothing to indent.';
 
 export type StockSourceKind = 'FREE_BAR' | 'OFFCUT' | 'CUT_PIECE';
 
@@ -222,6 +223,8 @@ export interface StockFirstPreview {
   approved: StockFirstAllocView[];
   /** Store bars / offcuts the indent planner will still use (assigned bars first, free ones at >= min yield). */
   storeBars: { source: string; section: string; lengthMm: number; bars: number; pieces: number; assigned: boolean }[];
+  /** Received bars given to this order by the lot allocation (src/lib/rm/receivedBars.ts), netted before planning. */
+  receivedBars: ReceivedBarRow[];
   /** The indent after the stock (bars incl. buffer, MT); null when it cannot be planned. */
   indentAfter: { bars: number; mt: number } | null;
   planNote: string | null;

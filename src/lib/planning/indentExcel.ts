@@ -45,7 +45,14 @@ export interface IndentExcelInput {
   /** "REV 3 · Indent date: ... · reason" */
   revisionLine: string;
   /** fromStock = pieces netted off as approved stock allocations (stock first, Puja 11-12-2026), listed on OFFCUT USED. */
-  plan: { lines: IndentLine[]; patterns: BarPattern[]; stock?: StockUse[]; fromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string | null; source: string | null }[] };
+  plan: {
+    lines: IndentLine[];
+    patterns: BarPattern[];
+    stock?: StockUse[];
+    fromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string | null; source: string | null }[];
+    /** Received bars given to the order by the lot allocation (Puja 11-12-2026), pieces netted before planning. */
+    received?: { source: string; sectionKey: string; sectionLabel: string; lengthMm: number; bars: number; barsUsed: number; pieces: { markNo: string; lengthMm: number; pcs: number }[] }[];
+  };
   /** Same BOM planned without store stock: gives "bars before" on OFFCUT USED. */
   planBeforeStock?: { lines: IndentLine[] } | null;
   settings: CutSettings;
@@ -300,7 +307,15 @@ export function buildIndentWorkbook(input: IndentExcelInput): IndentWorkbook {
     offcut.push(['FROM STOCK (approved allocation – pieces netted off this indent before planning)']);
     for (const f of fromStock) offcut.push([f.sectionKey ?? '', `${f.markNo} ${f.lengthMm} mm`, f.source ?? 'approved stock allocation', { v: f.pcs, z: '#,##0' }, null, null, null]);
   }
-  if (!stock.length && !fromStock.length) offcut.push(['No store offcuts or stock deducted in this indent.']);
+  // Received bars given to the order by the lot allocation (Puja 11-12-2026): why the indent is smaller.
+  const received = (plan.received ?? []).filter((r) => r.barsUsed > 0);
+  if (received.length) {
+    if (stock.length || fromStock.length) offcut.push([]);
+    offcut.push(['RECEIVED LOT (bars received on another order\'s indent / given to this order – pieces netted off this indent before planning)']);
+    for (const r of received)
+      for (const p of r.pieces) offcut.push([r.sectionKey, `${p.markNo} ${p.lengthMm} mm`, `${r.source} – ${r.barsUsed} of ${r.bars} bar${r.bars === 1 ? '' : 's'}`, { v: p.pcs, z: '#,##0' }, null, null, null]);
+  }
+  if (!stock.length && !fromStock.length && !received.length) offcut.push(['No store offcuts or stock deducted in this indent.']);
 
   // ---------------------------------------------------------------- NOTES
   const notes = input.notes ?? defaultIndentNotes(settings);

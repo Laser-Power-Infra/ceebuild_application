@@ -27,6 +27,8 @@ import { assertItemsVerified, audit, loadPlanningInput, lockOrder, nextIndentNo,
 import { routeWithSplit, sectionTotals, type RoutingConfig, type SplitConfig } from '@/lib/planning/supplierRouting';
 import { netFromStock } from '@/lib/satya/openStock';
 import { ALL_FROM_STOCK, fromStockText, lotsLessTaken, pendingStockBlock, type PendingAlloc } from '@/lib/rm/stockFirst';
+import { nestReceivedBars, receivedPiecesByMark, receivedWarning, type ReceivedUse } from '@/lib/rm/receivedBars';
+import { countedLotsOf, pinCountedOnIssue, receivedBarsForOrder } from './receivedBars';
 import { markKey } from '@/lib/factory/readyParts';
 import { isAdminRole } from '@/lib/auth/session';
 import { fromStockForOrder } from '@/modules/satya/server/openStock';
@@ -48,6 +50,8 @@ interface StoredPlan {
   stock?: StockUse[];
   /** Pieces netted off as approved stock allocations ("From stock", stock first – Puja 11-12-2026), with their source. */
   fromStock?: FromStockLine[];
+  /** Received bars given to the order by the lot allocation and the pieces nested on them (Puja 11-12-2026); pinned on issue. */
+  received?: ReceivedUse[];
 }
 
 export interface FromStockLine {
@@ -63,7 +67,7 @@ export async function saveIndent(
   tx: Tx,
   orderId: number,
   plan: IndentPlan,
-  opts: { kind: 'PRIMARY' | 'SUPPLEMENTARY'; settings: IndentSettingsSnapshot; comparison: PlanComparison | null; bomUploadId: number | null; remarks?: string | null; fromStock?: FromStockLine[] },
+  opts: { kind: 'PRIMARY' | 'SUPPLEMENTARY'; settings: IndentSettingsSnapshot; comparison: PlanComparison | null; bomUploadId: number | null; remarks?: string | null; fromStock?: FromStockLine[]; received?: ReceivedUse[] },
   user: AuthUser,
 ) {
   const indentNo = await nextIndentNo(tx, orderId);
@@ -99,7 +103,13 @@ export async function saveIndent(
   const vendorOf = new Map<string, number | null>();
   for (const r of routed) if (r.kind === 'SUPPLIER' && r.name && !vendorOf.has(r.name)) vendorOf.set(r.name, await resolveVendorByName(tx, r.name));
   const now = new Date();
-  const stored: StoredPlan = { patterns: plan.patterns, warnings: plan.warnings, ...(plan.stock ? { stock: plan.stock } : {}), ...(opts.fromStock?.length ? { fromStock: opts.fromStock } : {}) };
+  const stored: StoredPlan = {
+    patterns: plan.patterns,
+    warnings: plan.warnings,
+    ...(plan.stock ? { stock: plan.stock } : {}),
+    ...(opts.fromStock?.length ? { fromStock: opts.fromStock } : {}),
+    ...(opts.received?.some((u) => u.bars > 0) ? { received: opts.received.filter((u) => u.bars > 0) } : {}),
+  };
   const indent = await tx.rmIndent.create({
     data: {
       orderId,
@@ -198,6 +208,19 @@ export async function planOrderIndent(
     input.warnings.push(`From stock: ${fromStockText(fromStockLines)} – netted off this indent (approved open-stock allocation).`);
     if (!input.pieces.length) throw new UserError(ALL_FROM_STOCK);
   }
+  // Received bars given to this order by the lot allocation (Puja 11-12-2026: bars received on another order's indent /
+  // by priority / re-allocated by hand; never its own indent's lots): its pieces are nested on them first (measured
+  // length, whatever the yield) and come off the indent. Pinned to the order when the indent is issued.
+  const receivedBars = await receivedBarsForOrder(tx, orderId);
+  let received: ReceivedUse[] = [];
+  if (receivedBars.length) {
+    const nest = nestReceivedBars(input.pieces, receivedBars, input.settings);
+    received = nest.uses;
+    input.pieces = nest.pieces;
+    const w = receivedWarning(received);
+    if (w) input.warnings.push(w);
+    if (!input.pieces.length) throw new UserError(ALL_FROM_STOCK);
+  }
   await assertItemsVerified(tx, input.pieces);
   const ps = await getPlanSettings();
   const rule: SupplierRule = { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm };
@@ -217,7 +240,7 @@ export async function planOrderIndent(
   // full-length member above the max bar stays one piece (flagged), every other bar <= max bar.
   const ruled = applySupplierRule(result.plan, rule, input.sections);
   const plan = { ...ruled, warnings: [...input.warnings, ...ruled.warnings] };
-  return { input, plan, comparison: result.comparison, fromStock: fromStockLines };
+  return { input, plan, comparison: result.comparison, fromStock: fromStockLines, received };
 }
 
 export const strategyOf = (strategyIn: unknown): Strategy => (strategyIn === 'STANDARD' ? 'STANDARD' : strategyIn === 'MIXED' ? 'MIXED' : (() => { throw new UserError('Choose Mixed or 6 m only.'); })());
@@ -238,7 +261,7 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
     await lockOrder(tx, orderId);
     const block = pendingStockBlock(await pendingStockOf(tx, orderId), isAdminRole(user.role));
     if (block) throw new UserError(block);
-    const { input, plan, comparison, fromStock } = await planOrderIndent(tx, orderId, strategy);
+    const { input, plan, comparison, fromStock, received } = await planOrderIndent(tx, orderId, strategy);
     return saveIndent(
       tx,
       orderId,
@@ -250,6 +273,7 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
         bomUploadId: input.uploadId,
         remarks: String(remarks ?? '').trim().slice(0, 1000) || null,
         fromStock,
+        received,
       },
       user,
     );
@@ -286,7 +310,9 @@ export async function indentCheckFor(indentId: number): Promise<{ misses: Indent
   const bom = pieces.filter((p) => p.markNo?.trim()).map((p) => ({ markNo: p.markNo!.trim(), sectionKey: p.sectionKey, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: n(p.sets), totalQty: n(p.totalQty), boughtOut: isNotFabricated((p.raw ?? null) as Record<string, unknown> | null) }));
   const capLines = caps.flatMap((c) => (((c.bom as { lines?: { mark?: string; category?: string }[] } | null)?.lines ?? []).filter((l) => l.category !== 'BOUGHT_OUT').map((l) => String(l.mark ?? '').trim()).filter(Boolean)));
   const fromStock = new Map<string, number>();
-  for (const s of stock) fromStock.set(s.markNo.toUpperCase().replace(/\s+/g, ''), (fromStock.get(s.markNo.toUpperCase().replace(/\s+/g, '')) ?? 0) + s.pcs);
+  // Approved stock allocations + pieces nested on received bars given to the order (stored on the plan, Puja 11-12-2026).
+  const received = receivedPiecesByMark((ind.plan as { received?: ReceivedUse[] } | null)?.received);
+  for (const s of [...stock, ...received]) fromStock.set(s.markNo.toUpperCase().replace(/\s+/g, ''), (fromStock.get(s.markNo.toUpperCase().replace(/\s+/g, '')) ?? 0) + s.pcs);
   const patterns = ((ind.plan as { patterns?: BarPattern[] } | null)?.patterns ?? []) as BarPattern[];
   const r = checkIndent(bom, cutsFromPatterns(patterns), capLines.length ? [...new Set(capLines)] : null, fromStock);
   return { ...r, indentNo: ind.indentNo, orderId: ind.orderId };
@@ -317,9 +343,11 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
     await tx.rmIndent.update({ where: { id }, data: { status: 'ISSUED', issuedByName: user.name, issuedAt: new Date() } });
     const issued = await tx.rmIndent.findUnique({ where: { id }, select: { plan: true, indentNo: true } });
     await reserveStockForIndent(tx, (issued?.plan as { stock?: StockUse[] } | null)?.stock, issued?.indentNo ?? String(id), user);
+    // Received bars the draft counted (Puja 11-12-2026): still this order's (else "generate again"), then pinned to it.
+    await pinCountedOnIssue(tx, ind.orderId, issued?.indentNo ?? ind.indentNo, (issued?.plan as StoredPlan | null)?.received, user);
     await audit(tx, user, 'rm_indents', id, 'status', 'DRAFT', opts.override ? `ISSUED – ${opts.override}`.slice(0, 1000) : chk?.notes.length ? `ISSUED (R96: ${chk.notes.join(' ')})` : 'ISSUED');
     return { id };
-  });
+  }, PLAN_TX);
   autoPartDrawingsOnEvent({ kind: 'INDENT_ISSUED', orderId }); // backlog 1.9: after the commit, in the background
   return out;
 }
@@ -327,13 +355,22 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
 export async function cancelIndent(id: number, reason: unknown, user: AuthUser) {
   const why = String(reason ?? '').trim().slice(0, 500);
   if (!why) throw new UserError('Give a reason for cancelling.');
-  return prisma.$transaction(async (tx) => {
+  const was = await prisma.$transaction(async (tx) => {
     const ind = await lockIndent(tx, id);
     if (ind.status === 'CANCELLED') throw new UserError('Already cancelled.');
     await tx.rmIndent.update({ where: { id }, data: { status: 'CANCELLED', remarks: why } });
     await audit(tx, user, 'rm_indents', id, 'status', ind.status, `CANCELLED: ${why}`);
-    return { id };
+    return { indentNo: ind.indentNo, status: ind.status };
   });
+  // Received bars this indent counted (COUNTED rows) are no longer pinned: the automatic allocation runs again on them.
+  if (was.status === 'ISSUED') {
+    const lots = await countedLotsOf(was.indentNo).catch(() => [] as number[]);
+    if (lots.length) {
+      const { allocateAndReserve } = await import('./lotAllocations');
+      await allocateAndReserve(lots, user);
+    }
+  }
+  return { id };
 }
 
 /** Admin: delete a draft (issued/cancelled indents are kept as record). */

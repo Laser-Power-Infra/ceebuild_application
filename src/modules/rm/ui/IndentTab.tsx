@@ -458,10 +458,24 @@ function StockFirstStepView({ preview: p, error, strategy }: { preview: StockFir
               {p.storeBars.map((b) => `${b.source} – ${b.bars} bar${b.bars === 1 ? '' : 's'} → ${b.pieces} pcs${b.assigned ? ' (assigned)' : ''}`).join(', ')}.
             </p>
           )}
+          {p.receivedBars.length > 0 && (
+            <>
+              <p className="text-xs text-slate-700">
+                <strong>Received bars given to this order</strong> (lot allocation – received on another order&apos;s indent or given by priority / by hand): its pieces are cut from these first and
+                come off the indent; the bars stay with this order once the indent is issued.
+              </p>
+              <SimpleTable
+                head={['Received lot', 'Section', 'Length (mm)', 'Bars', 'Bars counted', 'Pcs']}
+                align={['left', 'left', 'right', 'right', 'right', 'right']}
+                rows={p.receivedBars.map((r) => [r.source, r.section, fmtNum(r.lengthMm, 0), fmtNum(r.bars, 0), r.barsUsed === null ? '–' : fmtNum(r.barsUsed, 0), r.pieces === null ? '–' : fmtNum(r.pieces, 0)])}
+              />
+            </>
+          )}
           {p.issuedIndent && p.proposed.length > 0 && <Notice tone="amber">Indent {p.issuedIndent} is already issued – it is never changed; what stock covers now shows as excess on it for Puja / Purchase.</Notice>}
           {p.indentAfter && (
             <p className="text-xs text-slate-600">
-              Then to buy ({strategy === 'MIXED' ? 'Mixed' : '6 m only'}): {fmtNum(p.indentAfter.bars, 0)} bars / {fmtNum(p.indentAfter.mt, 3)} MT.
+              Then to buy ({strategy === 'MIXED' ? 'Mixed' : '6 m only'}
+              {p.receivedBars.some((r) => (r.barsUsed ?? 0) > 0) ? ', after the received bars given to this order' : ''}): {fmtNum(p.indentAfter.bars, 0)} bars / {fmtNum(p.indentAfter.mt, 3)} MT.
             </p>
           )}
           {p.planNote && <p className="text-xs font-medium text-amber-800">{p.planNote}</p>}

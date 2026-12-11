@@ -4,13 +4,16 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { hasAnyRole } from '@/lib/auth/session';
-import { allocateLots as allocatePure, checkManualShares, sameShares, type AllocDemand, type AllocLot, type AllocShare } from '@/lib/rm/lotAllocate';
+import { allocateLots as allocatePure, checkManualShares, checkPinnedKept, sameShares, withPinned, type AllocDemand, type AllocLot, type AllocShare } from '@/lib/rm/lotAllocate';
+import { COUNTED_BASIS } from '@/lib/rm/receivedBars';
 import { lotShares } from './lotAllocationRead';
 import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
 // Received lot -> orders (Puja 06-12-2026, Aanchal 4-5 Dec): every lot's bars are split over the orders that need them
 // (indent line's order first, then other live orders by priority, the rest Free stock) in rm_lot_allocations.
 // AUTO rows (INDENT / PRIORITY / FREE) are rebuilt by allocateLots; MANUAL rows (reallocateLot) are never touched by it.
+// COUNTED rows (Puja 11-12-2026, src/modules/rm/server/receivedBars.ts): bars another order's ISSUED indent counted – kept
+// with that order by allocateLots while the indent is issued; a re-allocation by hand must leave it those bars.
 
 const sql = Prisma.sql;
 export type AllocUser = { id: number | null; name: string; username?: string; role?: string };
@@ -25,6 +28,21 @@ export async function lotAllocTable(): Promise<boolean> {
   const r = await prisma.$queryRaw<{ ok: boolean }[]>`SELECT to_regclass('rm_lot_allocations') IS NOT NULL AS ok`.catch(() => [{ ok: false }]);
   tableSeen = !!r[0]?.ok;
   return tableSeen;
+}
+
+/**
+ * Live pinned rows of these lots (Puja 11-12-2026): COUNTED rows whose indent (named in the reason) is still ISSUED for
+ * that order. A COUNTED row of a cancelled indent is not live – it is re-allocated like an automatic row.
+ */
+export async function livePinnedRows(db: typeof prisma | Prisma.TransactionClient, lotIds: number[]): Promise<{ id: number; lotId: number; orderId: number; bars: number; indentNo: string }[]> {
+  if (!lotIds.length) return [];
+  const rows = await db
+    .$queryRaw<{ id: number; lot_id: number; order_id: number; bars: number; indent_no: string }[]>(sql`
+      SELECT a.id, a.lot_id, a.order_id, a.bars, i.indent_no FROM rm_lot_allocations a
+      JOIN rm_indents i ON i.indent_no = substring(a.reason from 'IND-[0-9]+-[0-9]+') AND i.order_id = a.order_id AND i.status = 'ISSUED'
+      WHERE a.active AND a.basis = ${COUNTED_BASIS} AND a.order_id IS NOT NULL AND a.lot_id IN (${Prisma.join(lotIds)})`)
+    .catch(() => [] as { id: number; lot_id: number; order_id: number; bars: number; indent_no: string }[]);
+  return rows.map((r) => ({ id: r.id, lotId: r.lot_id, orderId: r.order_id, bars: Number(r.bars), indentNo: r.indent_no }));
 }
 
 type LotDb = {
@@ -165,6 +183,9 @@ export async function allocateLots(lotIdsIn: number[], user: AllocUser, opts: { 
     }
   }
   const { demand } = await openDemand([...new Set(live.map((l) => l.section_key))], lotIds);
+  // Bars counted on an issued indent stay with that order (off the lot, off its demand); their rows are kept.
+  const pinned = await livePinnedRows(prisma, lotIds);
+  const pinnedIds = pinned.length ? pinned.map((p) => p.id) : [0];
   const known = await correctBomOrders([...new Set(live.map((l) => l.receipt_order_id))]);
   const input: AllocLot[] = live.map((l) => ({
     lotId: l.id,
@@ -176,12 +197,13 @@ export async function allocateLots(lotIdsIn: number[], user: AllocUser, opts: { 
     indentOrderId: l.indent_order_id,
     receiptOrderId: l.receipt_order_id,
   }));
-  const shares = allocatePure(input, demand, { lineOpenBars, knownOrders: known });
+  const adj = withPinned(input, demand, pinned);
+  const shares = allocatePure(adj.lots, adj.demand, { lineOpenBars, knownOrders: known });
   const byLot = new Map<number, AllocShare[]>();
   for (const s of shares) byLot.set(s.lotId, [...(byLot.get(s.lotId) ?? []), s]);
 
   const current = await prisma.$queryRaw<{ lot_id: number; order_id: number | null; bars: number; basis: string }[]>(sql`
-    SELECT lot_id, order_id, bars, basis FROM rm_lot_allocations WHERE active AND basis <> 'MANUAL' AND lot_id IN (${Prisma.join(lotIds)})`);
+    SELECT lot_id, order_id, bars, basis FROM rm_lot_allocations WHERE active AND basis <> 'MANUAL' AND lot_id IN (${Prisma.join(lotIds)}) AND id NOT IN (${Prisma.join(pinnedIds)})`);
   const curBy = new Map<number, typeof current>();
   for (const c of current) curBy.set(c.lot_id, [...(curBy.get(c.lot_id) ?? []), c]);
 
@@ -192,6 +214,7 @@ export async function allocateLots(lotIdsIn: number[], user: AllocUser, opts: { 
     const next = byLot.get(l.id) ?? [];
     const was = curBy.get(l.id) ?? [];
     rows.push({ lotId: l.id, shares: next });
+    if (!was.length && !next.length) continue; // every bar pinned (counted on an issued indent)
     if (was.length && sameShares(was.map((w) => ({ orderId: w.order_id, bars: w.bars, basis: w.basis as AllocShare['basis'] })), next)) continue;
     // No rows yet and the whole lot stays on its receipt's order by indent = the reader's fallback already; still written.
     writes.push({ lotId: l.id, was, next });
@@ -202,7 +225,7 @@ export async function allocateLots(lotIdsIn: number[], user: AllocUser, opts: { 
   if (!opts.dry && writes.length) {
     await prisma.$transaction(async (tx) => {
       for (const w of writes) {
-        await tx.$executeRaw(sql`UPDATE rm_lot_allocations SET active = false WHERE lot_id = ${w.lotId} AND active AND basis <> 'MANUAL'`);
+        await tx.$executeRaw(sql`UPDATE rm_lot_allocations SET active = false WHERE lot_id = ${w.lotId} AND active AND basis <> 'MANUAL' AND id NOT IN (${Prisma.join(pinnedIds)})`);
         for (const s of w.next) {
           await tx.$executeRaw(sql`INSERT INTO rm_lot_allocations (lot_id, order_id, indent_line_id, bars, kg, basis, created_by_name)
             VALUES (${w.lotId}, ${s.orderId}, ${s.indentLineId}, ${s.bars}, ${r3(s.kg)}, ${s.basis}, ${user.name})`);
@@ -276,15 +299,27 @@ export async function reallocateLot(lotId: number, sharesIn: { orderId: number |
   if (ids.some((x) => !Number.isInteger(x) || x <= 0)) throw new UserError('Pick the orders from the list.');
   const found = ids.length ? await prisma.order.findMany({ where: { id: { in: ids } }, select: { id: true } }) : [];
   if (found.length !== new Set(ids).size) throw new UserError('An order in the list was not found.');
+  // Bars counted on an issued indent (Puja 11-12-2026) stay with that order: its share must keep them; their rows are kept.
+  const pins = await livePinnedRows(prisma, [lotId]);
+  if (pins.length) {
+    const pos = new Map((await prisma.order.findMany({ where: { id: { in: pins.map((p) => p.orderId) } }, select: { id: true, poNumber: true } })).map((o) => [o.id, o.poNumber]));
+    const pinErr = checkPinnedKept(shares, pins.map((p) => ({ ...p, what: `indent ${p.indentNo}${pos.get(p.orderId) ? ` (PO ${pos.get(p.orderId)})` : ''}` })));
+    if (pinErr) throw new UserError(pinErr);
+  }
+  const pinnedOf = new Map<number, number>();
+  for (const p of pins) pinnedOf.set(p.orderId, (pinnedOf.get(p.orderId) ?? 0) + p.bars);
+  const pinIds = pins.length ? pins.map((p) => p.id) : [0];
   const kgb = kgPerBarOf(lot);
   const before = await lotShares([lotId]);
   const was = before.get(lotId) ?? [];
   await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw(sql`UPDATE rm_lot_allocations SET active = false WHERE lot_id = ${lotId} AND active`);
+    await tx.$executeRaw(sql`UPDATE rm_lot_allocations SET active = false WHERE lot_id = ${lotId} AND active AND id NOT IN (${Prisma.join(pinIds)})`);
     for (const s of shares.filter((x) => x.bars > 0)) {
+      const bars = s.bars - (s.orderId !== null ? (pinnedOf.get(s.orderId) ?? 0) : 0);
+      if (bars <= 0) continue;
       const line = s.orderId !== null && s.orderId === lot.indent_order_id ? lot.indent_line_id : null;
       await tx.$executeRaw(sql`INSERT INTO rm_lot_allocations (lot_id, order_id, indent_line_id, bars, kg, basis, reason, created_by_name)
-        VALUES (${lotId}, ${s.orderId}, ${line}, ${s.bars}, ${r3(s.bars * kgb)}, 'MANUAL', ${reason}, ${user.name})`);
+        VALUES (${lotId}, ${s.orderId}, ${line}, ${bars}, ${r3(bars * kgb)}, 'MANUAL', ${reason}, ${user.name})`);
     }
     await tx.editLog.create({
       data: {
@@ -292,7 +327,7 @@ export async function reallocateLot(lotId: number, sharesIn: { orderId: number |
         recordId: lotId,
         fieldName: 'allocation (re-allocated by hand)',
         oldValue: was.map((x) => `${x.orderId ?? 'FREE'}:${x.bars} ${x.basis}`).join(', ') || null,
-        newValue: `${shares.filter((x) => x.bars > 0).map((x) => `${x.orderId ?? 'FREE'}:${x.bars}`).join(', ')} – ${reason}`,
+        newValue: `${shares.filter((x) => x.bars > 0).map((x) => `${x.orderId ?? 'FREE'}:${x.bars}`).join(', ')} – ${reason}${pins.length ? ` (kept: ${pins.map((p) => `${p.orderId}:${p.bars} counted on ${p.indentNo}`).join(', ')})` : ''}`,
         userId: user.id,
         userName: logName(user),
       },

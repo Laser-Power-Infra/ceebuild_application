@@ -29,7 +29,7 @@ export interface LotAllocShare {
   /** INDENT / PRIORITY / MANUAL / FREE */
   basis: string;
 }
-export const ALLOC_BASIS_LABELS: Record<string, string> = { INDENT: 'Indent line', PRIORITY: 'By priority', MANUAL: 'Re-allocated', FREE: 'Free stock' };
+export const ALLOC_BASIS_LABELS: Record<string, string> = { INDENT: 'Indent line', PRIORITY: 'By priority', MANUAL: 'Re-allocated', FREE: 'Free stock', COUNTED: 'Counted on indent' };
 /** Decisions whose bars feed the cutting plan. */
 export const USABLE_DECISIONS = ['ACCEPTED', 'ACCEPTED_REPLANNED', 'DEBIT_NOTE'] as const;
 

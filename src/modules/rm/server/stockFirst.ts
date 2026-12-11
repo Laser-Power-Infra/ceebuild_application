@@ -22,8 +22,10 @@ import {
   type StockFirstPreview,
   type StockFirstResult,
 } from '@/lib/rm/stockFirst';
+import { receivedBarRows, type ReceivedUse } from '@/lib/rm/receivedBars';
 import { getPlanSettings } from '@/modules/settings/server';
 import type { Tx } from './common';
+import { receivedBarsForOrder } from './receivedBars';
 import { generateIndent, pendingStockOf, planOrderIndent, strategyOf } from './indents';
 
 // Stock first at indent creation (Puja 11-12-2026): before the RM indent is generated, the free stock (store bars,
@@ -59,11 +61,11 @@ const asProposed = (mine: Matched[]) =>
 async function planAfterStock(orderId: number, strategy: 'MIXED' | 'STANDARD', mine: Matched[]) {
   try {
     const r = await planOrderIndent(prisma as unknown as Tx, orderId, strategy, { proposedFromStock: asProposed(mine), lessStockBars: storeBarsTaken(mine) });
-    return { plan: r.plan, note: null as string | null, allFromStock: false };
+    return { plan: r.plan, received: r.received as ReceivedUse[] | null, note: null as string | null, allFromStock: false };
   } catch (e) {
     if (!(e instanceof UserError)) throw e;
-    if (e.message === ALL_FROM_STOCK) return { plan: null, note: 'Every piece is covered from stock – no indent needed.', allFromStock: true };
-    return { plan: null, note: `The indent cannot be planned yet: ${e.message}`, allFromStock: false };
+    if (e.message === ALL_FROM_STOCK) return { plan: null, received: null, note: 'Every piece is covered from stock – no indent needed.', allFromStock: true };
+    return { plan: null, received: null, note: `The indent cannot be planned yet: ${e.message}`, allFromStock: false };
   }
 }
 
@@ -93,6 +95,8 @@ export async function stockFirstPreview(orderId: number, strategyIn: unknown, us
   // A pending allocation holds its pieces: nothing new is proposed until it is decided.
   const { mine, dropped } = block ? { mine: [] as Matched[], dropped: [] as Matched[] } : await orderMatch(orderId);
   const after = await planAfterStock(orderId, strategy, mine);
+  // Received bars given to the order (lot allocation): from the plan when it ran, else the bars given (not planned).
+  const receivedBars = after.received ? receivedBarRows(after.received) : receivedBarRows(null, await receivedBarsForOrder(prisma, orderId).catch(() => []));
   return {
     poNumber: order.poNumber,
     isAdmin,
@@ -104,6 +108,7 @@ export async function stockFirstPreview(orderId: number, strategyIn: unknown, us
     pending: pendingRows.map(allocView),
     approved: approvedRows.map(allocView),
     storeBars: after.plan ? storeBarRows(after.plan.stock ?? []) : [],
+    receivedBars,
     indentAfter: after.plan ? { bars: after.plan.totals.bars + after.plan.totals.bufferBars, mt: r3(after.plan.totals.wtKg / 1000) } : null,
     planNote: after.note,
     issuedIndent: issued?.indentNo ?? null,
