@@ -15,7 +15,8 @@ import { knownDrawingNosFor, relabelByFileName } from './titleRules';
 
 export const KINDS = ['APPROVED', 'PRODUCTION', 'GTP'] as const;
 type Kind = (typeof KINDS)[number];
-const MAX_BYTES = 20 * 1024 * 1024;
+/** Server action body limit is 25 MB (next.config). */
+const MAX_BYTES = 24 * 1024 * 1024;
 const t = (v: unknown, max = 200) => String(v ?? '').trim().slice(0, max) || null;
 
 
@@ -30,7 +31,7 @@ export async function uploadDrawingFile(form: FormData, user: AuthUser) {
   if (!s3Configured) throw new UserError('File storage is not configured on the server.');
   const file = form.get('file');
   if (!(file instanceof File)) throw new UserError('Choose the drawing file.');
-  if (file.size > MAX_BYTES) throw new UserError('The file is larger than 20 MB.');
+  if (file.size > MAX_BYTES) throw new UserError(`The file is ${(file.size / 1048576).toFixed(1)} MB; the limit is 24 MB (scan at 150-200 dpi).`);
   const kind = String(form.get('kind') ?? '') as Kind;
   if (!KINDS.includes(kind)) throw new UserError('Choose approved drawing, production drawing or GTP.');
   const orderId = Number(form.get('orderId')) || null;
@@ -40,7 +41,9 @@ export async function uploadDrawingFile(form: FormData, user: AuthUser) {
   const lib = approvedDrawingId ? await prisma.approvedDrawing.findUnique({ where: { id: approvedDrawingId }, select: { drawingNo: true, revision: true } }) : null;
   if (approvedDrawingId && !lib) throw new UserError('Library drawing not found.');
   const parsed = parseDrawingFileName(file.name, await knownDrawingNos(orderId));
-  const drawingNo = t(form.get('drawingNo'), 150) ?? lib?.drawingNo ?? (kind === 'GTP' ? 'GTP' : parsed.drawingNo);
+  // 11-12-2026 (approved drawing uploads showing an error): a file name without a readable drawing no. no longer
+  // stops the upload – the file name is used and the drawing no. / rev is set later with "Confirm drawing no. / rev".
+  const drawingNo = t(form.get('drawingNo'), 150) ?? lib?.drawingNo ?? (kind === 'GTP' ? 'GTP' : parsed.drawingNo) ?? (file.name.replace(/\.[a-z0-9]+$/i, '').trim().slice(0, 150) || null);
   if (!drawingNo) throw new UserError('Give the drawing no. (it could not be read from the file name).');
   const revision = t(form.get('revision'), 20) ?? parsed.revision ?? lib?.revision ?? '0';
   const sheet = t(form.get('sheet'), 20) ?? parsed.sheet;

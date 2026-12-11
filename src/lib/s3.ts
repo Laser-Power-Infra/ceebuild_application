@@ -53,13 +53,19 @@ export async function putObject(key: string, body: Buffer, contentType: string):
     } catch (e) {
       // Puja 09-12-2026 (uploads failing "Could not store the drawing" while Neon is unreachable): the file goes to Google
       // Drive (service account, anyone with the link), else MinIO, under the same key – reads look there too.
+      // 11-12-2026 (approved drawing uploads showing an error): MinIO on the server LAN first, then Drive; one failing
+      // fallback never stops the next one.
       console.error('[file store] Neon write failed, falling back:', key, (e as Error)?.message);
+      if (client) {
+        try {
+          await client.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType || 'application/octet-stream' }));
+          return;
+        } catch (e2) {
+          console.error('[file store] MinIO write failed:', key, (e2 as Error)?.message);
+        }
+      }
       if (driveConfigured) {
         await drivePut(key, body, contentType);
-        return;
-      }
-      if (client) {
-        await client.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType || 'application/octet-stream' }));
         return;
       }
       throw e;
