@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, FileCog, PencilLine, RotateCcw, Upload } from 'lucide-react';
+import { Check, Download, FileCog, PencilLine, RotateCcw, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
@@ -133,6 +133,13 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
   return (
     <div className="flex flex-col gap-4">
       {/* Backlog 1.9: one status line of the automatic part drawings. */}
+      <div className="flex justify-end">
+        <a href={`/api/orders/${orderId}/bom-export`} download>
+          <Button size="sm" variant="outline">
+            <Download /> Export BOM (Excel)
+          </Button>
+        </a>
+      </div>
       <AutoPartDrawingsLine orderId={orderId} refreshKey={m} />
       {/* User 04-12-2026: the first thing on this tab is the item-wise list of production drawings to approve (tabs, no empty boxes on top). */}
       <PartApprovalPanel orderId={orderId} onChanged={() => { void load(); onChanged?.(); }} />
