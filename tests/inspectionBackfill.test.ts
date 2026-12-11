@@ -6,7 +6,13 @@ import {
   backfillNoSql,
   backfillTag,
   balance,
+  boughtOutPoLine,
+  callQty,
   consumedReason,
+  poLineMark,
+  qtyInUnit,
+  setMarks,
+  unitFactor,
   consumedShareSql,
   isBackfillNo,
   isConsumedShare,
@@ -94,7 +100,7 @@ test('every sheet line of NC26Y-00008 finds exactly its PO line', () => {
 test('PO line match: unit must be as on the PO, ties go to To confirm, box override checked', () => {
   const wrongUnit = matchPoLine({ ...line(3), uom: 'NOS' }, PO);
   assert.equal(wrongUnit.lineNo, null);
-  assert.match(wrongUnit.note, /unit is not NOS/);
+  assert.match(wrongUnit.note, /unit \(KG\) is not NOS/);
   const twin = [...PO, { lineNo: 12, description: 'GI pipe 150 mm dia, class B (spare)', unit: 'KM', qty: 1 }];
   const tie = matchPoLine({ ...line(1), desc: null }, twin);
   assert.equal(tie.lineNo, null);
@@ -218,6 +224,186 @@ test('markers: BF-IC numbers per run, tag prefix, used-up lot shares (rule 227)'
   assert.match(consumedShareSql('a'), /a\.basis = 'MANUAL'/);
   const bad = parseBackfillInput({ po: 'P', call: 'C', date: '2026-09-19', tag: 'my own text', lines: [{ line: 1, item: 'x', uom: 'KG', qty: 1 }] }, '2026-12-11');
   assert.ok(bad.errors.some((e) => /tag must start/.test(e)));
+});
+
+// ---------------------------------------------------------------- dry run #99 fixes (Puja 11-12-2026)
+// PO lines of NC26Y-00008 as the dry-run report printed them (lines 2, 4–9 verbatim up to "…"); lines 1, 3, 10, 12 are
+// known from the report only as "GI PIPE 150 – unit not KM", "MS EARTHING ROD – unit not SET", "DANGER BOARD-33KV – 10 / 12".
+const REAL_PO: PoLineIn[] = [
+  { lineNo: 1, description: '(MEH020045) - GI PIPE 150MM DIA - CLASS-B Remark: As per UPCL Approved GTP, Drawing', unit: 'MTR', qty: 2000 },
+  { lineNo: 2, description: '(MEH020046) - GI PIPE 100MM DIA - CLASS-B Remark: As per UPCL Approved GTP, Drawing (7 KM)', unit: 'KM', qty: 7 },
+  { lineNo: 3, description: '(MSH000003) - MS EARTHING ROD (20X2500MM) Remark: As per UPCL Approved GTP', unit: 'NOS', qty: 2000 },
+  { lineNo: 4, description: '(MEH040011) - GI EARTH STRIP 35X6MM Remark: As per UPCL Approved GTP (1190 KG)', unit: 'KG', qty: 1190 },
+  { lineNo: 5, description: '(MEH040012) - GI EARTH STRIP 25X6MM Remark: As per UPCL Approved GTP (2010 MTR)', unit: 'MTR', qty: 2010 },
+  { lineNo: 6, description: '(MSH010033) - STAY SET(1.8 M X16 MM) Remark: As per UPCL Approved GTP, Drawing 11 kV Galvanized Stay Set Com', unit: 'SET', qty: 10 },
+  { lineNo: 7, description: '(MSH010034) - STAY SET(1.8 M X20 MM) Remark: As per UPCL Approved GTP, Drawing (6 SETS)', unit: 'SET', qty: 6 },
+  { lineNo: 8, description: '(MSS010166) - STAY CLAMP (50X8) Remark: As per UPCL Approved GTP, Drawing', unit: 'NOS', qty: 20 },
+  { lineNo: 9, description: '(MSS011621) - GALVANISED M.S. CHANNEL 125X65X6MM. Remark: As per UPCL Approved GTP (1702.048 KG)', unit: 'KG', qty: 1702.048 },
+  { lineNo: 10, description: '(MSS000010) - DANGER BOARD-33KV Remark: As per UPCL Approved GTP', unit: 'NOS', qty: 4 },
+  { lineNo: 12, description: '(MSS000012) - DANGER BOARD 33KV with clamp Remark: As per UPCL Approved GTP', unit: 'NOS', qty: 2 },
+];
+const real = (n: number) => ({ ...line(n), desc: null });
+
+test('PO match: a key word of the item must be on the PO line – never the voltage alone (sheet line 8 is not the 11 kV stay set)', () => {
+  const db11 = matchPoLine(real(8), REAL_PO);
+  assert.equal(db11.lineNo, null, db11.note);
+  assert.ok(!db11.candidates.includes(6));
+  assert.match(db11.note, /no PO line names "DANGER BOARD"/);
+  // With an 11 kV danger board line (in NOS) it is that line, SET = NOS.
+  const withDb11 = [...REAL_PO, { lineNo: 11, description: '(MSS000011) - DANGER BOARD-11KV Remark: As per UPCL Approved GTP', unit: 'NOS', qty: 6 }];
+  const m = matchPoLine(real(8), withDb11);
+  assert.equal(m.lineNo, 11, m.note);
+  assert.equal(m.factor, 1);
+  // A voltage / size alone never matches.
+  assert.equal(matchPoLine({ item: '11KV', desc: null, uom: 'SET', poLine: null }, REAL_PO).lineNo, null);
+  assert.equal(matchPoLine({ item: '125X65X6', desc: null, uom: 'KG', poLine: null }, REAL_PO).lineNo, null);
+});
+
+test('PO match on the real texts: KM = MTR, SET = NOS; danger board 33 kV ties on 10 / 12', () => {
+  const want: Record<number, [number | null, number | null]> = { 1: [1, 1000], 2: [2, 1], 3: [9, 1], 4: [4, 1], 5: [5, 1], 6: [3, 1], 7: [null, null], 8: [null, null], 9: [7, 1], 10: [6, 1], 11: [8, 1] };
+  for (let n = 1; n <= 11; n++) {
+    const m = matchPoLine(real(n), REAL_PO);
+    assert.deepEqual([m.lineNo, m.factor], want[n], `sheet line ${n}: ${m.note}`);
+  }
+  assert.match(matchPoLine(real(7), REAL_PO).note, /more than one PO line fits \(10, 12\)/);
+  // KG never converts: a KG sheet line against a MTR PO line stays To confirm.
+  const kg = matchPoLine({ item: 'GI EARTH STRIP 25X6MM', desc: null, uom: 'KG', poLine: null }, REAL_PO);
+  assert.equal(kg.lineNo, null);
+  assert.match(kg.note, /unit \(MTR\) is not KG/);
+  // Box override: alias units accepted, KG ↔ MTR not.
+  assert.equal(matchPoLine({ ...real(1), poLine: 1 }, REAL_PO).factor, 1000);
+  assert.equal(matchPoLine({ ...real(4), poLine: 5 }, REAL_PO).lineNo, null);
+});
+
+test('units: KM ↔ MTR ×1000, SET ↔ NOS 1 = 1, KG never; qty converted with its text; call lines hold whole numbers', () => {
+  assert.equal(unitFactor('KM', 'Mtr'), 1000);
+  assert.equal(unitFactor('MTR', 'KM'), 0.001);
+  assert.equal(unitFactor('SET', 'Nos'), 1);
+  assert.equal(unitFactor('PCS', 'SETS'), 1);
+  assert.equal(unitFactor('SETS', 'SET'), 1);
+  assert.equal(unitFactor('KG', 'MTR'), null);
+  assert.equal(unitFactor('KG', 'NOS'), null);
+  assert.equal(unitFactor('KG', 'MT'), null);
+  assert.deepEqual(qtyInUnit(1.302, 'KM', 'MTR'), { qty: 1302, uom: 'MTR', text: '1.302 KM = 1302 MTR' });
+  assert.deepEqual(qtyInUnit(4, 'SET', 'NOS'), { qty: 4, uom: 'NOS', text: '4 SET = 4 NOS' });
+  assert.deepEqual(qtyInUnit(1.8, 'KM', 'KM'), { qty: 1.8, uom: 'KM', text: null });
+  assert.equal(qtyInUnit(595.003, 'KG', 'MTR'), null);
+  assert.deepEqual(callQty(1302, 'MTR'), { qty: 1302, uom: 'MTR' });
+  assert.deepEqual(callQty(1.8, 'KM'), { qty: 1800, uom: 'MTR' });
+  assert.equal(callQty(595.003, 'KG'), null);
+  const t = outcomeText({ status: 'DRY', date: '2026-09-19', qty: 1.302, uom: 'KM', poLine: 1, make: 'BOUGHT', steps: [], note: 'DI awaited', conv: '1.302 KM = 1302 MTR' });
+  assert.match(t, /PO line 1 · 1\.302 KM = 1302 MTR inspected \/ passed 19-09-2026 \(inward → inspected\)/);
+  assert.match(outcomeText({ status: 'TO_CONFIRM', date: '2026-09-19', qty: 1, uom: 'SET', poLine: 3, make: null, steps: [], note: 'n', reason: 'x', conv: '1 SET = 1 NOS' }), /^To confirm – nothing written: x \(qty 1 SET = 1 NOS\)$/);
+});
+
+// The planning-register DRAFT BOM of NC26Y-00008 (marks as in dry run #99; sizes / qty per set for the test).
+const REAL_BOM: BomRowIn[] = [
+  row({ markNo: 'GI-FLAT', description: 'GI EARTH FLAT', section: 'FLAT 35X6', sectionKey: 'FLAT35X6', lengthMm: 3000 }),
+  row({ markNo: 'CHNL-125X65', description: 'CHANNEL', section: 'ISMC 125X65', sectionKey: 'ISMC125X65', lengthMm: 6000, qtyPerSet: 1 }),
+  row({ markNo: 'TOP-CHNL-33KV', description: 'TOP CHANNEL 33KV', section: 'ISMC 125X65', sectionKey: 'ISMC125X65', lengthMm: 1500, qtyPerSet: 1 }),
+  row({ markNo: 'DAN-BOARD-11KV', description: 'DANGER BOARD 11KV', qtyPerSet: 1 }),
+  row({ markNo: 'STAY-33-ANCHOR-ROD', description: 'ANCHOR ROD 20 DIA X 1800', section: 'RD 20', sectionKey: 'RB20', lengthMm: 1800, qtyPerSet: 1 }),
+  row({ markNo: 'STAY-11-ANCHOR-ROD', description: 'ANCHOR ROD 16 DIA X 1800', section: 'RD 16', sectionKey: 'RB16', lengthMm: 1800, qtyPerSet: 1 }),
+  row({ markNo: 'STAY-33-TURN-BUCKLE', description: 'TURN BUCKLE', qtyPerSet: 2, notFabricated: true }),
+  row({ markNo: 'STAY-11-TURN-BUCKLE', description: 'TURN BUCKLE', qtyPerSet: 2, notFabricated: true }),
+  row({ markNo: 'STP-SC-2', description: 'STAY CLAMP 50X8', section: 'FLAT 50X8', sectionKey: 'FLAT50X8', lengthMm: 450, qtyPerSet: 1 }),
+  row({ markNo: 'EW-ROD-20X2500', description: 'EARTHING ROD', section: 'RD 20', sectionKey: 'RB20', lengthMm: 2500, qtyPerSet: 1 }),
+  row({ markNo: 'ROD-CLAMP', description: 'ROD CLAMP', section: 'FLAT 25X6', sectionKey: 'FLAT25X6', lengthMm: 300, qtyPerSet: 1 }),
+];
+const conv = (n: number, poLine: number) => {
+  const p = REAL_PO.find((x) => x.lineNo === poLine)!;
+  const c = qtyInUnit(line(n).qty, line(n).uom, p.unit)!;
+  return { ...real(n), uom: c.uom, qty: c.qty };
+};
+
+test('a SET line takes every mark of its set (STAY-33-* / STAY-11-*), each × qty per set × sets', () => {
+  const s20 = marksForLine(conv(9, 7), REAL_PO.find((x) => x.lineNo === 7)!.description, REAL_BOM, std);
+  assert.ok(s20.ok, s20.note);
+  assert.deepEqual(s20.marks.map((m) => [m.mark, m.pcs]), [['STAY-33-ANCHOR-ROD', 6], ['STAY-33-TURN-BUCKLE', 12]]);
+  assert.match(s20.note, /set = mark prefix STAY-33/);
+  assert.equal(makeOf({ make: null }, s20.marks).make, 'FAB');
+  const s16 = marksForLine(conv(10, 6), REAL_PO.find((x) => x.lineNo === 6)!.description, REAL_BOM, std);
+  assert.deepEqual(s16.marks.map((m) => [m.mark, m.pcs]), [['STAY-11-ANCHOR-ROD', 8], ['STAY-11-TURN-BUCKLE', 16]]);
+});
+
+test('set marks: assembly prefix, key-word prefix, alone; not decided = candidates', () => {
+  const asmOf = (m: Record<string, string>) => (k: string) => m[k] ?? null;
+  assert.deepEqual(setMarks(['A1'], ['A1', 'B7', 'C3'], new Set(['STAY']), asmOf({ A1: 'SS', B7: 'SS', C3: '4P' })), { ok: true, marks: ['A1', 'B7'], how: 'assembly prefix SS' });
+  // BO (bought-out) is not a set.
+  assert.equal(setMarks(['A1'], ['A1', 'B7'], new Set(), asmOf({ A1: 'BO', B7: 'BO' })).ok, true);
+  assert.deepEqual((setMarks(['A1'], ['A1', 'B7'], new Set(), asmOf({ A1: 'BO', B7: 'BO' })) as { marks: string[] }).marks, ['A1']);
+  const kw = setMarks(['STAY-ANCHOR-ROD'], ['STAY-ANCHOR-ROD', 'STAY-TURN-BUCKLE', 'CHNL-1'], new Set(['STAY']), () => null);
+  assert.deepEqual(kw, { ok: true, marks: ['STAY-ANCHOR-ROD', 'STAY-TURN-BUCKLE'], how: 'mark prefix STAY' });
+  const open = setMarks(['ROD-CLAMP'], ['ROD-CLAMP', 'ROD-PIN'], new Set(['STAY', 'CLAMP']), () => null);
+  assert.equal(open.ok, false);
+  assert.deepEqual((open as { candidates: string[] }).candidates, ['ROD-CLAMP', 'ROD-PIN']);
+  const two = setMarks(['STAY-33-ANCHOR-ROD', 'STAY-11-TURN-BUCKLE'], REAL_BOM.map((r) => r.markNo!), new Set(['STAY']), () => null);
+  assert.equal(two.ok, false);
+  assert.match((two as { why: string }).why, /different sets/);
+  // A SET line whose set is not decided = To confirm with the candidate marks (STP-SC-1 shares STP-SC-2's prefix, STP is
+  // not a word of the item).
+  const bom2 = [...REAL_BOM, row({ markNo: 'STP-SC-1', description: 'STAY PLATE', section: 'FLAT 50X8', sectionKey: 'FLAT50X8', lengthMm: 300, qtyPerSet: 1 })];
+  const r = marksForLine({ item: 'Stay Clamp', desc: null, uom: 'SET', qty: 14, marks: null }, '(MSS010166) - STAY CLAMP (50X8)', bom2, std);
+  assert.equal(r.ok, false);
+  assert.equal(r.noMark, false);
+  assert.match(r.note, /set's marks are not decided/);
+  assert.equal(r.candidates.length, 2);
+});
+
+test('KG / MTR line over several marks or not whole: To confirm listing the marks with cut length and unit kg', () => {
+  const ch = marksForLine(conv(3, 9), REAL_PO.find((x) => x.lineNo === 9)!.description, REAL_BOM, std);
+  assert.equal(ch.ok, false);
+  assert.match(ch.note, /2 marks – a KG qty cannot be split by rule/);
+  assert.deepEqual(ch.candidates, ['CHNL-125X65 (ISMC125X65, cut 6000 mm, 78.6 kg/pc std)', 'TOP-CHNL-33KV (ISMC125X65, cut 1500 mm, 19.65 kg/pc std)']);
+  assert.match(ch.note, /candidates CHNL-125X65 \(ISMC125X65, cut 6000 mm, 78\.6 kg\/pc std\); TOP-CHNL-33KV/);
+  // 595.003 kg / 11.78 kg = 50.51 pieces – outside ±0.5 % of a whole number.
+  const flatStd = (r: BomRowIn) => (r.sectionKey === 'FLAT35X6' ? 11.78 : null);
+  const strip = marksForLine(conv(4, 4), REAL_PO.find((x) => x.lineNo === 4)!.description, REAL_BOM, flatStd);
+  assert.equal(strip.ok, false);
+  assert.match(strip.note, /not whole/);
+  assert.deepEqual(strip.candidates, ['GI-FLAT (FLAT35X6, cut 3000 mm, 11.78 kg/pc std)']);
+});
+
+test('no BOM mark: bought-out / sale item by the master or the BOM = inward only against the PO line; else To confirm', () => {
+  const rules = {
+    categories: [
+      { code: 'GI_PIPE', label: 'GI pipe', terms: ['GI PIPE'], unit: 'NOS' as const },
+      { code: 'DANGER_BOARD', label: 'Danger board / plate', terms: ['DANGER BOARD', 'DANGER PLATE'], unit: 'NOS' as const },
+    ],
+    library: [],
+    maxLenMm: 6000,
+  };
+  const p1 = REAL_PO.find((x) => x.lineNo === 1)!;
+  const pipe = marksForLine(conv(1, 1), p1.description, REAL_BOM, std);
+  assert.equal(pipe.ok, false);
+  assert.equal(pipe.noMark, true);
+  const bo = boughtOutPoLine(conv(1, 1), p1.description, REAL_BOM, rules);
+  assert.ok(bo.ok, bo.why);
+  assert.match(bo.why, /sale-item master: "GI PIPE"/);
+  assert.equal(poLineMark(1), 'PO LINE 1');
+  // Danger board 33 kV: no BOM mark (only DAN-BOARD-11KV, another voltage) – sale item by the master.
+  const db33 = marksForLine({ item: 'DANGER BOARD-33KV', desc: null, uom: 'NOS', qty: 2, marks: null }, '(MSS000010) - DANGER BOARD-33KV', REAL_BOM, std);
+  assert.equal(db33.noMark, true, db33.note);
+  const db = boughtOutPoLine({ item: 'DANGER BOARD-33KV', make: null }, '(MSS000010) - DANGER BOARD-33KV', REAL_BOM, rules);
+  assert.ok(db.ok);
+  // A STAY SET whose BOM rows do not carry its sizes is NOT a "no BOM mark" line: To confirm with the STAY marks.
+  const bare = REAL_BOM.map((r) => (r.markNo?.includes('ANCHOR') ? { ...r, description: 'ANCHOR ROD', section: null, sectionKey: null } : r));
+  const stay = marksForLine(conv(9, 7), REAL_PO.find((x) => x.lineNo === 7)!.description, bare, std);
+  assert.equal(stay.ok, false);
+  assert.equal(stay.noMark, false);
+  for (const m of ['STAY-33-ANCHOR-ROD', 'STAY-11-ANCHOR-ROD', 'STAY-33-TURN-BUCKLE', 'STAY-11-TURN-BUCKLE']) assert.ok(stay.candidates.some((c) => c.startsWith(`${m} (`)), m);
+  // Not a sale item and no BOM mark = To confirm; the box make=BOUGHT decides it.
+  const rod = { item: 'MS EARTHING ROD (20X2500MM)', make: null };
+  assert.equal(boughtOutPoLine(rod, 'MS EARTHING ROD', [], rules).ok, false);
+  assert.equal(boughtOutPoLine({ ...rod, make: 'BOUGHT' as const }, 'MS EARTHING ROD', [], rules).ok, true);
+  assert.equal(boughtOutPoLine({ ...rod, make: 'FAB' as const }, 'MS EARTHING ROD', [], rules).ok, false);
+  // A BOM row of the item without a mark no., bought-out by its Category = bought-out by the BOM (inward on its line).
+  const noMarkRow = row({ markNo: null, description: 'GI PIPE 100 NB CLASS B', section: 'PIPE 100 NB', sectionKey: 'PIPE100NB', notFabricated: true });
+  const p2 = REAL_PO.find((x) => x.lineNo === 2)!;
+  const byBom = boughtOutPoLine({ item: 'GI PIPE 100MM DIA - CLASS-B', make: null }, p2.description, [...REAL_BOM, noMarkRow], { categories: [], library: [], maxLenMm: null });
+  assert.ok(byBom.ok, byBom.why);
+  assert.equal(byBom.rows.length, 1);
+  assert.match(byBom.why, /BOM row\(s\) of the item without a mark no\./);
 });
 
 test('stage queue: backfilled pieces are done at every later stage, real work still waits', () => {
