@@ -55,6 +55,18 @@ export function splitProblem(l: SplitLineIn, n: number): string | null {
   return null;
 }
 
+/** Puja 11-12-2026: "indents not issued, still in Draft, are not to be offered / proposed against stock". */
+export const ISSUE_FIRST = 'Issue the indent first – a Draft indent is not offered / proposed against store stock.';
+
+/**
+ * Why N bars of the line cannot be ASKED from store stock now (null = they can): a Draft indent never (issue it
+ * first), else splitProblem. A request raised before this rule is still applied on Puja's approval (splitProblem only).
+ */
+export function splitRequestProblem(l: SplitLineIn, n: number): string | null {
+  if (String(l.indentStatus ?? '').trim().toUpperCase() === 'DRAFT') return ISSUE_FIRST;
+  return splitProblem(l, n);
+}
+
 /** The two parts of the line; throws the plain reason when it cannot be split. */
 export function splitIndentLine(l: SplitLineIn, n: number): SplitResult {
   const p = splitProblem(l, n);

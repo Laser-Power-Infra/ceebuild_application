@@ -374,7 +374,7 @@ export async function machineProblemForm(fd: FormData) {
 export async function stockAssignForm(fd: FormData) {
   await run(fd, rolesWith('stock.edit'), async (u, i) => {
     const { requestStockAssign } = await import('@/modules/satya/server/assign');
-    const r = await requestStockAssign({ stockId: id(i.stockId), orderId: id(i.orderId), pcs: Number(i.pcs) || undefined }, u);
+    const r = await requestStockAssign({ stockId: id(i.stockId), orderId: id(i.orderId), pcs: Number(i.pcs) || undefined, replaceIndent: i.replaceIndent === '1' }, u);
     if ('auto' in r && r.auto) return 'Approved by rule (clear case, wastage within the limit) – the bars are assigned to the order; Puja reviews it.';
     return `Sent to Puja for approval – the bars are held from plans and cards until then.${'rule' in r && r.rule ? ` ${r.rule.replace(/^To Puja: /, 'Why: ')}` : ''}`;
   });

@@ -20,6 +20,20 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const up = (s: string | null | undefined) => String(s ?? '').trim().toUpperCase();
 
+// ------------------------------------------------------------------ which indents are demand for stock
+
+/** Puja 11-12-2026: "indents not issued, still in Draft, are not to be offered / proposed against stock". */
+export const DRAFT_NOT_OFFERED = 'Draft indent – not offered against stock (issue the indent first)';
+
+/**
+ * An indent line can be demand for a stock proposal (free stock against indents, part of a line from store stock,
+ * assign / auto-assign built from indent lines) only when its indent is not a Draft – Issued (and Legacy lines by their
+ * own rule). The BOM-based open need (src/lib/satya/openNeed.ts) is not affected.
+ */
+export function stockDemandLine(indentStatus: string | null | undefined): boolean {
+  return up(indentStatus) !== 'DRAFT';
+}
+
 // ------------------------------------------------------------------ PO coverage of an indent line
 
 /** "Ordered by" names written by rules (routing / split): such a line has no PO yet. */

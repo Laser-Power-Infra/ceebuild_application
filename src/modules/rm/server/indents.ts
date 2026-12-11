@@ -25,7 +25,7 @@ import {
 } from '@/lib/planning/indentView';
 import { assertItemsVerified, audit, loadPlanningInput, lockOrder, nextIndentNo, type PlanningInput, type Tx } from './common';
 import { alreadyCutByMark, alreadyCutWarning, netAlreadyCut, type AlreadyCutLine } from '@/lib/rm/alreadyCut';
-import { cutPiecesByMark } from '@/modules/production/server/cutSoFar';
+import { madePiecesByMark } from '@/modules/production/server/openNeed';
 import { routeWithSplit, sectionTotals, type RoutingConfig, type SplitConfig } from '@/lib/planning/supplierRouting';
 import { netFromStock } from '@/lib/satya/openStock';
 import { ALL_FROM_STOCK, fromStockText, lotsLessTaken, pendingStockBlock, type PendingAlloc } from '@/lib/rm/stockFirst';
@@ -262,16 +262,24 @@ export async function netOrderPieces(
   // Already cut (Puja 11-12-2026, OZ26D08-001 "net of stock already cut"): pieces booked at cutting to the order + mark
   // (the daily plan's count) less the pieces netted above as from stock / received bars (an approved cut piece is also a
   // "From stock" cutting entry – counted once), never below 0, per mark in BOM order.
+  // Rule 234 (Puja 11-12-2026): the count is the open need's "made" – the higher of the cutting entries and the pieces
+  // supplied (dispatch packing lists / legacy supply records; pro rata to the kg dispatched when no mark-wise record) –
+  // so pieces already supplied are never indented again. Same function as Assign to order / open-stock match.
   let alreadyCut: AlreadyCutLine[] = [];
   if (input.pieces.length) {
-    const cutRows = await cutPiecesByMark(tx, [orderId]);
-    if (cutRows.some((c) => c.pieces > 0)) {
+    const made = await madePiecesByMark(tx, orderId);
+    if ([...made.values()].some((m) => m.made > 0)) {
       const netted = [...fromStock.netted, ...receivedPiecesByMark(received)];
-      const ac = netAlreadyCut(input.pieces, new Map(cutRows.map((c) => [c.mark, c.pieces])), netted, (sk) => input.sections[sk]?.kgPerM ?? 0, (sk) => input.sections[sk]?.label ?? null);
+      const ac = netAlreadyCut(input.pieces, new Map([...made].map(([mark, m]) => [mark, m.made])), netted, (sk) => input.sections[sk]?.kgPerM ?? 0, (sk) => input.sections[sk]?.label ?? null);
       alreadyCut = ac.cut;
       input.pieces = ac.pieces;
       const w = alreadyCutWarning(alreadyCut);
       if (w) input.warnings.push(w);
+      const sup = [...made].filter(([, m]) => m.supplied > m.cut);
+      if (sup.length && alreadyCut.length)
+        input.warnings.push(
+          `Supplied without a cutting entry (counted as already made): ${sup.map(([mark, m]) => `${mark} × ${m.supplied - m.cut}`).join(', ')}${sup.some(([, m]) => m.assumed) ? ' – assumed pro rata to the kg dispatched (no mark-wise dispatch record)' : ' – dispatch / legacy supply records'}.`,
+        );
     }
   }
   return { input, fromStock: fromStockLines, received, alreadyCut };

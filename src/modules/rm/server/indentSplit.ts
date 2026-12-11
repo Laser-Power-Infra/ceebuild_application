@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { audit } from './common';
-import { splitIndentLine, splitProblem, stockRowProblem, SPLITTABLE_KINDS } from '@/lib/planning/indentSplit';
+import { splitIndentLine, splitProblem, splitRequestProblem, stockRowProblem, SPLITTABLE_KINDS } from '@/lib/planning/indentSplit';
 
 // Part of an indent line from store stock (Puja 08-12-2026 brief PART F: "allow assigning a part of a bar line and
 // splitting an indent line so only N bars of a line are set 'From stock'"; backlog 3.10). The factory / purchase asks
@@ -58,7 +58,8 @@ export async function indentSplitOptions(indentId: number): Promise<SplitOptions
   const lines: SplitOptionLine[] = ind.lines
     .filter((l) => (SPLITTABLE_KINDS as readonly string[]).includes(l.orderedToKind))
     .map((l) => {
-      const problem = splitProblem({ bars: l.bars, bufferBars: l.bufferBars, wtKg: l.wtKg == null ? null : Number(l.wtKg), orderedToKind: l.orderedToKind, indentStatus: ind.status }, 1);
+      // A Draft indent is never offered against stock (Puja 11-12-2026): "Issue the indent first".
+      const problem = splitRequestProblem({ bars: l.bars, bufferBars: l.bufferBars, wtKg: l.wtKg == null ? null : Number(l.wtKg), orderedToKind: l.orderedToKind, indentStatus: ind.status }, 1);
       const candidates = rows
         .filter((r) => !heldSet.has(r.id) && keyOf(r.sectionKey) === keyOf(l.sectionKey) && r.lengthMm === l.barLengthMm)
         .map((r) => ({ stockId: r.id, qty: r.qty, location: r.location, kind: r.kind, note: r.note }));
@@ -72,7 +73,7 @@ export async function requestIndentLineFromStock(input: { lineId: number; stockI
   const l = await prisma.rmIndentLine.findUnique({ where: { id: input.lineId }, include: { indent: { select: { id: true, indentNo: true, status: true, orderId: true } } } });
   if (!l) throw new UserError('Indent line not found.');
   const n = Number(input.bars);
-  const p = splitProblem({ bars: l.bars, bufferBars: l.bufferBars, wtKg: l.wtKg == null ? null : Number(l.wtKg), orderedToKind: l.orderedToKind, orderedToName: l.orderedToName, orderRef: l.orderRef, orderedBars: l.orderedBars, indentStatus: l.indent.status }, n);
+  const p = splitRequestProblem({ bars: l.bars, bufferBars: l.bufferBars, wtKg: l.wtKg == null ? null : Number(l.wtKg), orderedToKind: l.orderedToKind, orderedToName: l.orderedToName, orderRef: l.orderRef, orderedBars: l.orderedBars, indentStatus: l.indent.status }, n);
   if (p) throw new UserError(p);
   const row = await prisma.rmStoreStock.findUnique({ where: { id: input.stockId } });
   if (!row) throw new UserError('Stock row not found.');

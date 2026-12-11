@@ -58,6 +58,10 @@ export const EXEC_DEFAULTS: SettingsMap = {
   RM_SUPPLY_STEP_MM: '100',
   // Puja 06-12-2026 ("for the time being"): no QAP for these orders – standard MQP annexed (src/lib/qa/qapScope.ts).
   QAP_NOT_REQUIRED_FOR: 'STATE:Bihar; STATE:Assam; PARTY:KESCO; PARTY:Kanpur Electricity',
+  // Stock earmark (rule 234, Puja 11-12-2026, src/lib/stores/earmark.ts): "<TAG>: <PO>, …; <TAG>: …". Stock flagged
+  // "<TAG> – DO NOT USE FOR OTHER ORDERS", noted for a tag / listed PO or reserved to such an order is offered only to the
+  // listed POs + orders naming the tag (utility / project / end client / scheme / client / PO no.).
+  STOCK_EARMARK: 'UPCL: NC26Y-00008, NC26Y-00016, O226Y-00051, AKS/RNC/UPCL/Uttarakhand/PO/14(A)',
   // Mail -> order -> BOM / drawing sync (rule 232, Puja 11-12-2026, src/lib/orders/mailSync.ts).
   ORDER_MAILS_PER_RUN: '10',
   MAIL_JOB_STALE_HOURS: '2',

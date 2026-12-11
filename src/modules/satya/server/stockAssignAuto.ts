@@ -106,26 +106,12 @@ export async function decideStockAssignFor(r: { id: number; orderId: number | nu
   let candidates: AutoCandidate[] = [];
   if (row && row.active && row.qty > 0) {
     const { assignCandidates } = await import('./assign');
-    const { getPlanSettings } = await import('@/modules/settings/server');
-    const ps = await getPlanSettings();
-    const c = await assignCandidates(row.id).catch(() => ({ candidates: [] as Awaited<ReturnType<typeof assignCandidates>>['candidates'] }));
+    // Rule 234 (Puja 11-12-2026): the shared open need already nets the bars reserved to each order and every OTHER
+    // pending stock-assign request / allocation – only this request is left out (it is the one being decided).
+    const c = await assignCandidates(row.id, { excludeRequestIds: [r.id], replaceIndent: p.replaceIndent === true }).catch(() => ({ candidates: [] as Awaited<ReturnType<typeof assignCandidates>>['candidates'] }));
     const ids = c.candidates.map((x) => x.orderId);
-    const [pending, prio] = await Promise.all([
-      ids.length ? prisma.approvalRequest.findMany({ where: { type: 'STOCK_ASSIGN', status: { in: ['PENDING', 'APPLYING'] }, orderId: { in: ids }, id: { not: r.id } }, select: { orderId: true, refId: true, payload: true } }) : Promise.resolve([]),
-      ids.length ? import('@/modules/production/server/priority').then((m) => m.orderPriorities(ids)).catch(() => new Map()) : Promise.resolve(new Map()),
-    ]);
-    const pendingRows = new Set(pending.map((x) => x.refId).filter((x): x is number => !!x));
-    const pendingStock = pendingRows.size ? await prisma.rmStoreStock.findMany({ where: { id: { in: [...pendingRows] } }, select: { id: true, sectionKey: true } }) : [];
-    const sameSection = new Set(pendingStock.filter((s) => s.sectionKey === row.sectionKey).map((s) => s.id));
-    candidates = c.candidates.map((x) => {
-      // Bars already reserved to the order are netted inside assignCandidates (netOpenByBars) – not again here.
-      let taken = 0;
-      for (const q of pending.filter((y) => y.orderId === x.orderId && y.refId && sameSection.has(y.refId))) {
-        const qp = obj(q.payload);
-        taken += (Number(qp.pcs) || 0) * (Number(qp.piecesPerBar) || x.piecesPerBar);
-      }
-      return { orderId: x.orderId, poNumber: x.poNumber, scrapPct: x.scrapPct, piecesPerBar: x.piecesPerBar, openPcs: Math.max(0, x.openPcs - taken), rank: (prio as Map<number, { rank: number }>).get(x.orderId)?.rank ?? null };
-    });
+    const prio: Map<number, { rank: number }> = ids.length ? await import('@/modules/production/server/priority').then((m) => m.orderPriorities(ids)).catch(() => new Map()) : new Map();
+    candidates = c.candidates.map((x) => ({ orderId: x.orderId, poNumber: x.poNumber, scrapPct: x.scrapPct, piecesPerBar: x.piecesPerBar, openPcs: Math.max(0, x.openPcs), rank: prio.get(x.orderId)?.rank ?? null }));
   }
 
   const others = row

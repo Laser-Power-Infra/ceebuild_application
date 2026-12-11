@@ -79,6 +79,9 @@ export interface Demand extends OpenLine {
   bomLengthMm: number;
   /** Status of the order's latest BOM: CORRECT, else DRAFT (planned only as "Provisional", no cards). */
   bomStatus: string;
+  /** DemandOpts.detail: BOM qty of the line (all sets) and pieces still to cut on open cards of the line. */
+  bomQty?: number;
+  onCards?: number;
 }
 
 export interface DemandOpts {
@@ -89,6 +92,9 @@ export interface DemandOpts {
   /** Stock assignment (Puja 09-12-2026): the full open quantity – the first-off sample limit of forming items applies to
    *  the cutting plan, not to reserving bars for an order. */
   ungated?: boolean;
+  /** Open need (src/modules/production/server/openNeed.ts, Puja 11-12-2026): every BOM line, covered ones too, with its
+   *  BOM qty and pieces on open cards – the open-need netting recounts the rest. */
+  detail?: boolean;
 }
 
 /** Open BOM lines (validated BOMs of open orders), one section or all; reserved rank for a bar length. */
@@ -162,7 +168,7 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
     cardedByMark.set(ck, carded + (cardBy.get(p.id) ?? 0));
     const open = dopts.ungated ? qty - done - (cardBy.get(p.id) ?? 0) : gatedOpen(qty - done - (cardBy.get(p.id) ?? 0), fo, (cutTotal.get(ck) ?? 0) + carded + (cardBy.get(p.id) ?? 0));
     if (fo?.needsForming && !fo.verifiedBlankMm) cardedByMark.set(ck, (cardedByMark.get(ck) ?? 0) + Math.max(0, open));
-    if (open <= 0) continue;
+    if (open <= 0 && !dopts.detail) continue;
     const planLen = planCutLength(p.lengthMm!, fo);
     const state = o.state ?? o.docket?.deliveryState ?? o.docket?.state ?? null;
     const raw = (p.raw ?? null) as Record<string, unknown> | null;
@@ -190,6 +196,7 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
       unitWtKg: kpm !== null ? r3((planLen * kpm) / 1000) : num(p.unitWtKg),
       uploadId: p.uploadId,
       bomStatus: upBy.get(o.id)?.status ?? 'DRAFT',
+      ...(dopts.detail ? { bomQty: qty, onCards: cardBy.get(p.id) ?? 0 } : {}),
       // BOM qty per set of the mark: planBars balances the marks of a set (optimizer, 06-12-2026).
       ...({ qtyPerSet: num(p.qtyPerSet) } as unknown as Partial<OpenLine>),
     });

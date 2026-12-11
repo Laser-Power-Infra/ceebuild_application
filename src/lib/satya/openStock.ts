@@ -23,6 +23,8 @@ export interface StockSource {
   markNo?: string | null;
   /** ANY (default) | SAME_MARK = finished part, only the same mark at the same length (never re-cut) | HOLD = never matched. */
   use?: 'ANY' | 'SAME_MARK' | 'HOLD';
+  /** Earmarked stock (Puja 11-12-2026, src/lib/stores/earmark.ts – e.g. "UPCL – DO NOT USE FOR OTHER ORDERS"): only these orders. */
+  onlyOrderIds?: number[] | null;
 }
 
 export interface UncoveredNeed {
@@ -87,7 +89,8 @@ export function sortNeeds(needs: UncoveredNeed[]): UncoveredNeed[] {
 export function matchOpenStock(sourcesIn: StockSource[], needsIn: UncoveredNeed[], s: MatchSettings): Allocation[] {
   const sources = sourcesIn.filter((x) => x.nos > 0 && x.lengthMm > 0 && x.use !== 'HOLD').map((x) => ({ ...x }));
   // Finished parts (Puja 09-12-2026): only for the same mark at the same length – never re-cut to another piece.
-  const sameMarkOk = (x: StockSource, need: UncoveredNeed) => x.use !== 'SAME_MARK' || (norm(x.markNo) === norm(need.markNo) && x.lengthMm === need.cutLengthMm);
+  // Earmarked stock (e.g. UPCL – do not use for other orders) goes only to its orders.
+  const sameMarkOk = (x: StockSource, need: UncoveredNeed) => (!x.onlyOrderIds || x.onlyOrderIds.includes(need.orderId)) && (x.use !== 'SAME_MARK' || (norm(x.markNo) === norm(need.markNo) && x.lengthMm === need.cutLengthMm));
   const out: Allocation[] = [];
   for (const need of sortNeeds(needsIn)) {
     let open = need.openPcs;
@@ -135,7 +138,7 @@ export function matchOpenStock(sourcesIn: StockSource[], needsIn: UncoveredNeed[
     // 3. bars / offcuts: best fit.
     while (open > 0) {
       const cands = sources
-        .filter((x) => x.kind !== 'CUT_PIECE' && x.nos > 0 && x.sectionKey === need.sectionKey && gradeOk(x.grade, need.grade, s.sameGrade))
+        .filter((x) => x.kind !== 'CUT_PIECE' && x.nos > 0 && x.sectionKey === need.sectionKey && gradeOk(x.grade, need.grade, s.sameGrade) && (!x.onlyOrderIds || x.onlyOrderIds.includes(need.orderId)))
         .map((x) => ({ x, per: piecesPerBar(x.lengthMm, need.cutLengthMm, s.allowanceMm) }))
         .filter((c) => c.per > 0);
       if (!cands.length) break;

@@ -5,8 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { matchOpenStock, startNowSummary, type Allocation, type StockSource, type UncoveredNeed } from '@/lib/satya/openStock';
 import { cutStep } from '@/lib/planning/jobSteps';
-import { openDemand } from '@/modules/production/server/dailyPlan';
-import { cutPiecesByMark } from '@/modules/production/server/cutSoFar';
+import { stockEarmark } from '@/lib/stores/earmark';
 import { orderPriorities } from '@/modules/production/server/priority';
 import { createApprovalRequest } from '@/modules/approvalRequests/server';
 import { nablOpenLots } from '@/modules/qa/server/service';
@@ -23,11 +22,9 @@ import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDra
 // are then reserved to the order ("Uncut assigned", IND-<order>-STOCK), the RM indent is netted ("From
 // stock") and grade / heat / NABL flag and "physical verification pending" travel with the allocation.
 
-const sql = Prisma.sql;
 type Tx = Prisma.TransactionClient;
 const up = (s: string | null | undefined) => (s ?? '').trim().toUpperCase();
 const HELD = ['PENDING'];
-const TAKEN = ['PENDING', 'APPROVED'];
 
 /** Free uncut bars, usable offcuts and unassigned cut pieces, less what pending allocations hold. */
 async function loadSources(): Promise<(StockSource & { label: string })[]> {
@@ -40,63 +37,45 @@ async function loadSources(): Promise<(StockSource & { label: string })[]> {
   const grades = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(store.map((s) => s.sectionKey))] } }, select: { sectionKey: true, grade: true } })).map((m) => [m.sectionKey, m.grade]));
   const nabl = await nablOpenLots(prisma, { stockIds: store.map((s) => s.id) }).catch(() => ({ stock: new Set<number>() }));
   const heldBy = new Map(held.map((h) => [`${h.sourceKind === 'CUT_PIECE' ? 'C' : 'S'}|${h.sourceId}`, h._sum.bars ?? 0]));
+  // Earmarked stock (Puja 11-12-2026, rule 234): "UPCL – DO NOT USE FOR OTHER ORDERS" / noted for a listed order –
+  // matched only to the orders of its tag (src/lib/stores/earmark.ts).
+  const { earmarkOrders, earmarkSetting } = await import('@/modules/production/server/openNeed');
+  const [setting, eOrders] = await Promise.all([earmarkSetting().catch(() => []), earmarkOrders().catch(() => [])]);
+  const onlyFor = (note: string | null) => stockEarmark({ note }, setting, eOrders)?.orderIds ?? null;
   const out: (StockSource & { label: string })[] = [];
   for (const s of store) {
     // Usable offcuts only (plan settings minimum offcut length).
     if (s.kind === 'OFFCUT' && s.lengthMm < ps.minOffcutMm) continue;
     const nos = s.qty - (heldBy.get(`S|${s.id}`) ?? 0);
     if (nos <= 0) continue;
-    out.push({ kind: s.kind === 'OFFCUT' ? 'OFFCUT' : 'FREE_BAR', id: s.id, sectionKey: s.sectionKey, grade: grades.get(s.sectionKey) ?? null, lengthMm: s.lengthMm, nos, nablOpen: nabl.stock.has(s.id), verificationPending: true, label: `Store #${s.id} ${s.section} ${s.lengthMm} mm${s.kind === 'OFFCUT' ? ' (offcut)' : ''}${s.location ? ` @ ${s.location}` : ''}` });
+    out.push({ kind: s.kind === 'OFFCUT' ? 'OFFCUT' : 'FREE_BAR', id: s.id, sectionKey: s.sectionKey, grade: grades.get(s.sectionKey) ?? null, lengthMm: s.lengthMm, nos, nablOpen: nabl.stock.has(s.id), verificationPending: true, onlyOrderIds: onlyFor(s.note), label: `Store #${s.id} ${s.section} ${s.lengthMm} mm${s.kind === 'OFFCUT' ? ' (offcut)' : ''}${s.location ? ` @ ${s.location}` : ''}` });
   }
   for (const c of cut) {
     const nos = c.pcs - (heldBy.get(`C|${c.id}`) ?? 0);
     // Finished parts ([FINISHED]) only for the same mark, [ON HOLD] rows never (Puja 09-12-2026, readyParts.ts).
     const use = cutPieceUse(c.note);
     if (nos <= 0 || use === 'HOLD') continue;
-    out.push({ kind: 'CUT_PIECE', id: c.id, sectionKey: c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, nos, partCode: c.partCode, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, markNo: c.markNo, use, label: `${use === 'SAME_MARK' ? 'Finished part' : 'Cut piece'} #${c.id} ${c.sectionLabel ?? c.sectionKey} ${c.lengthMm} mm${c.markNo ? ` ${c.markNo}` : ''}${c.partCode ? ` ${c.partCode}` : ''}` });
+    out.push({ kind: 'CUT_PIECE', id: c.id, sectionKey: c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, nos, partCode: c.partCode, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, markNo: c.markNo, use, onlyOrderIds: onlyFor(c.note), label: `${use === 'SAME_MARK' ? 'Finished part' : 'Cut piece'} #${c.id} ${c.sectionLabel ?? c.sectionKey} ${c.lengthMm} mm${c.markNo ? ` ${c.markNo}` : ''}${c.partCode ? ` ${c.partCode}` : ''}` });
   }
   return out;
 }
 
-/** Open orders' BOM pieces not covered by cut pieces, open cards, reserved bars or stock allocations. */
+/**
+ * Live orders' OPEN BOM pieces – the shared open need (rule 234, Puja 11-12-2026, src/modules/production/server/openNeed.ts):
+ * not dispatched / closed / balance moved; net of dispatched, ready, open cards and cutting jobs, bars reserved to the
+ * order, pending allocations / stock-assign requests and issued indent lines not yet received. The same numbers as
+ * Assign to order, Auto-assign and the RM indent stock first.
+ */
 async function loadNeeds(): Promise<UncoveredNeed[]> {
-  const live = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true } });
-  const prio = await orderPriorities(live.map((o) => o.id));
-  const { lines } = await openDemand(prisma, null, null, null, prio);
-  if (!lines.length) return [];
-  const ids = [...new Set(lines.map((l) => l.orderId))];
-  const [reserved, cut, allocs, grades] = await Promise.all([
-    prisma.$queryRaw<{ orderId: number; mark: string; len: number | null; pcs: number }[]>(sql`
-      SELECT j.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, l.length_mm AS len, coalesce(sum(l.pieces_planned), 0)::int AS pcs
-      FROM production_job_lines l JOIN production_jobs j ON j.id = l.job_id
-      WHERE j.source_type IN ('STOCK', 'RECEIPT') AND j.order_id IN (${Prisma.join(ids)}) GROUP BY 1, 2, 3`),
-    // Cut so far per order + mark (the daily plan's count, shared).
-    cutPiecesByMark(prisma, ids),
-    // An approved cut-piece / finished-part allocation is already a "from stock" cutting entry, so openDemand has taken
-    // it off – counted once (Puja 09-12-2026, finished parts of planning 65).
-    prisma.stockAllocation.groupBy({ by: ['orderId', 'bomPieceId'], where: { status: { in: TAKEN }, orderId: { in: ids }, NOT: { status: 'APPROVED', sourceKind: 'CUT_PIECE' } }, _sum: { pcs: true } }),
-    prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(lines.map((l) => l.sectionKey))] } }, select: { sectionKey: true, grade: true } }),
-  ]);
-  // Reserved bars still to be cut, per order + mark (planned on reserved bars - already cut).
-  const cutBy = new Map(cut.map((c) => [`${c.orderId}|${c.mark}`, c.pieces]));
-  const resLeft = new Map<string, number>();
-  for (const r of reserved) {
-    const k = `${r.orderId}|${r.mark}`;
-    resLeft.set(k, (resLeft.get(k) ?? 0) + r.pcs);
-  }
-  for (const [k, v] of resLeft) resLeft.set(k, Math.max(0, v - (cutBy.get(k) ?? 0)));
-  const allocBy = new Map(allocs.map((a) => [`${a.orderId}|${a.bomPieceId}`, a._sum.pcs ?? 0]));
+  const { openNeeds, orderOpenFacts } = await import('@/modules/production/server/openNeed');
+  const facts = await orderOpenFacts();
+  const prio = await orderPriorities(facts.map((o) => o.id));
+  const { lines } = await openNeeds({ prio, facts });
+  const open = lines.filter((l) => l.need.open > 0);
+  if (!open.length) return [];
+  const grades = await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(open.map((l) => l.sectionKey))] } }, select: { sectionKey: true, grade: true } });
   const gradeBy = new Map(grades.map((g) => [g.sectionKey, g.grade]));
-  const out: UncoveredNeed[] = [];
-  for (const l of lines) {
-    const k = `${l.orderId}|${up(l.markNo)}`;
-    const cover = Math.min(l.open, resLeft.get(k) ?? 0);
-    resLeft.set(k, (resLeft.get(k) ?? 0) - cover);
-    const open = l.open - cover - (allocBy.get(`${l.orderId}|${l.bomPieceId}`) ?? 0);
-    if (open <= 0) continue;
-    out.push({ orderId: l.orderId, poNumber: l.poNumber, bomPieceId: l.bomPieceId, markNo: l.markNo, sectionKey: l.sectionKey, grade: gradeBy.get(l.sectionKey) ?? null, cutLengthMm: l.lengthMm, openPcs: open, unitWtKg: l.unitWtKg, partCode: l.partCode, priorityRank: l.priority ?? 2, due: l.deliveryDue });
-  }
-  return out;
+  return open.map((l) => ({ orderId: l.orderId, poNumber: l.poNumber, bomPieceId: l.bomPieceId, markNo: l.markNo, sectionKey: l.sectionKey, grade: gradeBy.get(l.sectionKey) ?? null, cutLengthMm: l.lengthMm, openPcs: l.need.open, unitWtKg: l.unitWtKg, partCode: l.partCode, priorityRank: l.priority ?? 2, due: l.deliveryDue }));
 }
 
 /** Inputs of the open-stock match (free sources, uncovered needs, settings) – also read by STOCK_FIRST_1012. */
