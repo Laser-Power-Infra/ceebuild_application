@@ -14,6 +14,7 @@ import { parseMentions, type MentionKind, MENTION_KINDS } from '@/lib/assistant/
 import { lookupMention, recordsText, suggestMentions } from './records';
 import type { AuthUser } from '@/lib/auth/server';
 import { isMcText } from '@/lib/orders/mfgClearance';
+import { readOnArrival } from '@/modules/drawingCapture/server/autoReadHook';
 
 /**
  * Ask Ceebuild chat (side panel on every ops page). Guided mode for everyone (no AI, no API); AI mode only
@@ -357,9 +358,11 @@ export async function storeAttachment(user: AuthUser, input: Record<string, unkn
     const doc = await tx.orderDocument.create({ data: { orderId: order.id, kind, fileName: a.fileName, s3Key: a.s3Key, mimeType: a.contentType, sizeBytes: a.sizeBytes, source: 'UPLOAD', uploadedByName: user.name } });
     await tx.assistantAttachment.update({ where: { id: a.id }, data: { status: 'STORED', recordTable: 'orders', recordId: order.id, recordDocId: doc.id, confirmedByName: user.name, confirmedAt: new Date() } });
     await editLog(tx, user, 'order_documents', doc.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ orderId: order.id, kind, fileName: a.fileName, from: `assistant_attachments #${a.id}` }));
-    return { stored: true, orderId: order.id, poNumber: order.poNumber };
+    return { stored: true, orderId: order.id, poNumber: order.poNumber, documentId: doc.id };
   });
   mcRel?.mcArrivedLater(order.id, mcBefore, user.name, 'MC document stored on the order');
+  // Rule 242: a drawing / BOM stored on the order is read on arrival.
+  if (kind === 'BOM' || kind === 'DRAWING') readOnArrival({ kind: 'ORDER_DOCUMENT', documentId: out.documentId, why: `${kind.toLowerCase()} ${a.fileName} stored from the assistant by ${user.name}` });
   return out;
 }
 

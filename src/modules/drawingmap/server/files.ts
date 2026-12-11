@@ -7,6 +7,7 @@ import { cmpRev, drawingKey, norm, parseDrawingFileName, parseMarks } from '@/li
 import { fileLink, latestLink, setLink } from '@/lib/drawingmap/links';
 import type { DrawingDocGroup, DrawingDocLink } from '../types';
 import { knownDrawingNosFor, relabelByFileName } from './titleRules';
+import { readOnArrival } from '@/modules/drawingCapture/server/autoReadHook';
 
 // Drawing files (MD review 28-11, Puja's mail 9): nobody types or pastes a drawing link. A file is
 // uploaded against an order (or a library drawing) or picked up from the PO mail; the app links it
@@ -67,6 +68,9 @@ export async function uploadDrawingFile(form: FormData, user: AuthUser) {
     const pages = await pdfPageCount(Buffer.from(await file.arrayBuffer()));
     if (pages === marks.length) await prisma.drawingFile.update({ where: { id: saved.id }, data: { meta: { pageMarks: marks } } });
   }
+  // Rule 242 (Puja 11-12-2026): an approved drawing / GTP (order or Approved Drawing Library) is read as soon as it is
+  // stored – after the response, no switch.
+  if (kind !== 'PRODUCTION') readOnArrival({ kind: 'DRAWING_FILE', drawingFileId: saved.id, why: `${kind === 'GTP' ? 'GTP' : 'approved drawing'} ${file.name} uploaded by ${user.name}` });
   return saved;
 }
 

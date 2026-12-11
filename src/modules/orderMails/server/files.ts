@@ -88,7 +88,7 @@ export async function fileThreadAttachments(orderId: number, threadIds?: string[
   const { getMailThread, mailDbConfigured } = await import('@/lib/mailDb');
   if (!mailDbConfigured()) return { ...out, note: 'mail archive not configured (MAIL_API_URL)' };
   const by = opts.by ?? SYSTEM;
-  const ctx: Ctx = opts.ctx ?? { aiLeft: numSetting(await execSettings(), 'ORDER_MAIL_FILE_AI_MAX') };
+  const ctx: Ctx = opts.ctx ?? { aiLeft: Math.max(1, numSetting(await execSettings(), 'ORDER_MAIL_FILE_AI_MAX')) };
   const aiStart = ctx.aiLeft;
   const order = await prisma.order.findUnique({
     where: { id: orderId },
@@ -115,6 +115,7 @@ export async function fileThreadAttachments(orderId: number, threadIds?: string[
   const haveHash = new Set(have.map((h) => h.file_hash).filter((x): x is string => !!x));
   const known = await (await import('@/modules/drawingmap/server/titleRules')).knownDrawingNosFor(orderId).catch(() => [] as string[]);
   const drawingsFiled: { docId: number; threadId: string; kind: MailFileKind; mailDate: Date | null; sender: string | null; fileName: string; hash: string }[] = [];
+  const toRead: { id: number; fileName: string; kind: MailFileKind }[] = [];
   const { driveDownload } = await import('@/lib/mailbox');
   const { archiveFile } = await import('@/lib/s3');
   for (const { thread_id: threadId } of threads) {
@@ -190,6 +191,7 @@ export async function fileThreadAttachments(orderId: number, threadIds?: string[
         out.filed.push({ file: f.name, kind: cls.kind, basis: cls.basis });
         await record(orderId, threadId, base, { kind: cls.kind, basis: cls.basis, status: 'FILED', hash, docId: doc.id, mailDate, sender: th.sender, by });
         if (docKind === 'DRAWING') drawingsFiled.push({ docId: doc.id, threadId, kind: cls.kind, mailDate, sender: th.sender, fileName: f.name, hash });
+        if (docKind === 'DRAWING' || docKind === 'BOM') toRead.push({ id: doc.id, fileName: f.name, kind: cls.kind });
       } catch (e) {
         const reason = (e as Error).message.slice(0, 300);
         out.failed.push({ file: f.name, reason });
@@ -206,6 +208,11 @@ export async function fileThreadAttachments(orderId: number, threadIds?: string[
       .then(({ continueOrderJob }) => continueOrderJob(orderId, 'mail attachments filed'))
       .catch(() => undefined);
     if (out.filed.some((f) => f.kind === 'MC' || isMcText(f.file))) (await import('@/modules/orders/server/mcRelease')).mcArrivedLater(orderId, mcBefore, by, 'MC filed from an order mail');
+  }
+  // Rule 242 (Puja 11-12-2026): approved drawings / drawings / GTP / BOM filed from the mail are read on arrival (no switch).
+  if (toRead.length) {
+    const { readAllOnArrival } = await import('@/modules/drawingCapture/server/autoReadHook');
+    readAllOnArrival(toRead.map((d) => ({ kind: 'ORDER_DOCUMENT' as const, documentId: d.id, why: `${d.kind.toLowerCase().replace('_', ' ')} ${d.fileName} filed from the order mail` })));
   }
   return out;
 }
@@ -264,7 +271,7 @@ export async function fileAttachmentsAll(): Promise<{ orders: number; filed: num
     SELECT DISTINCT t.order_id FROM order_mail_threads t JOIN orders o ON o.id = t.order_id
     WHERE NOT t.removed AND o.cancel_status IS NULL AND (t.files_checked_at IS NULL OR t.last_date IS NULL OR t.last_date > t.files_checked_at)
     ORDER BY t.order_id LIMIT 40`);
-  const ctx: Ctx = { aiLeft: numSetting(await execSettings(), 'ORDER_MAIL_FILE_AI_MAX') };
+  const ctx: Ctx = { aiLeft: Math.max(1, numSetting(await execSettings(), 'ORDER_MAIL_FILE_AI_MAX')) };
   const sum = { orders: rows.length, filed: 0, duplicate: 0, failed: 0, aiUsed: 0, revisionChecks: [] as string[] };
   for (const r of rows) {
     const x = await fileThreadAttachments(r.order_id, undefined, { ctx }).catch((e) => ({ filed: [], duplicate: 0, failed: [{ file: '–', reason: (e as Error).message }], aiUsed: 0, revisionChecks: [] }) as unknown as FileRunResult);

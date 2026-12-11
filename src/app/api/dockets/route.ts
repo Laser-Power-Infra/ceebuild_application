@@ -9,6 +9,7 @@ import { DOCKET_TYPES, isDocketType, normalizeDocketNo } from '@/lib/dockets';
 import { buildDocketWhere, buildItemWhere, docketNoIn } from '@/lib/docketWhere';
 import { AUTO_DOCKET_NO, lockDocketNumbers, nextDocketNumber, isUniqueViolation } from '@/lib/docketNumber';
 import { detectFinish, isFinish } from '@/lib/finish';
+import { readOnArrival } from '@/modules/drawingCapture/server/autoReadHook';
 
 // Fields a client may change through PUT /api/dockets (id, timestamps etc. are never writable).
 const EDITABLE_DOCKET_FIELDS = [
@@ -312,6 +313,9 @@ export async function POST(req: Request) {
     const renumbered = !!requestedDocketNo && finalDocketNo !== requestedDocketNo;
     // Items get their price right away (BOM costing or last quoted price); never blocks the docket.
     if (createdItemsCount) await autoPriceDocket(finalDocketNo).catch((e) => console.error('[auto price] docket', finalDocketNo, e));
+    // Rule 242 (Puja 11-12-2026): the enquiry attachments (drawings / BOQ / BOM) are read after the response – lines
+    // without a BOM get one from them (DRAFT, BOM check after).
+    if (attachmentsJson && createdItemsCount) readOnArrival({ kind: 'DOCKET', docketId: createdDocket.id, why: `docket ${finalDocketNo} saved with attachments by ${user.name}` });
 
     return NextResponse.json(
       { docket: createdDocket, createdItemsCount, renumbered, requestedDocketNo: requestedDocketNo || null },
@@ -405,6 +409,9 @@ export async function PUT(req: Request) {
       }
       return row;
     });
+    // Rule 242: attachments added / changed = read after the response (lines without a BOM get one).
+    if ('attachments' in data && String(data.attachments ?? '') !== String(existing.attachments ?? '') && data.attachments)
+      readOnArrival({ kind: 'DOCKET', docketId: id, why: `docket attachments changed by ${user.name}` });
 
     return NextResponse.json(updated);
   } catch (error) {

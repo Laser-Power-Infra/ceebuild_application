@@ -24,6 +24,8 @@ import { cachedReading, sha256, storeReading } from '@/modules/bomCheck/server/e
 import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 import { stageInfoFor, withStageInfo } from '@/modules/production/server/markRoutes';
+import { PENDING_AI } from '@/lib/drawingCapture/autoRead';
+import { readOnArrival } from './autoReadHook';
 
 // Drawing / GTP -> BOM auto-capture and auto production drawings (Puja 28-11-2026, messages 10-11).
 // Flow: upload (linked under PO documents) -> AI capture (Gemini; or dimensions entered by hand when
@@ -108,7 +110,7 @@ export function aiFailureMessage(e: unknown): string {
  * read in page parts (never refused for size) and the parts are merged. The whole run (all parts) stays
  * under the per-run cap (AI guard setting ai_run_max_usd, default USD 1) – see src/lib/ai/runBudget.ts.
  */
-async function readDrawing(r: Row, bytes: Buffer, mime: string, user: AuthUser): Promise<{ capture: CaptureResult; model: string; note: string | null }> {
+async function readDrawing(r: { id: number | null; fileName: string }, bytes: Buffer, mime: string, user: AuthUser): Promise<{ capture: CaptureResult; model: string; note: string | null }> {
   if (claudeConfigured()) {
     const st = await claudeRunSettings();
     const budget = new RunBudget(st.capUsd);
@@ -124,7 +126,7 @@ async function readDrawing(r: Row, bytes: Buffer, mime: string, user: AuthUser):
         model: st.model,
         purpose: 'drawing_capture',
         refTable: 'drawing_captures',
-        refId: r.id,
+        refId: r.id ?? undefined,
         userName: user.name,
       });
       model = res.model;
@@ -144,31 +146,39 @@ async function readDrawing(r: Row, bytes: Buffer, mime: string, user: AuthUser):
   return { capture: mergeCaptures(parts), model, note: null };
 }
 
-async function runAi(r: Row, bytes: Buffer, user: AuthUser) {
-  const mime = r.mimeType || geminiMimeOf(r.fileName) || 'application/pdf';
+/**
+ * The reading of a stored file (Puja 01-12: the same file is never read twice): the cached reading of its hash, else ONE
+ * AI read, stored under the hash. `allowAi: false` = null on a cache miss (catch-up / maintenance runs past their cap).
+ */
+export async function readFileOnce(
+  f: { id: number | null; fileName: string; mimeType: string | null; s3Key: string | null; bytes: Buffer },
+  user: AuthUser,
+  opts: { allowAi?: boolean } = {},
+): Promise<{ hash: string; capture: CaptureResult; model: string; cached: boolean } | null> {
+  const mime = f.mimeType || geminiMimeOf(f.fileName) || 'application/pdf';
+  const hash = sha256(f.bytes);
+  const hit = await cachedReading(hash);
+  if (hit) return { hash, capture: hit.capture, model: `${hit.model ?? 'AI'} (cached)`, cached: true };
+  if (opts.allowAi === false) return null;
+  const res = await readDrawing({ id: f.id, fileName: f.fileName }, f.bytes, mime, user);
+  if (res.note && f.id) await audit(prisma, user, 'drawing_captures', f.id, 'AI_RUN_COST', null, res.note);
+  await storeReading(hash, { name: f.fileName, mimeType: mime, s3Key: f.s3Key }, res.model, res.capture, user.name);
+  return { hash, capture: res.capture, model: res.model, cached: false };
+}
+
+/** Reading failed on arrival (rule 242): "Pending – AI unavailable", read again by the catch-up job. */
+const autoAiError = (e: unknown) => `${PENDING_AI} – read again automatically (job drawing-read-catchup). ${aiFailureMessage(e)}`;
+
+async function runAi(r: Row, bytes: Buffer, user: AuthUser, opts: { auto?: boolean } = {}) {
   try {
-    // Puja 01-12: the same file is never read twice – the reading is cached by the file hash.
-    const hash = sha256(bytes);
-    const hit = await cachedReading(hash);
-    let capture: CaptureResult;
-    let model: string;
-    if (hit) {
-      capture = hit.capture;
-      model = `${hit.model ?? 'AI'} (cached)`;
-    } else {
-      const res = await readDrawing(r, bytes, mime, user);
-      capture = res.capture;
-      model = res.model;
-      if (res.note) await audit(prisma, user, 'drawing_captures', r.id, 'AI_RUN_COST', null, res.note);
-      await storeReading(hash, { name: r.fileName, mimeType: mime, s3Key: r.s3Key }, model, capture, user.name);
-    }
+    const { capture, model, hash } = (await readFileOnce({ id: r.id, fileName: r.fileName, mimeType: r.mimeType, s3Key: r.s3Key, bytes }, user))!;
     await prisma.drawingCapture.update({ where: { id: r.id }, data: { fileSha256: hash } });
     const template = isDtrFencing(capture) ? 'DTR_FENCING' : 'AI_TAKEOFF';
     const params = template === 'DTR_FENCING' ? dtrParamsFromCapture(capture.dimensions) : {};
     await prisma.drawingCapture.update({ where: { id: r.id }, data: { status: 'CAPTURED', aiModel: model, aiError: null, capture: json(capture), template, params: json(params) } });
     await audit(prisma, user, 'drawing_captures', r.id, 'AI_CAPTURE', null, { model, template, dims: capture.dimensions.length, members: capture.members.length, low: capture.dimensions.filter((d) => d.confidence < LOW_CONFIDENCE).length });
   } catch (e) {
-    const aiError = aiFailureMessage(e);
+    const aiError = opts.auto ? autoAiError(e) : aiFailureMessage(e);
     await prisma.drawingCapture.update({ where: { id: r.id }, data: { status: 'AI_FAILED', aiError, capture: r.capture ?? json(blankCapture()), template: r.template ?? 'DTR_FENCING' } });
     await audit(prisma, user, 'drawing_captures', r.id, 'AI_CAPTURE_FAILED', null, aiError);
   }
@@ -229,7 +239,58 @@ export async function uploadDrawing(target: CaptureTarget, file: { name: string;
   });
   await runAi(r, file.buffer, user);
   await autoBuild(r.id, user);
+  // Rule 242: the rest after the response – order DRAFT BOM + draft indent, BOM check, mapping / revision check.
+  readOnArrival({ kind: 'CAPTURE', captureId: r.id, why: `drawing ${file.name} uploaded on Drawings › capture by ${user.name}` });
   return { id: r.id };
+}
+
+/**
+ * Rule 242 (Puja 11-12-2026): a drawing / GTP already stored on the order (order document, approved drawing file) read
+ * without a new upload – capture row on the stored file, reading once per file hash (`allowAi: false` = nothing made on a
+ * cache miss), then the draft BOM + part / assembly drawings when `build` (existing autoBuild). Never throws for the AI:
+ * a failed reading is AI_FAILED "Pending – AI unavailable" and read again by the catch-up job.
+ */
+export async function captureStoredFile(
+  f: { orderId: number; documentId: number | null; fileName: string; s3Key: string; mimeType: string | null },
+  user: AuthUser,
+  opts: { build: boolean; allowAi?: boolean; bytes?: Buffer },
+): Promise<{ id: number | null; status: string; aiError: string | null; cached: boolean; aiCalls: number }> {
+  const bytes = opts.bytes ?? (await getObject(f.s3Key).then((o) => (o ? Buffer.from(o.body) : null)));
+  if (!bytes?.length) return { id: null, status: 'NO_FILE', aiError: 'stored file not found', cached: false, aiCalls: 0 };
+  const mime = f.mimeType || geminiMimeOf(f.fileName);
+  if (!mime) return { id: null, status: 'NOT_READABLE', aiError: 'not a PDF / image', cached: false, aiCalls: 0 };
+  const cached = !!(await cachedReading(sha256(bytes)));
+  if (!cached && opts.allowAi === false) return { id: null, status: 'LATER', aiError: null, cached: false, aiCalls: 0 };
+  const prev = await prisma.drawingCapture.findFirst({ where: { orderId: f.orderId }, orderBy: { rev: 'desc' }, select: { rev: true } });
+  const r = await prisma.$transaction(async (tx) => {
+    const c = await tx.drawingCapture.create({
+      data: { orderId: f.orderId, documentId: f.documentId, fileName: f.fileName.slice(0, 255), s3Key: f.s3Key, mimeType: mime, rev: prev ? prev.rev + 1 : 0, capture: json(blankCapture()), params: json({}), createdById: user.id || null, createdByName: user.name },
+    });
+    await audit(tx, user, 'drawing_captures', c.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId: f.orderId, fileName: f.fileName, documentId: f.documentId, rev: c.rev, rule: 'read on arrival (rule 242)', stored: f.s3Key });
+    return c;
+  });
+  await runAi(r, bytes, user, { auto: true });
+  if (opts.build) await autoBuild(r.id, user);
+  const after = await prisma.drawingCapture.findUnique({ where: { id: r.id }, select: { status: true, aiError: true } });
+  return { id: r.id, status: after?.status ?? 'UPLOADED', aiError: after?.aiError ?? null, cached, aiCalls: cached ? 0 : 1 };
+}
+
+/** Rule 242: draft BOM + part / assembly drawings of a capture already read (existing autoBuild; never throws). */
+export const autoBuildCapture = (id: number, user: AuthUser) => autoBuild(id, user);
+
+/** Rule 242 catch-up: a capture never read / whose AI failed, read again from its stored file (cached hash = no AI call). */
+export async function readCaptureAgain(id: number, user: AuthUser, opts: { build: boolean; allowAi?: boolean }): Promise<{ status: string; aiCalls: number }> {
+  const r = await load(id);
+  if (!['UPLOADED', 'AI_FAILED'].includes(r.status) || !r.s3Key) return { status: r.status, aiCalls: 0 };
+  const obj = await getObject(r.s3Key).catch(() => null);
+  if (!obj) return { status: 'NO_FILE', aiCalls: 0 };
+  const bytes = Buffer.from(obj.body);
+  const cached = !!(await cachedReading(sha256(bytes)));
+  if (!cached && opts.allowAi === false) return { status: 'LATER', aiCalls: 0 };
+  await runAi(r, bytes, user, { auto: true });
+  if (opts.build) await autoBuild(id, user);
+  const after = await prisma.drawingCapture.findUnique({ where: { id }, select: { status: true } });
+  return { status: after?.status ?? r.status, aiCalls: cached ? 0 : 1 };
 }
 
 function checkFile(file: { name: string; buffer: Buffer }) {
@@ -259,6 +320,8 @@ async function uploadItemDrawing(itemId: number, file: { name: string; type: str
   await runAi(r, file.buffer, user);
   await autoBuild(r.id, user);
   requestBomCheck({ itemId }, 'DRAWING_UPLOADED', `enquiry drawing ${file.name} uploaded (capture #${r.id})`, user);
+  // Rule 242: a line without a BOM gets the drawing BOM as its item BOM (DRAFT until confirmed on the costing page).
+  readOnArrival({ kind: 'CAPTURE', captureId: r.id, why: `enquiry drawing ${file.name} uploaded by ${user.name}` });
   return { id: r.id };
 }
 
@@ -314,6 +377,7 @@ export async function rerunCapture(id: number, user: AuthUser) {
   await runAi(r, Buffer.from(obj.body), user);
   await autoBuild(id, user);
   if (r.itemId) requestBomCheck({ itemId: r.itemId }, 'DRAWING_READ_AGAIN', `drawing capture #${id} read again`, user);
+  readOnArrival({ kind: 'CAPTURE', captureId: id, why: `drawing capture #${id} read again by ${user.name}` });
   return { id };
 }
 

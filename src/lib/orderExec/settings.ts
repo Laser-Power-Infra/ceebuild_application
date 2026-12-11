@@ -25,7 +25,8 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // Machine plan – next 5 days (Puja 06-12-2026, src/lib/planning/machineDays.ts).
   MACHINE_PLAN_DAYS: '5',
   PLAN_STAGE_LAG_DAYS: '1',
-  // Approved sheets in PO documents (Puja 07-12-2026): AI title-block readings per run (0 = file-name rule only).
+  // Approved sheets in PO documents (Puja 07-12-2026): AI title-block readings per run. Rule 242 (Puja 11-12-2026, no
+  // switch): a cap, never off – 0 or less is read as 1.
   APPROVED_DWG_AI_MAX: '20',
   // Drawing follow-ups to clients (Puja 10-12-2026, src/lib/drawingmap/drawingFollowup.ts): OFF = DRAFT / "would send";
   // reminders every day at the send time (IST) until the drawings are received / confirmed.
@@ -69,7 +70,11 @@ export const EXEC_DEFAULTS: SettingsMap = {
   MAIL_MATCH_MARGIN: '25',
   MAIL_MATCH_MIN_SCORE: '20',
   MAIL_MATCH_DAYS: '3',
+  // AI kind readings of mail files the rules cannot decide, per run (rule 242: a cap, never off – at least 1).
   ORDER_MAIL_FILE_AI_MAX: '5',
+  // Drawings / approved drawings / GTP / BOM read on arrival (rule 242): new AI readings per run of the catch-up job
+  // 'drawing-read-catchup' (files not read yet, AI was down); cached readings are free. At least 1 (never off).
+  DRAWING_READ_CATCHUP_MAX: '10',
   BOM_REV_LENGTH_TOL_MM: '2',
   // WP11 logistics extras (r3)
   DETENTION_FREE_HOURS: '24',

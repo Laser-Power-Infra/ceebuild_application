@@ -72,12 +72,13 @@ const toInt = (v: Prisma.Decimal | number | null) => (v === null ? null : typeof
 /**
  * Pieces of the order's current BOM (latest upload, must be "✓ Correct"), section kg/m (GTP section
  * master first, else the BOM's own kg/m) and the plant settings. Every gap is a UserError naming
- * the rows to fix, so a plan is never made on guessed data.
+ * the rows to fix, so a plan is never made on guessed data. `draftBom` (rule 242 only): the latest upload may still be a
+ * DRAFT – used for the draft indent made when a drawing / BOM file is read on arrival; that indent is never issued.
  */
-export async function loadPlanningInput(tx: Tx | typeof import('@/lib/prisma').prisma, orderId: number): Promise<PlanningInput> {
+export async function loadPlanningInput(tx: Tx | typeof import('@/lib/prisma').prisma, orderId: number, opts: { draftBom?: boolean } = {}): Promise<PlanningInput> {
   const upload = await tx.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
   if (!upload) throw new UserError('This order has no BOM yet. Upload the client BOM first.');
-  if (upload.status !== 'CORRECT') throw new UserError('The BOM is still a draft. Clear its flags and mark it "✓ Correct BOM" before planning RM.');
+  if (upload.status !== 'CORRECT' && !opts.draftBom) throw new UserError('The BOM is still a draft. Clear its flags and mark it "✓ Correct BOM" before planning RM.');
 
   let rows = await tx.bomPiece.findMany({
     // Rule 228: rows removed (not in PO scope) or client / other party supply are never indented.

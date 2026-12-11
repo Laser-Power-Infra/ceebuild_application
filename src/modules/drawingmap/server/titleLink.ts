@@ -259,9 +259,9 @@ async function splitOut(src: PDFDocument, g: TitleGroup, f: { id: number; fileNa
   return row;
 }
 
-/** AI readings allowed per run (exec_settings APPROVED_DWG_AI_MAX, default 20; 0 = rules only). */
+/** AI readings allowed per run (exec_settings APPROVED_DWG_AI_MAX, default 20). Rule 242: a cap, never a switch – at least 1. */
 export async function aiMaxPerRun(): Promise<number> {
-  return Math.max(0, Math.round(numSetting(await execSettings(), 'APPROVED_DWG_AI_MAX')));
+  return Math.max(1, Math.round(numSetting(await execSettings(), 'APPROVED_DWG_AI_MAX')));
 }
 
 /** "Find sheets in PO documents" for one order (button on Part & approved drawings). */
