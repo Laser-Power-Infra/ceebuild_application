@@ -7,6 +7,8 @@
 //    against OZ26826-003". The order is not closed / short-closed.
 //  - OZ26D08-001 (order 29) = the 33 balance sets only: BOM multiplier exactly 33; its open qty per mark nets the pieces
 //    already cut / assigned to it, allocations (approved / pending) and open cutting lines – never order 9's figures.
+//  - Step 3 apply (box step3=release|withdraw, Puja 11-12-2026): step3Action picks the rows (release / withdraw only),
+//    lotBarsToFree / moveShares the lot bars that leave order 9, shortFromRecords the short marks as recorded.
 //  - Records live in order_mark_supply (migration 20261219120000_order_mark_supply): kind SUPPLIED (pcs supplied) or
 //    SHORT_SUPPLY (pcs still owed on the order, label only). Read with markSupplyByOrder
 //    (src/modules/orders/server/markSupply.ts).
@@ -235,19 +237,141 @@ export function step3Proposal(i: { markSupplied: boolean; pcsRecorded: number; b
   return pos(i.pcsRecorded) > 0 || pos(i.barsPulled) > 0 ? 'close as complete' : 'release bars to free stock';
 }
 
+export const STEP3_CLOSE: Step3Proposal = 'close as complete';
+export const STEP3_RELEASE: Step3Proposal = 'release bars to free stock';
+export const STEP3_KEEP: Step3Proposal = 'keep for the short supply';
+export const STEP3_WITHDRAW: Step3Proposal = 'withdraw (pending – Puja decides)';
+/** Text the Step 3 apply puts on what it releases (job / line hold, card note) – also how a re-run knows it is done. */
+export const STEP3_RELEASED = 'Released – OZ26826-003 supplied (rule 236 Step 3)';
+export const STEP3_DEFAULT_REASON = 'Puja 11-12-2026: release the bars to free stock, withdraw the pending allocations (OZ26826-003 supplied)';
+
+/** What Puja asked to apply of Step 3 (box step3=release|withdraw). */
+export interface Step3Want {
+  release: boolean;
+  withdraw: boolean;
+}
+
+export type Step3Kind = 'JOB' | 'CARD_LINE' | 'ALLOCATION' | 'STOCK_ASSIGN' | 'LOT_SHARE' | 'STORE_ROW';
+
+/** One Step 3 row as read now (the report's row + the live state the apply needs). */
+export interface Step3In {
+  kind: Step3Kind;
+  proposal: string;
+  pcsRecorded?: number;
+  barsPulled?: number;
+  /** Allocation / request status (PENDING / APPROVED / APPLYING …). */
+  status?: string | null;
+  /** Card line: plan status (DRAFT / RELEASED / CLOSED), card status (OPEN / IN_PROGRESS / CLOSED), entries on the card. */
+  planStatus?: string | null;
+  cardStatus?: string | null;
+  cardEntries?: number;
+  /** Cutting job: job cards started (not closed) / already released by an earlier Step 3 run. */
+  openJobCards?: number;
+  released?: boolean;
+  /** Store row: an APPROVED stock allocation holds the row (reserved_stock_id). */
+  approvedAlloc?: number | null;
+}
+
+export interface Step3Decision {
+  action: 'RELEASE' | 'WITHDRAW' | 'SKIP';
+  why: string;
+}
+
+/**
+ * Step 3 apply (Puja 11-12-2026 "release the bars to free stock, withdraw the 4"): only rows proposed "release bars to
+ * free stock" / "withdraw (pending – Puja decides)" and asked in step3=; "close as complete" and "keep for the short
+ * supply" are never touched. A row whose pcs recorded / bars pulled became > 0 since is skipped with the reason; a released
+ * / entered card, a started job card, an approved allocation is never changed.
+ */
+export function step3Action(r: Step3In, want: Step3Want): Step3Decision {
+  const skip = (why: string): Step3Decision => ({ action: 'SKIP', why });
+  if (r.proposal === STEP3_KEEP) return skip('kept for the short supply – untouched');
+  if (r.proposal === STEP3_CLOSE) return skip('close as complete – not applied (Puja decides)');
+  if (r.proposal === STEP3_RELEASE) {
+    if (!want.release) return skip('release not asked (step3=)');
+    const pcs = pos(r.pcsRecorded);
+    const pulled = pos(r.barsPulled);
+    if (pcs > 0 || pulled > 0) return skip(`${pcs} pcs recorded / ${pulled} bar(s) pulled since the report – not released`);
+    if (r.kind === 'JOB') {
+      if (r.released) return skip('already released (earlier Step 3 run)');
+      if (pos(r.openJobCards) > 0) return skip(`${r.openJobCards} job card(s) started – close them on the shop floor first`);
+      return { action: 'RELEASE', why: '' };
+    }
+    if (r.kind === 'CARD_LINE') {
+      if (r.planStatus !== 'DRAFT') return skip(`plan ${String(r.planStatus ?? '?').toLowerCase()} – a released card is never touched`);
+      if (r.cardStatus && r.cardStatus !== 'OPEN') return skip(`card ${r.cardStatus.toLowerCase()} – never touched`);
+      if (pos(r.cardEntries) > 0) return skip('production entered on the card – never touched');
+      return { action: 'RELEASE', why: '' };
+    }
+    if (r.kind === 'ALLOCATION') return skip(`allocation ${String(r.status ?? '').toLowerCase()} – pieces / bars already booked to the order; reverse it on its request, not here`);
+    if (r.kind === 'STOCK_ASSIGN') return skip(`stock assign ${String(r.status ?? '').toLowerCase()} – its store row is released by its own row`);
+    if (r.kind === 'STORE_ROW' && r.approvedAlloc) return skip(`reserved by approved stock allocation #${r.approvedAlloc} – undo that allocation instead`);
+    return { action: 'RELEASE', why: '' };
+  }
+  if (r.proposal === STEP3_WITHDRAW) {
+    if (!want.withdraw) return skip('withdraw not asked (step3=)');
+    if (r.kind !== 'ALLOCATION' && r.kind !== 'STOCK_ASSIGN') return skip('nothing to withdraw');
+    if (r.status !== 'PENDING') return skip(`now ${String(r.status ?? '?').toLowerCase()} – only a pending one is withdrawn`);
+    return { action: 'WITHDRAW', why: '' };
+  }
+  return skip(`${r.proposal} – not applied`);
+}
+
+/**
+ * Bars of one received lot that leave OZ26826-003 in Step 3: the order's share less the bars pulled (cut) on its jobs and
+ * the bars its other (not released) jobs still lock. A "Received lot bars" release row frees all of that; otherwise only
+ * the bars the released jobs locked. A lot of a section with an open short-supply need (or kept by its own row) frees
+ * nothing – only the job reservation goes.
+ */
+export function lotBarsToFree(i: { share: number; pulled: number; lockedKept: number; lockedReleased: number; rowRelease: boolean; rowKeep: boolean; sectionNeed: number }): { free: number; why: string } {
+  if (i.rowKeep) return { free: 0, why: 'lot share kept for the short supply (its own Step 3 row)' };
+  if (pos(i.sectionNeed) > 0) return { free: 0, why: `short supply open ${i.sectionNeed} pcs of this section – bars stay with OZ26826-003` };
+  const avail = Math.max(0, Math.floor(pos(i.share) - pos(i.pulled) - pos(i.lockedKept)));
+  const free = i.rowRelease ? avail : Math.min(avail, Math.floor(pos(i.lockedReleased)));
+  if (!free) return { free: 0, why: avail ? 'no bars locked by the released jobs' : 'nothing left on OZ26826-003\'s share (cut / kept by other jobs)' };
+  return { free, why: i.rowRelease ? 'lot share released' : 'bars the released jobs locked' };
+}
+
+/**
+ * New shares of a lot after `free` bars leave `fromOrder` and go where the allocation rule placed them (one row per order
+ * + one Free, total unchanged). null = the order does not hold that many bars.
+ */
+export function moveShares(current: { orderId: number | null; bars: number }[], fromOrder: number, free: number, placed: { orderId: number | null; bars: number }[]): { orderId: number | null; bars: number }[] | null {
+  const m = new Map<number | null, number>();
+  for (const s of current) m.set(s.orderId, (m.get(s.orderId) ?? 0) + pos(s.bars));
+  if ((m.get(fromOrder) ?? 0) < free) return null;
+  if (placed.reduce((a, s) => a + pos(s.bars), 0) !== free) return null;
+  m.set(fromOrder, (m.get(fromOrder) ?? 0) - free);
+  for (const s of placed) m.set(s.orderId, (m.get(s.orderId) ?? 0) + pos(s.bars));
+  const out = [...m.entries()].filter(([, b]) => b > 0).map(([orderId, bars]) => ({ orderId, bars }));
+  return out.length ? out : [{ orderId: null, bars: 0 }];
+}
+
+/**
+ * Short marks as recorded (Step 3 runs after steps 1–2): an active SHORT_SUPPLY row, or a mark in scope whose recorded
+ * supplied pcs are below the owed qty. Never the box's short= (that was the apply's input).
+ */
+export function shortFromRecords(marks: MarkTotal[], supplied: Map<string, number>, shortRows: Set<string>): string[] {
+  return marks.filter((m) => shortRows.has(m.mark) || (m.qtyPerSet > 0 && pos(supplied.get(m.mark)) < m.bomQty)).map((m) => m.mark);
+}
+
 export interface SplitInput {
   short: string[];
   supplied: Record<string, number>;
   reason: string | null;
+  /** step3=release|withdraw – the job does only Step 3 (steps 1–2 applied earlier). */
+  step3: Step3Want | null;
   errors: string[];
 }
 
 /**
  * The job's box: "short=M1|M2; supplied.M1=275; M1supplied=275; reason=…" (keys case-insensitive, ";" or new lines
- * between). Empty = M1 / M2 short, nothing typed. A typed supplied figure needs reason=.
+ * between). Empty = M1 / M2 short, nothing typed. A typed supplied figure needs reason=. "step3=release|withdraw" (one or
+ * both, "|" between) = Step 3 only: short / supplied come from the supply records then, never from the box.
  */
 export function parseSplitInput(text: string | null | undefined): SplitInput {
-  const out: SplitInput = { short: [...DEFAULT_SHORT_MARKS], supplied: {}, reason: null, errors: [] };
+  const out: SplitInput = { short: [...DEFAULT_SHORT_MARKS], supplied: {}, reason: null, step3: null, errors: [] };
+  let shortTyped = false;
   for (const part of String(text ?? '').split(/[;\n]+/)) {
     const p = part.trim();
     if (!p) continue;
@@ -260,9 +384,16 @@ export function parseSplitInput(text: string | null | undefined): SplitInput {
     const val = m[2].trim();
     const k = key.toUpperCase().replace(/\s+/g, '');
     if (k === 'SHORT') {
+      shortTyped = true;
       const marks = val.split('|').map((x) => markKey(x)).filter(Boolean);
       if (!marks.length) out.errors.push('short= names no mark');
       else out.short = marks;
+    } else if (k === 'STEP3') {
+      const parts = val.split('|').map((x) => x.trim().toLowerCase()).filter(Boolean);
+      const bad = parts.filter((x) => x !== 'release' && x !== 'withdraw');
+      if (!parts.length) out.errors.push('step3= names nothing – write step3=release|withdraw');
+      else if (bad.length) out.errors.push(`step3=: "${bad.join('", "')}" – only release and / or withdraw ("|" between)`);
+      else out.step3 = { release: parts.includes('release'), withdraw: parts.includes('withdraw') };
     } else if (k === 'REASON') out.reason = val.slice(0, 500) || null;
     else if (k.startsWith('SUPPLIED.') || k.endsWith('SUPPLIED')) {
       const mark = k.startsWith('SUPPLIED.') ? key.trim().slice('supplied.'.length).trim() : key.trim().slice(0, -'supplied'.length).trim();
@@ -272,6 +403,7 @@ export function parseSplitInput(text: string | null | undefined): SplitInput {
       else out.supplied[markKey(mark)] = n;
     } else out.errors.push(`unknown input "${key}"`);
   }
+  if (out.step3 && (shortTyped || Object.keys(out.supplied).length)) out.errors.push('step3= runs Step 3 only – the short / supplied marks come from the supply records of the earlier apply; leave short= / supplied.… out');
   if (Object.keys(out.supplied).length && !out.reason) out.errors.push('supplied pcs typed without reason=');
   const short = new Set(out.short.map(looseMark));
   for (const k of Object.keys(out.supplied)) if (!short.has(looseMark(k))) out.errors.push(`supplied.${k}: only for a short-supply mark (${out.short.join(', ')}) – the other marks are recorded supplied in full`);

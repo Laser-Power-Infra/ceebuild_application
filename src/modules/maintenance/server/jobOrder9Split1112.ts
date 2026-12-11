@@ -21,21 +21,41 @@
 //      cutting lines (report) – it never carries order 9's M1 / M2 shortage, order 9 never its 33 sets.
 //  Undo: the run's order_mark_supply rows deleted (rows it switched off active again), BOM lines / PO lines / order
 //  lines / order remark back from the run's copy (ids from its edit_logs). Needs migration 20261219120000_order_mark_supply.
+//  Step 3 apply (box step3=release|withdraw, Puja 11-12-2026 "release the bars to free stock, withdraw the 4"): ONLY Step
+//  3 (steps 1–2 applied before; the short marks are read from the supply records, nothing re-recorded); the Step 3 list
+//  is recomputed exactly as the report does and only its "release bars to free stock" / "withdraw (pending – Puja
+//  decides)" rows are applied (pure selection step3Action):
+//   - cutting job (nothing cut / pulled, no started job card): every line planned → 0 with applyJobLineCut (the stock-first
+//     plan reduction – a line at 0 is never deleted) + hold "Released – …", job bars → bars pulled (as markStockShort
+//     reduces a job's bars) – the store row / lot bars it reserved are free of the job;
+//   - card line on a DRAFT plan (card open, nothing entered): planned → 0, closed, card operations / pieces down with
+//     applyCardReduction (the draft-card edit path of stock first); a card left with no open line is closed and its bars
+//     come off the draft plan line (free on plans); a released / entered card is never touched (listed);
+//   - store row reserved to the order: reservation cleared (free stock, as the met-from-stock undo does);
+//   - lot bars that leave OZ26826-003 (a released "Received lot bars" row, or the bars a released job locked on a lot of
+//     a section without short-supply need): placed by the allocation rule (sharesForFreedBars – other live orders by
+//     priority, rest Free, never OZ26826-003) and written with reallocateLot (MANUAL rows, so the automatic rebuild does not
+//     hand them back to the order's indent line), then the cutting plan of the orders that gained bars is re-run;
+//   - pending stock allocation: WITHDRAWN (edit_logs, plan log); its request withdrawn with withdrawApprovalRequest when no
+//     pending line is left; a pending stock-assign request: withdrawApprovalRequest.
+//  Step 3 undo: rows back from the run's copy (ids from its edit_logs), the lots' allocation as before (undoLotRemap),
+//  plan log rows of the run deleted, the re-run cutting plans of the gaining orders back from the copy.
 import { Prisma } from '@prisma/client';
 import type { Client as PgClient } from 'pg';
+import type { AuthUser } from '@/lib/auth/server';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 import {
-  OLD_SHORT_TEXT, ORDER29_PO_KEY, ORDER29_SETS, ORDER9_PO_KEY, ORDER9_SETS, PUJA_READY_29, SHORT_LABEL, STAGE_NOTE, SUPPLIED_LABEL, SUPPLY_KIND, WRONG_SETS,
-  compareFigures, isSetUnit, labelDescription, looseMark, markBalance, markKey, markTotals, multiplierFix, parseSplitInput, step3Proposal, supplyPlan,
-  type BomLine, type MarkTotal,
+  OLD_SHORT_TEXT, ORDER29_PO_KEY, ORDER29_SETS, ORDER9_PO_KEY, ORDER9_SETS, PUJA_READY_29, SHORT_LABEL, STAGE_NOTE, STEP3_DEFAULT_REASON, STEP3_KEEP, STEP3_RELEASED, SUPPLIED_LABEL, SUPPLY_KIND, WRONG_SETS,
+  compareFigures, isSetUnit, labelDescription, looseMark, lotBarsToFree, markBalance, markKey, markTotals, moveShares, multiplierFix, parseSplitInput, shortFromRecords, step3Action, step3Proposal, supplyPlan,
+  type BomLine, type MarkTotal, type Step3Decision, type Step3In, type Step3Kind, type Step3Want,
 } from '@/lib/orders/order9Split';
 import { sameSection } from '@/lib/rm/lotRemap';
 
 export const ORDER9_SPLIT_TAG = 'ORDER9_SPLIT_1112';
 export const ORDER9_SPLIT_LABEL =
-  'OZ26826-003 / OZ26D08-001 – no duplicate open qty (Puja 11-12-2026, rule 236): DRY RUN = Step 0 report per mark of both orders (BOM qty = sets × pcs per set, supplied, cut, ready, in process, allocated, open now / after), every stock row / cut piece / allocation / lot allocation / cutting job / card line / indent of order 9 (and 29), the mapped Tally invoices, the BOM multiplier history, and Step 3 (list only – cutting jobs / allocations still on order 9 for supplied marks, proposal for Puja). APPLY (only after Puja\'s "go"): OZ26826-003 = 100 sets (PO / order line, BOM multiplier), every mark except M1 / M2 recorded "Supplied – legacy dispatch (billed, invoices mapped)" against the 2 mapped invoices (a record – no dispatch / challan / e-way bill), M1 / M2 "Short supply – to be supplied against OZ26826-003" (open = 100 × pcs per set − supplied), remark "Part dispatched – M1/M2 short supply pending" (never closed); OZ26D08-001 BOM multiplier exactly 33. Undo restores. Needs migration 20261219120000_order_mark_supply.';
+  'OZ26826-003 / OZ26D08-001 – no duplicate open qty (Puja 11-12-2026, rule 236): DRY RUN = Step 0 report per mark of both orders (BOM qty = sets × pcs per set, supplied, cut, ready, in process, allocated, open now / after), every stock row / cut piece / allocation / lot allocation / cutting job / card line / indent of order 9 (and 29), the mapped Tally invoices, the BOM multiplier history, and Step 3 (cutting jobs / allocations still on order 9 for supplied marks, proposal for Puja). APPLY (only after Puja\'s "go"): OZ26826-003 = 100 sets (PO / order line, BOM multiplier), every mark except M1 / M2 recorded "Supplied – legacy dispatch (billed, invoices mapped)" against the 2 mapped invoices (a record – no dispatch / challan / e-way bill), M1 / M2 "Short supply – to be supplied against OZ26826-003" (open = 100 × pcs per set − supplied), remark "Part dispatched – M1/M2 short supply pending" (never closed); OZ26D08-001 BOM multiplier exactly 33. STEP 3 (box step3=release|withdraw, after steps 1–2): only Step 3 – the list recomputed as the report does; "release bars to free stock" rows: cutting jobs → planned 0 + released (job bars freed), draft card lines → removed from the card (empty card closed, its bars off the draft plan), store rows reserved to the order freed, lot bars leaving the order placed by the allocation rule (other live orders by priority, rest Free); "withdraw" rows: pending allocations / requests withdrawn; "close as complete" / "keep for the short supply" never touched; the dry run lists what happens to each row. Undo restores. Needs migration 20261219120000_order_mark_supply.';
 export const ORDER9_SPLIT_INPUT_HELP =
-  'Empty = M1 / M2 short, nothing else typed (the normal run). Optional: short=M1|M2|K1 (marks that stay short on OZ26826-003 – e.g. the hinge parts if they were not supplied); supplied.M1=<pcs>; supplied.M2=<pcs>; reason=<text> (M1 / M2 pieces Puja confirms were supplied with the 100 sets – recorded supplied, open = owed − that).';
+  'Empty = M1 / M2 short, nothing else typed (the normal run). Optional: short=M1|M2|K1 (marks that stay short on OZ26826-003 – e.g. the hinge parts if they were not supplied); supplied.M1=<pcs>; supplied.M2=<pcs>; reason=<text> (M1 / M2 pieces Puja confirms were supplied with the 100 sets – recorded supplied, open = owed − that). Step 3 only (after steps 1–2 were applied): step3=release|withdraw (one or both, "|" between); reason=<text without commas> (optional) – short / supplied are then read from the supply records (leave them out).';
 
 type Row = Record<string, unknown>;
 const num = (v: unknown) => (v == null || v === '' ? 0 : Number(v) || 0);
@@ -66,6 +86,8 @@ interface OrderData {
   cardsNotCut: Map<string, number>;
   rev1: Map<string, number>;
   supplied: Map<string, number>;
+  /** Marks with an active SHORT_SUPPLY row. */
+  shortRec: Set<string>;
   linked: Row[];
   jobs: Row[];
   cardLines: Row[];
@@ -165,7 +187,7 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
       id,
     ).catch(() => [] as Row[]);
     const jobs = await q(
-      `SELECT j.id AS job_id, j.job_no, j.source_type, j.source_ref, j.section_key, j.section_label, j.bar_length_mm, j.bars, j.bars_pulled, j.hold_reason, j.created_by_name, j.created_at::text AS created_at, (j.created_at + interval '330 minutes')::date::text AS created_day,
+      `SELECT j.id AS job_id, j.job_no, j.source_type, j.source_id, j.source_ref, j.section_key, j.section_label, j.bar_length_mm, j.bars, j.bars_pulled, j.hold_reason, j.created_by_name, j.created_at::text AS created_at, (j.created_at + interval '330 minutes')::date::text AS created_day,
               l.id AS line_id, upper(btrim(l.mark_no)) AS mark, l.length_mm, l.pieces_planned, l.hold_reason AS line_hold,
               coalesce((SELECT sum(b.pieces_cut) FROM production_job_bookings b WHERE b.job_line_id = l.id), 0)::int AS booked_cut,
               coalesce((SELECT sum(e.pieces) FROM production_entries e WHERE e.job_line_id = l.id AND e.operation = ANY($2::text[])), 0)::int AS entry_cut,
@@ -175,8 +197,9 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
       CUT_OPS,
     );
     const cardLines = await q(
-      `SELECT l.card_line_id, l.card_no, upper(btrim(l.mark_no)) AS mark, l.cut_length_mm, l.planned_pcs, l.status, c.status AS card_status, c.section_key, c.bar_length_mm, c.bars_used, c.created_at::text AS created_at, (c.created_at + interval '330 minutes')::date::text AS created_day, p.plan_no, p.status AS plan_status, p.plan_date::text AS plan_date,
-              coalesce((SELECT sum(e.qty_made) FROM production_entry e WHERE e.card_line_id = l.card_line_id AND e.operation = ANY($2::text[])), 0)::int AS cut
+      `SELECT l.card_line_id, l.card_id, l.card_no, upper(btrim(l.mark_no)) AS mark, l.cut_length_mm, l.planned_pcs, l.status, c.status AS card_status, c.section_key, c.bar_length_mm, c.bars_used, c.created_at::text AS created_at, (c.created_at + interval '330 minutes')::date::text AS created_day, p.plan_no, p.status AS plan_status, p.plan_date::text AS plan_date,
+              coalesce((SELECT sum(e.qty_made) FROM production_entry e WHERE e.card_line_id = l.card_line_id AND e.operation = ANY($2::text[])), 0)::int AS cut,
+              (SELECT count(*) FROM production_entry e WHERE e.card_id = c.card_id)::int AS card_entries
        FROM production_card_line l JOIN production_card c ON c.card_id = l.card_id JOIN daily_plan p ON p.plan_id = c.plan_id WHERE l.order_id = $1 ORDER BY l.card_line_id`,
       id,
       CUT_OPS,
@@ -225,7 +248,12 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
       id,
     );
     const supplied = new Map<string, number>();
-    if (supplyReady) for (const s of await q(`SELECT upper(btrim(mark_no)) AS mark, kind, pcs FROM order_mark_supply WHERE order_id = $1 AND active`, id)) if (s.kind === SUPPLY_KIND.SUPPLIED) add(supplied, String(s.mark), num(s.pcs));
+    const shortRec = new Set<string>();
+    if (supplyReady)
+      for (const s of await q(`SELECT upper(btrim(mark_no)) AS mark, kind, pcs FROM order_mark_supply WHERE order_id = $1 AND active`, id)) {
+        if (s.kind === SUPPLY_KIND.SUPPLIED) add(supplied, String(s.mark), num(s.pcs));
+        if (s.kind === SUPPLY_KIND.SHORT) shortRec.add(String(s.mark));
+      }
 
     const linked: Row[] = [
       ...storeRows.map((s) => ({ Order: po, Kind: 'Store row', Id: `#${s.id}`, 'Mark / section': `${s.section} (${s.section_key})`, Qty: `${s.qty} bar(s) × ${s.length_mm} mm (${s.kind})`, Status: s.not_to_cut ? `Not to be cut: ${s.not_to_cut}` : (s.reserved_indent_no ?? 'not reserved'), Date: '', Note: String(s.note ?? '').slice(0, 200) })),
@@ -239,7 +267,7 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
       ...indents.map((l) => ({ Order: po, Kind: `Indent line (${l.kind} ${l.status})`, Id: `${l.indent_no} / #${l.line_id}`, 'Mark / section': `${l.for_mark ?? ''} ${l.section_label ?? l.section_key}`.trim(), Qty: `${l.bars} bar(s) × ${l.bar_length_mm} mm, ${num(l.wt_kg)} kg (${l.line_type})`, Status: `${l.ordered_to_kind}${l.order_ref ? ` ${l.order_ref}` : ''}`, Date: '', Note: '' })),
     ];
     return {
-      id, po, sets, remarks: (o.remarks as string | null) ?? null, cancelStatus: (o.cancel_status as string | null) ?? null, upload: upload ?? null, lines, marks, cut, ready, route, approved, pending, readyAssigned, jobsNotCut, cardsNotCut, rev1, supplied, linked, jobs, cardLines, allocs, requests, lotAllocs, storeRows,
+      id, po, sets, remarks: (o.remarks as string | null) ?? null, cancelStatus: (o.cancel_status as string | null) ?? null, upload: upload ?? null, lines, marks, cut, ready, route, approved, pending, readyAssigned, jobsNotCut, cardsNotCut, rev1, supplied, shortRec, linked, jobs, cardLines, allocs, requests, lotAllocs, storeRows,
     };
   };
   const d9 = await load(o9, ORDER9_SETS);
@@ -267,11 +295,14 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
   // ---------------------------------------------------------------- Step 1 / 2 plans
   const fix9 = multiplierFix(d9.lines, ORDER9_SETS);
   const fix29 = multiplierFix(d29.lines, ORDER29_SETS);
-  const plan = supplyPlan(d9.marks, input.short, d9.supplied, input.supplied);
+  // Step 3 only (step3=): the short marks as recorded by the earlier apply (SHORT_SUPPLY rows / owed not recorded supplied).
+  const shortMarks = input.step3 ? shortFromRecords(d9.marks, d9.supplied, d9.shortRec) : input.short;
+  const plan = supplyPlan(d9.marks, shortMarks, d9.supplied, input.step3 ? {} : input.supplied);
   for (const e of input.errors) flag(d9.po, 'Box', e);
   for (const p of plan.filter((x) => x.error)) flag(d9.po, `Mark ${p.mark}`, p.error!);
-  const shortSet = new Set(input.short.map(looseMark));
-  const missingShort = input.short.filter((m) => !d9.marks.some((x) => looseMark(x.mark) === looseMark(m)));
+  const shortSet = new Set(shortMarks.map(looseMark));
+  const missingShort = shortMarks.filter((m) => !d9.marks.some((x) => looseMark(x.mark) === looseMark(m)));
+  if (input.step3 && !d9.supplied.size) flag(d9.po, 'Step 3', 'no supply recorded on OZ26826-003 yet – apply steps 1–2 first (box without step3=); Step 3 apply is refused');
   if (missingShort.length) flag(d9.po, 'Short marks', `${missingShort.join(', ')} not on the current BOM – check the mark names`);
   for (const l of [...d9.lines, ...d29.lines]) if (l.sets !== null && WRONG_SETS.includes(l.sets)) flag(d9.lines.includes(l) ? d9.po : d29.po, `BOM line #${l.id} ${markKey(l.mark)}`, `${l.sets}-set multiplier on the current BOM – set to ${d9.lines.includes(l) ? ORDER9_SETS : ORDER29_SETS}`);
   // Earlier short-supply figure (ORDER9_M1M2_0912, Rangia store list 24-11-2026) vs owed now.
@@ -350,6 +381,12 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
     });
   const sectionNeed = (sec: string) => open9AfterBySection.filter((x) => x.section && sameSection(x.section, sec)).reduce((a, x) => a + x.open, 0);
   const step3: Row[] = [];
+  // Structured rows for the Step 3 apply (same order as the sheet).
+  const s3: S3Item[] = [];
+  const push3 = (kind: Step3Kind, id: number, row: Row, data: Row, lines: Row[] = []) => {
+    s3.push({ kind, id, row, data, lines });
+    step3.push(row);
+  };
   const jobsById = new Map<number, Row[]>();
   for (const j of d9.jobs) jobsById.set(Number(j.job_id), [...(jobsById.get(Number(j.job_id)) ?? []), j]);
   for (const [, ls] of jobsById) {
@@ -358,32 +395,32 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
     const pcs = ls.reduce((a, l) => a + Math.max(num(l.booked_cut), num(l.entry_cut)), 0);
     const k = kgm.get(String(ls[0].mark)) ?? null;
     const kg = k && j.bar_length_mm ? r3(num(j.bars) * (num(j.bar_length_mm) / 1000) * k) : null;
-    step3.push({
+    push3('JOB', Number(j.job_id), {
       Kind: 'Cutting job', Ref: j.job_no, Section: `${j.section_label ?? j.section_key} × ${j.bar_length_mm ?? '–'} mm`, Marks: ls.map((l) => `${l.mark} × ${l.pieces_planned}`).join(', '), 'Bars locked': num(j.bars) - num(j.bars_pulled), 'Bars pulled': j.bars_pulled, 'kg locked': kg ?? '–',
       'Pcs recorded': pcs, 'Marks supplied?': supplied ? 'yes – all' : ls.some((l) => markSupplied(String(l.mark))) ? 'part' : 'no (short supply)', Proposal: step3Proposal({ markSupplied: supplied, pcsRecorded: pcs, barsPulled: num(j.bars_pulled) }), Note: `${String(j.source_ref ?? '').slice(0, 100)} – made ${String(j.created_at).slice(0, 10)} by ${j.created_by_name ?? '–'}`,
-    });
+    }, j, ls);
   }
   for (const c of d9.cardLines.filter((x) => x.status === 'OPEN' && x.card_status !== 'CLOSED')) {
     const sup = markSupplied(String(c.mark));
-    step3.push({ Kind: 'Production card line', Ref: `${c.card_no} #${c.card_line_id}`, Section: `${c.section_key} × ${c.bar_length_mm} mm`, Marks: `${c.mark} × ${c.planned_pcs}`, 'Bars locked': c.bars_used, 'Bars pulled': '', 'kg locked': '–', 'Pcs recorded': c.cut, 'Marks supplied?': sup ? 'yes' : 'no (short supply)', Proposal: step3Proposal({ markSupplied: sup, pcsRecorded: num(c.cut) }), Note: `plan ${c.plan_no} ${c.plan_status}` });
+    push3('CARD_LINE', Number(c.card_line_id), { Kind: 'Production card line', Ref: `${c.card_no} #${c.card_line_id}`, Section: `${c.section_key} × ${c.bar_length_mm} mm`, Marks: `${c.mark} × ${c.planned_pcs}`, 'Bars locked': c.bars_used, 'Bars pulled': '', 'kg locked': '–', 'Pcs recorded': c.cut, 'Marks supplied?': sup ? 'yes' : 'no (short supply)', Proposal: step3Proposal({ markSupplied: sup, pcsRecorded: num(c.cut) }), Note: `plan ${c.plan_no} ${c.plan_status}` }, c);
   }
   for (const a of d9.allocs.filter((x) => x.status === 'APPROVED' || x.status === 'PENDING')) {
     const sup = markSupplied(String(a.mark));
-    step3.push({ Kind: `Stock allocation (${a.source_kind})`, Ref: `#${a.id}`, Section: `${a.section_key} × ${a.source_length_mm} mm`, Marks: `${a.mark} × ${a.pcs}`, 'Bars locked': a.bars, 'Bars pulled': '', 'kg locked': num(a.kg) || '–', 'Pcs recorded': a.source_kind === 'CUT_PIECE' && a.status === 'APPROVED' ? a.pcs : 0, 'Marks supplied?': sup ? 'yes' : 'no (short supply)', Proposal: step3Proposal({ markSupplied: sup, pcsRecorded: 0, pending: a.status === 'PENDING' }), Note: a.status });
+    push3('ALLOCATION', Number(a.id), { Kind: `Stock allocation (${a.source_kind})`, Ref: `#${a.id}`, Section: `${a.section_key} × ${a.source_length_mm} mm`, Marks: `${a.mark} × ${a.pcs}`, 'Bars locked': a.bars, 'Bars pulled': '', 'kg locked': num(a.kg) || '–', 'Pcs recorded': a.source_kind === 'CUT_PIECE' && a.status === 'APPROVED' ? a.pcs : 0, 'Marks supplied?': sup ? 'yes' : 'no (short supply)', Proposal: step3Proposal({ markSupplied: sup, pcsRecorded: 0, pending: a.status === 'PENDING' }), Note: a.status }, a);
   }
   for (const r of d9.requests.filter((x) => x.type === 'STOCK_ASSIGN')) {
     const ls = ((r.payload as { lines?: { markNo?: string; pcs?: number }[] } | null)?.lines ?? []).filter((l) => l?.markNo);
     const sup = ls.length > 0 && ls.every((l) => markSupplied(markKey(l.markNo)));
-    step3.push({ Kind: 'Stock-assign request', Ref: `#${r.id}`, Section: '', Marks: ls.map((l) => `${markKey(l.markNo)} × ${l.pcs ?? ''}`).join(', ') || '(no mark lines)', 'Bars locked': num((r.payload as Row | null)?.pcs) || '', 'Bars pulled': '', 'kg locked': '–', 'Pcs recorded': 0, 'Marks supplied?': ls.length ? (sup ? 'yes' : 'no / part') : '?', Proposal: ls.length ? step3Proposal({ markSupplied: sup, pcsRecorded: 0, pending: r.status !== 'APPROVED' }) : 'Puja decides', Note: `${r.status} – ${String(r.summary ?? '').slice(0, 150)}` });
+    push3('STOCK_ASSIGN', Number(r.id), { Kind: 'Stock-assign request', Ref: `#${r.id}`, Section: '', Marks: ls.map((l) => `${markKey(l.markNo)} × ${l.pcs ?? ''}`).join(', ') || '(no mark lines)', 'Bars locked': num((r.payload as Row | null)?.pcs) || '', 'Bars pulled': '', 'kg locked': '–', 'Pcs recorded': 0, 'Marks supplied?': ls.length ? (sup ? 'yes' : 'no / part') : '?', Proposal: ls.length ? step3Proposal({ markSupplied: sup, pcsRecorded: 0, pending: r.status !== 'APPROVED' }) : 'Puja decides', Note: `${r.status} – ${String(r.summary ?? '').slice(0, 150)}` }, r);
   }
   for (const a of d9.lotAllocs) {
     const sec = String(a.section_label ?? a.section_key ?? '');
     const need = sectionNeed(sec);
-    step3.push({ Kind: 'Received lot bars', Ref: `allocation #${a.id} (lot #${a.lot_id})`, Section: `${sec} × ${a.measured_length_mm} mm`, Marks: need ? `short supply open ${need} pcs of this section` : 'no open need of this section on OZ26826-003', 'Bars locked': a.bars, 'Bars pulled': '', 'kg locked': num(a.kg), 'Pcs recorded': '', 'Marks supplied?': need ? 'no (short supply)' : 'yes', Proposal: need ? 'keep for the short supply' : 'release bars to free stock', Note: `${a.receipt_no}${a.invoice_no ? ` / inv ${a.invoice_no}` : ''} – ${a.basis}` });
+    push3('LOT_SHARE', Number(a.id), { Kind: 'Received lot bars', Ref: `allocation #${a.id} (lot #${a.lot_id})`, Section: `${sec} × ${a.measured_length_mm} mm`, Marks: need ? `short supply open ${need} pcs of this section` : 'no open need of this section on OZ26826-003', 'Bars locked': a.bars, 'Bars pulled': '', 'kg locked': num(a.kg), 'Pcs recorded': '', 'Marks supplied?': need ? 'no (short supply)' : 'yes', Proposal: need ? 'keep for the short supply' : 'release bars to free stock', Note: `${a.receipt_no}${a.invoice_no ? ` / inv ${a.invoice_no}` : ''} – ${a.basis}` }, a);
   }
   for (const s of d9.storeRows.filter((x) => String(x.reserved_indent_no ?? '').startsWith(`IND-${d9.id}-`))) {
     const need = sectionNeed(String(s.section ?? s.section_key));
-    step3.push({ Kind: 'Store row reserved', Ref: `#${s.id} (${s.reserved_indent_no})`, Section: `${s.section} × ${s.length_mm} mm`, Marks: need ? `short supply open ${need} pcs of this section` : 'no open need of this section on OZ26826-003', 'Bars locked': s.qty, 'Bars pulled': '', 'kg locked': '–', 'Pcs recorded': '', 'Marks supplied?': need ? 'no (short supply)' : 'yes', Proposal: need ? 'keep for the short supply' : 'release bars to free stock', Note: String(s.note ?? '').slice(0, 150) });
+    push3('STORE_ROW', Number(s.id), { Kind: 'Store row reserved', Ref: `#${s.id} (${s.reserved_indent_no})`, Section: `${s.section} × ${s.length_mm} mm`, Marks: need ? `short supply open ${need} pcs of this section` : 'no open need of this section on OZ26826-003', 'Bars locked': s.qty, 'Bars pulled': '', 'kg locked': '–', 'Pcs recorded': '', 'Marks supplied?': need ? 'no (short supply)' : 'yes', Proposal: need ? 'keep for the short supply' : 'release bars to free stock', Note: String(s.note ?? '').slice(0, 150) }, s);
   }
 
   // ---------------------------------------------------------------- history of the multiplier
@@ -442,7 +479,14 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
   const fixRows = (d: OrderData, fx: ReturnType<typeof multiplierFix>) =>
     fx.map((f) => ({ Order: d.po, 'BOM line': `#${f.id}`, Mark: f.mark, 'Sets old': f.old.sets ?? '–', 'Sets new': f.next.sets, 'Total qty old': f.old.totalQty ?? '–', 'Total qty new': f.next.totalQty, 'kg old': f.old.totalWtKg ?? '–', 'kg new': f.next.totalWtKg ?? '–', Change: f.changed ? 'YES' : f.note ?? 'no' }));
   const summary: Row[] = [
-    { Item: 'Mode', Value: apply ? 'APPLY' : 'DRY RUN – nothing written (Step 0 report; apply only after Puja replies "go")' },
+    {
+      Item: 'Mode',
+      Value: input.step3
+        ? `${apply ? 'APPLY' : 'DRY RUN – nothing written'} – Step 3 only (step3=${[input.step3.release && 'release', input.step3.withdraw && 'withdraw'].filter(Boolean).join('|')}); steps 1–2 are not run again, short marks read from the supply records (${shortMarks.join(', ') || 'none'})`
+        : apply
+          ? 'APPLY'
+          : 'DRY RUN – nothing written (Step 0 report; apply only after Puja replies "go")',
+    },
     { Item: 'Box', Value: ctx.inputText?.trim() || '(empty – M1 / M2 short, nothing typed)' },
     { Item: 'Orders', Value: `${d9.po} (order ${d9.id}, BOM upload #${d9.upload?.id}) · ${d29.po} (order ${d29.id}, BOM upload #${d29.upload?.id})` },
     { Item: 'Status now (derived)', Value: statusText },
@@ -455,7 +499,7 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
     { Item: `Step 2 – ${d29.po} BOM multiplier`, Value: `${fix29.filter((f) => f.changed).length} of ${fix29.length} line(s) → ${ORDER29_SETS} sets${fix29.some((f) => f.changed) ? ` (old ${[...new Set(fix29.filter((f) => f.changed).map((f) => f.old.sets))].join(' / ')})` : ''}` },
     { Item: `Step 2 – ${d29.po} open`, Value: `${sheet29.reduce((a, r) => a + num(r['Open (after cut / approved)']), 0)} pcs open after cut / approved, ${sheet29.reduce((a, r) => a + num(r['Open after pending allocations']), 0)} after pending allocations, ${sheet29.reduce((a, r) => a + num(r['Still to plan']), 0)} still to plan` },
     { Item: "Step 2 – Puja's ready figures", Value: figures.map((f) => `${f.mark} ${f.puja}: ${f.note}`).join(' · ') },
-    { Item: 'Step 3 – listed for Puja (no change)', Value: `${step3.length} row(s): ${['close as complete', 'release bars to free stock', 'withdraw (pending – Puja decides)', 'keep for the short supply'].map((p) => `${step3.filter((r) => r.Proposal === p).length} ${p}`).join(', ')}` },
+    { Item: input.step3 ? 'Step 3 – list (recomputed as the report does)' : 'Step 3 – listed for Puja (no change)', Value: `${step3.length} row(s): ${['close as complete', 'release bars to free stock', 'withdraw (pending – Puja decides)', 'keep for the short supply'].map((p) => `${step3.filter((r) => r.Proposal === p).length} ${p}`).join(', ')}` },
     { Item: 'Where the supply rows live', Value: 'order_mark_supply (kind SUPPLIED / SHORT_SUPPLY, invoice_refs) – read with markSupplyByOrder (src/modules/orders/server/markSupply.ts)' },
     { Item: 'Flags', Value: flags.length },
   ];
@@ -473,6 +517,21 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
     'Multiplier history': history,
     Flags: flags,
   };
+
+  // ---------------------------------------------------------------- Step 3 apply (step3= in the box) – ONLY step 3
+  if (input.step3) {
+    const sc: S3Ctx = { d9, items: s3, want: input.step3, sectionNeed, reason: input.reason ?? STEP3_DEFAULT_REASON };
+    const sp = await step3Plan(sc);
+    summary.splice(2, 0, ...sp.summary);
+    const { Summary, ...rest } = report;
+    const out: JobReport = { Summary, 'Step 3 – apply': sp.rows, 'Step 3 – lot bars': sp.lotRows, ...rest };
+    if (!apply) return out;
+    if (input.errors.length) throw new Error(`Box: ${input.errors.join('; ')}`);
+    if (!supplyReady || !d9.supplied.size) throw new Error('Step 3 needs steps 1–2 applied first (no supply recorded on OZ26826-003) – nothing done.');
+    const [cur] = await q<{ id: number }>(`SELECT id FROM bom_uploads WHERE order_id = $1 ORDER BY id DESC LIMIT 1`, d9.id);
+    if (Number(cur?.id) !== Number(d9.upload?.id)) throw new Error(`${d9.po}: the BOM changed since the report (latest upload #${cur?.id}) – run the dry run again.`);
+    return { ...out, Applied: await applyStep3(sc, sp, user!) };
+  }
   if (!apply) return report;
 
   // ---------------------------------------------------------------- apply
@@ -569,6 +628,431 @@ export async function runOrder9Split1112(ctx: JobCtx): Promise<JobReport> {
   return { ...report, Applied: done };
 }
 
+// ==================================================================== Step 3 apply (step3=release|withdraw)
+
+/** One row of the Step 3 sheet with what the apply needs (cutting job: its first line row + every line). */
+interface S3Item {
+  kind: Step3Kind;
+  id: number;
+  row: Row;
+  data: Row;
+  lines: Row[];
+}
+
+interface S3Ctx {
+  d9: OrderData;
+  items: S3Item[];
+  want: Step3Want;
+  /** Open short-supply pcs of OZ26826-003 in a section (same test as the report). */
+  sectionNeed: (section: string) => number;
+  reason: string;
+}
+
+interface LotMove {
+  lotId: number;
+  label: string;
+  free: number;
+  why: string;
+  placed: { orderId: number | null; bars: number; basis: string }[];
+  cur: { orderId: number | null; bars: number }[];
+  next: { orderId: number | null; bars: number }[] | null;
+}
+
+interface CardPlan {
+  cardId: number;
+  cardNo: string;
+  planNo: string;
+  bars: number;
+  lineIds: number[];
+  /** No open line left on the card after the release (its bars come off the draft plan line). */
+  empty: boolean;
+  others: number;
+}
+
+interface S3Plan {
+  decisions: { it: S3Item; d: Step3Decision; what: string }[];
+  lots: LotMove[];
+  cards: CardPlan[];
+  /** Approval requests withdrawn after the lines (allocation requests with no pending line left, stock-assign requests). */
+  requests: number[];
+  rows: Row[];
+  lotRows: Row[];
+  summary: Row[];
+}
+
+const routeOps = (v: unknown) => (Array.isArray(v) ? (v as { op?: string }[]) : []).map((r) => String(r?.op ?? '')).filter(Boolean);
+const lockedOf = (j: Row) => Math.max(0, num(j.bars) - num(j.bars_pulled));
+
+/** Step 3 recomputed → what the apply does with each row (dry run shows it; apply does exactly this). Read only. */
+async function step3Plan(c: S3Ctx): Promise<S3Plan> {
+  const { prisma } = await import('@/lib/prisma');
+  const q = <T = Row>(text: string, ...a: unknown[]) => prisma.$queryRawUnsafe<T[]>(text, ...a);
+  const o9 = c.d9.id;
+  const approvedByRow = new Map<number, number>();
+  for (const a of c.d9.allocs) if (a.status === 'APPROVED' && a.reserved_stock_id) approvedByRow.set(Number(a.reserved_stock_id), Number(a.id));
+  const inOf = (it: S3Item): Step3In => {
+    const proposal = String(it.row.Proposal ?? '');
+    if (it.kind === 'JOB') return { kind: it.kind, proposal, pcsRecorded: num(it.row['Pcs recorded']), barsPulled: num(it.data.bars_pulled), openJobCards: num(it.data.open_cards), released: String(it.data.hold_reason ?? '').includes(STEP3_RELEASED) };
+    if (it.kind === 'CARD_LINE') return { kind: it.kind, proposal, pcsRecorded: num(it.data.cut), planStatus: String(it.data.plan_status ?? ''), cardStatus: String(it.data.card_status ?? ''), cardEntries: num(it.data.card_entries) };
+    if (it.kind === 'ALLOCATION' || it.kind === 'STOCK_ASSIGN') return { kind: it.kind, proposal, status: String(it.data.status ?? '') };
+    if (it.kind === 'STORE_ROW') return { kind: it.kind, proposal, approvedAlloc: approvedByRow.get(it.id) ?? null };
+    return { kind: it.kind, proposal };
+  };
+  const dec = c.items.map((it) => ({ it, d: step3Action(inOf(it), c.want), what: '' }));
+  const is = (kind: Step3Kind, action: Step3Decision['action']) => dec.filter((x) => x.it.kind === kind && x.d.action === action);
+
+  // ---- lot bars leaving OZ26826-003 (released lot rows + bars locked by released jobs on received lots)
+  const jobRows = [...new Map(c.d9.jobs.map((j) => [Number(j.job_id), j])).values()];
+  const relJobIds = new Set(is('JOB', 'RELEASE').map((x) => x.it.id));
+  const lotRel = is('LOT_SHARE', 'RELEASE');
+  const lotIds = [...new Set([...is('JOB', 'RELEASE').filter((x) => x.it.data.source_type === 'RECEIPT' && x.it.data.source_id).map((x) => Number(x.it.data.source_id)), ...lotRel.map((x) => Number(x.it.data.lot_id))])];
+  const { lotShares, consumedBars, consumedOf } = await import('@/modules/rm/server/lotAllocationRead');
+  const { sharesForFreedBars } = await import('@/modules/rm/server/lotAllocations');
+  const [shares, consumed, lotInfo] = await Promise.all([
+    lotShares(lotIds),
+    consumedBars(lotIds),
+    lotIds.length
+      ? q(`SELECT l.id, l.section_key, l.section_label, l.measured_length_mm, l.nos, l.decision, r.receipt_no FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id WHERE l.id = ANY($1::int[])`, lotIds)
+      : Promise.resolve([] as Row[]),
+  ]);
+  const lots: LotMove[] = [];
+  const lotRows: Row[] = [];
+  const poOf = new Map<number, string>([[o9, c.d9.po]]);
+  // kg of a section already placed from an earlier lot of this run (the rule never gives an order its demand twice).
+  const given = new Map<string, Map<number, number>>();
+  for (const id of lotIds) {
+    const info = lotInfo.find((l) => Number(l.id) === id);
+    const on = jobRows.filter((j) => j.source_type === 'RECEIPT' && Number(j.source_id) === id);
+    const cur = (shares.get(id) ?? []).map((s) => ({ orderId: s.orderId, bars: s.bars }));
+    const share = cur.filter((s) => s.orderId === o9).reduce((a, s) => a + s.bars, 0);
+    const sec = String(info?.section_label ?? info?.section_key ?? on[0]?.section_label ?? on[0]?.section_key ?? '');
+    const rowKeep = dec.some((x) => x.it.kind === 'LOT_SHARE' && Number(x.it.data.lot_id) === id && x.it.row.Proposal === STEP3_KEEP);
+    const pulled = on.reduce((a, j) => a + num(j.bars_pulled), 0);
+    const lockedKept = on.filter((j) => !relJobIds.has(Number(j.job_id))).reduce((a, j) => a + lockedOf(j), 0);
+    const lockedReleased = on.filter((j) => relJobIds.has(Number(j.job_id))).reduce((a, j) => a + lockedOf(j), 0);
+    let { free, why } = lotBarsToFree({ share, pulled, lockedKept, lockedReleased, rowRelease: lotRel.some((x) => Number(x.it.data.lot_id) === id), rowKeep, sectionNeed: c.sectionNeed(sec) });
+    if (free && consumedOf(consumed, id) > 0) [free, why] = [0, 'bars of this lot used up by an inspection backfill – re-allocate the lot by hand'];
+    if (free && ['REJECTED', 'DELETED'].includes(String(info?.decision ?? ''))) [free, why] = [0, `lot ${String(info?.decision).toLowerCase()} – not stock`];
+    const sk = String(info?.section_key ?? '');
+    const raw = free ? await sharesForFreedBars(id, free, [o9], given.get(sk)) : [];
+    const placed = raw.map((s) => ({ orderId: s.orderId, bars: s.bars, basis: s.basis }));
+    const next = free ? moveShares(cur, o9, free, placed) : null;
+    if (free && !next) [free, why] = [0, `OZ26826-003 holds ${share} bar(s) on the lot – the shares do not add up, re-allocate the lot by hand`];
+    else for (const s of raw) if (s.orderId !== null) given.set(sk, (given.get(sk) ?? new Map<number, number>()).set(s.orderId, (given.get(sk)?.get(s.orderId) ?? 0) + s.kg));
+    lots.push({ lotId: id, label: `lot #${id} ${sec} × ${info?.measured_length_mm ?? '–'} mm`, free, why, placed: free ? placed : [], cur, next: free ? next : null });
+  }
+  const ids = [...new Set(lots.flatMap((l) => [...l.cur, ...l.placed].map((s) => s.orderId)).filter((x): x is number => x !== null && !poOf.has(x)))];
+  if (ids.length) for (const o of await q(`SELECT id, po_number FROM orders WHERE id = ANY($1::int[])`, ids)) poOf.set(Number(o.id), String(o.po_number));
+  const po = (id: number | null) => (id === null ? 'Free' : (poOf.get(id) ?? `order #${id}`));
+  const sharesText = (l: { orderId: number | null; bars: number }[]) => l.filter((s) => s.bars > 0).map((s) => `${po(s.orderId)} ${s.bars}`).join(', ') || '–';
+  const placedText = (l: LotMove) => l.placed.filter((s) => s.bars > 0).map((s) => `${po(s.orderId)} ${s.bars}${s.orderId === null ? '' : ' (priority)'}`).join(', ');
+  for (const l of lots) {
+    const info = lotInfo.find((x) => Number(x.id) === l.lotId);
+    const on = jobRows.filter((j) => j.source_type === 'RECEIPT' && Number(j.source_id) === l.lotId);
+    lotRows.push({
+      Lot: l.label, Receipt: info?.receipt_no ?? '–', 'Lot bars': info?.nos ?? '–', 'OZ26826-003 share': l.cur.filter((s) => s.orderId === o9).reduce((a, s) => a + s.bars, 0),
+      'Pulled (cut) on its jobs': on.reduce((a, j) => a + num(j.bars_pulled), 0), 'Locked by its jobs kept': on.filter((j) => !relJobIds.has(Number(j.job_id))).reduce((a, j) => a + lockedOf(j), 0), 'Locked by released jobs': on.filter((j) => relJobIds.has(Number(j.job_id))).reduce((a, j) => a + lockedOf(j), 0),
+      'Bars leaving OZ26826-003': l.free, 'Go to (allocation rule)': l.free ? placedText(l) : '–', 'Shares now': sharesText(l.cur), 'Shares after': l.next ? sharesText(l.next) : 'unchanged', Note: l.why,
+    });
+  }
+
+  // ---- draft cards: a card with no open line left after the release is closed and its bars come off the plan line
+  const relCards = is('CARD_LINE', 'RELEASE');
+  const cardIds = [...new Set(relCards.map((x) => Number(x.it.data.card_id)))];
+  const relLineIds = new Set(relCards.map((x) => x.it.id));
+  const [allLines, cardInfo] = cardIds.length
+    ? await Promise.all([
+        q(`SELECT card_line_id, card_id, planned_pcs, status FROM production_card_line WHERE card_id = ANY($1::int[])`, cardIds),
+        q(`SELECT c.card_id, c.card_no, c.bars_used, p.plan_no FROM production_card c JOIN daily_plan p ON p.plan_id = c.plan_id WHERE c.card_id = ANY($1::int[])`, cardIds),
+      ])
+    : [[] as Row[], [] as Row[]];
+  const cards: CardPlan[] = cardIds.map((id) => {
+    const left = allLines.filter((l) => Number(l.card_id) === id && l.status === 'OPEN' && num(l.planned_pcs) > 0 && !relLineIds.has(Number(l.card_line_id)));
+    const ci = cardInfo.find((x) => Number(x.card_id) === id);
+    return { cardId: id, cardNo: String(ci?.card_no ?? `#${id}`), planNo: String(ci?.plan_no ?? ''), bars: num(ci?.bars_used), lineIds: relCards.filter((x) => Number(x.it.data.card_id) === id).map((x) => x.it.id), empty: left.length === 0, others: left.length };
+  });
+
+  // ---- withdraw: lines, then the request when no pending line of it is left; stock-assign requests
+  const wAlloc = is('ALLOCATION', 'WITHDRAW');
+  const wIds = new Set(wAlloc.map((x) => x.it.id));
+  const reqIds = [...new Set(wAlloc.map((x) => Number(x.it.data.approval_request_id)).filter((n) => n > 0))];
+  const [pend, reqSt] = reqIds.length
+    ? await Promise.all([
+        q(`SELECT approval_request_id AS r, id FROM stock_allocations WHERE approval_request_id = ANY($1::int[]) AND status = 'PENDING'`, reqIds),
+        q(`SELECT id, status FROM approval_requests WHERE id = ANY($1::int[])`, reqIds),
+      ])
+    : [[] as Row[], [] as Row[]];
+  const reqWithdraw = reqIds.filter((r) => !pend.some((p) => Number(p.r) === r && !wIds.has(Number(p.id))) && reqSt.find((s) => Number(s.id) === r)?.status === 'PENDING');
+  const requests = [...reqWithdraw, ...is('STOCK_ASSIGN', 'WITHDRAW').map((x) => x.it.id)];
+
+  // ---- what happens to each row
+  const storeDec = new Map(dec.filter((x) => x.it.kind === 'STORE_ROW').map((x) => [x.it.id, x]));
+  for (const x of dec) {
+    const it = x.it;
+    if (x.d.action === 'SKIP') {
+      x.what = x.d.why;
+      continue;
+    }
+    if (it.kind === 'JOB') {
+      const j = it.data;
+      const sid = Number(j.source_id);
+      let src = 'no bars reserved (material to come)';
+      if (j.source_type === 'STOCK') {
+        const s = storeDec.get(sid);
+        src = !s ? `store row #${sid} – free stock` : s.d.action === 'RELEASE' ? `store row #${sid} – free stock (its reservation ${s.it.data.reserved_indent_no} is released too)` : `store row #${sid} stays reserved ${s.it.data.reserved_indent_no} (${s.d.why})`;
+      } else if (j.source_type === 'RECEIPT') {
+        const l = lots.find((y) => y.lotId === sid);
+        src = l?.free ? `lot #${sid}: ${l.free} bar(s) leave OZ26826-003 → ${placedText(l)} (sheet "Step 3 – lot bars")` : `lot #${sid}: bars stay on OZ26826-003's share – ${l?.why ?? 'no share'}`;
+      }
+      x.what = `${it.lines.length} line(s) ${it.lines.map((l) => `${l.mark} ${num(l.pieces_planned)}`).join(', ')} planned → 0, job on hold "${STEP3_RELEASED}"; job bars ${num(j.bars)} → ${num(j.bars_pulled)} (${lockedOf(j)} bar(s) off the job) – ${src}`;
+    } else if (it.kind === 'CARD_LINE') {
+      const cp = cards.find((y) => y.cardId === Number(it.data.card_id));
+      x.what = `${num(it.data.planned_pcs)} pcs → 0, line closed; card operations / pieces down (draft-card edit of stock first)${cp ? (cp.empty ? `; ${cp.cardNo} has no open line left → card closed, its ${cp.bars} bar(s) come off draft plan ${cp.planNo} (free on plans)` : `; ${cp.cardNo} keeps ${cp.others} open line(s) and its ${cp.bars} bar(s) (not re-nested)`) : ''}`;
+    } else if (it.kind === 'STORE_ROW') x.what = `reservation ${it.data.reserved_indent_no} cleared – ${num(it.data.qty)} bar(s) × ${it.data.length_mm} mm free stock`;
+    else if (it.kind === 'LOT_SHARE') {
+      const l = lots.find((y) => y.lotId === Number(it.data.lot_id));
+      x.what = l?.free ? `${l.free} bar(s) leave OZ26826-003 → ${placedText(l)} (MANUAL re-allocation of the lot; shares after: ${sharesText(l.next ?? [])})` : `nothing moves – ${l?.why ?? 'lot not found'}`;
+    } else if (it.kind === 'ALLOCATION') {
+      const r = Number(it.data.approval_request_id);
+      x.what = `PENDING → WITHDRAWN (${it.data.mark} × ${num(it.data.pcs)} – the ${it.data.source_kind === 'CUT_PIECE' ? 'cut pieces' : 'bars'} stay free)${r ? (reqWithdraw.includes(r) ? `; request #${r} withdrawn (no pending line left)` : `; request #${r} stays pending for its other line(s)`) : ''}`;
+    } else if (it.kind === 'STOCK_ASSIGN') x.what = `request #${it.id} PENDING → WITHDRAWN (the store row is no longer held)`;
+  }
+  const rows = dec.map((x) => ({ Kind: x.it.row.Kind, Ref: x.it.row.Ref, Section: x.it.row.Section, Marks: x.it.row.Marks, Proposal: x.it.row.Proposal, Apply: x.d.action === 'SKIP' ? 'no change' : x.d.action, 'What happens': x.what }));
+
+  const n = (a: Step3Decision['action']) => dec.filter((x) => x.d.action === a).length;
+  const gain = new Map<string, number>();
+  for (const l of lots) for (const s of l.placed) gain.set(po(s.orderId), (gain.get(po(s.orderId)) ?? 0) + s.bars);
+  const relJobsBars = is('JOB', 'RELEASE').reduce((a, x) => a + lockedOf(x.it.data), 0);
+  const emptyCards = cards.filter((cp) => cp.empty);
+  const storeRel = is('STORE_ROW', 'RELEASE');
+  const summary: Row[] = [
+    { Item: `Step 3 apply (step3=${[c.want.release && 'release', c.want.withdraw && 'withdraw'].filter(Boolean).join('|')})`, Value: `${n('RELEASE')} row(s) released, ${n('WITHDRAW')} withdrawn, ${n('SKIP')} no change (keep for the short supply / close as complete / skipped – reason per row on sheet "Step 3 – apply") · reason: ${c.reason}` },
+    {
+      Item: 'Step 3 – bars freed',
+      Value: `cutting jobs: ${relJobsBars} bar(s) off ${relJobIds.size} job(s); draft cards: ${emptyCards.reduce((a, cp) => a + cp.bars, 0)} bar(s) off ${emptyCards.length} card(s) left empty (${cards.length - emptyCards.length} card(s) keep other lines); store rows unreserved: ${storeRel.length} (${storeRel.reduce((a, x) => a + num(x.it.data.qty), 0)} bar(s)); lot bars leaving OZ26826-003: ${lots.reduce((a, l) => a + l.free, 0)}${gain.size ? ` → ${[...gain].map(([k, v]) => `${k} ${v}`).join(', ')}` : ''} (sheet "Step 3 – lot bars")`,
+    },
+    { Item: 'Step 3 – withdrawn', Value: `${wAlloc.length} pending allocation(s)${reqWithdraw.length ? `, request(s) ${reqWithdraw.map((r) => `#${r}`).join(', ')} withdrawn (no pending line left)` : ''}${is('STOCK_ASSIGN', 'WITHDRAW').length ? `, ${is('STOCK_ASSIGN', 'WITHDRAW').length} stock-assign request(s)` : ''}` },
+    { Item: 'Step 3 – not done by this job', Value: `OZ26826-003's own cutting plan / draft cards are not re-run: its BOM still owes 100 sets there (the supply records are not netted in Generate plan / draft-card generation / the automatic lot allocation) – do not press Generate plan or regenerate the draft cards for OZ26826-003; lot bars are written as a MANUAL re-allocation so the automatic rebuild does not hand them back` },
+  ];
+  return { decisions: dec, lots, cards, requests, rows, lotRows, summary };
+}
+
+/** Apply exactly the plan: one transaction for jobs / cards / store rows / allocation lines, then requests, lots, plans of the gaining orders. */
+async function applyStep3(c: S3Ctx, p: S3Plan, user: { id: number; name: string }): Promise<Row[]> {
+  const { prisma } = await import('@/lib/prisma');
+  const sp = await import('@/modules/production/server/stockPlanReduce');
+  const { planCardReduction } = await import('@/lib/production/stockPlanReduce');
+  const { lockPlans } = await import('@/modules/production/server/dailyPlan');
+  const o9 = c.d9.id;
+  const actor = { id: user.id, name: user.name };
+  const au = { id: user.id, name: user.name, username: 'maintenance', role: 'Admin' } as AuthUser;
+  const tag = `${STEP3_RELEASED} – ${c.reason}`.slice(0, 400);
+  const done: Row[] = [];
+  const res = (it: S3Item, result: string) => done.push({ Kind: it.row.Kind, Ref: it.row.Ref, Result: result });
+  const of = (kind: Step3Kind, action: Step3Decision['action']) => p.decisions.filter((x) => x.it.kind === kind && x.d.action === action).map((x) => x.it);
+  const parts: string[] = [];
+  await prisma.$transaction(
+    async (tx) => {
+      const tq = <T = Row>(text: string, ...a: unknown[]) => tx.$queryRawUnsafe<T[]>(text, ...a);
+      const log = (table: string, id: number, field: string, from: unknown, to: unknown) =>
+        tx.editLog.create({ data: { tableName: table, recordId: id, fieldName: field, oldValue: String(from ?? '').slice(0, 5000), newValue: String(to ?? '').slice(0, 5000), userId: user.id, userName: user.name } });
+      // Cutting jobs: every line planned → 0 (stock-first plan reduction, never deleted) + hold; job bars → bars pulled.
+      for (const it of of('JOB', 'RELEASE')) {
+        const [j] = await tq(`SELECT j.id, j.job_no, j.bars, j.bars_pulled, j.hold_reason, (SELECT count(*) FROM production_cards c WHERE c.job_id = j.id AND c.status <> 'CLOSED')::int AS open_cards FROM production_jobs j WHERE j.id = $1 FOR UPDATE OF j`, it.id);
+        const ls = await tq(
+          `SELECT l.id, upper(btrim(l.mark_no)) AS mark, l.pieces_planned, l.hold_reason,
+                  greatest(coalesce((SELECT sum(b.pieces_cut) FROM production_job_bookings b WHERE b.job_line_id = l.id), 0), coalesce((SELECT sum(e.pieces) FROM production_entries e WHERE e.job_line_id = l.id AND e.operation = ANY($2::text[])), 0))::int AS cut
+             FROM production_job_lines l WHERE l.job_id = $1 ORDER BY l.id`,
+          it.id,
+          CUT_OPS,
+        );
+        const cut = ls.reduce((a, l) => a + num(l.cut), 0);
+        if (!j) res(it, 'skipped – job no longer there');
+        else if (cut > 0 || num(j.bars_pulled) > 0) res(it, `skipped – ${cut} pcs recorded / ${num(j.bars_pulled)} bar(s) pulled since the report`);
+        else if (num(j.open_cards) > 0) res(it, `skipped – ${j.open_cards} job card(s) started`);
+        else if (String(j.hold_reason ?? '').includes(STEP3_RELEASED)) res(it, 'skipped – already released');
+        else {
+          for (const l of ls) {
+            if (num(l.pieces_planned) > 0) await sp.applyJobLineCut(tx, { id: Number(l.id), oldPlanned: num(l.pieces_planned), newPlanned: 0 }, actor, `0 – ${tag} (${l.mark} −${num(l.pieces_planned)})`);
+            await tx.$executeRawUnsafe(`UPDATE production_job_lines SET hold_reason = concat_ws(' | ', nullif(hold_reason, ''), $2::text) WHERE id = $1`, Number(l.id), tag);
+            await log('production_job_lines', Number(l.id), 'hold_reason', l.hold_reason ?? '', tag);
+          }
+          await tx.$executeRawUnsafe(`UPDATE production_jobs SET bars = bars_pulled, hold_reason = concat_ws(' | ', nullif(hold_reason, ''), $2::text) WHERE id = $1`, it.id, tag);
+          await log('production_jobs', it.id, 'bars', j.bars, `${num(j.bars_pulled)} – ${lockedOf(j)} bar(s) of ${j.job_no} released – ${tag}`);
+          await log('production_jobs', it.id, 'hold_reason', j.hold_reason ?? '', tag);
+          parts.push(`${j.job_no} ${ls.map((l) => `${l.mark} ${num(l.pieces_planned)}→0`).join(', ')}, ${lockedOf(j)} bar(s) off`);
+          res(it, `released – ${ls.length} line(s) planned → 0, ${lockedOf(j)} bar(s) off the job`);
+        }
+      }
+      // Draft cards: lines planned → 0 / closed with the stock-first draft-card edit (applyCardReduction); an empty card closed,
+      // its bars off the draft plan line.
+      if (p.cards.length) await lockPlans(tx);
+      for (const cp of p.cards) {
+        const items = of('CARD_LINE', 'RELEASE').filter((it) => cp.lineIds.includes(it.id));
+        const [h] = await tq(
+          `SELECT c.card_id, c.card_no, c.status, c.bars_used, c.plan_line_id, p.plan_no, p.status AS plan_status, (SELECT count(*) FROM production_entry e WHERE e.card_id = c.card_id)::int AS entries
+             FROM production_card c JOIN daily_plan p ON p.plan_id = c.plan_id WHERE c.card_id = $1 FOR UPDATE OF c`,
+          cp.cardId,
+        );
+        const why = !h ? 'card no longer there' : h.plan_status !== 'DRAFT' ? `plan ${String(h.plan_status).toLowerCase()} since the report – never touched` : h.status !== 'OPEN' ? `card ${String(h.status).toLowerCase()} – never touched` : num(h.entries) > 0 ? 'production entered on the card since the report – never touched' : null;
+        if (why) {
+          for (const it of items) res(it, `skipped – ${why}`);
+          continue;
+        }
+        const ls = await tq(`SELECT card_line_id AS id, card_no, order_id, upper(btrim(mark_no)) AS mark, planned_pcs, status, process_route, unit_wt_kg::float AS unit_kg FROM production_card_line WHERE card_id = $1 ORDER BY card_line_id`, cp.cardId);
+        let ops = await sp.loadCardOps([cp.cardId], tx);
+        for (const it of items) {
+          const l = ls.find((x) => Number(x.id) === it.id);
+          if (!l || l.status !== 'OPEN' || num(l.planned_pcs) <= 0 || Number(l.order_id) !== o9) {
+            res(it, `skipped – line ${l ? `${String(l.status).toLowerCase()}, ${num(l.planned_pcs)} pcs` : 'gone'}`);
+            continue;
+          }
+          const red = planCardReduction([{ id: it.id, cardId: cp.cardId, cardNo: String(l.card_no), planned: num(l.planned_pcs), made: 0, ops: routeOps(l.process_route), unitKg: numOrNull(l.unit_kg) }], ops, num(l.planned_pcs));
+          await sp.applyCardReduction(tx, red, `${ORDER9_SPLIT_TAG} Step 3 (${c.reason})`.slice(0, 200), String(l.mark), actor, parts, (n) => `[${ORDER9_SPLIT_TAG} Step 3 −${n}]`, STEP3_RELEASED);
+          ops = ops.map((o) => {
+            const r = red.ops.find((x) => x.id === o.id);
+            return r ? { ...o, planned: r.newPlanned, plannedKg: r.newKg } : o;
+          });
+          res(it, `removed from ${cp.cardNo} – ${num(l.planned_pcs)} pcs → 0, line closed`);
+        }
+        const [left] = await tq<{ n: number }>(`SELECT count(*)::int AS n FROM production_card_line WHERE card_id = $1 AND status = 'OPEN' AND planned_pcs > 0`, cp.cardId);
+        if (num(left?.n) > 0) continue;
+        await tx.$executeRawUnsafe(`UPDATE production_card SET status = 'CLOSED', closed_at = now() WHERE card_id = $1`, cp.cardId);
+        await log('production_card', cp.cardId, 'status', h!.status, `CLOSED – no open line left on ${h!.card_no} – ${tag}`);
+        let barsText = '';
+        if (h!.plan_line_id && num(h!.bars_used) > 0) {
+          const [pl] = await tq(`SELECT line_id, qty_bars, qty_kg::float AS qty_kg FROM daily_plan_line WHERE line_id = $1 FOR UPDATE`, h!.plan_line_id);
+          if (pl) {
+            const nb = Math.max(0, num(pl.qty_bars) - num(h!.bars_used));
+            const nk = pl.qty_kg == null || !num(pl.qty_bars) ? pl.qty_kg : r3((num(pl.qty_kg) * nb) / num(pl.qty_bars));
+            await tx.$executeRawUnsafe(`UPDATE daily_plan_line SET qty_bars = $2, qty_kg = $3 WHERE line_id = $1`, Number(pl.line_id), nb, nk);
+            await log('daily_plan_line', Number(pl.line_id), 'qty_bars', pl.qty_bars, `${nb} – ${num(pl.qty_bars) - nb} bar(s) of card ${h!.card_no} off draft plan ${h!.plan_no} (free) – ${tag}`);
+            barsText = `, ${num(pl.qty_bars) - nb} bar(s) off ${h!.plan_no}`;
+          }
+        }
+        parts.push(`card ${h!.card_no} closed${barsText}`);
+        done.push({ Kind: 'Production card', Ref: h!.card_no, Result: `closed – no open line left${barsText}` });
+      }
+      // Store rows reserved to the order: reservation cleared (free stock).
+      for (const it of of('STORE_ROW', 'RELEASE')) {
+        const [s] = await tq(`SELECT id, reserved_indent_no FROM rm_store_stock WHERE id = $1 FOR UPDATE`, it.id);
+        if (!s || s.reserved_indent_no !== it.data.reserved_indent_no) {
+          res(it, `skipped – reservation now ${s?.reserved_indent_no ?? 'gone'}`);
+          continue;
+        }
+        await tx.rmStoreStock.update({ where: { id: it.id }, data: { reservedIndentNo: null, forPieceLengthMm: null, updatedByName: user.name } });
+        await log('rm_store_stock', it.id, 'reserved_indent_no', s.reserved_indent_no, `NULL (free) – ${tag}`);
+        parts.push(`store row #${it.id} free`);
+        res(it, `reservation ${s.reserved_indent_no} cleared – free stock`);
+      }
+      // Pending stock allocations: WITHDRAWN.
+      const wd: string[] = [];
+      for (const it of of('ALLOCATION', 'WITHDRAW')) {
+        const u = await tx.stockAllocation.updateMany({ where: { id: it.id, orderId: o9, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
+        if (!u.count) {
+          res(it, 'skipped – no longer pending');
+          continue;
+        }
+        await log('stock_allocations', it.id, 'status', 'PENDING', `WITHDRAWN – ${c.reason} (${ORDER9_SPLIT_TAG} Step 3)`);
+        wd.push(`#${it.id} ${it.data.mark} × ${num(it.data.pcs)}`);
+        res(it, 'WITHDRAWN');
+      }
+      if (parts.length) await sp.planReducedLog(tx, o9, null, `${STEP3_RELEASED} (${c.reason}): ${parts.join('; ')}`, actor);
+      if (wd.length) await tx.execPlanLog.create({ data: { orderId: o9, kind: 'ALLOCATION', status: 'WITHDRAWN', recipient: 'Satya', message: `Stock allocation(s) withdrawn – ${c.reason} (${ORDER9_SPLIT_TAG} Step 3): ${wd.join(', ')}`.slice(0, 1000), createdByName: user.name } });
+    },
+    { timeout: 120_000, maxWait: 15_000 },
+  );
+
+  // Requests: withdrawn with the app's function (allocation request only when no pending line is left).
+  const { withdrawApprovalRequest } = await import('@/modules/approvalRequests/server');
+  for (const r of p.requests) {
+    const left = await prisma.stockAllocation.count({ where: { approvalRequestId: r, status: 'PENDING' } });
+    if (left > 0) {
+      done.push({ Kind: 'Approval request', Ref: `#${r}`, Result: `stays pending – ${left} pending line(s)` });
+      continue;
+    }
+    try {
+      await withdrawApprovalRequest(r, au);
+      done.push({ Kind: 'Approval request', Ref: `#${r}`, Result: 'WITHDRAWN' });
+    } catch (e) {
+      done.push({ Kind: 'Approval request', Ref: `#${r}`, Result: `not withdrawn – ${(e as Error).message}` });
+    }
+  }
+
+  // Lot bars leaving OZ26826-003: the Re-allocate function (MANUAL rows) with the rule's placement; plans of the gainers.
+  const { reallocateLot, reserveOrders } = await import('@/modules/rm/server/lotAllocations');
+  const { lotShares } = await import('@/modules/rm/server/lotAllocationRead');
+  const gainers = new Set<number>();
+  const key = (l: { orderId: number | null; bars: number }[]) => {
+    const m = new Map<string, number>();
+    for (const s of l) m.set(String(s.orderId ?? 'F'), (m.get(String(s.orderId ?? 'F')) ?? 0) + s.bars);
+    return [...m].filter(([, b]) => b > 0).sort().map(([k, b]) => `${k}:${b}`).join(',');
+  };
+  for (const l of p.lots.filter((x) => x.free > 0 && x.next)) {
+    const now = ((await lotShares([l.lotId])).get(l.lotId) ?? []).map((s) => ({ orderId: s.orderId, bars: s.bars }));
+    if (key(now) !== key(l.cur)) {
+      done.push({ Kind: 'Received lot', Ref: l.label, Result: 'skipped – its allocation changed since the report' });
+      continue;
+    }
+    try {
+      await reallocateLot(l.lotId, l.next!, `${c.reason} – ${ORDER9_SPLIT_TAG} Step 3: ${l.free} bar(s) released from OZ26826-003, placed by the allocation rule (other live orders by priority, rest Free)`.slice(0, 500), au, { quiet: true });
+      for (const s of l.placed) if (s.orderId !== null && s.orderId !== o9 && s.bars > 0) gainers.add(s.orderId);
+      done.push({ Kind: 'Received lot', Ref: l.label, Result: `${l.free} bar(s) left OZ26826-003 → ${l.placed.map((s) => `${s.orderId === null ? 'Free' : `order #${s.orderId}`} ${s.bars}`).join(', ')}` });
+    } catch (e) {
+      done.push({ Kind: 'Received lot', Ref: l.label, Result: `not moved – ${(e as Error).message}` });
+    }
+  }
+  if (gainers.size) {
+    const notes = await reserveOrders([...gainers], au, [o9]);
+    done.push({ Kind: 'Cutting plan', Ref: [...gainers].map((g) => `order #${g}`).join(', '), Result: notes.length ? `re-run with notes: ${notes.join('; ')}` : 'cutting plan re-run (bars reserved to BOM items) – OZ26826-003 not re-run' });
+  }
+  return done;
+}
+
+/**
+ * Step 3 undo: the rows it changed back from the run's copy (ids from its edit_logs), lots' allocation as before, plan
+ * log rows of the run deleted, the cutting plans it re-ran for the gaining orders back (new jobs deleted, dropped ones
+ * restored with their lines). Nothing when the run was steps 1–2.
+ */
+async function undoStep3(c: PgClient, runUser: string, bk: (t: string) => string | undefined): Promise<string> {
+  const ids = async (table: string, fields: string[]) =>
+    (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND field_name = ANY($2::text[]) AND (user_name = $3 OR strpos(user_name, $3 || ' (') = 1)`, [table, fields, runUser])).rows.map((x) => Number(x.id));
+  const back = async (table: string, key: string, cols: string[], fields: string[]) => {
+    const b = bk(table);
+    const list = await ids(table, fields);
+    if (!b || !list.length) return 0;
+    return (await c.query(`UPDATE ${table} x SET ${cols.map((k) => `${k} = b.${k}`).join(', ')} FROM ${b} b WHERE x.${key} = b.${key} AND x.${key} = ANY($1::int[])`, [list])).rowCount ?? 0;
+  };
+  const out: string[] = [];
+  // Cutting plans re-run for the orders that gained lot bars (generateProductionPlan logs "PLAN GENERATED" per order).
+  const planOrders = await ids('production_jobs', ['PLAN GENERATED']);
+  const nj = await c.query('DELETE FROM production_jobs WHERE created_by_name = $1', [runUser]);
+  let rj = 0;
+  const bj = bk('production_jobs');
+  const bjl = bk('production_job_lines');
+  if (planOrders.length && bj) {
+    const ins = await c.query<{ id: number }>(`INSERT INTO production_jobs SELECT b.* FROM ${bj} b WHERE b.order_id = ANY($1::int[]) AND NOT EXISTS (SELECT 1 FROM production_jobs x WHERE x.id = b.id) RETURNING id`, [planOrders]);
+    rj = ins.rowCount ?? 0;
+    if (bjl && rj) await c.query(`INSERT INTO production_job_lines SELECT b.* FROM ${bjl} b WHERE b.job_id = ANY($1::int[]) AND NOT EXISTS (SELECT 1 FROM production_job_lines x WHERE x.id = b.id)`, [ins.rows.map((r) => Number(r.id))]);
+  }
+  const jobs = await back('production_jobs', 'id', ['bars', 'hold_reason'], ['bars', 'hold_reason']);
+  const jl = await back('production_job_lines', 'id', ['pieces_planned', 'hold_reason'], ['pieces_planned', 'hold_reason']);
+  const cl = await back('production_card_line', 'card_line_id', ['planned_pcs', 'priority_note', 'status', 'closed_at'], ['planned_pcs']);
+  const co = await back('card_operation', 'id', ['planned_pcs', 'planned_kg'], ['planned_pcs', 'planned_kg']);
+  const pc = await back('production_card', 'card_id', ['pieces', 'status', 'closed_at'], ['pieces', 'status']);
+  const dl = await back('daily_plan_line', 'line_id', ['qty_bars', 'qty_kg'], ['qty_bars']);
+  const st = await back('rm_store_stock', 'id', ['reserved_indent_no', 'for_piece_length_mm'], ['reserved_indent_no']);
+  const sa = await back('stock_allocations', 'id', ['status', 'decided_at'], ['status']);
+  const ar = await back('approval_requests', 'id', ['status', 'decided_by_id', 'decided_by_name', 'decided_at'], ['status']);
+  const pl = await c.query('DELETE FROM exec_plan_log WHERE created_by_name = $1', [runUser]);
+  const touched = jobs + jl + cl + co + pc + dl + st + sa + ar + (pl.rowCount ?? 0) + (nj.rowCount ?? 0) + rj;
+  if (!touched && !(await ids('rm_receipt_lots', ['allocation (re-allocated by hand)'])).length) return '';
+  out.push(`Step 3: ${jobs} cutting job(s) / ${jl} job line(s), ${cl} card line(s), ${co} card operation(s), ${pc} card(s), ${dl} draft plan line(s), ${st} store row(s), ${sa} allocation(s), ${ar} request(s) back from the copy; ${pl.rowCount ?? 0} plan log row(s) deleted; re-run plans: ${nj.rowCount ?? 0} new job(s) deleted, ${rj} job(s) restored`);
+  const { undoLotRemap } = await import('./jobLotRemap1112');
+  out.push(await undoLotRemap(c, runUser, bk));
+  return out.join('; ');
+}
+
 /** Undo: the run's supply rows go (rows it switched off active again); BOM lines / PO / order lines / remark back from the copy. */
 export async function undoOrder9Split(c: PgClient, runUser: string, bk: (t: string) => string | undefined): Promise<string> {
   const out: string[] = [];
@@ -591,5 +1075,7 @@ export async function undoOrder9Split(c: PgClient, runUser: string, bk: (t: stri
   const ol = await restore('order_lines', ['qty']);
   const or = await restore('orders', ['remarks']);
   out.push(`${bp} BOM line(s), ${pl} PO line(s), ${ol} order line(s), ${or} order remark(s) restored`);
+  const s3 = await undoStep3(c, runUser, bk);
+  if (s3) out.push(s3);
   return out.join('; ');
 }

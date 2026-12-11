@@ -553,31 +553,36 @@ async function applyCover(c: StockCover, cp: CoverPlan, p: OrderPlan, actor: Act
   return parts.join('; ');
 }
 
-/** Card lines / operations / card pieces of one reduction (shared with the galvanised parts job). */
-export async function applyCardReduction(tx: Tx, red: ReturnType<typeof planCardReduction>, label: string, mark: string, actor: Actor, parts: string[], noteOf: (n: number) => string) {
+/**
+ * Card lines / operations / card pieces of one reduction (shared with the galvanised parts job and the rule 236 Step 3
+ * release of ORDER9_SPLIT_1112). `why` = the text a closed line / the logs carry (default "covered from stock").
+ */
+export async function applyCardReduction(tx: Tx, red: ReturnType<typeof planCardReduction>, label: string, mark: string, actor: Actor, parts: string[], noteOf: (n: number) => string, why: string = COVERED_TEXT) {
+  // Same text as coverLogText when `why` is the default.
+  const logText = (v: number | string, n: number) => `${v} – ${why} – ${label} (${mark} −${n})`;
   for (const l of red.lines) {
     const n = l.oldPlanned - l.newPlanned;
     const u = await tx.$executeRawUnsafe(
       `UPDATE production_card_line SET planned_pcs = $2, priority_note = concat_ws(' · ', nullif(priority_note, ''), $3::text), status = CASE WHEN $2 = 0 THEN 'CLOSED' ELSE status END, closed_at = CASE WHEN $2 = 0 THEN now() ELSE closed_at END WHERE card_line_id = $1 AND planned_pcs = $4`,
       l.id,
       l.newPlanned,
-      `${noteOf(n)}${l.newPlanned === 0 ? ` ${COVERED_TEXT}` : ''}`,
+      `${noteOf(n)}${l.newPlanned === 0 ? ` ${why}` : ''}`,
       l.oldPlanned,
     );
     if (!u) throw new Error(`card ${l.cardNo} ${mark} changed meanwhile – retried`);
-    await log(tx, actor, 'production_card_line', l.id, 'planned_pcs', l.oldPlanned, coverLogText(l.newPlanned, label, mark, n));
+    await log(tx, actor, 'production_card_line', l.id, 'planned_pcs', l.oldPlanned, logText(l.newPlanned, n));
     parts.push(`card ${l.cardNo} ${mark} ${l.oldPlanned}→${l.newPlanned}${l.newPlanned === 0 ? ' (closed)' : ''}`);
   }
   for (const o of red.ops) {
     await tx.$executeRawUnsafe(`UPDATE card_operation SET planned_pcs = $2, planned_kg = $3 WHERE id = $1`, o.id, o.newPlanned, o.newKg);
-    await log(tx, actor, 'card_operation', o.id, 'planned_pcs', o.oldPlanned, coverLogText(o.newPlanned, label, mark, o.oldPlanned - o.newPlanned));
-    if (o.oldKg !== o.newKg) await log(tx, actor, 'card_operation', o.id, 'planned_kg', o.oldKg, coverLogText(o.newKg ?? 0, label, mark, o.oldPlanned - o.newPlanned));
+    await log(tx, actor, 'card_operation', o.id, 'planned_pcs', o.oldPlanned, logText(o.newPlanned, o.oldPlanned - o.newPlanned));
+    if (o.oldKg !== o.newKg) await log(tx, actor, 'card_operation', o.id, 'planned_kg', o.oldKg, logText(o.newKg ?? 0, o.oldPlanned - o.newPlanned));
   }
   for (const c of red.cards) {
     const old = (await tx.$queryRawUnsafe<{ pieces: number }[]>(`SELECT pieces FROM production_card WHERE card_id = $1`, c.cardId))[0]?.pieces ?? 0;
     const nw = Math.max(0, Number(old) - c.minus);
     await tx.$executeRawUnsafe(`UPDATE production_card SET pieces = $2 WHERE card_id = $1`, c.cardId, nw);
-    await log(tx, actor, 'production_card', c.cardId, 'pieces', old, coverLogText(nw, label, mark, Number(old) - nw));
+    await log(tx, actor, 'production_card', c.cardId, 'pieces', old, logText(nw, Number(old) - nw));
   }
 }
 
