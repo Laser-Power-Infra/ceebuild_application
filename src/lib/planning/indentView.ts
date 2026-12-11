@@ -62,8 +62,12 @@ export function orderedToLabel(o: OrderedTo): string {
   };
   const name = o.name?.trim() || null;
   switch (o.kind) {
-    case 'SUPPLIER':
+    case 'SUPPLIER': {
+      // Only routed by rule (no PO placed): it is still to buy, never "Ordered to" (Minmoy 11-12-2026).
+      const q = /^routed by rule – quote (\S+), PO to be placed$/.exec(o.note?.trim() ?? '');
+      if (q) return `To buy – ${name ?? 'supplier'} (PO not placed yet; rate from quote ${q[1]})`;
       return `Ordered to ${name ?? 'supplier'}${paren([o.rev, o.date ? dmy(o.date) : null, o.note])}`;
+    }
     case 'LOCAL_PURCHASE':
       return `Local purchase${name ? ` – ${name}` : ''}${paren([o.note])}`;
     case 'QUOTE_AWAITED':
