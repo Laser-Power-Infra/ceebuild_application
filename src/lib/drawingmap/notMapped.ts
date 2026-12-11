@@ -1,5 +1,6 @@
 import { drawingKey, markKey, norm } from './mapping';
 import { isBoughtOut } from '@/lib/bom/checks';
+import { fabOverrideOf } from '@/lib/bom/fabOverride';
 import { BOUGHT_OUT_PREFIXES, prefixOfMark } from '@/lib/assembly/core';
 
 // "Not mapped" marks of the drawing validation (backlog 1.6, Puja 08/09-12-2026: "for the 213 'not mapped' items: list
@@ -16,6 +17,9 @@ import { BOUGHT_OUT_PREFIXES, prefixOfMark } from '@/lib/assembly/core';
  * section and weight and stay fabricated.
  */
 export function isBoughtOutPiece(p: { markNo: string | null; section: string | null; totalWtKg: number | null; raw?: unknown }): boolean {
+  // Rule 228: the Bought-out <-> Fabricated switch on the BOM row wins (JB-3 post made here = fabricated).
+  const o = fabOverrideOf(p.raw);
+  if (o) return o === 'BOUGHT_OUT';
   const pre = prefixOfMark(p.markNo);
   if (pre !== null && (BOUGHT_OUT_PREFIXES as readonly string[]).includes(pre)) return true;
   const raw = (p.raw && typeof p.raw === 'object' ? p.raw : {}) as Record<string, unknown>;

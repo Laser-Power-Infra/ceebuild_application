@@ -36,7 +36,7 @@ export async function loadBoms(orderIds: number[]): Promise<Map<number, OrderBom
     SELECT upload_id AS "uploadId", upper(btrim(mark_no)) AS "markNo",
       min(section) AS section, min(description) AS description,
       coalesce(sum(total_qty), 0)::float AS qty, max(unit_wt_kg)::float AS "unitWtKg"
-    FROM bom_pieces WHERE upload_id IN (${Prisma.join(uploads.map((u) => u.id))}) AND btrim(coalesce(mark_no, '')) <> ''
+    FROM bom_pieces WHERE upload_id IN (${Prisma.join(uploads.map((u) => u.id))}) AND btrim(coalesce(mark_no, '')) <> '' AND NOT scope_removed AND NOT client_supply
     GROUP BY upload_id, upper(btrim(mark_no)) ORDER BY 2`);
   for (const u of uploads) out.set(u.orderId, { uploadId: u.id, status: u.status, marks: [] });
   const byUpload = new Map(uploads.map((u) => [u.id, u.orderId]));

@@ -54,7 +54,7 @@ export async function loadOrderFacts(orderIds?: number[]): Promise<OrderFacts[]>
         (sum(p.total_wt_kg) / nullif(sum(p.total_qty), 0))::float AS wt, min(p.section_key) AS "sectionKey", min(p.section) AS section,
         max(p.length_mm)::int AS len, max(coalesce(s.kg_per_m, p.kg_per_m))::float AS kgpm
       FROM bom_pieces p JOIN bom_uploads b ON b.id = p.upload_id LEFT JOIN section_master s ON s.section_key = p.section_key
-      WHERE p.upload_id IN (${Prisma.join(uploadIds)}) AND coalesce(btrim(p.mark_no), '') <> '' AND NOT coalesce(p.supply_hold, false) AND (p.raw ->> 'Sale item') IS NULL
+      WHERE p.upload_id IN (${Prisma.join(uploadIds)}) AND coalesce(btrim(p.mark_no), '') <> '' AND NOT coalesce(p.supply_hold, false) AND (p.raw ->> 'Sale item') IS NULL AND NOT p.scope_removed AND NOT p.client_supply
       GROUP BY 1, 2`),
     prisma.$queryRaw<{ orderId: number; mark: string; op: string; pcs: number }[]>(sql`
       SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, operation AS op, coalesce(sum(pieces), 0)::int AS pcs
@@ -66,7 +66,7 @@ export async function loadOrderFacts(orderIds?: number[]): Promise<OrderFacts[]>
     prisma.$queryRaw<{ orderId: number; mark: string; rejected: number }[]>(sql`
       SELECT DISTINCT ON (order_id, upper(btrim(mark_no))) order_id AS "orderId", upper(btrim(mark_no)) AS mark, pieces_rejected AS rejected
       FROM stage_inspections WHERE order_id IN (${Prisma.join(liveIds)}) AND mark_no IS NOT NULL ORDER BY order_id, upper(btrim(mark_no)), inspection_date DESC, id DESC`),
-    // bf = pieces of inspection-backfill lots (rule 225, BF-IC…): the client inspected them – post-galv checks done.
+    // bf = pieces of inspection-backfill lots (rule 227, BF-IC…): the client inspected them – post-galv checks done.
     prisma.$queryRaw<{ orderId: number; mark: string; dir: string; pcs: number; bf: number }[]>(sql`
       SELECT c.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, c.direction AS dir, coalesce(sum(l.pieces), 0)::int AS pcs,
         coalesce(sum(l.pieces) FILTER (WHERE ${Prisma.raw(backfillNoSql('c.challan_no'))}), 0)::int AS bf
@@ -116,7 +116,7 @@ export async function loadOrderFacts(orderIds?: number[]): Promise<OrderFacts[]>
     galvBy.set(k, v);
   }
   const postBy = new Map(post.map((r) => [key(r.orderId, r.mark), r.pcs]));
-  // Rule 225: backfilled galvanising IN pieces were inspected by the client – they count as post-galv checked.
+  // Rule 227: backfilled galvanising IN pieces were inspected by the client – they count as post-galv checked.
   for (const [k, v] of galvBy) if (v.bfIn > 0) postBy.set(k, (postBy.get(k) ?? 0) + v.bfIn);
   const offBy = new Map(offered.map((r) => [key(r.orderId, r.mark), r.pcs]));
   const dispBy = new Map(disp.map((d) => [d.orderId, d.kg]));

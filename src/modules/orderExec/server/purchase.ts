@@ -40,7 +40,7 @@ export async function purchasePositionData(orderId?: number): Promise<ReturnType
       SELECT o.id AS order_id, o.po_number, p.section_key, max(coalesce(sm.label, p.section)) AS label, sum(coalesce(p.total_wt_kg, 0))::float AS kg,
         (CASE WHEN o.on_hold OR p.supply_hold THEN 'BOM on hold' WHEN u.status <> 'CORRECT' THEN 'BOM not confirmed' END) AS note
       FROM orders o JOIN bom_uploads u ON u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = o.id)
-        JOIN bom_pieces p ON p.upload_id = u.id JOIN section_master sm ON sm.section_key = p.section_key AND sm.is_raw_material
+        JOIN bom_pieces p ON p.upload_id = u.id AND NOT p.scope_removed AND NOT p.client_supply JOIN section_master sm ON sm.section_key = p.section_key AND sm.is_raw_material
       WHERE ${live} AND NOT EXISTS (SELECT 1 FROM rm_indents ri WHERE ri.order_id = o.id AND ri.status IN ('ISSUED', 'DRAFT', 'LEGACY'))
       GROUP BY 1, 2, 3, 6`),
   ]);

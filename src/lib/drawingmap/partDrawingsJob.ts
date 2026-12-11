@@ -8,6 +8,7 @@
 //  - one "Validate part drawings of <PO>: N marks" task per order, never a second open one.
 // Tests: tests/partDrawingsJob.test.ts.
 import { BOUGHT_OUT_PREFIXES, EXCLUDE, prefixOfMark } from '@/lib/assembly/core';
+import { fabOverrideOf } from '@/lib/bom/fabOverride';
 import { standardHoles } from '@/lib/fabdrawing/featureBasis';
 import { buildPartModels, type DrawingContext } from '@/lib/fabdrawing/partAssembly';
 import { featureOps, type PartFeature } from '@/lib/drawingmap/partLayout';
@@ -75,7 +76,10 @@ export function parsePartDrgInput(input: Record<string, unknown> | null | undefi
 // ------------------------------------------------------------------ per mark
 
 /** Bought-out / junction-box / fastener line (same test as the assembly drawings): no part drawing. */
-export function isBoughtOutLine(p: { markNo: string | null; section: string | null; totalWtKg: number | null; category?: string | null }): boolean {
+export function isBoughtOutLine(p: { markNo: string | null; section: string | null; totalWtKg: number | null; category?: string | null; fabOverride?: unknown }): boolean {
+  // Rule 228: the Bought-out <-> Fabricated switch on the BOM row (raw.fabOverride value, or the raw JSON itself) wins.
+  const o = fabOverrideOf(p.fabOverride);
+  if (o) return o === 'BOUGHT_OUT';
   const pre = prefixOfMark(p.markNo);
   return (pre !== null && (BOUGHT_OUT_PREFIXES as readonly string[]).includes(pre)) || /BOUGHT|FASTENER|NUT|BOLT/i.test(String(p.category ?? '')) || (!p.section && !p.totalWtKg);
 }

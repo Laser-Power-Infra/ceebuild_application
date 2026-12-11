@@ -81,7 +81,7 @@ async function bomSections(tx: Tx | typeof prisma, orderId: number) {
   const rows = await tx.$queryRaw<{ key: string; label: string }[]>(sql`SELECT p.section_key AS key,
       coalesce(max(s.label), max(p.section), p.section_key) AS label
     FROM bom_pieces p LEFT JOIN section_master s ON s.section_key = p.section_key
-    WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${orderId}) AND p.section_key IS NOT NULL
+    WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${orderId}) AND p.section_key IS NOT NULL AND NOT p.scope_removed AND NOT p.client_supply
     GROUP BY p.section_key ORDER BY 2`);
   return new Map(rows.map((r) => [r.key, r.label]));
 }
@@ -189,7 +189,7 @@ async function computeMapping(tx: Tx | typeof prisma, orderId: number): Promise<
       FROM orders o
       JOIN bom_uploads u ON u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = o.id) AND u.status = 'CORRECT'
       JOIN bom_pieces p ON p.upload_id = u.id
-      WHERE o.id <> ${orderId} AND o.cancel_status IS NULL AND p.section_key IN (${Prisma.join(keys)}) AND p.length_mm > 0 AND p.total_qty > 0
+      WHERE o.id <> ${orderId} AND o.cancel_status IS NULL AND p.section_key IN (${Prisma.join(keys)}) AND p.length_mm > 0 AND p.total_qty > 0 AND NOT p.scope_removed AND NOT p.client_supply
       ORDER BY o.po_date, o.id, p.row_no`);
     for (const p of other) (demand[p.sectionKey] ??= []).push({ orderId: p.orderId, poNumber: p.poNumber, markNo: (p.markNo ?? '').toUpperCase(), lengthMm: p.lengthMm, qty: p.qty, sectionKey: p.sectionKey });
   }
@@ -684,7 +684,7 @@ interface StoredPlanSettings extends CutSettings {
 /** Usable lots: Accept, Accept – re-planned (debit note) and old debit-note lots. Rejected / pending lots are not cut. */
 async function usableLots(tx: Tx | typeof prisma, orderId: number) {
   const lots = await tx.rmReceiptLot.findMany({
-    // Rule 225: inspection-backfill receipts (BF-IC…) record RM already cut for inspected pieces – never re-planned.
+    // Rule 227: inspection-backfill receipts (BF-IC…) record RM already cut for inspected pieces – never re-planned.
     where: { receipt: { orderId, NOT: { receiptNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, decision: { in: [...USABLE_DECISIONS] } },
     select: { sectionKey: true, measuredLengthMm: true, nos: true },
     orderBy: [{ sectionKey: 'asc' }, { measuredLengthMm: 'asc' }, { id: 'asc' }],

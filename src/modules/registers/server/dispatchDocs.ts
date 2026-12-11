@@ -177,7 +177,7 @@ export async function storeCopy(
 export async function weightRefFor(orderId: number): Promise<WeightRef> {
   const up = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   const [pieces, sm, zinc, tol, galv] = await Promise.all([
-    up ? prisma.bomPiece.findMany({ where: { uploadId: up.id }, select: { markNo: true, sectionKey: true, totalWtKg: true, totalQty: true } }) : Promise.resolve([]),
+    up ? prisma.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false, clientSupply: false }, select: { markNo: true, sectionKey: true, totalWtKg: true, totalQty: true } }) : Promise.resolve([]),
     prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
     prisma.costRate.findFirst({ where: { kind: 'ZINC_PCT', withdrawnAt: null }, orderBy: { effectiveFrom: 'desc' }, select: { value: true } }),
     prisma.costRate.findFirst({ where: { kind: 'BOM_CHECK', subject: 'WT_TOL_PCT', withdrawnAt: null }, orderBy: { effectiveFrom: 'desc' }, select: { value: true } }),
@@ -341,7 +341,7 @@ export async function traceOrder(orderId: number, from: string | null = null): P
   // Execution map (user 05-12-2026): each section of the order through BOM → indent → received → produced → dispatched (kg).
   const up = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   const [pieces, indentLines, made, settings] = await Promise.all([
-    up ? prisma.bomPiece.findMany({ where: { uploadId: up.id }, select: { markNo: true, sectionKey: true, totalWtKg: true, totalQty: true } }) : Promise.resolve([]),
+    up ? prisma.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false, clientSupply: false }, select: { markNo: true, sectionKey: true, totalWtKg: true, totalQty: true } }) : Promise.resolve([]),
     prisma.rmIndentLine.findMany({ where: { indent: { orderId, status: { not: 'CANCELLED' } } }, select: { sectionKey: true, wtKg: true, indent: { select: { kind: true, status: true } } } }),
     prisma.$queryRaw<{ mark: string; pcs: number }[]>(sql`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pieces),0)::int AS pcs FROM production_entries WHERE order_id = ${orderId} AND operation IN ('CROPPING','SHEARING') GROUP BY 1`),
     import('@/modules/finance/server/reconcile').then((m) => m.reconSettings()).catch(() => null),
@@ -386,7 +386,7 @@ export async function recordsWithoutCopy(orderId: number, from: string): Promise
   const [dis, inv, galv, outs, lg, has] = await Promise.all([
     prisma.dispatch.findMany({ where: { orderId, dispatchDate: { gte: since } }, select: { id: true, invoiceNo: true, dispatchDate: true, wtKg: true } }),
     prisma.invoice.findMany({ where: { orderId, invoiceDate: { gte: since } }, select: { id: true, invoiceNo: true, invoiceDate: true } }),
-    // Rule 225: inspection-backfill lots (BF-IC…) have no paper challan to upload.
+    // Rule 227: inspection-backfill lots (BF-IC…) have no paper challan to upload.
     prisma.galvChallan.findMany({ where: { orderId, challanDate: { gte: since }, NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, select: { id: true, challanNo: true, direction: true, challanDate: true } }),
     prisma.outsideChallan.findMany({ where: { challanDate: { gte: since }, lines: { some: { card: { orderId } } } }, select: { id: true, challanNo: true, direction: true, challanDate: true, partyName: true } }),
     prisma.$queryRaw<{ id: number; no: string | null; d: Date | null; kg: number | null }[]>(sql`SELECT lg_row_id::int AS id, challan_no AS no, dispatch_date AS d, coalesce(kg_std, kg_legacy)::float AS kg FROM lg_v_dispatch WHERE eff_order_id = ${orderId} AND dispatch_date >= ${from}::date AND lg_row_active(lg_row_id)`).catch(() => []),

@@ -11,6 +11,7 @@ import { DTR_PARAMS, dtrFencingBom, dtrParamsFromCapture, dtrSectionsFromGtp, Mi
 import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured, type CaptureResult, type DraftBom } from '@/lib/drawingCapture/types';
 import { assemblyDrawingNo, buildAssemblyModel, buildPartModels, partDrawingNo, renderGeneratedDrawingPdf, type AssemblyDrawingModel, type DrawingContext, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
 import { recheckUpload } from '@/modules/bom/server/mutations';
+import { afterBomRead } from '@/lib/bom/scopeDb';
 import { tagSalePieces } from '@/lib/bom/saleItems';
 import { createBomFromLines } from '@/modules/costing/server/itemBom';
 import { normalizeDocketNo } from '@/lib/dockets';
@@ -534,6 +535,9 @@ export async function releaseCapture(id: number, replaceBom: boolean, user: Auth
       );
       saleLines = tagged.lines;
       await tx.bomPiece.createMany({ data: tagged.pieces.map((p) => ({ ...p, raw: json(p.raw) })) });
+      // Rule 228: decisions of the previous BOM carried over + scope check against the PO's BOQ (amber, never a block);
+      // then the flags (a removed row never makes a mark-length clash).
+      await afterBomRead(tx, up.id, user);
       await recheckUpload(tx, up.id);
       await tx.drawingCapture.update({ where: { id }, data: { status: 'RELEASED', releasedByName: user.name, releasedAt: new Date(), bomUploadId: up.id } });
       await tx.generatedDrawing.updateMany({ where: { captureId: id, status: 'VALIDATED' }, data: { status: 'RELEASED' } });

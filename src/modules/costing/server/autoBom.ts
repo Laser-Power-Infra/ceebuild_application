@@ -154,7 +154,7 @@ async function findRepeatSource(item: { id: number; itemNameParty: string | null
     const up = await prisma.bomUpload.findFirst({
       where: { order: { docketId: d.id }, pieces: { some: {} } },
       orderBy: { id: 'desc' },
-      select: { id: true, fileName: true, pieces: { orderBy: { rowNo: 'asc' } } },
+      select: { id: true, fileName: true, pieces: { where: { scopeRemoved: false, clientSupply: false }, orderBy: { rowNo: 'asc' } } },
     });
     if (!up) continue;
     return {

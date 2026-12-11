@@ -93,7 +93,7 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
   const orderOf = new Map(live.map((o) => [upBy.get(o.id)!.id, o]));
   const [pieces, made, cardRoutes, overrides, regRoutes, routings, prio, markPrio] = await Promise.all([
     prisma.bomPiece.findMany({
-      where: { uploadId: { in: live.map((o) => upBy.get(o.id)!.id) }, lengthMm: { gt: 0 } },
+      where: { uploadId: { in: live.map((o) => upBy.get(o.id)!.id) }, lengthMm: { gt: 0 }, scopeRemoved: false, clientSupply: false },
       select: { uploadId: true, markNo: true, sectionKey: true, lengthMm: true, totalQty: true, kgPerM: true, unitWtKg: true, raw: true },
     }),
     prisma.$queryRaw<{ orderId: number; mark: string; op: string; pieces: number }[]>(sql`SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, operation AS op, coalesce(sum(pieces), 0)::int AS pieces

@@ -128,7 +128,7 @@ async function zincRates(): Promise<ZincRateRow[]> {
 export async function galvOverview(money: boolean): Promise<GalvOverview> {
   const [challans, links, issues, rates, parties] = await Promise.all([
     prisma.galvChallan.findMany({
-      // Rule 225: inspection-backfill lots (BF-IC…, galvaniser / kg not known) are not open lots, zinc or black at a galvaniser.
+      // Rule 227: inspection-backfill lots (BF-IC…, galvaniser / kg not known) are not open lots, zinc or black at a galvaniser.
       where: { NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } },
       orderBy: [{ challanDate: 'asc' }, { id: 'asc' }],
       select: { id: true, orderId: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, vendorId: true, blackWtKg: true, galvWtKg: true, contractZincPct: true, order: { select: { poNumber: true } } },

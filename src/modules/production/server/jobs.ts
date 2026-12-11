@@ -47,7 +47,7 @@ interface MarkInfo {
 
 /** Drawing, member name, steps and hold of every mark of the order's current BOM. */
 export async function markInfos(tx: Tx | typeof prisma, orderId: number, uploadId: number): Promise<Map<string, MarkInfo>> {
-  const rows = await tx.bomPiece.findMany({ where: { uploadId }, select: { markNo: true, description: true, sectionKey: true, lengthMm: true, raw: true } });
+  const rows = await tx.bomPiece.findMany({ where: { uploadId, scopeRemoved: false, clientSupply: false }, select: { markNo: true, description: true, sectionKey: true, lengthMm: true, raw: true } });
   const parts = rows
     .filter((r) => r.markNo && r.sectionKey)
     .map((r) => {
@@ -115,7 +115,7 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     };
     const usableAll = await tx.rmReceiptLot.findMany({ where: lotWhere, select: { id: true } });
     const shares = await lotShares(usableAll.map((l) => l.id));
-    // Rule 225: bars used up by an inspection backfill (cut for pieces inspected before) are never planned again.
+    // Rule 227: bars used up by an inspection backfill (cut for pieces inspected before) are never planned again.
     const usedUp = await consumedBars(usableAll.map((l) => l.id));
     const myBars = new Map(usableAll.map((l) => [l.id, Math.max(0, (shares.get(l.id) ?? []).filter((s) => s.orderId === orderId).reduce((a, s) => a + s.bars, 0) - (usedUp.get(l.id)?.get(orderId) ?? 0))]));
     const usableLotIds = new Set(usableAll.filter((l) => (myBars.get(l.id) ?? 0) > 0).map((l) => l.id));
@@ -693,7 +693,7 @@ export async function notToBeCutList(sectionKeys?: string[]): Promise<NotToBeCut
     prisma.productionJob.findMany({ where: { sourceType: 'RECEIPT', ...where }, select: { sourceId: true, bars: true } }),
   ]);
   const out: NotToBeCut[] = [];
-  // Rule 225: bars used up by an inspection backfill are gone (cut for pieces inspected before).
+  // Rule 227: bars used up by an inspection backfill are gone (cut for pieces inspected before).
   const usedUp = await consumedBars(lots.map((l) => l.id));
   for (const s of stock) {
     const reserved = stockJobs.filter((j) => j.sourceId === s.id).reduce((a, j) => a + j.bars - j.barsPulled, 0);

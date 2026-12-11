@@ -16,7 +16,7 @@ export interface LotShare {
 type Row = { lot_id: number; order_id: number | null; indent_line_id: number | null; bars: number; kg: string; basis: string };
 
 /**
- * Bars of lots used up by an inspection backfill (rule 225, consumedShareSql): cut for pieces inspected before, so never
+ * Bars of lots used up by an inspection backfill (rule 227, consumedShareSql): cut for pieces inspected before, so never
  * stock, never planned or cut again. Key = lot id, value = { order -> bars }. Empty before the migration / on error.
  */
 export async function consumedBars(lotIds?: number[]): Promise<Map<number, Map<number, number>>> {

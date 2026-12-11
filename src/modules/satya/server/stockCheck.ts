@@ -54,7 +54,7 @@ export const stockCheckView = cache(async (): Promise<{ rows: StockCheckRow[]; s
   // Received lots: bars still uncut = lot nos − bars pulled by the cutting cards of that lot.
   const pulled = await prisma.productionJob.groupBy({ by: ['sourceId'], where: { sourceType: 'RECEIPT', sourceId: { in: lots.map((l) => l.id) } }, _sum: { barsPulled: true } }).catch(() => []);
   const used = new Map(pulled.map((p) => [p.sourceId, p._sum.barsPulled ?? 0]));
-  // Rule 225: bars used up by an inspection backfill (cut for pieces inspected before) are not uncut stock.
+  // Rule 227: bars used up by an inspection backfill (cut for pieces inspected before) are not uncut stock.
   const { consumedBars, consumedOf } = await import('@/modules/rm/server/lotAllocationRead');
   const usedUp = await consumedBars(lots.map((l) => l.id));
   for (const l of lots) {

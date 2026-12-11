@@ -6,6 +6,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getPlanSettings, type PlanSettingsValues } from '@/modules/settings/server';
 import type { CutSettings, PlanPiece, SectionInfo } from '@/lib/planning/cutting';
 import { isNotFabricated } from '@/lib/bom/checks';
+import { OUR_SUPPLY_WHERE } from '@/lib/bom/scope';
 import { itemKey } from '@/lib/legacy/masters';
 
 export type Tx = Prisma.TransactionClient;
@@ -79,7 +80,8 @@ export async function loadPlanningInput(tx: Tx | typeof import('@/lib/prisma').p
   if (upload.status !== 'CORRECT') throw new UserError('The BOM is still a draft. Clear its flags and mark it "✓ Correct BOM" before planning RM.');
 
   let rows = await tx.bomPiece.findMany({
-    where: { uploadId: upload.id },
+    // Rule 228: rows removed (not in PO scope) or client / other party supply are never indented.
+    where: { uploadId: upload.id, ...OUR_SUPPLY_WHERE },
     orderBy: { rowNo: 'asc' },
     select: { rowNo: true, markNo: true, partNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, kgPerM: true, raw: true, supplyHold: true, supplyHoldReason: true },
   });

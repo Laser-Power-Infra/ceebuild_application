@@ -42,7 +42,7 @@ export const ORDER_STATS = sql`LEFT JOIN LATERAL (
        AND d.dispatch_date < coalesce((SELECT min(voucher_date) FROM tl_sales), DATE '9999-12-31')) AS pre_disp_wt,
     (SELECT u.status FROM bom_uploads u WHERE u.order_id = o.id ORDER BY u.id DESC LIMIT 1) AS bom_status,
     (SELECT sum(p.total_wt_kg) FROM bom_pieces p
-       WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id)) AS bom_wt,
+       WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id) AND NOT p.scope_removed AND NOT p.client_supply) AS bom_wt,
     -- Quoted MT is the PO's own quantity (lines read from the PO copy); the docket's item list is
     -- shared by every order on that docket, so it is used only for an order without PO lines.
     CASE WHEN EXISTS (SELECT 1 FROM order_po_lines pl WHERE pl.order_id = o.id)

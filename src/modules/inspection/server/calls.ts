@@ -41,7 +41,7 @@ import { callDueDate } from '@/lib/cockpit/readiness';
 import { stagePriority } from '@/lib/planning/stagePriority';
 import { stagePriorityCtx } from '@/modules/production/server/stagePriority';
 import { drawingRefsForMarks, type MarkDrawingRef } from '@/modules/drawingmap/server/drawingRefs';
-// Rule 225: inspection-backfill receipts (BF-IC…, no heat no. / TC by design) never turn a call's heat check red.
+// Rule 227: inspection-backfill receipts (BF-IC…, no heat no. / TC by design) never turn a call's heat check red.
 import { backfillNoSql } from '@/lib/inspection/inspectionBackfill';
 
 type Tx = Prisma.TransactionClient;
@@ -104,8 +104,8 @@ async function loadOrder(orderId: number) {
 async function loadOrderFacts(db: Db, orderId: number) {
   const upload = await db.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   const pieces = upload
-    ? await db.bomPiece.findMany({
-        where: { uploadId: upload.id },
+    ? await db.bomPiece.findMany({ // rule 228: removed / client-supply rows are never called for inspection
+        where: { uploadId: upload.id, scopeRemoved: false, clientSupply: false },
         orderBy: { rowNo: 'asc' },
         select: { markNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, unitWtKg: true, kgPerM: true, totalWtKg: true, raw: true },
       })

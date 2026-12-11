@@ -108,7 +108,7 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
   if (!live.length) return { lines: [], draftBoms };
   const ids = live.map((o) => o.id);
   const pieces = await db.bomPiece.findMany({
-    where: { uploadId: { in: live.map((o) => upBy.get(o.id)!.id) }, ...(sectionKey ? { sectionKey } : { sectionKey: { not: null } }), lengthMm: { gt: 0 } },
+    where: { uploadId: { in: live.map((o) => upBy.get(o.id)!.id) }, ...(sectionKey ? { sectionKey } : { sectionKey: { not: null } }), lengthMm: { gt: 0 }, scopeRemoved: false, clientSupply: false },
     select: { id: true, uploadId: true, markNo: true, description: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, qtyPerSet: true, kgPerM: true, unitWtKg: true, raw: true },
     orderBy: { rowNo: 'asc' },
   });
@@ -236,7 +236,7 @@ export async function barStock(db: Db, keys: string[], excludePlanId: number | n
   for (const s of stock) add(s.sectionKey, s.lengthMm, s.qty, s.kind === 'OFFCUT' ? 'offcut' : s.reservedIndentNo ? `old stock (reserved ${lbl(s.reservedIndentNo)})` : 'old stock');
   // Received bars less those already cut on closed plans (never below 0 per section + length).
   const lotBars = new Map<string, number>();
-  // Rule 225: bars used up by an inspection backfill (cut for pieces inspected before) are not stock.
+  // Rule 227: bars used up by an inspection backfill (cut for pieces inspected before) are not stock.
   const { consumedBars, consumedOf } = await import('@/modules/rm/server/lotAllocationRead');
   const usedUp = await consumedBars(lots.map((l) => l.id));
   for (const l of lots) lotBars.set(`${l.sectionKey}|${l.measuredLengthMm}`, (lotBars.get(`${l.sectionKey}|${l.measuredLengthMm}`) ?? 0) + Math.max(0, l.nos - consumedOf(usedUp, l.id)));
@@ -264,7 +264,7 @@ export async function bomIssueRows(uploadIds: number[], limit = 100): Promise<Ma
   if (!uploadIds.length) return out;
   const rows = await prisma.bomPiece
     .findMany({
-      where: { uploadId: { in: uploadIds }, OR: [{ flagMarkLength: true }, { flagBlankQty: true }, { flagKgm: true }, { flagFractionalSets: true }, { flagSection: true }] },
+      where: { uploadId: { in: uploadIds }, scopeRemoved: false, OR: [{ flagMarkLength: true }, { flagBlankQty: true }, { flagKgm: true }, { flagFractionalSets: true }, { flagSection: true }] },
       select: { id: true, uploadId: true, rowNo: true, markNo: true, section: true, lengthMm: true, totalQty: true, issues: true, flagMarkLength: true, flagBlankQty: true, flagKgm: true, flagFractionalSets: true, flagSection: true },
       orderBy: [{ uploadId: 'asc' }, { rowNo: 'asc' }],
     })
@@ -336,7 +336,7 @@ export async function planOptions(): Promise<PlanOptions> {
   // "BOM not validated": orders whose latest BOM upload is still a draft (not planned).
   const drafts = await prisma.$queryRaw<{ orderId: number; poNumber: string; client: string | null; partyName: string | null; deliveryDue: string | null; kg: number | null; uploadId: number; status: string }[]>(sql`
     SELECT o.id AS "orderId", o.po_number AS "poNumber", o.client, d.party_name AS "partyName", to_char(o.delivery_due, 'YYYY-MM-DD') AS "deliveryDue", u.id AS "uploadId", u.status,
-      (SELECT sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0))::float FROM bom_pieces p WHERE p.upload_id = u.id) AS kg
+      (SELECT sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0))::float FROM bom_pieces p WHERE p.upload_id = u.id AND NOT p.scope_removed AND NOT p.client_supply) AS kg
     FROM (SELECT DISTINCT ON (order_id) order_id, id, status FROM bom_uploads ORDER BY order_id, id DESC) u
     JOIN orders o ON o.id = u.order_id LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
     WHERE u.status <> 'CORRECT' AND o.cancel_status IS NULL`).catch(() => []);
@@ -1149,7 +1149,7 @@ export async function orderMarkStages(orderId: number, opts: { forGalv?: boolean
   }
   const outside = await outsideInfoForLines(lines.filter((l) => l.outsideProcess).map((l) => l.id));
   const bom = await prisma.$queryRaw<{ mark: string; qty: number; wt: number | null }[]>(sql`SELECT upper(btrim(p.mark_no)) AS mark, coalesce(sum(p.total_qty), 0)::float AS qty, max(p.unit_wt_kg)::float AS wt
-    FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${orderId}) AND btrim(coalesce(p.mark_no, '')) <> '' GROUP BY 1`);
+    FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${orderId}) AND btrim(coalesce(p.mark_no, '')) <> '' AND NOT p.scope_removed AND NOT p.client_supply GROUP BY 1`);
   const bomBy = new Map(bom.map((b) => [b.mark, b]));
   const byMark = new Map<string, typeof lines>();
   for (const l of lines) byMark.set(upper(l.markNo), [...(byMark.get(upper(l.markNo)) ?? []), l]);
@@ -1890,7 +1890,7 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
   };
   const { getPoProgressMany } = await import('@/modules/poIntake/server/poProgress');
   const pp = await getPoProgressMany(ids).catch((e) => (console.error('[summary] PO progress', e), new Map()));
-  const pieces = ups.length ? await prisma.bomPiece.findMany({ where: { uploadId: { in: ups.map((u) => u.id) } }, select: { uploadId: true, markNo: true, totalQty: true, unitWtKg: true, raw: true, sectionKey: true, lengthMm: true } }) : [];
+  const pieces = ups.length ? await prisma.bomPiece.findMany({ where: { uploadId: { in: ups.map((u) => u.id) }, scopeRemoved: false, clientSupply: false }, select: { uploadId: true, markNo: true, totalQty: true, unitWtKg: true, raw: true, sectionKey: true, lengthMm: true } }) : [];
   // Marks not on a card yet get their planned route (user 05-12-2026: the unexecuted chart showed no tonnage per stage).
   const overrides = new Map((await prisma.markRouteOverride.findMany({ where: { orderId: { in: ids } } }).catch(() => [])).map((r) => [`${r.orderId}|${upper(r.markNo)}`, r.route]));
   const regRoutes = new Map((await prisma.registerLine.findMany({ where: { orderId: { in: ids }, duplicateOfId: null }, select: { orderId: true, markNo: true, route: true } }).catch(() => [])).filter((r) => r.markNo && r.orderId && r.route.length).map((r) => [`${r.orderId}|${upper(r.markNo!)}`, r.route]));
@@ -2074,7 +2074,7 @@ export async function sectionShare(): Promise<{ section: string; kg: number }[]>
   const rows = await prisma.$queryRaw<{ section: string; kg: number }[]>(sql`SELECT coalesce(m.label, p.section_key, p.section, '–') AS section, sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0))::float AS kg
     FROM (SELECT DISTINCT ON (order_id) order_id, id FROM bom_uploads ORDER BY order_id, id DESC) u
     JOIN orders o ON o.id = u.order_id AND o.cancel_status IS NULL
-    JOIN bom_pieces p ON p.upload_id = u.id
+    JOIN bom_pieces p ON p.upload_id = u.id AND NOT p.scope_removed AND NOT p.client_supply
     LEFT JOIN section_master m ON m.section_key = p.section_key
     GROUP BY 1 HAVING sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0)) > 0 ORDER BY 2 DESC`).catch(() => []);
   return rows.map((r) => ({ section: r.section, kg: Math.round(r.kg) }));
@@ -2235,7 +2235,7 @@ export interface CutWaitingRow { orderId: number; poNumber: string; markNo: stri
 export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]> {
   if (!operations.length || operations.some((o) => CUT_STAGES.includes(o as never))) return [];
   const [pe, onCards, routes, orders, machines, unmapped] = await Promise.all([
-    // bf = pieces of an inspection backfill (rule 225): inspected already, so done at every later stage too.
+    // bf = pieces of an inspection backfill (rule 227): inspected already, so done at every later stage too.
     prisma.$queryRaw<{ orderId: number; mark: string; op: string; pcs: number; bf: number; sectionKey: string | null; lengthMm: number | null }[]>(sql`SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, operation AS op, sum(pieces)::int AS pcs,
         coalesce(sum(pieces) FILTER (WHERE ${Prisma.raw(backfillRemarkSql('remarks'))}), 0)::int AS bf, max(section_key) AS "sectionKey", max(length_mm) AS "lengthMm"
       FROM production_entries GROUP BY 1, 2, 3`),
@@ -2286,7 +2286,7 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
     const g = GROUPS.findIndex((x) => x.includes(u.op));
     if (e && g > 0) e.done[g] += u.pcs;
   }
-  // Rule 225: backfilled (already inspected) pieces count as done at every later stage – never "waiting".
+  // Rule 227: backfilled (already inspected) pieces count as done at every later stage – never "waiting".
   for (const e of by.values()) e.done = liftBackfilled(e.done, e.bfAt, e.bf);
   const keys = [...new Set([...by.values()].map((v) => v.sectionKey).filter((x): x is string => !!x))];
   const sm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true } })).map((x) => [x.sectionKey, x.label]));

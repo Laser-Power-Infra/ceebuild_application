@@ -105,7 +105,7 @@ export async function compareOrder(orderId: number): Promise<QuoteCheckView> {
 
   const [lines, pieces, sections, rates] = await Promise.all([
     prisma.itemBomLine.findMany({ where: { bomId: { in: quoted.map((q) => q.itemBomId) }, category: 'STRUCTURE', scope: 'IN_SCOPE' }, orderBy: { rowNo: 'asc' }, include: { group: { select: { name: true, drawingNo: true, sets: true } } } }),
-    prisma.bomPiece.findMany({ where: { uploadId: ap.id }, orderBy: { rowNo: 'asc' } }),
+    prisma.bomPiece.findMany({ where: { uploadId: ap.id, scopeRemoved: false, clientSupply: false }, orderBy: { rowNo: 'asc' } }),
     prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
     allRates(),
   ]);

@@ -3,8 +3,8 @@ import { prisma } from '@/lib/prisma';
 
 /** Record counts per order-page sub-section (no money): empty sub-sections are folded away (Puja 01-12-2026). */
 const COUNT_SQL: Record<string, string> = {
-  bom: 'SELECT count(*) FROM bom_pieces WHERE order_id = $1',
-  mapping: 'SELECT count(*) FROM bom_pieces WHERE order_id = $1',
+  bom: 'SELECT count(*) FROM bom_pieces WHERE order_id = $1 AND NOT scope_removed',
+  mapping: 'SELECT count(*) FROM bom_pieces WHERE order_id = $1 AND NOT scope_removed AND NOT client_supply',
   qap: 'SELECT count(*) FROM order_qaps WHERE order_id = $1',
   approvals: 'SELECT count(*) FROM approval_register WHERE order_id = $1',
   mails: 'SELECT count(*) FROM order_mail_threads WHERE order_id = $1',

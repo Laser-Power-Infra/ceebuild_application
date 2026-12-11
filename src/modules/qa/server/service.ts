@@ -51,7 +51,7 @@ export async function orderLots(db: Db, orderId: number) {
       where: { orderId, sourceType: { in: ['STOCK', 'RECEIPT'] }, sourceId: { not: null } },
       select: { sourceType: true, sourceId: true, lines: { select: { markNo: true } } },
     }),
-    // Rule 225: inspection-backfill receipts / galvanising lots (BF-IC…) are not QA lots – the client inspected and passed
+    // Rule 227: inspection-backfill receipts / galvanising lots (BF-IC…) are not QA lots – the client inspected and passed
     // those pieces before; no TC / process / Preece record is chased for them.
     db.galvChallan.findMany({ where: { orderId, NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, orderBy: { id: 'asc' }, select: { id: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, lines: { select: { markNo: true, pieces: true } } } }),
     db.dispatch.findMany({ where: { orderId }, orderBy: { id: 'asc' }, select: { id: true, dispatchDate: true, invoiceNo: true, vehicleNo: true, pieces: true } }),
@@ -99,7 +99,7 @@ export async function orderQaFlags(db: Db, orderId: number) {
     orderLots(db, orderId),
     db.orderQap.findUnique({ where: { orderId }, select: { id: true } }),
     db.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM bom_pieces p
-      WHERE p.upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = ${orderId})
+      WHERE p.upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = ${orderId}) AND NOT p.scope_removed AND NOT p.client_supply
         AND (coalesce(p.section, '') ~* ${FASTENER_SQL} OR coalesce(p.description, '') ~* ${FASTENER_SQL})`),
     instrumentFacts(db),
   ]);

@@ -53,7 +53,7 @@ export async function deriveRecord(db: Db, orderId: number, id: QapIdentity): Pr
   const bom = upload?.status === 'CORRECT' ? upload : null;
   const pieces = bom
     ? await db.bomPiece.findMany({
-        where: { uploadId: bom.id },
+        where: { uploadId: bom.id, scopeRemoved: false, clientSupply: false },
         select: { section: true, sectionKey: true, description: true, kgPerM: true, totalQty: true, totalWtKg: true },
       })
     : [];

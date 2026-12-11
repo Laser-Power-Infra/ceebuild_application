@@ -107,14 +107,14 @@ async function appSide(key: FlowKey): Promise<GapSide[]> {
       return [...out, ...[...byPo.values()].filter((x) => x.date)];
     }
     case 'grn': {
-      // Rule 225: inspection-backfill receipts (BF-IC…) record RM used long ago – no Tally GRN to match.
+      // Rule 227: inspection-backfill receipts (BF-IC…) record RM used long ago – no Tally GRN to match.
       const rs = await prisma.rmReceipt.findMany({ where: { NOT: { receiptNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, select: { id: true, receiptNo: true, receiptDate: true, supplier: true, invoiceNo: true, vehicleNo: true, lots: { select: { sectionKey: true, wtKg: true } } } });
       return rs.map((r) => ({ key: `R${r.id}`, date: ymd(r.receiptDate), party: r.supplier, docs: [r.invoiceNo], kg: r.lots.some((l) => l.wtKg !== null) ? Math.round(r.lots.reduce((s, l) => s + (n(l.wtKg) ?? 0), 0)) : null, label: `Receipt ${r.receiptNo}`, detail: [...new Set(r.lots.map((l) => l.sectionKey))].join(', ') }));
     }
     case 'jwout':
     case 'jwbill': {
       const [g, o] = await Promise.all([
-        // Rule 225: inspection-backfill galvanising lots (BF-IC…) – the real job-work OUT is Tally's own.
+        // Rule 227: inspection-backfill galvanising lots (BF-IC…) – the real job-work OUT is Tally's own.
         prisma.galvChallan.findMany({ where: { direction: 'OUT', NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, select: { id: true, challanNo: true, challanDate: true, jobWorker: true, blackWtKg: true, order: { select: { poNumber: true } } } }),
         prisma.outsideChallan.findMany({ where: { direction: 'OUT', kind: 'JOB_WORK' }, select: { id: true, challanNo: true, challanDate: true, partyName: true, lines: { select: { weightKg: true } } } }),
       ]);

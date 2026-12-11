@@ -64,7 +64,7 @@ export async function openOrderIds(): Promise<{ id: number; poNumber: string; cl
     SELECT o.id, o.po_number AS "poNumber", ${CLIENT_LABEL_SQL} AS client
     FROM orders o JOIN "docket-party-name" d ON d.id = o.docket_id
     LEFT JOIN LATERAL (SELECT sum(p.total_wt_kg) AS wt FROM bom_pieces p
-      WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id)) b ON TRUE
+      WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id) AND NOT p.scope_removed AND NOT p.client_supply) b ON TRUE
     LEFT JOIN LATERAL (SELECT sum(x.wt_kg) AS wt FROM dispatches x WHERE x.order_id = o.id) x ON TRUE
     WHERE coalesce(b.wt, 0) > 0 AND coalesce(x.wt, 0) < b.wt
     ORDER BY o.po_date ASC, o.id ASC`);

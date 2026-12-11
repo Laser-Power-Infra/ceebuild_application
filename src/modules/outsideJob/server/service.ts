@@ -117,7 +117,7 @@ export async function listMarkOutside(orderId: number): Promise<MarkOutsideRow[]
   const up = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   if (!up) return [];
   const [pieces, over] = await Promise.all([
-    prisma.bomPiece.findMany({ where: { uploadId: up.id, markNo: { not: null } }, orderBy: { rowNo: 'asc' }, select: { markNo: true, description: true, sectionKey: true, lengthMm: true, totalQty: true, raw: true } }),
+    prisma.bomPiece.findMany({ where: { uploadId: up.id, markNo: { not: null }, scopeRemoved: false, clientSupply: false }, orderBy: { rowNo: 'asc' }, select: { markNo: true, description: true, sectionKey: true, lengthMm: true, totalQty: true, raw: true } }),
     prisma.markOutsideProcess.findMany({ where: { orderId, process: 'THREADING' } }),
   ]);
   const ob = new Map(over.map((o) => [upper(o.markNo), o]));

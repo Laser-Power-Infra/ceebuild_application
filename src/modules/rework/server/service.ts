@@ -5,6 +5,7 @@ import { orderClientLabel } from '@/lib/orders/clientRef';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { can } from '@/lib/auth/permissions';
+import { afterBomRead } from '@/lib/bom/scopeDb';
 import { getMailThread, mailDbConfigured, searchMailThreads } from '@/lib/mailDb';
 import { basisEml } from '../eml';
 import {
@@ -243,6 +244,8 @@ export async function createRework(input: ReworkInput, user: AuthUser, basis: { 
           },
         },
       });
+      // Rule 228: scope check of the returned items (no PO BOQ on a rework order = skipped, nothing flagged).
+      await afterBomRead(tx, upload.id, user);
       const routing = reworkRouting(operation);
       for (const it of items) await tx.pieceRouting.create({ data: { orderId: order.id, markNo: it.markNo, ...routing, updatedByName: user.name } });
       const docId = await storeBasis(tx, order.id, rw.id, basis, user);

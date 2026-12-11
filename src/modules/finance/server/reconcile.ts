@@ -112,7 +112,7 @@ export async function getReconciliation(): Promise<ReconView> {
 
   if (loaded.T06) {
     const [galv, outside, tally, parties, aliases, contracts] = await Promise.all([
-      // Rule 225: inspection-backfill galvanising lots (BF-IC…) record work billed in Tally long ago – never a movement to charge.
+      // Rule 227: inspection-backfill galvanising lots (BF-IC…) record work billed in Tally long ago – never a movement to charge.
       prisma.galvChallan.findMany({ where: { NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, select: { id: true, orderId: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, vendorId: true, blackWtKg: true, galvWtKg: true, order: { select: { poNumber: true } }, lines: { select: { pieces: true } } } }),
       prisma.outsideChallan.findMany({ where: { kind: 'JOB_WORK' }, select: { id: true, challanNo: true, direction: true, partyId: true, partyName: true, partyRef: true, challanDate: true, lines: { select: { qty: true, weightKg: true, card: { select: { orderId: true, poNumber: true, process: true } } } } } }),
       prisma.tlJobwork.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),

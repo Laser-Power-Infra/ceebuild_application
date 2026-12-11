@@ -40,7 +40,7 @@ export async function syncItemsFromIndents(user: AuthUser): Promise<string> {
 export async function markChoices(orderId: number) {
   const up = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   if (!up) return [];
-  const p = await prisma.bomPiece.findMany({ where: { uploadId: up.id, markNo: { not: null } }, select: { markNo: true, partNo: true, description: true, section: true }, orderBy: { rowNo: 'asc' } });
+  const p = await prisma.bomPiece.findMany({ where: { uploadId: up.id, markNo: { not: null }, scopeRemoved: false, clientSupply: false }, select: { markNo: true, partNo: true, description: true, section: true }, orderBy: { rowNo: 'asc' } });
   return [...new Map(p.map((x) => [x.markNo!.toUpperCase(), x])).values()];
 }
 

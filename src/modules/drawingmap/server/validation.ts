@@ -228,7 +228,7 @@ export async function validationQueue(): Promise<ValidationQueueRow[]> {
     FROM rm_indents r
     JOIN orders o ON o.id = r.order_id AND o.cancel_status IS NULL
     JOIN "docket-party-name" d ON d.id = o.docket_id
-    JOIN bom_pieces p ON p.upload_id = r.bom_upload_id
+    JOIN bom_pieces p ON p.upload_id = r.bom_upload_id AND NOT p.scope_removed AND NOT p.client_supply
     LEFT JOIN part_validations v ON v.bom_piece_id = p.id
     WHERE r.id = (SELECT max(x.id) FROM rm_indents x WHERE x.order_id = r.order_id AND x.status = 'DRAFT' AND x.kind = 'PRIMARY')
     GROUP BY o.id, o.po_number, o.client, d.party_name, r.indent_no, r.created_at
@@ -264,8 +264,8 @@ export async function orderIndentStatus(): Promise<OrderIndentRow[]> {
   const rows = await prisma.$queryRaw<{ orderId: number; poNumber: string; client: string | null; indentNo: string | null; status: string | null; lines: number; done: number; due: Date | null }[]>(Prisma.sql`
     SELECT o.id AS "orderId", o.po_number AS "poNumber", ${CLIENT_LABEL_SQL} AS client,
            r.indent_no AS "indentNo", r.status,
-           (SELECT count(*)::int FROM bom_pieces p WHERE p.upload_id = r.bom_upload_id) AS lines,
-           (SELECT count(*)::int FROM bom_pieces p JOIN part_validations v ON v.bom_piece_id = p.id WHERE p.upload_id = r.bom_upload_id) AS done,
+           (SELECT count(*)::int FROM bom_pieces p WHERE p.upload_id = r.bom_upload_id AND NOT p.scope_removed AND NOT p.client_supply) AS lines,
+           (SELECT count(*)::int FROM bom_pieces p JOIN part_validations v ON v.bom_piece_id = p.id WHERE p.upload_id = r.bom_upload_id AND NOT p.scope_removed AND NOT p.client_supply) AS done,
            o.delivery_due AS due
     FROM orders o
     LEFT JOIN "docket-party-name" d ON d.id = o.docket_id

@@ -25,7 +25,7 @@ export async function orderPending(orderId: number, money: boolean): Promise<Pen
     prisma.orderQap.findUnique({ where: { orderId }, select: { status: true } }),
     prisma.approvalRegister.count({ where: { orderId, status: { in: ['Sent', 'Rejected'] } } }).catch(() => 0),
     prisma.rmIndent.count({ where: { orderId, status: 'ISSUED' } }),
-    prisma.bomPiece.count({ where: { orderId } }),
+    prisma.bomPiece.count({ where: { orderId, scopeRemoved: false } }),
     prisma.vehicleIndent.count({ where: { orderId, deletedAt: null, status: { notIn: ['DONE', 'CANCELLED'] } } }),
     prisma.dispatch.findMany({ where: { orderId }, include: { _count: { select: { invoices: true } } } }),
     prisma.dispatchTracking.findMany({ where: { orderId } }),
@@ -69,7 +69,7 @@ export async function orderExecutionPlan(orderId: number) {
     prisma.orderSetup.findUnique({ where: { orderId } }),
     prisma.productionPriority.findUnique({ where: { orderId } }),
     prisma.$queryRaw<{ bom: number | null; cut: number | null; galv_out: number | null; galv_in: number | null; disp: number | null; cards: number }[]>(sql`
-      SELECT (SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.order_id = ${orderId} AND p.upload_id = (SELECT max(b.id) FROM bom_uploads b WHERE b.order_id = ${orderId}))::float AS bom,
+      SELECT (SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.order_id = ${orderId} AND p.upload_id = (SELECT max(b.id) FROM bom_uploads b WHERE b.order_id = ${orderId}) AND NOT p.scope_removed AND NOT p.client_supply)::float AS bom,
         (SELECT sum(pe.pieces * (SELECT sum(p.total_wt_kg) / nullif(sum(p.total_qty), 0) FROM bom_pieces p WHERE p.order_id = pe.order_id AND upper(p.mark_no) = upper(pe.mark_no)))
            FROM production_entries pe WHERE pe.order_id = ${orderId} AND pe.operation IN ('CROPPING', 'SHEARING'))::float AS cut,
         (SELECT sum(g.black_wt_kg) FROM galv_challans g WHERE g.order_id = ${orderId} AND g.direction = 'OUT')::float AS galv_out,
@@ -95,7 +95,7 @@ export async function orderInspectionPlan(orderId: number) {
     prisma.orderSetup.findUnique({ where: { orderId } }),
     prisma.orderQap.findUnique({ where: { orderId }, select: { qapNo: true, status: true, rev: true } }),
     prisma.inspectionCall.findMany({ where: { orderId }, orderBy: { id: 'asc' }, select: { id: true, callNo: true, callDate: true, status: true, proposedDate: true } }),
-    prisma.bomPiece.aggregate({ where: { orderId }, _sum: { totalWtKg: true } }),
+    prisma.bomPiece.aggregate({ where: { orderId, scopeRemoved: false, clientSupply: false }, _sum: { totalWtKg: true } }),
     prisma.dispatch.aggregate({ where: { orderId }, _sum: { wtKg: true } }),
     orderForecasts(),
   ]);

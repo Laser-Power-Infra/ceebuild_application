@@ -96,7 +96,10 @@ export async function syncBoLines(): Promise<number> {
       SELECT p.id, p.upload_id, p.order_id, p.mark_no, p.part_no, p.description, p.section,
         coalesce(p.total_qty, p.qty_per_set * p.sets, p.qty_per_set)::float AS qty, p.total_wt_kg::float AS wt, p.raw
       FROM bom_pieces p JOIN latest l ON l.id = p.upload_id
-      WHERE p.raw IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_each_text(p.raw::jsonb) e WHERE e.key ~* '^\\s*(category|type|item ?type|kind)\\s*$' AND btrim(e.value) ~* '(bought|non[- ]?fab|^bo$)')`);
+      WHERE p.raw IS NOT NULL AND NOT p.scope_removed AND NOT p.client_supply
+        AND (EXISTS (SELECT 1 FROM jsonb_each_text(p.raw::jsonb) e WHERE e.key ~* '^\\s*(category|type|item ?type|kind)\\s*$' AND btrim(e.value) ~* '(bought|non[- ]?fab|^bo$)')
+          OR p.raw ->> 'fabOverride' = 'BOUGHT_OUT')`);
+    // Rule 228: removed / client-supply rows are never bought by us; the Bought-out <-> Fabricated switch decides (isBoughtOut reads it first).
     const bo = pieces.filter((p) => isBoughtOut(p.raw));
     let added = 0;
     for (const p of bo) {
@@ -116,6 +119,11 @@ export async function syncBoLines(): Promise<number> {
       UPDATE bo_indent_lines b SET superseded = TRUE
       WHERE b.superseded = FALSE AND b.bom_upload_id < (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = b.order_id)
         ${keep.length ? sql`AND b.bom_piece_id NOT IN (${Prisma.join(keep)})` : sql``}`);
+    // Rule 228: a row removed (not in PO scope), client supply or switched to fabricated is no longer bought by us.
+    await prisma.$executeRaw(sql`
+      UPDATE bo_indent_lines b SET superseded = TRUE
+      WHERE b.superseded = FALSE AND EXISTS (SELECT 1 FROM bom_pieces p WHERE p.id = b.bom_piece_id
+        AND (p.scope_removed OR p.client_supply OR p.raw ->> 'fabOverride' = 'FABRICATED'))`);
     void orders;
     return added;
   });

@@ -169,8 +169,10 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
     r.note = 'no BOM yet – upload the BOM first';
     return;
   }
-  const pieces = await q<{ id: number; mark_no: string | null; assembly_prefix: string | null; supply_hold: boolean; description: string | null; category: string | null; assembly: string | null }>(
-    `SELECT id, mark_no, assembly_prefix, supply_hold, description, raw->>'Category' AS category, raw->>'Assembly' AS assembly FROM bom_pieces WHERE upload_id = $1 ORDER BY row_no, id`,
+  // Rule 228: rows removed (not in PO scope) or supplied by the client get no part drawing; raw.fabOverride = the
+  // Bought-out <-> Fabricated switch (a switched JB-3 post is drawn).
+  const pieces = await q<{ id: number; mark_no: string | null; assembly_prefix: string | null; supply_hold: boolean; description: string | null; category: string | null; assembly: string | null; fab_override: string | null }>(
+    `SELECT id, mark_no, assembly_prefix, supply_hold, description, raw->>'Category' AS category, raw->>'Assembly' AS assembly, raw->>'fabOverride' AS fab_override FROM bom_pieces WHERE upload_id = $1 AND NOT scope_removed AND NOT client_supply ORDER BY row_no, id`,
     m.bomUploadId,
   );
   const pieceById = new Map(pieces.map((p) => [p.id, p]));
@@ -231,7 +233,7 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
       lengthMm: row.lengthMm,
       member: row.description ?? row.markNo,
       item: row.itemLabel,
-      boughtOut: isBoughtOutLine({ markNo: piece?.mark_no ?? row.markNo, section: row.section, totalWtKg: row.totalWtKg, category: piece?.category }),
+      boughtOut: isBoughtOutLine({ markNo: piece?.mark_no ?? row.markNo, section: row.section, totalWtKg: row.totalWtKg, category: piece?.category, fabOverride: piece?.fab_override }),
       // Rule 216: a combined / multi-mark drawing is not the mark's part drawing (per-mark sheet made below).
       hasPartDrawing: hasOwnPartSheet(cur) || (!!row.production && !row.production.combined),
       combinedOnly: !!cur?.combined || (!cur && !!row.production?.combined),

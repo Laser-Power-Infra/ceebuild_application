@@ -143,8 +143,8 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
         orderRows.push({ PO: po, BOM: 'none – upload the BOM first', Marks: 0 });
         continue;
       }
-      const pieces = await q<{ id: number; mark_no: string | null; assembly_prefix: string | null; supply_hold: boolean; description: string | null; category: string | null; assembly: string | null; section: string | null; total_wt_kg: number | null }>(
-        `SELECT id, mark_no, assembly_prefix, supply_hold, description, raw->>'Category' AS category, raw->>'Assembly' AS assembly, section, total_wt_kg::float AS total_wt_kg FROM bom_pieces WHERE upload_id = $1 ORDER BY row_no, id`,
+      const pieces = await q<{ id: number; mark_no: string | null; assembly_prefix: string | null; supply_hold: boolean; description: string | null; category: string | null; assembly: string | null; fab_override: string | null; section: string | null; total_wt_kg: number | null }>(
+        `SELECT id, mark_no, assembly_prefix, supply_hold, description, raw->>'Category' AS category, raw->>'Assembly' AS assembly, raw->>'fabOverride' AS fab_override, section, total_wt_kg::float AS total_wt_kg FROM bom_pieces WHERE upload_id = $1 AND NOT scope_removed AND NOT client_supply ORDER BY row_no, id`,
         m.bomUploadId,
       );
       const pieceById = new Map(pieces.map((p) => [p.id, p]));
@@ -238,7 +238,7 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
             lengthMm: r.lengthMm,
             member: r.description ?? r.markNo,
             item: r.itemLabel,
-            boughtOut: isBoughtOutLine({ markNo: piece?.mark_no ?? r.markNo, section: r.section, totalWtKg: r.totalWtKg, category: piece?.category }),
+            boughtOut: isBoughtOutLine({ markNo: piece?.mark_no ?? r.markNo, section: r.section, totalWtKg: r.totalWtKg, category: piece?.category, fabOverride: piece?.fab_override }),
             // Rule 216: a combined / multi-mark drawing is not the mark's part drawing – its per-mark sheet is made.
             hasPartDrawing: hasOwnPartSheet(cur) || (!!r.production && !r.production.combined),
             combinedOnly: !!cur?.combined || (!cur && !!r.production?.combined),

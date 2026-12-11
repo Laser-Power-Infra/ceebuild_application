@@ -5,6 +5,7 @@ import { currentUpload, listPieces, listPiecesFacet } from '@/modules/bom/server
 import { confirmBom, importBom, previewBom, reopenBom, updatePiece } from '@/modules/bom/server/mutations';
 import { acceptBomFlags, applyStandardKgm, bomValidation, withdrawBomAcceptance } from '@/modules/bom/server/validation';
 import { fileBytes } from '@/modules/bom/server/workbook';
+import { bomHistory, rowScopeAct, rowScopeRightOf } from '@/modules/bom/server/rowScope';
 import { rolesWith } from '@/lib/auth/permissions';
 
 export async function currentUploadAction(orderId: unknown) {
@@ -90,4 +91,21 @@ export async function applyStandardKgmAction(uploadId: unknown, pieceId: unknown
     (user) => applyStandardKgm(toId(uploadId, 'BOM'), pieceId === null || pieceId === undefined || pieceId === '' ? null : toId(pieceId, 'row'), user),
     { roles: rolesWith('bom.validate') },
   );
+}
+
+// Rule 228 (Puja 11-12-2026): BOM row actions – Remove – not in PO scope / Restore, Bought-out <-> Fabricated, Client /
+// other party supply – by Admin or the BOM owner, also on a ✓ Correct BOM (it stays ✓ Correct). The server checks the
+// right (rowScopeRight) and refuses a row on an issued indent / open card / cutting job (named in the message).
+export async function bomRowScopeAction(pieceId: unknown, action: unknown, reason: unknown) {
+  return write((user) => rowScopeAct(toId(pieceId, 'row'), String(action ?? ''), String(reason ?? '').slice(0, 1000), user), { roles: rolesWith('bom.edit') });
+}
+
+/** May this login use the row actions on this BOM (Admin / BOM owner)? */
+export async function bomRowScopeRightAction(uploadId: unknown) {
+  return write((user) => rowScopeRightOf(toId(uploadId, 'BOM'), user), { roles: rolesWith('bom.edit') });
+}
+
+/** The order's BOM history: row actions (rule 228) and Fix line changes, newest first. */
+export async function bomHistoryAction(orderId: unknown) {
+  return read(() => bomHistory(toId(orderId, 'order')));
 }

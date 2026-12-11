@@ -380,12 +380,12 @@ export async function buildAnnexPdf(orderId: number, opts: { parts?: boolean } =
     const { partDrawingFilesFor } = await import('@/modules/drawingmap/server/approvedRefs');
     const { generatedPartPagePdf, stampDrawingFile } = await import('@/modules/drawingValidation/server/service');
     const upload = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
-    const pieces = upload ? await prisma.bomPiece.findMany({ where: { uploadId: upload.id }, select: { markNo: true, section: true, totalWtKg: true, raw: true } }) : [];
+    const pieces = upload ? await prisma.bomPiece.findMany({ where: { uploadId: upload.id, scopeRemoved: false, clientSupply: false }, select: { markNo: true, section: true, totalWtKg: true, raw: true } }) : [];
     // Fabricated marks only (bought-outs have no part drawing), in mark order.
     const marks = [
       ...new Set(
         pieces
-          .filter((p) => !isBoughtOutLine({ markNo: p.markNo, section: p.section, totalWtKg: p.totalWtKg === null ? null : Number(p.totalWtKg), category: String((p.raw as Record<string, unknown> | null)?.Category ?? '') }))
+          .filter((p) => !isBoughtOutLine({ markNo: p.markNo, section: p.section, totalWtKg: p.totalWtKg === null ? null : Number(p.totalWtKg), category: String((p.raw as Record<string, unknown> | null)?.Category ?? ''), fabOverride: p.raw }))
           .map((p) => norm(p.markNo))
           .filter(Boolean),
       ),

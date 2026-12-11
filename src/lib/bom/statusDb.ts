@@ -19,7 +19,7 @@ export async function bomStatusFor(orderIds: Iterable<number | null | undefined>
     SELECT u.order_id, u.id AS upload_id, u.status, u.file_name, u.sheet_name, u.confirmed_by_name, u.confirmed_at,
       u.override_note, u.uploaded_by_name, u.created_at,
       (SELECT count(*) FROM bom_uploads x WHERE x.order_id = u.order_id)::int AS uploads,
-      (SELECT count(*) FROM bom_pieces p WHERE p.upload_id = u.id AND ${ANY_FLAG})::int AS issues
+      (SELECT count(*) FROM bom_pieces p WHERE p.upload_id = u.id AND NOT p.scope_removed AND ${ANY_FLAG})::int AS issues
     FROM (SELECT DISTINCT ON (order_id) * FROM bom_uploads WHERE order_id = ANY(${ids}::int[]) ORDER BY order_id, id DESC) u`);
   const byOrder = new Map(rows.map((r) => [Number(r.order_id), r]));
   for (const id of ids) out.set(id, toBomStatus(id, byOrder.get(id)));

@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { dayReport } from '@/modules/production/server/dailyPlan';
 import type { FactoryMachine, FactoryToday } from '../types';
-// Rule 225: inspection-backfill lots (OUT and IN on the same assumed date) never count in the turnaround.
+// Rule 227: inspection-backfill lots (OUT and IN on the same assumed date) never count in the turnaround.
 import { backfillNoSql } from '@/lib/inspection/inspectionBackfill';
 
 const sql = Prisma.sql;

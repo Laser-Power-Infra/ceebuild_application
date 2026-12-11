@@ -4,12 +4,13 @@ import { isAdminRole } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 import { guardedLoad } from '@/lib/ui/loadGuard';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, RotateCcw, Upload } from 'lucide-react';
+import { CheckCircle2, History, RotateCcw, Upload } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { bomValidationAction, confirmBomAction, currentUploadAction, listPiecesAction, listPiecesFacetAction, reopenBomAction, updatePieceAction } from '@/app/actions/bom';
-import { FLAGS, PIECE_COLUMNS, type FlagKey, type PieceRow, type PiecesMeta } from '../columns';
+import { FLAGS, PIECE_COLUMNS, SCOPE_FILTERS, type FlagKey, type PieceRow, type PiecesMeta } from '../columns';
+import { BomHistoryModal, RowActionSelect, RowScopeModal, ScopeBadges, useRowScopeRight, type RowAction } from './BomRowScope';
 import type { UploadSummary } from '../server/query';
 import type { BomValidationView } from '../server/validation';
 import { BomImport } from './BomImport';
@@ -42,6 +43,10 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
   const [reload, setReload] = useState(0);
   // Drawing column (Puja 01-12-2026, message 7): production drawing + approved drawing per BOM line.
   const [drg, setDrg] = useState<Map<number, MarkBoardRow>>(new Map());
+  // Rule 228 (Puja 11-12-2026): row actions for Admin / the BOM owner, also on a ✓ Correct BOM; BOM history window.
+  const [rowAct, setRowAct] = useState<{ row: PieceRow; action: RowAction } | null>(null);
+  const [history, setHistory] = useState(false);
+  const [notice, setNotice] = useState('');
 
   const refresh = useCallback(async () => {
     // A thrown / timed-out call shows its reason + Retry, never an endless "Loading BOM…" (which also hid the button).
@@ -85,6 +90,7 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
 
   const scope = useMemo(() => (upload ? { uploadId: String(upload.id) } : undefined), [upload]);
   const locked = upload?.status === 'CORRECT';
+  const rowRight = useRowScopeRight(upload?.id ?? null, canEdit);
   const columns = useMemo(() => {
     const cols = PIECE_COLUMNS.map((c) => (c.edit ? { ...c, canEdit: () => canFix && !locked } : c));
     const drawing = {
@@ -106,8 +112,19 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
       },
     };
     const at = cols.findIndex((c) => c.key === 'section');
-    return [...cols.slice(0, at), drawing, ...cols.slice(at)];
-  }, [canFix, locked, drg]);
+    // Rule 228: Scope badges (Removed / Client supply / switched / scope check) + the row menu for Admin / the BOM owner.
+    const scopeCol = { key: 'scope', label: 'Scope', kind: 'text' as const, filter: true, width: 200, render: (row: PieceRow) => <ScopeBadges row={row} /> };
+    const actCol = {
+      key: 'rowAction',
+      label: 'Row action',
+      kind: 'text' as const,
+      width: 190,
+      render: (row: PieceRow) => (rowRight?.canAct ? <RowActionSelect row={row} onPick={(action) => setRowAct({ row, action })} /> : <span className="text-slate-300">–</span>),
+    };
+    const withScope = [...cols.slice(0, at), drawing, ...cols.slice(at)];
+    const after = withScope.findIndex((c) => c.key === 'partNo') + 1;
+    return [...withScope.slice(0, after), scopeCol, ...(rowRight?.canAct ? [actCol] : []), ...withScope.slice(after)];
+  }, [canFix, locked, drg, rowRight]);
 
   const afterChange = () => {
     void refresh();
@@ -162,6 +179,8 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
               {!upload.archived && ' · file not archived (S3 not configured)'}
               {locked && upload.confirmedByName && ` · confirmed by ${upload.confirmedByName}`}
               {upload.overrideNote && ` · override: ${upload.overrideNote}`}
+              {upload.removed > 0 && ` · ${upload.removed} row(s) removed – not in PO scope`}
+              {upload.clientSupply > 0 && ` · ${upload.clientSupply} row(s) client supply`}
             </div>
           </div>
         ) : (
@@ -203,6 +222,11 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
         ) : (
           <span className="text-xs text-slate-500">Sign in to upload or edit the BOM</span>
         )}
+        {upload && (
+          <Button variant="outline" onClick={() => setHistory(true)}>
+            <History /> BOM history
+          </Button>
+        )}
       </div>
 
       {upload && upload.sectionMasterCount === 0 && (
@@ -212,6 +236,21 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
         </div>
       )}
       <FormError error={error} />
+      {notice && (
+        <div className="flex items-start justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+          <span>{notice}</span>
+          <button type="button" className="font-semibold underline" onClick={() => setNotice('')}>
+            Close
+          </button>
+        </div>
+      )}
+      {/* Rule 228: rows not found in the PO's bill of quantities – listed for Admin / the BOM owner (Remove in the row menu); never removed by themselves, never a block. */}
+      {upload && upload.scopeCheck > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <b>Scope check – not in PO BOQ: {upload.scopeCheck} row(s)</b> are not found in the PO&apos;s bill of quantities. Check them (tile below) and use{' '}
+          <i>Row action › Remove – not in PO scope</i> where they are not in the PO scope{rowRight && !rowRight.canAct ? ` (Admin or the BOM owner ${upload.uploadedByName ?? ''})` : ''}. They do not block “✓ Correct BOM”.
+        </div>
+      )}
 
       {upload && val && val.uploadId === upload.id && (
         <BomValidationPanel
@@ -241,7 +280,7 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
           fetchPage={listPiecesAction}
           fetchFacet={listPiecesFacetAction}
           searchPlaceholder="Search mark, section, description, issue"
-          rowClassName={(r) => (r.flagged ? 'bg-rose-50' : undefined)}
+          rowClassName={(r) => (r.scopeRemoved ? 'bg-slate-100 text-slate-400' : r.flagged ? 'bg-rose-50' : r.clientSupply ? 'bg-sky-50' : undefined)}
           onEdit={async (row, column, value) => {
             const r = await updatePieceAction(row.id, column.key, value);
             if (!r.success) {
@@ -274,6 +313,17 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
                   tone={meta?.flagCounts[f.key] ? 'red' : undefined}
                   active={extra.flag === f.key}
                   onClick={() => setExtra('flag', extra.flag === f.key ? null : f.key)}
+                />
+              ))}
+              {/* Rule 228: scope tiles (scope check amber, never a block on ✓ Correct BOM). */}
+              {SCOPE_FILTERS.map((s) => (
+                <Kpi
+                  key={s.key}
+                  label={s.key === 'client' && meta?.clientWtKg ? `${s.label} (${fmtNum(meta.clientWtKg / 1000, 3)} MT)` : s.key === 'removed' && meta?.removedWtKg ? `${s.label} (${fmtNum(meta.removedWtKg / 1000, 3)} MT)` : s.label}
+                  value={fmtNum(meta?.scopeCounts?.[s.key], 0)}
+                  tone={s.key === 'check' && meta?.scopeCounts?.check ? 'amber' : undefined}
+                  active={extra.scope === s.key}
+                  onClick={() => setExtra('scope', extra.scope === s.key ? null : s.key)}
                 />
               ))}
             </div>
@@ -326,6 +376,22 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
           </div>
         </Modal>
       )}
+
+      {rowAct && (
+        <RowScopeModal
+          row={rowAct.row}
+          action={rowAct.action}
+          locked={locked}
+          onClose={() => setRowAct(null)}
+          onDone={(message) => {
+            setRowAct(null);
+            setNotice(message);
+            setError('');
+            afterChange();
+          }}
+        />
+      )}
+      {history && <BomHistoryModal orderId={orderId} onClose={() => setHistory(false)} />}
     </div>
   );
 }
