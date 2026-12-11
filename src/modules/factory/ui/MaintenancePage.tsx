@@ -100,7 +100,10 @@ export function MaintenancePage({
                   <select className="rounded border border-slate-200 px-2 py-1" value={currentMachine} onChange={(e) => setCurrentMachine(e.target.value)}>
                     <option value="">–</option>
                     <option value="NONE">None – free</option>
-                    {machines.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
+                    {machines.map((m) => {
+                      const busyBy = card && !card.card && 'machines' in card ? card.machines.find((x) => x.id === m.id)?.busyBy : null;
+                      return <option key={m.id} value={m.id}>{m.code}{busyBy ? ` – under work by ${busyBy}` : ''}</option>;
+                    })}
                   </select>
                 </label>
                 <Button type="button" size="sm" disabled={!currentMachine} onClick={() => void run(generateJobCardAction({ date, assignee, currentMachine }))}>Create job card</Button>
@@ -268,7 +271,11 @@ export function MaintenancePage({
             <label className="col-span-2"><span className={labelCls}>Machine</span>
               <select className={fieldCls} value={ticketForm.machineId} onChange={(e) => setTicketForm({ ...ticketForm, machineId: e.target.value })}>
                 <option value="">Choose…</option>
-                {machines.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
+                {machines.map((m) => {
+                  // One open ticket per machine (server rule): an open one is shown and cannot be picked.
+                  const open = tickets.find((t) => t.machineId === m.id && !t.toAt);
+                  return <option key={m.id} value={m.id} disabled={!!open}>{m.code}{open ? ` – open ticket ${open.ticketNo} (close it in the list)` : ''}</option>;
+                })}
               </select>
             </label>
             <label className="col-span-2"><span className={labelCls}>What happened</span><input className={fieldCls} value={ticketForm.reason} onChange={(e) => setTicketForm({ ...ticketForm, reason: e.target.value })} /></label>

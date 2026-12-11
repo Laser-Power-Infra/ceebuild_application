@@ -207,11 +207,13 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
                       <Back to={back} />
                       <input type="hidden" name="itemId" value={i.id} />
                       <select name="status" defaultValue={i.status} className={field}>
-                        {['OPEN', 'IN_PROGRESS', 'DONE', 'CANCELLED'].map((st) => <option key={st} value={st}>{st.replace('_', ' ')}</option>)}
+                        {/* Reassignment not yet approved: In progress / Done are refused by the server (items.ts). */}
+                        {['OPEN', 'IN_PROGRESS', 'DONE', 'CANCELLED'].map((st) => <option key={st} value={st} disabled={awaiting && (st === 'IN_PROGRESS' || st === 'DONE')}>{st.replace('_', ' ')}{awaiting && (st === 'IN_PROGRESS' || st === 'DONE') ? ' (after Puja approves)' : ''}</option>)}
                       </select>
                       <button className={btnGrey}>Set</button>
                     </form>
                   )}
+                  {awaiting && !admin && <span className="text-xs text-amber-800">Reassignment to {i.toPoNumber} waits for Puja – work starts after approval.</span>}
                   {admin && awaiting && (
                     <form action={approveReworkForm}>
                       <Back to={back} />

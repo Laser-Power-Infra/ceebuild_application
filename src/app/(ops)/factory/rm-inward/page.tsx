@@ -16,6 +16,8 @@ import { AddPhotosButton } from '@/modules/factory/ui/AddPhotosButton';
 import { KantaRecordCell, KantaSlipsFormField } from '@/modules/factory/ui/KantaSlips';
 import { movementsByRef } from '@/modules/factory/server/kantaSlips';
 import { kantaBrief } from '@/lib/factory/kantaSlip';
+import { BlockNote } from '@/components/hub/BlockNote';
+import { fixHref } from '@/lib/ui/fixHref';
 
 const S = FACTORY_SCREENS['FAC-02'];
 /** Rules of the UI template FAC-02, shown on the page. */
@@ -56,7 +58,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       {tab === 'entry' && <Entry vendorId={vendorId} edit={edit} back={back} />}
       {tab === 'receipts' && <Receipts edit={edit} back={back} role={role} />}
       {tab === 'reviews' && <Reviews admin={admin} back={back} />}
-      {tab === 'checklist' && <Checklist receiptId={Number(sp.receipt) || 0} edit={edit} back={back} />}
+      {tab === 'checklist' && <Checklist receiptId={Number(sp.receipt) || 0} edit={edit} back={back} role={role} />}
     </div>
   );
 }
@@ -242,8 +244,19 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
                 ))}
               </>
             ),
-            note: r.note ? <StatusPill status={NOTE_LABEL[r.note] ?? r.note} tone={r.note === 'SENT' ? 'ok' : r.note === 'FAILED' || r.note === 'NO_NUMBER' ? 'blocked' : 'due'} /> : '–',
-            complaint: r.complaint ? <StatusPill status={`${r.complaint.noticeNo} (${r.complaint.status})`} tone="blocked" /> : 'none',
+            note: r.note ? (
+              <>
+                <StatusPill status={NOTE_LABEL[r.note] ?? r.note} tone={r.note === 'SENT' ? 'ok' : r.note === 'FAILED' || r.note === 'NO_NUMBER' ? 'blocked' : 'due'} />
+                {(r.note === 'FAILED' || r.note === 'NO_NUMBER') && <BlockNote text="Vendor WhatsApp no. missing / wrong" clears="the number is set in the vendor master, then Queue note" href={fixHref(role, '/admin/vendors')} label="Vendor master" who="Admin" />}
+                {r.note === 'HELD_AUTO_SEND_OFF' && <BlockNote text="Auto-send is OFF" clears="Admin switches it on in Stores settings" href={fixHref(role, '/factory/stores?tab=settings')} label="Stores settings" who="Admin" />}
+              </>
+            ) : '–',
+            complaint: r.complaint ? (
+              <>
+                <StatusPill status={`${r.complaint.noticeNo} (${r.complaint.status})`} tone="blocked" />
+                <BlockNote text="Lengths outside tolerance" clears="the vendor notice is closed" href={fixHref(role, `/orders/${r.orderId}?tab=receipt`)} label="Vendor notice" who="Purchase" />
+              </>
+            ) : 'none',
             checklist: <Link className="text-blue-700 underline" href={`/factory/rm-inward?tab=checklist&receipt=${r.id}`}>{r.checks ? `${r.checks} checked` : 'Open'}</Link>,
             qap: (
               <QapStageChecks
@@ -282,7 +295,10 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
                 <button className="rounded border border-slate-300 px-1.5 py-0.5 font-semibold">Save</button>
               </form>
             ) : (
-              <StatusPill status={nablText} tone={nb?.openMarket && nb.nablStatus === 'TO_BE_ARRANGED' ? 'due' : 'neutral'} />
+              <>
+                <StatusPill status={nablText} tone={nb?.openMarket && nb.nablStatus === 'TO_BE_ARRANGED' ? 'due' : 'neutral'} />
+                {nb?.openMarket && nb.nablStatus === 'TO_BE_ARRANGED' && <BlockNote text="NABL TC to be arranged" clears="the NABL report is attached on the order's QA records" href={fixHref(role, `/orders/${r.orderId}?tab=qa`)} label="QA records" who="Stores / QC" />}
+              </>
             ),
           },
           action:
@@ -329,14 +345,14 @@ async function Reviews({ admin, back }: { admin: boolean; back: string }) {
             <button name="decision" value="ACCEPT" className={btn}>Accept</button>
           </form>
         ) : (
-          <StatusPill status="Awaiting Puja" tone="due" />
+          <BlockNote inline text="Awaiting Puja" clears="Puja accepts or rejects the lot on this tab" who="Admin decides" />
         ),
       }))}
     />
   );
 }
 
-async function Checklist({ receiptId, edit, back }: { receiptId: number; edit: boolean; back: string }) {
+async function Checklist({ receiptId, edit, back, role }: { receiptId: number; edit: boolean; back: string; role: string }) {
   if (!receiptId) return <p className="text-sm text-slate-600">Open a receipt’s checklist from “Receipts &amp; notes”.</p>;
   const c = await checklistOf(receiptId);
   const res = new Map(c.results.map((r) => [r.code, r]));
@@ -349,6 +365,7 @@ async function Checklist({ receiptId, edit, back }: { receiptId: number; edit: b
         Receipt <b>{c.receipt.receiptNo}</b> · {c.receipt.supplier} · <span className={`font-semibold ${tone}`}>{c.state.state}</span>
         {c.state.notOk.length > 0 && ' – findings go to Puja; nothing is rejected at the factory.'}
       </p>
+      {c.state.notOk.length > 0 && <BlockNote text={`${c.state.notOk.length} check(s) Not OK`} clears="Puja decides the lot" href={fixHref(role, '/factory/rm-inward?tab=reviews')} label="Puja decides (lots)" />}
       <Table head={['Check', 'IS ref', 'Result', 'Remark']} min={800}>
         {c.items.map((i) => (
           <tr key={i.code}>

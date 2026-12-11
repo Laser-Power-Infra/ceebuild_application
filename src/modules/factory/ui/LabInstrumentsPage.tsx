@@ -62,11 +62,14 @@ export function LabInstrumentsPage({
   role,
   initialTile = null,
   backHref = null,
+  approvalsHref = null,
   initial,
 }: {
   role: string;
   initialTile?: string | null;
   backHref?: string | null;
+  /** Approval requests page when this login can open it (Puja approves new instruments / calibrations). */
+  approvalsHref?: string | null;
   initial?: { rows: Awaited<ReturnType<typeof labInstrumentsAction>>; types: Awaited<ReturnType<typeof instrumentTypesAction>>; needs: Awaited<ReturnType<typeof instrumentNeedsAction>> };
 }) {
   const canEdit = can(role, 'qa.edit');
@@ -281,7 +284,12 @@ export function LabInstrumentsPage({
                   {r.certCheck && <div className={`text-[10px] ${CERT[r.certCheck]?.[1] ?? ''}`} title={r.certCheckNotes ?? ''}>{CERT[r.certCheck]?.[0] ?? r.certCheck}</div>}
                 </>
               ),
-              status: <StatusPill status={status} tone={tone} />,
+              status: (
+                <>
+                  <StatusPill status={status} tone={tone} />
+                  {(r.approvalStatus === 'PENDING' || r.calibrationPending) && <div className="text-[10px] text-slate-600">Not usable until Puja approves{approvalsHref ? <> – <a href={approvalsHref} className="text-blue-700 underline">Approval requests →</a></> : ''}</div>}
+                </>
+              ),
             },
             action: canEdit ? <button type="button" className="text-blue-700 hover:underline" onClick={() => open(r)}>Edit</button> : undefined,
           };

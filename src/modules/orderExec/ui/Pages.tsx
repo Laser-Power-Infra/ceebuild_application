@@ -150,7 +150,7 @@ const SETUP_TILES: { key: string; label: string; tone: TemplateTone; test: (r: {
 ];
 
 // ------------------------------------------------------------------ /planning/master-plan
-export function MasterPlanPage({ role, initial }: { role: string; initial?: Awaited<ReturnType<typeof masterPlanAction>> }) {
+export function MasterPlanPage({ role, initial, settingsHref = null }: { role: string; initial?: Awaited<ReturnType<typeof masterPlanAction>>; settingsHref?: string | null }) {
   const { data, error, setError, reload } = useLoad(() => masterPlanAction(), [], initial);
   // Manufacturing clearance per order (Puja 10-12-2026): MC no. + date or "MC pending", shown under the PO.
   const mc = useOrderMc((data?.rows ?? []).map((r) => r.orderId));
@@ -163,7 +163,7 @@ export function MasterPlanPage({ role, initial }: { role: string; initial?: Awai
       <H title="Master production plan" sub="Order-wise plan with Puja's priority, combined capacity load by process / week and costed bottleneck options (spec 7C)." />
       <FormError error={error} />
       {data.pendingInputs.length > 0 && (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">Pending input (defaults used): {data.pendingInputs.join('; ')} – set them in Masters → Execution Settings.</p>
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">Pending input (defaults used): {data.pendingInputs.join('; ')} – set them in Masters → Execution Settings.{settingsHref ? <> <a className="font-semibold text-blue-700 underline" href={settingsHref}>Execution settings →</a></> : ' (Admin)'}</p>
       )}
       <Card title="Orders in priority order">
         <div className="overflow-x-auto">

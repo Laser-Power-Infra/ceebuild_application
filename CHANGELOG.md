@@ -3,6 +3,23 @@
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
 
+### Exceptions to clear – resolution path for five blocks (11-12-2026, management)
+- Home tile "Exceptions to clear" -> /home/exceptions (HO / Admin): late entries, store-lot NABL reports, supply holds, interim values, restore requests; requests approved / rejected right there (remark needed to reject), the rest open their form.
+- Late entry: Stage entry › Late entry (`/production/late-entry`) – proof file + reason -> Puja approves -> booked tagged "Late entry".
+- Store-lot NABL: Mill TCs › Store lots (`/quality/tc?view=store`) – report per lot, TC-limit check, flag clears on that lot.
+- Supply hold: order › Holds tab – confirmation (ref / upload / mail thread), lines + qty -> HO approves; part qty splits the BOM line.
+- Interim values: Settings › Interim values (`/admin/interim-values`) – reason, who confirms, valid till, Confirm.
+- Deleted stock: Factory › Stock › Deleted entries (`/factory/stock/deleted`) – Admin restore with reason, duplicate / changed check.
+- **Migration 20261218090000_exceptions_to_clear** (tables interim_values, entry_restores): take a DB backup, apply from Admin › Maintenance. Before it, interim details and restore say "not set up"; everything else works.
+- Test: `npm test` (tests/exceptions.test.ts); by hand – send a late entry with a proof, approve it in Exceptions; release part of a held line on an order with a DISCLAIMER line.
+
+### Factory: blocked actions show why and where to fix them (11-12-2026)
+- Request: "some processes are stuck due to business logic … no way to redirect there" – RM inward, TC, NABL, stage checking, hourly / next hour, and everywhere at factory level.
+- New: `BlockNote` (reason · "Clears when" · Fix → link) and `fixHref(role, href)` (link only when the login can open the page, else who clears it). No rule changed – only what is shown, plus checks done before the click where the data is already loaded.
+- Screens: RM inward (receipts / Puja decides / checklist), Mill TCs, Factory › Stock, Start from stock, Store stock, Stores issue / indents, Physical stock check (count / scrap out / bars used), Stage entry (waiting -> previous stage, outside job work, Undo note, 60-day date limit, machine master), QC lot sampling (Close the flags), QA record + QAP param instrument pickers, Dimension checks, Instruments (F-09), Hourly machine entry (future hours greyed), Maintenance (ticket / job card machine pickers), Rework, Scrap sale, Production plan (Release chips: Drawing not validated, No machine; Regenerate locked once production entered; Master plan / Next 5 days links), Galvanising (contract note, zinc lot already issued, receive with no IN), Outside job work (close / cancel reasons), Factory summary (scrap request -> Approvals).
+- Test: `npm test` (tests/blockReasons.test.ts); by hand with the Factory login and Admin – e.g. a draft plan with an unvalidated mark shows the red chip before Release; Stage entry › Bending "waiting for Punching →" opens Holing / punching; Hourly entry shows "later" for hours not started.
+
+
 ### Welding job: marks Puja names (V cross arms) – name= in the WELD_ROUTE_1012 box (10-12-2026, Puja)
 - Request: "all" (the 14 to-confirm marks) + "V cross arms in order" – the V-cross arm (ISMC 75x40 1476, HT-007A/R04-1476) has no weld wording, so the job could not take it.
 - `name=<PO>#<mark>|<PO or *>#desc:<words>` (`parseWeldNames` / `weldNameMatch`, `src/lib/planning/weldRoute.ts`): a named mark gets source "Named by Puja (job box)" and welding on its route; desc = the BOM description starts with the words, so "BACK CLAMP FOR V CROSS ARM" is never taken.

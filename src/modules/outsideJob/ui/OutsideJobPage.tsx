@@ -251,7 +251,7 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
                 </label>
                 <KantaSlips key={jwMove} stage={slipDir === 'IN' ? 'OUTSIDE_IN' : 'OUTSIDE_OUT'} moveKey={jwMove} onChange={(m) => !ch.vehicleNo && m.net.vehicleNos[0] && setCh((c) => ({ ...c, vehicleNo: c.vehicleNo || m.net.vehicleNos[0] }))} />
               </div>
-              <p className="mt-1 text-xs text-slate-600">Send out: not more than cut on the production card. Received back: counted against the card; then tick “{ov?.processes.find((p) => p.code === 'THREADING')?.checkLabel ?? 'Thread fit checked (nut runs freely)'}” on the return line – until then the next stage of the mark is blocked.</p>
+              <p className="mt-1 text-xs text-slate-600">One challan = one party: tick only cards of the same party. Send out: not more than cut on the production card. Received back: counted against the card; then tick “{ov?.processes.find((p) => p.code === 'THREADING')?.checkLabel ?? 'Thread fit checked (nut runs freely)'}” on the return line – until then the next stage of the mark is blocked.</p>
             </div>
           )}
           {edit && <EditCard c={edit} onClose={() => setEdit(null)} run={run} busy={busy} />}
@@ -286,10 +286,16 @@ function EditCard({ c, onClose, run, busy }: { c: OutsideCardView; onClose: () =
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
         <input className={`${field} w-72`} placeholder="Note to close / cancel" value={v.note} onChange={s('note')} />
-        <button className={`${btn} bg-slate-700 text-white`} disabled={busy} onClick={() => void run(closeOutsideCardAction({ id: c.id, status: 'CLOSED', note: v.note }), () => `${c.cardNo} closed.`).then((d) => d && onClose())}>Close card</button>
-        <button className={`${btn} bg-red-600 text-white`} disabled={busy} onClick={() => void run(closeOutsideCardAction({ id: c.id, status: 'CANCELLED', note: v.note }), () => `${c.cardNo} cancelled.`).then((d) => d && onClose())}>Cancel card</button>
+        <button className={`${btn} bg-slate-700 text-white`} disabled={busy || c.withParty > 0} onClick={() => void run(closeOutsideCardAction({ id: c.id, status: 'CLOSED', note: v.note }), () => `${c.cardNo} closed.`).then((d) => d && onClose())}>Close card</button>
+        <button className={`${btn} bg-red-600 text-white`} disabled={busy || c.sent > 0} onClick={() => void run(closeOutsideCardAction({ id: c.id, status: 'CANCELLED', note: v.note }), () => `${c.cardNo} cancelled.`).then((d) => d && onClose())}>Cancel card</button>
         <button className={`${btn} bg-white`} onClick={onClose}>Back</button>
       </div>
+      {(c.withParty > 0 || c.sent > 0) && (
+        <p className="mt-1 text-xs text-amber-800">
+          {c.withParty > 0 ? `Close: ${c.withParty} pcs are still with the party – receive them back first. ` : ''}
+          {c.sent > 0 ? 'Cancel: material already sent on a challan – close the card instead once everything is back.' : ''}
+        </p>
+      )}
     </div>
   );
 }

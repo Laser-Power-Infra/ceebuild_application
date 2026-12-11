@@ -5,6 +5,11 @@ import { getStoresSettings, ymd } from '@/modules/stores/server/common';
 import { readTcAiForm, reviewTcForm, saveHeatForm } from '@/app/actions/stores';
 import { Back, btn, btnGrey, Card, field, Msg, Page, Table, td } from '@/modules/stores/ui/kit';
 import { TcUploadBox } from '@/modules/stores/ui/TcUploadBox';
+import { BlockNote } from '@/components/hub/BlockNote';
+import { fixHref } from '@/lib/ui/fixHref';
+import { NABL_PARAMS, storeLotsNabl } from '@/modules/exceptions/server/nablStore';
+import { storeLotNablForm } from '@/app/actions/exceptions';
+import Link from 'next/link';
 
 export const metadata = { title: 'Mill TCs · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -18,9 +23,10 @@ type Flag = { param: string; value: number | null; limit: string; kind: string }
 const CHEM = ['C', 'Mn', 'S', 'P', 'Si', 'CE'];
 const MECH = ['YS', 'UTS', 'EL'];
 
-export default async function Page_({ searchParams }: { searchParams: Promise<{ q?: string; order?: string; msg?: string }> }) {
+export default async function Page_({ searchParams }: { searchParams: Promise<{ q?: string; order?: string; msg?: string; view?: string }> }) {
   const sp = await searchParams;
   const role = await currentRole();
+  if (sp.view === 'store') return <StoreLots role={role} msg={sp.msg} />;
   const edit = can(role, 'receipt.edit');
   const reviewer = can(role, 'lot.decide');
   const q = sp.q ?? '';
@@ -30,6 +36,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const itc = orderId ? await itcStatus(orderId) : null;
   return (
     <Page title="Mill test certificates (RM inward)" sub="Heat flags are internal only – never on a client document · client ITC only when all heats are clear">
+      <ViewTabs store={false} />
       <Msg msg={sp.msg} />
       <div className="flex flex-wrap items-end gap-3">
         <form action="/quality/tc" className="flex gap-2">
@@ -49,7 +56,18 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
             Client ITC {itc.allowed ? 'allowed' : `not allowed – ${itc.reason}`} ({itc.heats} heat(s), {itc.lots} lot(s))
           </span>
         )}
+        {itc && !itc.allowed && (
+          <BlockNote
+            inline
+            text="Client ITC blocked"
+            clears="every lot has a heat no. from an uploaded mill TC and every heat is clear (or a NABL report is on the order's QA records)"
+            href={fixHref(role, `/quality/tc?q=${encodeURIComponent(orders.find((o) => o.id === orderId)?.poNumber ?? '')}&order=${orderId}`)}
+            label="Show this order's receipts"
+          />
+        )}
+        {itc && !itc.allowed && <BlockNote inline text="Open market / no TC" href={fixHref(role, `/orders/${orderId}?tab=qa`)} label="NABL report on QA records" who="QC" />}
         <span className="text-xs text-slate-500">AI reading of TCs: {settings.tcAiEnabled ? 'ON (cached per file)' : 'OFF (Stores settings)'} · default grade {settings.tcDefaultGrade}</span>
+        {!settings.tcAiEnabled && <BlockNote inline text="Read heats (AI) is off" clears="Admin switches TC AI on – heats can still be typed" href={fixHref(role, '/factory/stores?tab=settings')} label="Stores settings" who="Admin" />}
       </div>
       {rows.map((r) => (
         <Card key={r.id} title={`${r.receiptNo} · ${r.supplier ?? ''} · ${r.order.poNumber} · ${ymd(r.receiptDate)}`}>
@@ -76,6 +94,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
                     <button name="status" value="REJECTED" className={btnGrey}>Reject</button>
                   </form>
                 )}
+                {t.active && !reviewer && t.status === 'PENDING_REVIEW' && <BlockNote inline text="TC waits for review" clears="a lot decider approves it here" who="QC head / Admin" />}
               </div>
               {t.heats.length > 0 && (
                 <Table head={['Heat', 'Grade', ...CHEM.map((c) => `${c} %`), 'YS', 'UTS', 'EL %', 'Lot', 'Internal flags', '']} min={1200}>
@@ -114,6 +133,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
             </div>
           ))}
           {/* Puja 10-12-2026 ("TC not added"): one TC box – photo / PDF up to 20 MB saved when picked, error shown here. */}
+          {!edit && !r.tcs.some((t) => t.active) && <BlockNote text="No mill TC uploaded" clears="Stores uploads the TC here" who="Stores / receipt editor" />}
           {edit && (
             <div className="border-t pt-2">
               <TcUploadBox receiptId={r.id} receiptNo={r.receiptNo} supersedes={r.tcs.filter((t) => t.active).map((t) => ({ id: t.id, label: `v${t.version} ${t.tcNo ?? ''}`.trim() }))} />
@@ -122,6 +142,67 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
         </Card>
       ))}
       {!rows.length && <p className="text-sm text-slate-600">No receipts found.</p>}
+    </Page>
+  );
+}
+
+function ViewTabs({ store }: { store: boolean }) {
+  const t = (on: boolean) => `rounded-full border px-3 py-1 text-xs ${on ? 'border-slate-900 font-bold' : 'border-slate-300'}`;
+  return (
+    <div className="flex gap-2">
+      <Link href="/quality/tc" className={t(!store)}>Receipts (mill TCs)</Link>
+      <Link href="/quality/tc?view=store" className={t(store)}>Store lots – NABL report</Link>
+    </div>
+  );
+}
+
+/**
+ * Store lots with no traceable mill TC (management 11-12-2026): the NABL report is uploaded against the lot itself
+ * (never another lot), its values checked against the TC limits; within limits = "NABL test to be arranged" clears.
+ * An order the lot is assigned to later inherits the report (read by lot).
+ */
+async function StoreLots({ role, msg }: { role: string; msg?: string }) {
+  const edit = can(role, 'qa.edit') || can(role, 'receipt.edit');
+  const lots = await storeLotsNabl();
+  const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  return (
+    <Page title="Store lots – NABL report" sub="Store stock / offcuts with no mill TC: upload the NABL lab report against the lot · values checked against the TC limits">
+      <ViewTabs store />
+      <Msg msg={msg} />
+      {!lots.length && <p className="text-sm text-slate-600">No store lot needs a NABL report.</p>}
+      {lots.map((l) => (
+        <Card key={l.stockId} title={l.label}>
+          <div id={`lot-${l.stockId}`} className="mb-2 text-xs">
+            {l.open ? <span className="rounded bg-amber-200 px-1.5 py-0.5 font-bold text-amber-900">NABL TEST TO BE ARRANGED</span> : <span className="font-semibold text-green-700">NABL report on record – flag cleared</span>}
+            {l.reports.map((r) => (
+              <div key={r.id} className="mt-1">
+                Report {r.reportNo ?? '–'} · {r.date} · <b className={r.result === 'FAIL' ? 'text-red-700' : 'text-green-700'}>{r.result}</b> · {r.by ?? ''}
+                {r.fileKey ? <> · <a className="text-blue-700 underline" href={`/api/qa/file?key=${encodeURIComponent(r.fileKey)}`} target="_blank" rel="noreferrer">{r.fileName ?? 'file'}</a></> : null}
+              </div>
+            ))}
+          </div>
+          {edit && l.open && (
+            <form action={storeLotNablForm} encType="multipart/form-data" className="grid gap-2 text-xs">
+              <Back to={`/quality/tc?view=store#lot-${l.stockId}`} />
+              <input type="hidden" name="stockId" value={l.stockId} />
+              <div className="flex flex-wrap gap-2">
+                <input name="lab" required placeholder="NABL lab" className={`${field} w-40`} />
+                <input name="reportNo" placeholder="Report no." className={`${field} w-32`} />
+                <input name="recordDate" type="date" defaultValue={today} max={today} required className={field} />
+                <input name="heatNo" required placeholder="Heat no. / tag on the report" className={`${field} w-40`} />
+                <input name="grade" placeholder="Grade found (E250 …)" className={`${field} w-36`} />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {NABL_PARAMS.map((k) => <input key={k} name={`v_${k}`} placeholder={k} inputMode="decimal" className={`${field} w-16`} />)}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input name="file" type="file" accept="image/*,application/pdf" required className="text-xs" />
+                <button className={btn}>Save NABL report</button>
+              </div>
+            </form>
+          )}
+        </Card>
+      ))}
     </Page>
   );
 }

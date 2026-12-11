@@ -381,6 +381,9 @@ export function RecordModal({
                 return <option key={i.instrumentNo} value={i.instrumentNo} disabled={!ok && !isAdmin}>{i.instrumentNo} · {i.name}{ok ? '' : ' – NOT IN CALIBRATION'}</option>;
               })}
             </select>
+            {instruments.some((i) => !instrumentUsable(i, v.eventDate)) && (
+              <span className="text-xs text-amber-800">Not-in-calibration instruments are locked – <a href="/quality/lab" className="font-semibold text-blue-700 underline">calibrate on Instruments (F-09) →</a></span>
+            )}
           </label>
           <label>
             <span className={labelCls}>Witnessed by</span>

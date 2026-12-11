@@ -82,9 +82,12 @@ export function QcPage({ role, orderId, orders, overview }: { role: string; orde
                 <a href="#ncr" className={btn}>Raise NCR</a>
                 <a href="#compliance" className={btn}>Release 4.1 (hold point)</a>
                 {orderFlags > 0 ? (
-                  <span className="inline-flex h-8 cursor-not-allowed items-center rounded-lg border border-rose-300 bg-rose-50 px-2 text-xs font-semibold text-rose-800" title="Blocked while any TO BE ARRANGED flag is open">
-                    Raise inspection call – blocked ({orderFlags} flag{orderFlags === 1 ? '' : 's'} open)
-                  </span>
+                  <>
+                    <span className="inline-flex h-8 cursor-not-allowed items-center rounded-lg border border-rose-300 bg-rose-50 px-2 text-xs font-semibold text-rose-800" title="Blocked while any TO BE ARRANGED flag is open">
+                      Raise inspection call – blocked ({orderFlags} flag{orderFlags === 1 ? '' : 's'} open)
+                    </span>
+                    <a href="#compliance" className="inline-flex h-8 items-center text-xs font-semibold text-blue-700 underline">Close the flags →</a>
+                  </>
                 ) : (
                   <Link className={btn} href={`/orders/${orderId}?tab=dispatch`} title="QAP orders: only after the client approved the QAP">
                     Raise inspection call

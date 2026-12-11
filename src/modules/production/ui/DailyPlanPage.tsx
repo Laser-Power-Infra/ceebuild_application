@@ -430,7 +430,11 @@ export function DailyPlanPage({
                 {admin && p.status === 'DRAFT' && (
                   <>
                     <button className={`${btn} bg-slate-100`} onClick={() => edit(p)}>Edit lines</button>
-                    <button className={`${btn} bg-slate-100`} disabled={busy} onClick={() => run(generateCardsAction(p.id), (x) => `${x.cards} card(s) generated.${x.warnings.length ? ' ' + x.warnings.join(' ') : ''}${x.notes.length ? ' ' + x.notes.join(' ') : ''}`)}>Regenerate cards</button>
+                    {p.cards.some((c) => c.ops.some((o) => o.made > 0)) ? (
+                  <span className="self-center text-xs font-semibold text-amber-800" title="Production is already entered on a card of this plan – regenerating would lose it">Regenerate: not possible (production entered) – make a new plan</span>
+                ) : (
+                  <button className={`${btn} bg-slate-100`} disabled={busy} onClick={() => run(generateCardsAction(p.id), (x) => `${x.cards} card(s) generated.${x.warnings.length ? ' ' + x.warnings.join(' ') : ''}${x.notes.length ? ' ' + x.notes.join(' ') : ''}`)}>Regenerate cards</button>
+                )}
                     <button className={`${btn} bg-green-600 text-white`} disabled={busy || !p.cards.length} onClick={() => release(p)}>
                       Release{p.cards.some((c) => !c.validated) ? ` (${p.cards.filter((c) => c.validated).length}/${p.cards.length} validated)` : ''}
                     </button>
@@ -493,6 +497,18 @@ export function DailyPlanPage({
                           )}
                         </span>
                       ))}
+                    {/* Release gates shown before Release (releasePlan): drawing validation per mark and a machine per operation. */}
+                    {p.status === 'DRAFT' && c.lines.some((l) => l.drawingGate) && (
+                      <span className="rounded bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">
+                        Drawing not validated – {[...new Set(c.lines.filter((l) => l.drawingGate).map((l) => `${l.markNo}: ${l.drawingGate}`))].slice(0, 3).join('; ')} –{' '}
+                        <a className="underline" href="/factory/drawing-validation">validate →</a>
+                      </span>
+                    )}
+                    {p.status === 'DRAFT' && c.ops.some((o) => !o.machineId) && (
+                      <span className="rounded bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">
+                        No machine for {c.ops.filter((o) => !o.machineId).map((o) => o.opLabel).join(', ')} – choose it on the card below before Release
+                      </span>
+                    )}
                     <CardJobBar card={c} ctx={jobCtx} editable={!!jobCtx?.canEdit && c.status !== 'CLOSED' && p.status !== 'CLOSED'} busy={busy} onSet={setJob} />
                     {/* Puja 07-12-2026: entry against the card right where it is shown (pre-filled Production Entry). */}
                     <a className="ml-auto font-semibold text-blue-700 underline" href={entryUrl('', { card: c.cardNo })}>Production entry →</a>

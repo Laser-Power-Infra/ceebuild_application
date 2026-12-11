@@ -439,7 +439,7 @@ export async function saveChecklist(receiptId: number, input: Record<string, unk
 
 // ---------------------------------------------------------------- mill TCs
 
-async function limits(): Promise<TcLimit[]> {
+export async function limits(): Promise<TcLimit[]> {
   return (await prisma.tcLimit.findMany({ where: { active: true } })).map((l) => ({ grade: l.grade, param: l.param, min: num(l.minValue), max: num(l.maxValue) }));
 }
 const heatOf = (h: { heatNo: string; grade: string | null; sectionLabel: string | null; qtyKg: Prisma.Decimal | null; chem: unknown; mech: unknown }): TcHeat => ({

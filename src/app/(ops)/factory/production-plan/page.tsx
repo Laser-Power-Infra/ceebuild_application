@@ -20,6 +20,7 @@ import { readCutFilter, withCutFilter } from '@/lib/factory/cutFilter';
 import { CuttingReviewPage } from '@/modules/production/ui/CuttingReviewPage';
 import { cuttingReviewDataAction } from '@/app/actions/cuttingReview';
 import { rolesWith } from '@/lib/auth/permissions';
+import { fixHref } from '@/lib/ui/fixHref';
 import { isAdminRole } from '@/lib/auth/session';
 
 export const metadata = { title: 'Production plan & machines · Ceebuild' };
@@ -39,7 +40,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
   const cut = readCutFilter(sp);
   let body: React.ReactNode;
   // The first data of every tab is read here on the server (the same read actions the screens reload with).
-  if (tab === 'master') body = <MasterPlanPage role={role} initial={await masterPlanAction()} />;
+  if (tab === 'master') body = <MasterPlanPage role={role} initial={await masterPlanAction()} settingsHref={fixHref(role, '/admin/exec-settings')} />;
   else if (tab === 'next5') {
     let data: Awaited<ReturnType<typeof machineDayPlan>> | null = null;
     let error = '';
@@ -52,7 +53,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
     }
     body = (
       <>
-        <MachineDaysPage data={data} error={error} />
+        <MachineDaysPage data={data} error={error} machinesHref={fixHref(role, '/admin/machines')} settingsHref={fixHref(role, '/admin/exec-settings')} />
         <ShopPlanPage initial={await shop} />
       </>
     );

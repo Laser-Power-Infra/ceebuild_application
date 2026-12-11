@@ -42,6 +42,7 @@ export function LineEntryList({ entries, label, undo }: { entries: LineEntry[] |
           </span>
         </span>
       ))}
+      {undo && entries.some((e) => mayShowUndo(e, last, undo.user, undo.today)) ? <span className="muted"> · Undo works only while the next stage has not taken these pieces – else undo that stage first.</span> : null}
     </div>
   );
 }

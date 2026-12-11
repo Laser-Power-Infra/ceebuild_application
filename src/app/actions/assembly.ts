@@ -1,5 +1,7 @@
 'use server';
 
+import { ADMIN_ROLES } from '@/lib/auth/server';
+
 import { read, write, toId } from '@/lib/actionResult';
 import { rolesWith } from '@/lib/auth/permissions';
 import { assertCan } from '@/lib/useCanEdit';
@@ -46,7 +48,8 @@ export async function setLinesPrefixAction(orderId: unknown, pieceIds: unknown, 
 }
 
 export async function confirmSupplyAction(pieceId: unknown, ref: unknown) {
-  return write((user) => confirmSupply(toId(pieceId, 'line'), ref, user), editors);
+  // Management 11-12-2026: releasing a held line is HO's (Admin) – others send it from the order's Holds tab.
+  return write((user) => confirmSupply(toId(pieceId, 'line'), ref, user), { roles: ADMIN_ROLES });
 }
 
 export async function markAdsSentAction(orderId: unknown, input: unknown) {

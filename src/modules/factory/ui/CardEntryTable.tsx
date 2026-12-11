@@ -1,3 +1,4 @@
+import { entryMinDate } from '@/lib/planning/entryDetails';
 import Link from 'next/link';
 import type { StageCardRow } from '@/modules/production/server/dailyPlan';
 import { saveCardEntryForm, setCardMachineForm } from '@/app/actions/stores';
@@ -220,7 +221,7 @@ export function CardEntryTable({
                             <label className="small">
                               Date
                               <br />
-                              <input name="date" type="date" defaultValue={today} max={today} style={box} />
+                              <input name="date" type="date" defaultValue={today} max={today} min={entryMinDate(today)} title="Back-entry up to 60 days – older: Stage entry › Late entry (with proof, Puja approves)" style={box} />
                             </label>
                             <label className="small">
                               Shift

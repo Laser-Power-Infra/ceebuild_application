@@ -149,10 +149,10 @@ export async function setStoreStockActive(id: number, active: boolean, user: Aut
   if (!r) throw new UserError('Stock row not found.');
   // User 04-12-2026: physical stock is never deleted by the factory – it marks scrap / not available (HO approves).
   if (!active && !isAdminRole(user.role)) throw new UserError('Stock cannot be removed here. Mark it Scrap / Rusted / Not physically available – Head Office approves.');
-  // Puja 07-12-2026: a deleted entry stays deleted (kept for the audit), it is never put back from here.
+  // Puja 07-12-2026: a deleted entry is not put back from here; management 11-12-2026: Admin restores it on Stock › Deleted.
   if (active) {
     const gone = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM entry_deletes WHERE ref_table = 'rm_store_stock' AND ref_id = ${id}`.catch(() => [{ n: 0 }]);
-    if (gone[0]?.n) throw new UserError('This stock entry was deleted (approved) – it cannot be put back. Add a new entry if the material is there.');
+    if (gone[0]?.n) throw new UserError('This stock entry was deleted (approved) – restore it on Factory › Stock › Deleted entries (Admin, with a reason).');
   }
   await prisma.rmStoreStock.update({ where: { id }, data: { active, updatedByName: user.name } });
   await prisma.editLog.create({ data: { tableName: 'rm_store_stock', recordId: id, fieldName: 'active', oldValue: String(r.active), newValue: String(active), ...auditUser(user) } });

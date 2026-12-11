@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
@@ -217,6 +218,12 @@ async function Issue({ edit, back }: { edit: boolean; back: string }) {
           </label>
           <button className={btn}>Issue</button>
         </form>
+      )}
+      {edit && items.some((i) => i.balance <= 0) && (
+        <p className="text-xs text-amber-800">
+          {items.filter((i) => i.balance <= 0).length} item(s) with no stock are not in the list – they can be issued once received.{' '}
+          <Link href="/factory/stores?tab=inward" className="font-semibold text-blue-700 underline">Stores inward →</Link> · Employee code must be in the people master (<Link href="/receive?home=people" className="text-blue-700 underline">Who does what</Link>).
+        </p>
       )}
       <MovesTable moves={moves} back={back} money={false} canDelete={false} machines={machines} name="stores-issues" />
       <EmployeeIssues />
@@ -512,6 +519,8 @@ const INDENT_TONE: Record<string, 'ok' | 'due' | 'blocked' | 'info' | 'neutral'>
 async function Indents({ money, edit }: { money: boolean; edit: boolean }) {
   const [rows, items] = await Promise.all([storesIndents(), storeItems()]);
   const back = '/factory/stores?tab=indents';
+  // An item with an open indent is refused unless "another indent" is ticked – said in the item list.
+  const openItems = new Set(rows.filter((r) => r.status === 'RAISED' || r.status === 'ORDERED').map((r) => r.itemId));
   return (
     <>
       {edit && (
@@ -519,7 +528,7 @@ async function Indents({ money, edit }: { money: boolean; edit: boolean }) {
           <Back to={back} />
           <select name="itemId" className={`${field} w-72`} defaultValue="" required>
             <option value="">Stores item</option>
-            {items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.balance} {i.uom})</option>)}
+            {items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.balance} {i.uom}){openItems.has(i.id) ? ' – open indent: tick "another indent"' : ''}</option>)}
           </select>
           <input name="qty" type="number" step="0.001" placeholder="Qty" className={`${field} w-24`} required />
           <input name="requiredBy" type="date" className={field} aria-label="Required by" />

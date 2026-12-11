@@ -97,6 +97,8 @@ export interface CardOpView {
 
 export interface CardLineView {
   id: number;
+  /** Draft plans: why the mark's drawing validation holds the release (markGates), null = clear / not checked. */
+  drawingGate?: string | null;
   orderId: number;
   poNumber: string;
   client: string | null;

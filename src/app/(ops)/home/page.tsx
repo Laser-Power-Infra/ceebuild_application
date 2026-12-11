@@ -17,6 +17,7 @@ import { STAGES, stepsDone } from '@/lib/ui/journey';
 import { dayDate, inrShort, mtOf, relDays } from '@/lib/ui/format';
 import { Icon } from '@/components/hub/Icon';
 import { DrillTile } from '@/components/hub/Drill';
+import { exceptionsToClear } from '@/modules/exceptions/server/list';
 import { drillHref } from '@/lib/ui/drill';
 import { Screen, PageHead, Primary, Card, TileBox, Ring, TodoRow, Chip, SegBar, Mod, Empty, RuleTag, asOfInfo, type Status } from '@/components/hub/ui';
 import { BomChip } from '@/components/BomChip';
@@ -125,6 +126,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
     money ? safe(unbilledTile(), 'Unbilled dispatch', warn) : Promise.resolve(null),
     safe(rollingTile(), 'RM due this week', warn),
   ]);
+  // Exceptions to clear (management 11-12-2026, HO / Admin): blocks with a resolution path, one list.
+  const exc = admin || hubRole === 'management' ? await exceptionsToClear(role).catch(() => null) : null;
   const health = await dataHealth(staleDays, stock?.lastCount ?? null).catch(() => []);
 
   const pend = kpi(data.kpis, 'pendingMt');
@@ -316,6 +319,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           >
             <span className="delta">{appr.n} rule break{appr.n === 1 ? '' : 's'}</span>
             {appr.escalated > 0 && <Chip s="red">{appr.escalated} escalated</Chip>}
+          </DrillTile>
+        )}
+        {exc && (
+          <DrillTile
+            {...t}
+            label="Exceptions to clear"
+            value={exc.warnings.length && !exc.rows.length ? '–' : String(exc.rows.length)}
+            drill="/home/exceptions?from=/home"
+            asOf={today}
+            src="Late entries, store-lot NABL, supply holds, interim values, restore requests"
+            info={<>Blocks that need HO / Admin: {exc.rows.length}. {exc.warnings.length ? `Not loaded: ${exc.warnings.join(', ')}.` : ''} Each opens its resolve form; every resolution is logged.</>}
+          >
+            {exc.rows.some((x) => x.requestId) && <span className="delta">{exc.rows.filter((x) => x.requestId).length} request(s) to decide</span>}
           </DrillTile>
         )}
         {money && (

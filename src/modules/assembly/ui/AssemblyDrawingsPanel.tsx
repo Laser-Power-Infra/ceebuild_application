@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
 import { todayYmd } from '@/lib/approvals/register';
-import { assemblyWorkspaceAction, confirmSupplyAction, generateAssemblyDrawingsAction, markAdsSentAction, setLinesPrefixAction, validateAssemblyDrawingAction } from '@/app/actions/assembly';
+import { assemblyWorkspaceAction, generateAssemblyDrawingsAction, markAdsSentAction, setLinesPrefixAction, validateAssemblyDrawingAction } from '@/app/actions/assembly';
 import { Badge } from '@/modules/rm/ui/parts';
 import type { AdFileView, AssemblyWorkspace } from '../server/service';
 import { SheetTagger } from './SheetTagger';
@@ -254,13 +254,6 @@ function LinesTable({ ws, edit, onChanged }: { ws: AssemblyWorkspace; edit: bool
     setPicked([]);
     onChanged();
   };
-  const confirm = async (pieceId: number) => {
-    const ref = prompt('Client\'s written confirmation (letter / mail ref.):');
-    if (!ref) return;
-    const r = await confirmSupplyAction(pieceId, ref);
-    if (!r.success) return setError(r.error);
-    onChanged();
-  };
   return (
     <div className="flex flex-col gap-1">
       {edit && (
@@ -303,11 +296,10 @@ function LinesTable({ ws, edit, onChanged }: { ws: AssemblyWorkspace; edit: bool
                   {l.supplyHold ? (
                     <span className="flex flex-col">
                       <span className="font-bold text-red-700">DISCLAIMER – excluded until the client confirms</span>
-                      {edit && (
-                        <button type="button" className="self-start text-[11px] text-blue-700 underline" onClick={() => void confirm(l.pieceId)}>
-                          Client confirmed…
-                        </button>
-                      )}
+                      {/* Management 11-12-2026: the release (lines + qty, confirmation) is recorded on the Holds tab, HO approves. */}
+                      <a className="self-start text-[11px] text-blue-700 underline" href={`/orders/${ws.orderId}?tab=holds`}>
+                        Client confirmed → Holds tab
+                      </a>
                     </span>
                   ) : l.supplyConfirmRef ? (
                     <span className="text-emerald-700">confirmed: {l.supplyConfirmRef}</span>

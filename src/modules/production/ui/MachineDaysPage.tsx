@@ -25,7 +25,7 @@ const NO_WEIGHT_COLS: AlertColumn<NoWeightRow>[] = [
 const TONE = { red: 'bg-rose-100 text-rose-900', amber: 'bg-amber-50 text-amber-900', none: '' } as const;
 
 /** Machine plan – next 5 days (Puja 06-12-2026): machines × working days, load vs capacity; click a cell for its orders. */
-export function MachineDaysPage({ data, error }: { data: MachineDayPlan | null; error: string }) {
+export function MachineDaysPage({ data, error, machinesHref = null, settingsHref = null }: { data: MachineDayPlan | null; error: string; machinesHref?: string | null; settingsHref?: string | null }) {
   const [open, setOpen] = useState<{ title: string; orders: CellOrder[] } | null>(null);
   // Manufacturing clearance (Puja 10-12-2026): every order in the 5-day load, MC shown – never taken out of the load.
   const planOrders = new Map((data?.machines ?? []).flatMap((m) => [...m.cells.flatMap((c) => c.orders), ...m.after.orders]).map((o) => [o.orderId, o.po]));
@@ -188,12 +188,18 @@ export function MachineDaysPage({ data, error }: { data: MachineDayPlan | null; 
               Not assessed – {x.label}: no working machine and no capacity in Execution settings ({n0(x.pcs)} pcs{x.kg > 0 ? `, ${mt(x.kg)}` : ''}, {x.orders} order(s)).
             </div>
           ))}
+          {data.noCapacity.length > 0 && (
+            <div>
+              Fix: {machinesHref ? <a className="font-semibold text-blue-700 underline" href={machinesHref}>Machine master →</a> : 'machine master (Admin)'}
+              {settingsHref ? <> · <a className="font-semibold text-blue-700 underline" href={settingsHref}>Execution settings →</a></> : null}
+            </div>
+          )}
           {data.skipped.map((x) => (
             <div key={x.code}>
               Left out – {x.code} {x.name}: {x.reason}.
             </div>
           ))}
-          {data.draftBoms.length > 0 && <div>BOM not validated – not in the load: {data.draftBoms.length} order(s).</div>}
+          {data.draftBoms.length > 0 && <div>BOM not validated – not in the load: {data.draftBoms.length} order(s). <a className="font-semibold text-blue-700 underline" href="/factory/production-plan?tab=bom">Validate BOMs →</a></div>}
         </div>
       )}
     </div>

@@ -911,8 +911,15 @@ async function plansView(where: Prisma.DailyPlanWhereInput): Promise<PlanView[]>
   const jobs = await jobAllocationsFor(plans.flatMap((p) => p.cards.flatMap((c) => c.ops.map((o) => o.id)))).catch(() => null);
   const holes = await cardHoles(plans.flatMap((p) => p.cards));
   const combinedRef = await cardCombinedRefs(plans.flatMap((p) => p.cards));
+  // Release gate shown before Release (same markGates check as releasePlan), only for plans still in DRAFT.
+  const draftLines = plans.filter((p) => p.status === 'DRAFT').flatMap((p) => p.cards.flatMap((c) => c.lines));
+  const dGates = draftLines.length ? await markGates(draftLines.map((l) => ({ orderId: l.orderId, markNo: l.markNo }))).catch(() => null) : null;
   return plans.map((p) => {
-    const cards = p.cards.map((c) => cardView(c, made, refs, parts, jobs, holes, combinedRef));
+    const cards = p.cards.map((c) => {
+      const v = cardView(c, made, refs, parts, jobs, holes, combinedRef);
+      if (p.status !== 'DRAFT' || !dGates) return v;
+      return { ...v, lines: v.lines.map((l) => { const g = dGates.get(`${l.orderId}|${upper(l.markNo)}`); return { ...l, drawingGate: g?.ok === false ? g.reason : null }; }) };
+    });
     return {
       id: p.id,
       planNo: p.planNo,
@@ -1175,10 +1182,11 @@ export async function orderMarkStages(orderId: number, opts: { forGalv?: boolean
  * Date (default today, back-entry allowed) + shift, operator, material source (default from the bar
  * of the card) and an optional photo are stored on the entry (Puja build guide 01-12-2026 msg 3).
  */
-export async function saveEntry(i: Record<string, unknown>, user: AuthUser, photo: EntryPhoto | null = null, scrap: StageScrapExtra | null = null) {
+export async function saveEntry(i: Record<string, unknown>, user: AuthUser, photo: EntryPhoto | null = null, scrap: StageScrapExtra | null = null, lateApproved = false) {
   const cardLineId = Number(i.cardLineId);
   if (!Number.isSafeInteger(cardLineId) || cardLineId <= 0) throw new UserError('Card line missing.');
-  const head = await resolveLabour(header(i));
+  // `lateApproved` comes only from an approved LATE_ENTRY request (never from the form): the 60-day limit is lifted.
+  const head = await resolveLabour(header(i, lateApproved));
   const out = await prisma.$transaction(
     async (tx) => {
       // No duplicate entry (05-12-2026): the same card line + operation + machine + qty just saved = double tap.
@@ -1246,9 +1254,9 @@ export async function fillEntryKg(): Promise<number> {
 
 export type EntryPhoto = { key: string | null; name: string };
 
-function header(i: Record<string, unknown>): EntryHeader {
+function header(i: Record<string, unknown>, lateApproved = false): EntryHeader {
   try {
-    return parseEntryHeader(i, istToday());
+    return parseEntryHeader(i, istToday(), lateApproved ? Number.POSITIVE_INFINITY : undefined);
   } catch (e) {
     throw new UserError((e as Error).message);
   }

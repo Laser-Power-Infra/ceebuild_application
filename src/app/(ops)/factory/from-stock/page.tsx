@@ -7,6 +7,7 @@ import { SatyaTabs } from '@/modules/satya/ui/SatyaTabs';
 import { TemplateHeader } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { LineWiseApproval } from '@/modules/tmpl/ui/LineWiseApproval';
+import { fixHref } from '@/lib/ui/fixHref';
 
 export const metadata = { title: 'Start from Stock · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -22,7 +23,7 @@ export default async function Page() {
       {can(role, 'production.view') && <SatyaTabs active="from-stock" />}
       <TemplateHeader screen={S.id} title={S.title} sub="Open (free) stock matched to open orders' uncovered BOM pieces" help={S.help} notes={S.notes} />
       {isAdminRole(role) && <LineWiseApproval lines={data.pending.filter((p) => p.status === 'PENDING')} />}
-      <OpenStockPage data={data} canEdit={can(role, 'stock.edit')} />
+      <OpenStockPage data={data} canEdit={can(role, 'stock.edit')} approvalsHref={fixHref(role, '/approvals')} />
     </div>
   );
 }

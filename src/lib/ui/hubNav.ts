@@ -132,6 +132,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     L('Approvals', '/approvals', ['Approval Queue'], { only: ['office'] }),
     L('Orders overview', '/overview', ['Control Tower'], { only: [], more: true }),
     L('Things to fix', '/home/gaps', ['Fix lists', 'Gaps to fix'], { only: [], more: true }),
+    // Management 11-12-2026: blocks with a resolution path (late entry, store-lot NABL, supply hold, interim, restore).
+    L('Exceptions to clear', '/home/exceptions', ['Exceptions', 'Late entry approvals', 'Restore requests'], { only: [], more: true }),
     { ...WORKFLOW, more: true },
   ],
   // HOME – screen button "Business review" (/review = Management review)
@@ -209,6 +211,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Stage entry', '/receive?home=production', ['Production entry', 'Cutting', 'Holing / punching', 'Punching', 'Drilling', 'Bending', 'Welding / assembly', 'Annealing', 'Marking / numbering', 'Marking', 'Numbering', 'Stamping', 'Notching', 'Rework', 'Sample check', 'Production entries list', 'Production Entries list', 'Stage-wise production', 'Stage-wise Production']),
       // Puja 08-12-2026: scrap is made by the stage entries (cutting, holing, notching, rejects) – listed right after them.
       L('Scrap', '/factory/scrap', ['Scrap stock', 'Scrap sale']),
+      L('Late entry (older than 60 days)', '/production/late-entry', ['Late entry', 'Back entry']),
     ]),
     G('Plan & job cards', [
       // Puja 08-12-2026: one page with tabs instead of Release cards, Master production plan, Machine plan – next 5 days,
@@ -232,6 +235,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Stock', '/factory/stock', ['Assigned', 'Unassigned (free)', 'Unassigned', 'Offcuts', 'Ready', 'Semi-finished', 'Offcut stock (store)', 'Offcut Stock']),
       L('Physical stock check', '/receive?home=stock'),
       L('Start from stock', '/factory/from-stock', ['Start from Stock']),
+      L('Deleted stock entries', '/factory/stock/deleted', ['Restore stock entry', 'Deleted entries']),
       L('Traceability', '/stores/traceability'),
       L('Stock at job workers', '/factory/job-worker-stock'),
     ], ['Purchase & stock']),
@@ -360,6 +364,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Execution settings', '/admin/exec-settings'),
       L('Accounts settings', '/accounts/settings', ['Settings (accounts)']),
       L('Factory settings', '/factory/settings'),
+      L('Interim values', '/admin/interim-values', ['Interim settings', 'Summary settings']),
       L('Stores settings & WhatsApp outbox', '/factory/stores?tab=settings'),
       L('Freight master review', '/admin/freight-review', ['Freight review']),
       L('Scheduler (server jobs)', '/admin/scheduler', ['Scheduler']),

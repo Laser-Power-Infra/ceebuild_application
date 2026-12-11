@@ -3,6 +3,7 @@
 import { isAdminRole } from '@/lib/auth/session';
 import { SupplyHoldNote } from '@/modules/assembly/ui/SupplyHoldNote';
 import { canViewOrderTab } from '@/lib/auth/permissions';
+import { SupplyHoldsTab } from '@/modules/exceptions/ui/SupplyHoldsTab';
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { ORDER_GROUPS, filterRows, groupOf, nextAction, splitSections, type OrderGroup, type OrderSectionDef } from '@/lib/orders/orderLayout';
@@ -53,6 +54,7 @@ import { DriveTab, ExecPlanTab, FinancialTab, InspPlanTab, LdCreditTab, OrderInd
 const TABS: OrderSectionDef<OrderTab>[] = [
   { key: 'summary', label: 'Summary & still needs', group: 'overview', alwaysShow: true },
   { key: 'pending', label: 'Pending', group: 'pending', alwaysShow: true },
+  { key: 'holds', label: 'Holds (supply – client confirmation)', group: 'pending' },
   { key: 'setup', label: 'Order set-up / contract review', group: 'overview', alwaysShow: true },
   { key: 'financial', label: 'Financial status', group: 'financial', alwaysShow: true },
   // Puja 05-12-2026: every document of the contract in folders / tiles (first in Documents).
@@ -405,6 +407,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
         )}
         {tab === 'qap' && <QapTab orderId={order.id} role={role} />}
         {tab === 'qa' && <QaComplianceTab orderId={order.id} role={role} />}
+        {tab === 'holds' && <SupplyHoldsTab orderId={order.id} role={role} />}
         {tab === 'mails' && <MailThreadsTab orderId={order.id} role={role} />}
         {tab === 'mapping' && <MappingTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'approvals' && <ApprovalRegisterTab orderId={order.id} role={role} />}

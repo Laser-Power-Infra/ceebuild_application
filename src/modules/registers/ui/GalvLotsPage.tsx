@@ -359,7 +359,11 @@ function ZincIssues({ data, canEdit, money, run }: { data: GalvOverview; canEdit
           {money && <input aria-label="Rate Rs per kg" className={fieldCls} placeholder="Rate Rs/kg" value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} />}
           <select aria-label="Against lot" className={fieldCls} value={f.outChallanId} onChange={(e) => setF({ ...f, outChallanId: e.target.value })}>
             <option value="">Against lot (optional)</option>
-            {lots.map((l) => <option key={l.id} value={l.id}>{l.challanNo} · {l.date} · PO {l.poNumber}</option>)}
+            {lots.map((l) => {
+              // One zinc issue per lot (galvLots.ts): a lot that already has zinc is shown, not pickable (returns: no lot).
+              const had = data.zincIssues.find((z) => z.outChallanId === l.id && z.kg > 0);
+              return <option key={l.id} value={l.id} disabled={!!had && Number(f.kg) > 0}>{l.challanNo} · {l.date} · PO {l.poNumber}{had ? ` – zinc already issued ${had.date} (correct that entry)` : ''}</option>;
+            })}
           </select>
           <input aria-label="Lot reference" className={fieldCls} placeholder="Lot / challan ref" value={f.lotRef} onChange={(e) => setF({ ...f, lotRef: e.target.value })} />
           <input aria-label="Document no" className={fieldCls} placeholder="Issue slip / challan no." value={f.docNo} onChange={(e) => setF({ ...f, docNo: e.target.value })} />
