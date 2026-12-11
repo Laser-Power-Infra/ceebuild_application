@@ -117,6 +117,13 @@ export function ApprovalRequestsPage({ role }: { role: string }) {
                     <td className="px-2 py-1">
                       {r.typeLabel}
                       {r.type === 'CUTTING_REVIEW' && <div><Link className="text-blue-700 hover:underline" href="/factory/production-plan?tab=review">Review report (before / after per bar)</Link></div>}
+                      {r.type === 'DRAWING_PACK' && Array.isArray(r.payload.files) && (
+                        <div className="flex flex-col">
+                          {(r.payload.files as { label?: string; fileId?: number }[]).filter((f) => Number(f.fileId) > 0).map((f) => (
+                            <a key={f.fileId} className="text-blue-700 hover:underline" href={`/api/drawings/open?id=${f.fileId}`} target="_blank" rel="noreferrer">{f.label ?? `File #${f.fileId}`}</a>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="px-2 py-1">{r.orderId ? <Link className="text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.order}</Link> : '–'}</td>
                     <td className="max-w-xs px-2 py-1">{r.summary}</td>

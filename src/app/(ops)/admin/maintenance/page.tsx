@@ -170,6 +170,18 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 </td>
                 <td className="flex flex-col items-end gap-1 py-1">
                   {r.hasReport && <a className="text-blue-700 underline" href={`${ACTION}/report/${r.id}`}>Report (xlsx)</a>}
+                  {r.files.length > 0 && (
+                    <details className="text-right">
+                      <summary className="cursor-pointer text-blue-700">{r.files.length} file(s)</summary>
+                      <ul className="mt-1 flex flex-col items-end gap-0.5">
+                        {r.files.map((f) => (
+                          <li key={f}>
+                            <a className="text-blue-700 underline" href={`${ACTION}/file/${r.id}?name=${encodeURIComponent(f)}`} target="_blank" rel="noreferrer">{f}</a>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   {r.mode === 'APPLY' && r.status !== 'RUNNING' && !r.undoneAt && (
                     <form method="post" action={ACTION} className="flex items-center gap-1">
                       <input type="hidden" name="op" value="undo" />

@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS', 'ENTRY_DELETE', 'FIRST_OFF_BLANK', 'CUTTING_REVIEW', 'LATE_ENTRY', 'SUPPLY_RELEASE', 'ENTRY_RESTORE', 'BOM_REVISION'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS', 'ENTRY_DELETE', 'FIRST_OFF_BLANK', 'CUTTING_REVIEW', 'LATE_ENTRY', 'SUPPLY_RELEASE', 'ENTRY_RESTORE', 'BOM_REVISION', 'DRAWING_PACK'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -44,6 +44,9 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   ENTRY_RESTORE: 'Restore a deleted stock entry',
   // Rule 232 (Puja 11-12-2026): a newer approved drawing (from mail) differs from the ✓ Correct BOM – Puja approves BOM Rev n+1.
   BOM_REVISION: 'Approve BOM revision – newer approved drawing differs from the ✓ Correct BOM',
+  // Rule 247 (Puja 11-12-2026): part drawings + shop assembly + GA reference of an order (DRAWING_PACK_1112) – Approve =
+  // Released for production (older revisions Superseded, kept); Reject = remark, nothing released.
+  DRAWING_PACK: 'Release drawing pack (part drawings, shop assembly, GA) for production',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -151,6 +154,9 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
     case 'BOM_REVISION':
       if (!posInt(p.checkId)) return 'The drawing revision check is missing.';
       return null;
+    case 'DRAWING_PACK':
+      if (!Array.isArray(p.partFileIds) && !(p.packFileIds && typeof p.packFileIds === 'object')) return 'The drawing pack files are missing.';
+      return null;
   }
 }
 
@@ -212,6 +218,11 @@ export function requestSummary(type: RequestType, p: P): string {
     }
     case 'ENTRY_RESTORE':
       return `Restore stock #${txt(p.refId)} – ${txt(p.details)}`.slice(0, 300);
+    case 'DRAWING_PACK': {
+      // Same text as packRequestSummary (src/lib/fabdrawing/drawingPack.ts), kept here so this file stays light.
+      const holds = Array.isArray(p.holdMarks) ? p.holdMarks.length : Number(p.holdMarks) || 0;
+      return `PO ${txt(p.poNumber)}${txt(p.docketNo) ? ` (${txt(p.docketNo)})` : ''}: drawing pack r${txt(p.rev) || '?'} – ${Number(p.parts) || 0} part page(s), ${Number(p.sa) || 0} shop assembly sheet(s), ${Number(p.ga) || 0} GA sheet(s); ${Number(p.openCount) || 0} open point(s) TO CONFIRM; ${holds} mark(s) on hold – drawing${p.advance ? ' · ADVANCE (no MC / PO)' : ''}`.slice(0, 300);
+    }
     case 'BOM_REVISION': {
       const d = Array.isArray(p.diffs) ? (p.diffs as unknown[]).map(String) : [];
       return `PO ${txt(p.poNumber)}: drawing ${txt(p.drawingNo)} rev ${txt(p.revision)} – ${txt(p.count) || d.length} BOM difference(s): ${d.slice(0, 3).join('; ')}${d.length > 3 ? ' …' : ''}`.slice(0, 300);
