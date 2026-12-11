@@ -13,6 +13,7 @@ import { nablOpenLots } from '@/modules/qa/server/service';
 import { getPlanSettings } from '@/modules/settings/server';
 import { getSatyaSettings } from './settings';
 import { cutPieceUse } from '@/lib/factory/readyParts';
+import { keepForOf } from '@/lib/factory/galvReuse1112';
 import { sourceWords } from '@/lib/rm/stockFirst';
 import type { OpenStockData } from '../types';
 import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
@@ -53,7 +54,8 @@ async function loadSources(): Promise<(StockSource & { label: string })[]> {
     // Finished parts ([FINISHED]) only for the same mark, [ON HOLD] rows never (Puja 09-12-2026, readyParts.ts).
     const use = cutPieceUse(c.note);
     if (nos <= 0 || use === 'HOLD') continue;
-    out.push({ kind: 'CUT_PIECE', id: c.id, sectionKey: c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, nos, partCode: c.partCode, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, markNo: c.markNo, use, label: `${use === 'SAME_MARK' ? 'Finished part' : 'Cut piece'} #${c.id} ${c.sectionLabel ?? c.sectionKey} ${c.lengthMm} mm${c.markNo ? ` ${c.markNo}` : ''}${c.partCode ? ` ${c.partCode}` : ''}` });
+    // [KEEP FOR …] (GALV sheet rows for UPCL NC26Y-00008 / NC26Y-00016, Puja 11-12-2026): never matched to another order.
+    out.push({ kind: 'CUT_PIECE', id: c.id, sectionKey: c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, nos, partCode: c.partCode, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, markNo: c.markNo, use, keepFor: keepForOf(c.note), label: `${use === 'SAME_MARK' ? 'Finished part' : 'Cut piece'} #${c.id} ${c.sectionLabel ?? c.sectionKey} ${c.lengthMm} mm${c.markNo ? ` ${c.markNo}` : ''}${c.partCode ? ` ${c.partCode}` : ''}` });
   }
   return out;
 }
@@ -193,26 +195,35 @@ export async function applyAllocation(orderId: number, p: Record<string, unknown
   const ids = (Array.isArray(p.allocationIds) ? p.allocationIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
   const result = await prisma.$transaction(
     async (tx) => {
-      const rows = await tx.stockAllocation.findMany({ where: { id: { in: ids }, orderId, status: 'PENDING' } });
+      // Lines that take source pieces first: a line with bars = 0 shares the pieces another line of the request took.
+      const rows = (await tx.stockAllocation.findMany({ where: { id: { in: ids }, orderId, status: 'PENDING' } })).sort((x, y) => y.bars - x.bars || x.id - y.id);
       if (!rows.length) throw new UserError('No pending allocation lines.');
       const done: string[] = [];
       const skipped: string[] = [];
       const indentNo = `IND-${orderId}-STOCK`;
+      const takenSources = new Set<number>();
       for (const a of rows) {
         if (a.sourceKind === 'CUT_PIECE') {
+          // Source pieces taken = bars (GALV_REUSE_1112, Puja 11-12-2026: one galvanised 1445 mm piece re-cut into
+          // 10 FH-1 + 1 FLP-2 – the FLP-2 line has bars 0, the same pieces). Every earlier line has bars = pcs.
+          const used = Math.max(0, a.bars);
           const c = await tx.cutPieceStock.findUnique({ where: { id: a.sourceId } });
-          if (!c || !c.active || c.pcs < a.pcs) {
+          if (!c || (used > 0 && (!c.active || c.pcs < used)) || (used === 0 && !takenSources.has(c.id))) {
             skipped.push(`#${a.id} cut piece no longer in stock`);
             await tx.stockAllocation.update({ where: { id: a.id }, data: { status: 'REJECTED', decidedAt: new Date() } });
             continue;
           }
-          const left = c.pcs - a.pcs;
-          await tx.cutPieceStock.update({ where: { id: c.id }, data: { pcs: left, active: left > 0, updatedAt: new Date() } });
-          await tx.editLog.create({ data: { tableName: 'cut_piece_stock', recordId: c.id, fieldName: 'pcs', oldValue: String(c.pcs), newValue: `${left} (${a.pcs} allocated to order ${orderId} mark ${a.markNo}, allocation #${a.id})`, ...auditUser(admin) } });
+          if (used > 0) {
+            const left = c.pcs - used;
+            await tx.cutPieceStock.update({ where: { id: c.id }, data: { pcs: left, active: left > 0, updatedAt: new Date() } });
+            await tx.editLog.create({ data: { tableName: 'cut_piece_stock', recordId: c.id, fieldName: 'pcs', oldValue: String(c.pcs), newValue: `${left} (${used === a.pcs ? `${a.pcs}` : `${used} source pc(s) → ${a.pcs} pcs`} allocated to order ${orderId} mark ${a.markNo}, allocation #${a.id})`, ...auditUser(admin) } });
+            takenSources.add(c.id);
+          }
           const m = await cuttingMachine(tx, a.sectionKey);
           const finished = cutPieceUse(c.note) === 'SAME_MARK';
+          const recut = a.sourceLengthMm !== a.cutLengthMm;
           if (m) {
-            const pe = await tx.productionEntry.create({ data: { orderId, entryDate: new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z'), machineId: m.id, operation: m.operation, markNo: up(a.markNo), pieces: a.pcs, remarks: `From stock (${finished ? 'finished part' : 'cut piece'} #${c.id}, allocation #${a.id}) – no cutting done; physical verification pending`, createdById: admin.id, createdByName: admin.name, sectionKey: a.sectionKey, lengthMm: a.cutLengthMm } });
+            const pe = await tx.productionEntry.create({ data: { orderId, entryDate: new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z'), machineId: m.id, operation: m.operation, markNo: up(a.markNo), pieces: a.pcs, remarks: `From stock (${finished ? 'finished part' : 'cut piece'} #${c.id}${recut ? ` ${a.sourceLengthMm} mm → ${a.cutLengthMm} mm` : ''}, allocation #${a.id}) – ${recut ? 're-cut / trim on the rework item' : 'no cutting done'}; physical verification pending`, createdById: admin.id, createdByName: admin.name, sectionKey: a.sectionKey, lengthMm: a.cutLengthMm } });
             await tx.editLog.create({ data: { tableName: 'production_entries', recordId: pe.id, fieldName: 'FROM_STOCK', oldValue: null, newValue: `allocation #${a.id}`, ...auditUser(admin) } });
           } else skipped.push(`#${a.id} ${a.markNo}: no active cutting machine in the machine master – pieces reserved and netted off the RM indent, but not yet counted as cut in the daily plan`);
         } else {
