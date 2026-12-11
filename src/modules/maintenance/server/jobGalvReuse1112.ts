@@ -16,6 +16,9 @@
 //           a pending stock assign = PROVISIONAL line, none = shortfall (never invented); G-1 only when the old
 //           OZ26826-003 G-1 work on 6000 bars is complete. An earlier same-date DRAFT of these orders is superseded
 //           (closed, kept for the record); released plans, issued indents and mapped stock are never touched.
+//  Dry run #106 fixes: the sheet's bare sizes are read by the section master (galvSection – "bare size 50X6 → FLAT50X6",
+//  else SECTION TO VERIFY with the reason); every plan-mark lookup goes through planLines / matchPlanMark (KESCo FH-1 =
+//  type lines 1-FH-1 + 3-FH-1, split in BOM order up to each line's open qty, full mark + BOM piece on every row).
 //  Undo (maintenance.ts → undoGalvReuse): pending requests, allocations, plan log, rework items, stock rows no allocation
 //  uses and the run's plans (nothing entered) go; superseded drafts / rework items come back from the run's copy.
 import type { Client as PgClient } from 'pg';
@@ -34,10 +37,14 @@ import {
   REV1_DATE,
   REV1_TEXT,
   UPCL_FLAG,
+  SECTION_FLAG,
   barPatterns,
   galvRef,
   galvRefToken,
+  galvSection,
   keptOut,
+  matchPlanMark,
+  openOverLines,
   overrideHit,
   parseGalvCsv,
   parseOverride,
@@ -47,11 +54,13 @@ import {
   rowWeight,
   sectionMatch,
   skipReason,
+  splitOverLines,
   stockNote,
   upclPosOf,
   type BriefOrder,
   type CutBrief,
   type GalvRow,
+  type PlanMarkMatch,
   type ReuseBrief,
   type ReuseLineOut,
 } from '@/lib/factory/galvReuse1112';
@@ -69,6 +78,12 @@ export const GALV_REUSE_INPUT_HELP = `override=GALV-SrNo-346 APP-FCH-2 (line ref
 type Row = Record<string, unknown>;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const up = (s: unknown) => String(s ?? '').trim().toUpperCase();
+/** "a: 3 · b: 1" – texts with their row count, most first. */
+const countText = (xs: string[]) => {
+  const m = new Map<string, number>();
+  for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1);
+  return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t, n]) => `${t}: ${n}`).join(' · ');
+};
 
 interface CpRow {
   id: number;
@@ -90,6 +105,10 @@ interface ImportRow {
   reason: string;
   flags: string[];
   key: string | null;
+  /** Key of the sheet text without the bare-size rule ("50X6") – short-form matches (register rows, BOM angle). */
+  rawKey: string | null;
+  /** How the section was read ("bare size 50X6 → FLAT50X6 by the section master") / why it stays to verify. */
+  sectionNote: string | null;
   kg: number | null;
   kgBasis: string;
   upcl: string[];
@@ -165,99 +184,9 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
   if (!buf) return { Summary: [...summary, { Item: 'Result', Value: `Upload ${GALV_FILE} first (Admin › Maintenance, the box next to the file)` }], Schema: schemaSheet() };
   const parsed = parseGalvCsv(buf.toString('utf8'));
   if (!parsed.columns) return { Summary: [...summary, { Item: 'Result', Value: 'Header row not found (Sr No, Mark No, Section, Qty …) in the first 15 rows – nothing done' }], Schema: schemaSheet() };
-  const loadCp = () =>
-    q<CpRow>(`SELECT id, section_key, section_label, grade, length_mm, pcs, mark_no, note, active, created_by_name, location FROM cut_piece_stock ORDER BY id`);
-  let cps = await loadCp();
-  const approvedBars = new Map(
-    (await q<{ source_id: number; bars: number }>(`SELECT source_id, coalesce(sum(bars), 0)::int AS bars FROM stock_allocations WHERE source_kind = 'CUT_PIECE' AND status = 'APPROVED' GROUP BY 1`)).map((r) => [Number(r.source_id), Number(r.bars)]),
-  );
-  const importRows: ImportRow[] = [];
-  const seenSr = new Map<string, number>();
-  const dupLoaded = new Map<number, number>();
-  let blank = 0;
-  for (const r of parsed.rows) {
-    if (r.blank) {
-      blank++;
-      continue;
-    }
-    const key = keyOf(r.section);
-    const known = !!key && master.has(key);
-    const upcl = upclPosOf(r.mappedAgainst);
-    const w = rowWeight(r, kgpmOf(key));
-    const kept = keptOut(key, r.lengthMm);
-    // Kept out of reuse (Puja 11-12-2026) is written on the row too, so the Stock page shows it.
-    const base: Omit<ImportRow, 'action' | 'reason' | 'rowId'> = { r, flags: [...rowFlags(r, { sectionKnown: known }), ...(kept ? [kept] : [])], key, kg: w.kg, kgBasis: w.basis, upcl, kept };
-    const skip = skipReason(r) ?? (r.srNo && seenSr.has(r.srNo) ? `Sr No ${r.srNo} repeated (first on line ${seenSr.get(r.srNo)}) – this row not loaded` : null);
-    if (r.srNo && !seenSr.has(r.srNo)) seenSr.set(r.srNo, r.line);
-    if (skip) {
-      importRows.push({ ...base, action: 'SKIPPED', reason: skip, rowId: null });
-      continue;
-    }
-    const own = cps.find((c) => String(c.note ?? '').includes(galvRefToken(r.srNo!)));
-    if (own) {
-      importRows.push({ ...base, action: 'LOADED', reason: `already loaded by this job – row #${own.id} (${own.pcs} pcs now${own.active ? '' : ', inactive'})`, rowId: own.id });
-      continue;
-    }
-    const dup =
-      r.mark && r.lengthMm
-        ? cps.find((c) => !String(c.note ?? '').includes(GALV_JOB_TAG) && markKey(c.mark_no) === markKey(r.mark) && Number(c.length_mm) === r.lengthMm && !!sectionMatch(keyOf(c.section_key), key))
-        : undefined;
-    if (dup) {
-      const loaded = Number(dup.pcs) + (approvedBars.get(dup.id) ?? 0);
-      const sofar = (dupLoaded.get(dup.id) ?? 0) + (r.qty ?? 0);
-      dupLoaded.set(dup.id, sofar);
-      const who = String(dup.note ?? '').includes('ABS_PARTS_REUSE_0912') ? 'ABS_PARTS_REUSE_0912' : (dup.created_by_name ?? '–');
-      const more = sofar > loaded ? `; the sheet shows ${sofar} pcs, ${loaded} loaded there – extra NOT loaded (verify at count)` : '';
-      if (more) base.flags.push('MORE ON THE SHEET THAN LOADED – verify at count');
-      importRows.push({ ...base, action: 'IN_REGISTER', reason: `already in the cut-piece register: row #${dup.id} (${who}; ${dup.pcs} pcs now, ${approvedBars.get(dup.id) ?? 0} allocated)${more}`, rowId: dup.id });
-      continue;
-    }
-    importRows.push({ ...base, action: 'INSERT', reason: apply && steps.import ? 'loaded' : 'to load', rowId: null });
-  }
 
-  // apply: the new rows
-  if (apply && steps.import) {
-    const ins = importRows.filter((x) => x.action === 'INSERT');
-    if (ins.length)
-      await prisma.$transaction(
-        async (tx) => {
-          for (const x of ins) {
-            const r = x.r;
-            const note = stockNote(r, { flags: x.flags, kg: x.kg, kgBasis: x.kgBasis, upcl: x.upcl });
-            const c = await tx.cutPieceStock.create({
-              data: { sectionKey: x.key ?? up(r.section).replace(/\s+/g, ''), sectionLabel: r.section, grade: (x.key ? master.get(x.key)?.grade : null) ?? null, lengthMm: r.lengthMm && r.lengthMm > 0 ? Math.round(r.lengthMm) : 0, pcs: r.qty!, markNo: r.mark, physicalVerificationPending: true, location: r.location, note, createdByName: user!.name },
-            });
-            x.rowId = c.id;
-            await log(tx, 'cut_piece_stock', c.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ source: GALV_SOURCE, sourceRef: galvRef(r.srNo!), mark: r.mark, section: r.section, lengthMm: r.lengthMm, pcs: r.qty, location: r.location, kg: x.kg, kgBasis: x.kgBasis, finish: 'Galvanised', flags: x.flags, job: GALV_JOB_TAG }));
-          }
-        },
-        { timeout: 180_000, maxWait: 10_000 },
-      );
-    cps = await loadCp();
-  }
-  for (const x of importRows) {
-    if (x.action === 'SKIPPED') nd('1 Import', `line ${x.r.line} Sr No ${x.r.srNo ?? '–'} ${x.r.mark ?? ''}`, x.reason);
-    if (x.kept && x.action !== 'SKIPPED') nd('1 Import (kept out of reuse)', `${galvRef(x.r.srNo ?? '')} ${x.r.mark ?? ''} ${x.r.section} × ${x.r.lengthMm ?? '–'}`, x.kept);
-  }
-  const importSheet: Row[] = importRows.map((x) => ({
-    Line: x.r.line, 'Sr No': x.r.srNo, 'Source ref': x.r.srNo ? galvRef(x.r.srNo) : '–', Action: x.action === 'INSERT' ? (apply && steps.import ? 'inserted' : 'insert') : x.action === 'SKIPPED' ? 'skipped' : 'already loaded', Reason: x.reason,
-    'Mark no.': x.r.mark ?? '', Section: x.r.section, 'Section key': x.key ?? '–', 'Length mm': x.r.lengthMm ?? (x.r.lengthText ? `"${x.r.lengthText}"` : ''), Qty: x.r.qty ?? '', Location: x.r.location ?? '', 'Weight kg': x.kg ?? '', 'Weight basis': x.kgBasis,
-    Flags: x.flags.join(', '), 'Kept out of reuse': x.kept ?? '', 'Stock row': x.rowId ? `#${x.rowId}` : '', Remarks: rowRemarks(x.r),
-  }));
-  const loadedNow = importRows.filter((x) => x.action === 'INSERT');
-  summary.push(
-    { Item: '1 Import – sheet rows', Value: `${parsed.rows.length - blank} rows (+ ${blank} blank) under the header on line ${parsed.headerLine}; columns: ${parsed.columns.notes.length} "(Claude)" note column(s)${parsed.columns.mapped < 0 ? ' – "CAN BE MAPPED AGAINST" not found' : ''}` },
-    { Item: `1 Import – ${apply && steps.import ? 'imported' : 'to import'}`, Value: `${loadedNow.length} row(s), ${loadedNow.reduce((a, x) => a + (x.r.qty ?? 0), 0)} pcs, ${r3(loadedNow.reduce((a, x) => a + (x.kg ?? 0), 0))} kg (rows without a weight: ${loadedNow.filter((x) => x.kg === null).length})` },
-    { Item: '1 Import – already loaded', Value: `${importRows.filter((x) => x.action === 'LOADED').length} by this job, ${importRows.filter((x) => x.action === 'IN_REGISTER').length} already in the cut-piece register (ABS_PARTS_REUSE_0912 / earlier loads)` },
-    { Item: '1 Import – skipped', Value: `${importRows.filter((x) => x.action === 'SKIPPED').length} (sheet "Import", reasons)` },
-    {
-      Item: '1 Import – flagged',
-      Value: [MEASURE_FLAG, 'SECTION TO VERIFY', UPCL_FLAG, 'NO MARK – identify at count', 'MORE ON THE SHEET THAN LOADED – verify at count'].map((f) => `${f}: ${importRows.filter((x) => x.action !== 'SKIPPED' && x.flags.includes(f)).length}`).join(' · '),
-    },
-  );
-  if (!steps.import) summary.push({ Item: '1 Import', Value: 'not in steps= – nothing loaded (allocations use only rows already loaded)' });
-
-  // ================================================================ orders, BOM, open qty
+  // ================================================================ orders, BOM (read first: the reuse plan's BOM section checks the sheet's bare sizes)
+  const orderSummary: Row[] = [];
   const orderRows = await q<{ id: number; po_number: string; cancel_status: string | null; k: string }>(
     `SELECT id, po_number, cancel_status, ${poNoKeySql('po_number')} AS k FROM orders WHERE ${poNoKeySql('po_number')} = ANY($1::text[]) ORDER BY id`,
     [BRIEF_ORDERS.KESCO.key, BRIEF_ORDERS.ASSAM.key, 'OZ26826003'],
@@ -268,11 +197,11 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
     const live = orderRows.filter((o) => o.k === b.key && !o.cancel_status);
     const o = live.find((x) => x.id === b.id) ?? live[0];
     if (!o) {
-      summary.push({ Item: `Order ${b.id} (${b.po})`, Value: 'NOT FOUND (or cancelled) – its steps are not done' });
+      orderSummary.push({ Item: `Order ${b.id} (${b.po})`, Value: 'NOT FOUND (or cancelled) – its steps are not done' });
       nd('2 / 3', `${b.label} ${b.po}`, 'order not found / cancelled');
       continue;
     }
-    if (o.id !== b.id) summary.push({ Item: `Order ${b.po}`, Value: `found as order ${o.id} (brief: order ${b.id}) – order ${o.id} used` });
+    if (o.id !== b.id) orderSummary.push({ Item: `Order ${b.po}`, Value: `found as order ${o.id} (brief: order ${b.id}) – order ${o.id} used` });
     orders.set(k, { id: o.id, po: o.po_number });
   }
   const oz = orderRows.find((o) => o.k === 'OZ26826003' && !o.cancel_status) ?? null;
@@ -295,9 +224,124 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
   }
   for (const [k, o] of orders) {
     const u = uploadOf.get(o.id);
-    summary.push({ Item: `BOM of ${BRIEF_ORDERS[k].label} ${o.po} (order ${o.id})`, Value: u ? `${u.file_name ?? `upload ${u.id}`} – ${u.status === 'CORRECT' ? '✓ Correct (validated)' : `${u.status} – not validated: allocations checked against it, no cutting card until it is validated`}` : 'NO BOM – nothing can be allocated or carded' });
+    orderSummary.push({ Item: `BOM of ${BRIEF_ORDERS[k].label} ${o.po} (order ${o.id})`, Value: u ? `${u.file_name ?? `upload ${u.id}`} – ${u.status === 'CORRECT' ? '✓ Correct (validated)' : `${u.status} – not validated: allocations checked against it, no cutting card until it is validated`}` : 'NO BOM – nothing can be allocated or carded' });
+  }
+  const NO_MATCH: PlanMarkMatch<BomLine> = { how: 'NONE', lines: [], differ: null };
+  /**
+   * BOM lines a plan mark names – the one lookup for every plan mark of the job (Step 2 allocations, Balance, Step 3 card):
+   * the exact mark first, else the KESCo type lines "<digits>-<mark>" (1-FH-1 / 3-FH-1 for FH-1). Supply-hold lines are left
+   * out unless `withHold` (Balance shows the BOM qty as before).
+   */
+  const planLines = (orderId: number | null | undefined, mark: string, withHold = false): PlanMarkMatch<BomLine> =>
+    orderId ? matchPlanMark(mark, (bomOf.get(orderId) ?? []).filter((l) => withHold || !l.hold)) : NO_MATCH;
+  // Section the reuse plan takes a GALV sheet row as (BOM section of its first mark): a bare size the master reads otherwise
+  // (75X6 → FLAT75X6 while A3 is the angle 75x75x6) stays SECTION TO VERIFY.
+  const expectOf = new Map<string, { key: string; why: string }>();
+  for (const b of REUSE_BRIEF) {
+    if (b.kind !== 'GALV' || !b.srNo) continue;
+    const l = planLines(orders.get(b.order)?.id, b.cuts[0].mark).lines[0];
+    if (l?.sectionKey) expectOf.set(String(b.srNo), { key: l.sectionKey, why: `Puja's reuse plan takes Sr No ${b.srNo} for ${b.cuts[0].mark} (BOM ${l.mark}, section ${l.sectionKey})` });
   }
 
+  const loadCp = () =>
+    q<CpRow>(`SELECT id, section_key, section_label, grade, length_mm, pcs, mark_no, note, active, created_by_name, location FROM cut_piece_stock ORDER BY id`);
+  let cps = await loadCp();
+  const approvedBars = new Map(
+    (await q<{ source_id: number; bars: number }>(`SELECT source_id, coalesce(sum(bars), 0)::int AS bars FROM stock_allocations WHERE source_kind = 'CUT_PIECE' AND status = 'APPROVED' GROUP BY 1`)).map((r) => [Number(r.source_id), Number(r.bars)]),
+  );
+  const importRows: ImportRow[] = [];
+  const seenSr = new Map<string, number>();
+  const dupLoaded = new Map<number, number>();
+  let blank = 0;
+  for (const r of parsed.rows) {
+    if (r.blank) {
+      blank++;
+      continue;
+    }
+    // Bare sizes (50X6, 75X40, 100X50X6) read by the section master; anything else not in the master = SECTION TO VERIFY.
+    const sec = galvSection(r.section, idx, { inMaster: (k) => master.has(k), lengthMm: r.lengthMm, expect: r.srNo ? expectOf.get(r.srNo) : null });
+    const key = sec.key;
+    const known = sec.known && !!key && master.has(key);
+    const upcl = upclPosOf(r.mappedAgainst);
+    const w = rowWeight(r, kgpmOf(key));
+    const kept = keptOut(key, r.lengthMm) ?? (sec.rawKey && sec.rawKey !== key ? keptOut(sec.rawKey, r.lengthMm) : null);
+    // Kept out of reuse (Puja 11-12-2026) is written on the row too, so the Stock page shows it.
+    const base: Omit<ImportRow, 'action' | 'reason' | 'rowId'> = { r, flags: [...rowFlags(r, { sectionKnown: known }), ...(kept ? [kept] : [])], key, rawKey: sec.rawKey, sectionNote: sec.note, kg: w.kg, kgBasis: w.basis, upcl, kept };
+    const skip = skipReason(r) ?? (r.srNo && seenSr.has(r.srNo) ? `Sr No ${r.srNo} repeated (first on line ${seenSr.get(r.srNo)}) – this row not loaded` : null);
+    if (r.srNo && !seenSr.has(r.srNo)) seenSr.set(r.srNo, r.line);
+    if (skip) {
+      importRows.push({ ...base, action: 'SKIPPED', reason: skip, rowId: null });
+      continue;
+    }
+    const own = cps.find((c) => String(c.note ?? '').includes(galvRefToken(r.srNo!)));
+    if (own) {
+      importRows.push({ ...base, action: 'LOADED', reason: `already loaded by this job – row #${own.id} (${own.pcs} pcs now${own.active ? '' : ', inactive'})`, rowId: own.id });
+      continue;
+    }
+    const dup =
+      r.mark && r.lengthMm
+        ? cps.find((c) => !String(c.note ?? '').includes(GALV_JOB_TAG) && markKey(c.mark_no) === markKey(r.mark) && Number(c.length_mm) === r.lengthMm && !!(sectionMatch(keyOf(c.section_key), key) || sectionMatch(keyOf(c.section_key), sec.rawKey)))
+        : undefined;
+    if (dup) {
+      const loaded = Number(dup.pcs) + (approvedBars.get(dup.id) ?? 0);
+      const sofar = (dupLoaded.get(dup.id) ?? 0) + (r.qty ?? 0);
+      dupLoaded.set(dup.id, sofar);
+      const who = String(dup.note ?? '').includes('ABS_PARTS_REUSE_0912') ? 'ABS_PARTS_REUSE_0912' : (dup.created_by_name ?? '–');
+      const more = sofar > loaded ? `; the sheet shows ${sofar} pcs, ${loaded} loaded there – extra NOT loaded (verify at count)` : '';
+      if (more) base.flags.push('MORE ON THE SHEET THAN LOADED – verify at count');
+      importRows.push({ ...base, action: 'IN_REGISTER', reason: `already in the cut-piece register: row #${dup.id} (${who}; ${dup.pcs} pcs now, ${approvedBars.get(dup.id) ?? 0} allocated)${more}`, rowId: dup.id });
+      continue;
+    }
+    importRows.push({ ...base, action: 'INSERT', reason: apply && steps.import ? 'loaded' : 'to load', rowId: null });
+  }
+
+  // apply: the new rows
+  if (apply && steps.import) {
+    const ins = importRows.filter((x) => x.action === 'INSERT');
+    if (ins.length)
+      await prisma.$transaction(
+        async (tx) => {
+          for (const x of ins) {
+            const r = x.r;
+            const note = stockNote(r, { flags: x.flags, kg: x.kg, kgBasis: x.kgBasis, upcl: x.upcl, sectionNote: x.sectionNote });
+            const c = await tx.cutPieceStock.create({
+              data: { sectionKey: x.key ?? up(r.section).replace(/\s+/g, ''), sectionLabel: r.section, grade: (x.key ? master.get(x.key)?.grade : null) ?? null, lengthMm: r.lengthMm && r.lengthMm > 0 ? Math.round(r.lengthMm) : 0, pcs: r.qty!, markNo: r.mark, physicalVerificationPending: true, location: r.location, note, createdByName: user!.name },
+            });
+            x.rowId = c.id;
+            await log(tx, 'cut_piece_stock', c.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ source: GALV_SOURCE, sourceRef: galvRef(r.srNo!), mark: r.mark, section: r.section, sectionKey: x.key, sectionRead: x.sectionNote, lengthMm: r.lengthMm, pcs: r.qty, location: r.location, kg: x.kg, kgBasis: x.kgBasis, finish: 'Galvanised', flags: x.flags, job: GALV_JOB_TAG }));
+          }
+        },
+        { timeout: 180_000, maxWait: 10_000 },
+      );
+    cps = await loadCp();
+  }
+  for (const x of importRows) {
+    if (x.action === 'SKIPPED') nd('1 Import', `line ${x.r.line} Sr No ${x.r.srNo ?? '–'} ${x.r.mark ?? ''}`, x.reason);
+    if (x.kept && x.action !== 'SKIPPED') nd('1 Import (kept out of reuse)', `${galvRef(x.r.srNo ?? '')} ${x.r.mark ?? ''} ${x.r.section} × ${x.r.lengthMm ?? '–'}`, x.kept);
+  }
+  const importSheet: Row[] = importRows.map((x) => ({
+    Line: x.r.line, 'Sr No': x.r.srNo, 'Source ref': x.r.srNo ? galvRef(x.r.srNo) : '–', Action: x.action === 'INSERT' ? (apply && steps.import ? 'inserted' : 'insert') : x.action === 'SKIPPED' ? 'skipped' : 'already loaded', Reason: x.reason,
+    'Mark no.': x.r.mark ?? '', Section: x.r.section, 'Section key': x.key ?? '–', 'Section read': x.sectionNote ?? '', 'Length mm': x.r.lengthMm ?? (x.r.lengthText ? `"${x.r.lengthText}"` : ''), Qty: x.r.qty ?? '', Location: x.r.location ?? '', 'Weight kg': x.kg ?? '', 'Weight basis': x.kgBasis,
+    Flags: x.flags.join(', '), 'Kept out of reuse': x.kept ?? '', 'Stock row': x.rowId ? `#${x.rowId}` : '', Remarks: rowRemarks(x.r),
+  }));
+  const loadedNow = importRows.filter((x) => x.action === 'INSERT');
+  summary.push(
+    { Item: '1 Import – sheet rows', Value: `${parsed.rows.length - blank} rows (+ ${blank} blank) under the header on line ${parsed.headerLine}; columns: ${parsed.columns.notes.length} "(Claude)" note column(s)${parsed.columns.mapped < 0 ? ' – "CAN BE MAPPED AGAINST" not found' : ''}` },
+    { Item: `1 Import – ${apply && steps.import ? 'imported' : 'to import'}`, Value: `${loadedNow.length} row(s), ${loadedNow.reduce((a, x) => a + (x.r.qty ?? 0), 0)} pcs, ${r3(loadedNow.reduce((a, x) => a + (x.kg ?? 0), 0))} kg (rows without a weight: ${loadedNow.filter((x) => x.kg === null).length})` },
+    { Item: '1 Import – already loaded', Value: `${importRows.filter((x) => x.action === 'LOADED').length} by this job, ${importRows.filter((x) => x.action === 'IN_REGISTER').length} already in the cut-piece register (ABS_PARTS_REUSE_0912 / earlier loads)` },
+    { Item: '1 Import – skipped', Value: `${importRows.filter((x) => x.action === 'SKIPPED').length} (sheet "Import", reasons)` },
+    {
+      Item: '1 Import – flagged',
+      Value: [MEASURE_FLAG, SECTION_FLAG, UPCL_FLAG, 'NO MARK – identify at count', 'MORE ON THE SHEET THAN LOADED – verify at count'].map((f) => `${f}: ${importRows.filter((x) => x.action !== 'SKIPPED' && x.flags.includes(f)).length}`).join(' · '),
+    },
+    { Item: '1 Import – bare sizes read by the section master', Value: countText(importRows.filter((x) => x.action !== 'SKIPPED' && x.flags.every((f) => f !== SECTION_FLAG) && x.rawKey !== x.key).map((x) => `${x.rawKey} → ${x.key}`)) || 'none' },
+    { Item: `1 Import – ${SECTION_FLAG} (why)`, Value: countText(importRows.filter((x) => x.action !== 'SKIPPED' && x.flags.includes(SECTION_FLAG)).map((x) => x.sectionNote ?? `${x.r.section} not in the section master`)) || 'none' },
+  );
+  if (!steps.import) summary.push({ Item: '1 Import', Value: 'not in steps= – nothing loaded (allocations use only rows already loaded)' });
+
+  summary.push(...orderSummary);
+
+  // ================================================================ open qty
   // Earlier same-date drafts of these orders (Step 3) – their card pieces count as open again once superseded.
   const sameDate = orderIds.length
     ? await q<{ plan_id: number; plan_no: string; status: string; note: string | null; created_by: string | null; mine: boolean; other_orders: number; entries: number; lines: number }>(
@@ -342,15 +386,29 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
     }
     openOf.set(o.id, m);
   }
-  const bomMmOf = (orderId: number) => {
-    const m = new Map<string, number[]>();
+  /**
+   * BOM lengths + open qty a reuse line sees per mark key: the order's own marks, plus every plan mark that only has type
+   * lines (FH-1 → 1-FH-1 + 3-FH-1): their common BOM length and the open qty summed over the lines.
+   */
+  const lineView = (orderId: number, marks: string[]) => {
+    const bomMm = new Map<string, number[]>();
     for (const b of bomOf.get(orderId) ?? []) {
       if (b.hold) continue;
       const k = markKey(b.mark);
-      m.set(k, [...(m.get(k) ?? []), b.lengthMm]);
+      bomMm.set(k, [...(bomMm.get(k) ?? []), b.lengthMm]);
     }
-    return m;
+    const own = openOf.get(orderId) ?? new Map<string, number | null>();
+    const open = new Map(own);
+    for (const mk of marks) {
+      const mt = planLines(orderId, mk);
+      if (mt.how !== 'TYPE') continue;
+      bomMm.set(markKey(mk), [...new Set(mt.lines.map((l) => l.lengthMm))]);
+      open.set(markKey(mk), openOverLines(mt.lines.map((l) => own.get(markKey(l.mark)))));
+    }
+    return { bomMm, open };
   };
+  /** "1-FH-1 262 + 3-FH-1 40" – the BOM lines a plan mark's pieces go to. */
+  const splitText = (ts: { line: BomLine; pcs: number }[]) => ts.map((t) => `${t.line.mark} ${t.pcs}`).join(' + ');
 
   // ================================================================ STEP 2 – reuse allocations
   const heldOf = new Map(
@@ -428,30 +486,38 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
     src: SrcPick;
     out: ReuseLineOut;
     status: string;
-    bomPieceOf: Map<string, BomLine>;
+    /** Plan mark key → its BOM lines: the one chosen line (exact mark) or the type lines (1-FH-1, 3-FH-1 …). */
+    bomPieceOf: Map<string, { how: PlanMarkMatch<BomLine>['how']; lines: BomLine[] }>;
+    /** PROPOSED: plan mark key → pieces per BOM line (type lines split in BOM order up to each line's open qty). */
+    split: Map<string, { line: BomLine; pcs: number }[]>;
   }
   const planned: PlannedLine[] = [];
   for (const b of REUSE_BRIEF) {
     const o = orders.get(b.order) ?? null;
-    const bomLines = o ? (bomOf.get(o.id) ?? []) : [];
-    const bomPieceOf = new Map<string, BomLine>();
+    const bomPieceOf: PlannedLine['bomPieceOf'] = new Map();
+    const markProblems: string[] = [];
     for (const c of b.cuts) {
-      const ls = bomLines.filter((l) => markKey(l.mark) === markKey(c.mark) && !l.hold);
-      const l = ls.find((x) => c.cutMm !== null && x.lengthMm === c.cutMm) ?? ls[0];
-      if (l) bomPieceOf.set(markKey(c.mark), l);
+      const mt = planLines(o?.id, c.mark);
+      if (mt.how === 'EXACT') bomPieceOf.set(markKey(c.mark), { how: 'EXACT', lines: [mt.lines.find((x) => c.cutMm !== null && x.lengthMm === c.cutMm) ?? mt.lines[0]] });
+      else if (mt.how === 'TYPE') {
+        bomPieceOf.set(markKey(c.mark), { how: 'TYPE', lines: mt.lines });
+        if (mt.differ) markProblems.push(`${c.mark}: ${mt.differ} – blocked, never guessed`);
+      }
     }
-    const bomKey = bomPieceOf.get(markKey(b.cuts[0].mark))?.sectionKey ?? null;
+    const bomKey = bomPieceOf.get(markKey(b.cuts[0].mark))?.lines[0]?.sectionKey ?? null;
     const src = sourceOf(b, bomKey);
     const prev = priorLine.get(b.ref);
     const avail = src.rows.reduce((a, r) => a + r.free, 0);
     const sourceMm = b.kind === 'BARS' ? b.sourceMm : src.rows.length ? src.rows[0].lengthMm : null;
+    const view = o ? lineView(o.id, b.cuts.map((c) => c.mark)) : { bomMm: new Map<string, number[]>(), open: new Map<string, number | null>() };
     const out = planReuseLine({
       brief: b,
       sourceMm,
       available: src.rows.length ? avail : null,
       sourceProblem: !o ? 'order not found' : prev && ['PENDING', 'APPLYING', 'APPROVED'].includes(prev.status) ? `already requested by this job – request #${prev.id} ${prev.status.toLowerCase()}` : prev && ['REJECTED', 'WITHDRAWN'].includes(prev.status) ? `Puja ${prev.status.toLowerCase()} request #${prev.id}${prev.remark ? ` (${prev.remark})` : ''} – not proposed again` : src.problem,
-      bomMm: o ? bomMmOf(o.id) : new Map(),
-      open: o ? (openOf.get(o.id) ?? new Map()) : new Map(),
+      bomMm: view.bomMm,
+      open: view.open,
+      markProblem: markProblems.length ? markProblems.join('; ') : null,
       kerfMm: kerf,
       override: overrideHit(ov.refs, [b.ref, ...b.cuts.map((c) => c.mark)]) ? ov.reason : null,
       keptOut: src.kept ?? (src.sectionKey ? keptOut(src.sectionKey, sourceMm) : null),
@@ -460,9 +526,21 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
       orderNote: BRIEF_ORDERS[b.order].galvanisedNote,
     });
     // Sequential: the open qty / free pieces this line takes are gone for the next lines.
+    const split: PlannedLine['split'] = new Map();
     if (out.status === 'PROPOSED' && o) {
       const m = openOf.get(o.id)!;
-      for (const x of out.marks) m.set(markKey(x.mark), (m.get(markKey(x.mark)) ?? 0) - x.pcs);
+      for (const x of out.marks) {
+        const bp = bomPieceOf.get(markKey(x.mark));
+        if (!bp?.lines.length) continue;
+        let ts: { line: BomLine; pcs: number }[];
+        if (bp.how === 'TYPE') {
+          const sp = splitOverLines(x.pcs, bp.lines.map((l) => m.get(markKey(l.mark))));
+          ts = bp.lines.map((line, j) => ({ line, pcs: sp.parts[j] })).filter((t) => t.pcs > 0);
+          if (sp.left > 0) out.mismatches.push(`${x.mark}: ${sp.left} pcs over the open qty of ${bp.lines.map((l) => l.mark).join(' / ')} – not allocated`);
+        } else ts = [{ line: bp.lines[0], pcs: x.pcs }];
+        split.set(markKey(x.mark), ts);
+        for (const t of ts) m.set(markKey(t.line.mark), (m.get(markKey(t.line.mark)) ?? 0) - t.pcs);
+      }
       let left = out.sourcePcs;
       for (const r of src.rows) {
         const t = Math.min(left, r.free);
@@ -471,14 +549,23 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
       }
     }
     const status = out.status === 'PROPOSED' ? 'Proposed – awaiting Puja approval' : out.status === 'ASSIGNED' ? 'Already assigned – no request (cut on Rev 1)' : out.status === 'HOLD' ? 'HOLD' : 'Blocked';
-    planned.push({ b, order: o, src, out, status, bomPieceOf });
+    planned.push({ b, order: o, src, out, status, bomPieceOf, split });
     if (out.status === 'BLOCKED' || out.status === 'HOLD') nd('2 Allocation', `${b.ref} → ${BRIEF_ORDERS[b.order].po} ${b.cuts.map((c) => c.mark).join(' + ')}`, `${out.status === 'HOLD' ? 'HOLD' : 'blocked'}: ${out.why}`);
   }
   const allocSheet: Row[] = planned.map((p) => ({
     Ref: p.b.ref, Order: `${BRIEF_ORDERS[p.b.order].label} ${p.order?.po ?? BRIEF_ORDERS[p.b.order].po}`, Source: p.src.label || p.b.section, 'Source rows': p.src.rows.map((r) => `${r.label}: ${r.free} free`).join('; ') || '–',
     'Source mm': p.src.rows[0]?.lengthMm ?? p.b.sourceMm, 'Source pcs (brief)': p.b.sourcePcs, 'Source pcs used': p.out.sourcePcs,
     'Per source piece': p.out.marks.map((m) => `${m.per} × ${m.mark} ${m.cutMm}`).join(' + ') || p.b.cuts.map((c) => `${c.per} × ${c.mark} ${c.cutMm ?? 'BOM'}`).join(' + '),
-    'Pieces → new mark': p.out.marks.map((m) => `${m.mark} ${m.pcs}`).join(', '), 'Offcut per piece mm': p.out.offcutMm, 'Offcut %': p.out.offcutPct, 'As is': p.out.asIs ? 'yes' : '',
+    'Pieces → new mark': p.out.marks.map((m) => `${m.mark} ${m.pcs}`).join(', '),
+    'BOM lines': p.b.cuts
+      .map((c) => {
+        const bp = p.bomPieceOf.get(markKey(c.mark));
+        const ts = p.split.get(markKey(c.mark));
+        if (ts?.length) return `${c.mark} → ${splitText(ts)}`;
+        return bp ? `${c.mark} → ${bp.lines.map((l) => l.mark).join(' + ')}${bp.how === 'TYPE' ? ' (type lines)' : ''}` : `${c.mark} → not on the BOM`;
+      })
+      .join('; '),
+    'Offcut per piece mm': p.out.offcutMm, 'Offcut %': p.out.offcutPct, 'As is': p.out.asIs ? 'yes' : '',
     Status: p.status, Why: p.out.why ?? '', Checks: p.out.checks.join(' · '), 'Mismatch vs brief': p.out.mismatches.join(' · '),
   }));
 
@@ -488,10 +575,22 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
     const m = openOf.get(o.id)!;
     const marks = [...new Set([...REUSE_BRIEF.filter((b) => b.order === k).flatMap((b) => b.cuts.map((c) => c.mark)), ...CUT_BRIEF.filter((c) => c.order === k).flatMap((c) => c.marks.map((x) => x.mark))])];
     for (const mk of marks) {
-      const reuse = planned.filter((p) => p.order?.id === o.id && p.out.status === 'PROPOSED').flatMap((p) => p.out.marks).filter((x) => markKey(x.mark) === markKey(mk)).reduce((a, x) => a + x.pcs, 0);
-      const after = m.get(markKey(mk));
-      const bq = (bomOf.get(o.id) ?? []).filter((l) => markKey(l.mark) === markKey(mk));
-      balSheet.push({ Order: `${BRIEF_ORDERS[k].label} ${o.po}`, Mark: mk, 'BOM qty': bq.length ? (bq.every((l) => l.qty === null) ? 'not set' : bq.reduce((a, l) => a + (l.qty ?? 0), 0)) : 'not on the BOM', 'BOM length': [...new Set(bq.map((l) => l.lengthMm))].join(' / '), 'Open before (cut, cards, allocations off)': after === null || after === undefined ? '–' : after + reuse, 'Reuse proposed now': reuse, 'Open after reuse': after ?? '–' });
+      // One row per BOM line the plan mark names (exact mark, or each type line 1-FH-1 / 3-FH-1).
+      const mt = planLines(o.id, mk, true);
+      const rows = mt.how === 'TYPE' ? mt.lines.map((l) => ({ label: `${mk} → ${l.mark}`, key: markKey(l.mark) })) : [{ label: mk, key: markKey(mk) }];
+      for (const row of rows) {
+        const reuse = planned
+          .filter((p) => p.order?.id === o.id && p.out.status === 'PROPOSED')
+          .flatMap((p) => [...p.split.values()].flat())
+          .filter((t) => markKey(t.line.mark) === row.key)
+          .reduce((a, t) => a + t.pcs, 0);
+        const after = m.get(row.key);
+        const bq = (bomOf.get(o.id) ?? []).filter((l) => markKey(l.mark) === row.key);
+        balSheet.push({
+          Order: `${BRIEF_ORDERS[k].label} ${o.po}`, Mark: row.label, 'BOM qty': bq.length ? (bq.every((l) => l.qty === null) ? 'not set' : bq.reduce((a, l) => a + (l.qty ?? 0), 0)) : 'not on the BOM', 'BOM length': [...new Set(bq.map((l) => l.lengthMm))].join(' / '),
+          'Open before (cut, cards, allocations off)': after === null || after === undefined ? '–' : after + reuse, 'Reuse proposed now': reuse, 'Open after reuse': after ?? '–', Note: mt.differ ?? (mt.how === 'TYPE' ? `type line of ${mk} (pieces split in BOM order up to each line's open qty)` : ''),
+        });
+      }
     }
   }
 
@@ -508,29 +607,43 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
       const payloadLines: Row[] = [];
       for (const p of lines) {
         let left = p.out.sourcePcs;
+        // Pieces still to place per plan mark + BOM line (type lines: the split of the plan, in BOM order).
+        const rem = new Map(p.out.marks.map((m) => [markKey(m.mark), (p.split.get(markKey(m.mark)) ?? []).map((t) => t.pcs)] as const));
         for (const r of p.src.rows) {
           if (left <= 0) break;
           if (!r.id) continue;
           const take = Math.min(left, r.free);
           left -= take;
-          p.out.marks.forEach((m, i) => {
-            const bl = p.bomPieceOf.get(markKey(m.mark))!;
-            const sk = bl.sectionKey ?? p.src.sectionKey ?? up(p.b.section).replace(/\s+/g, '');
-            const kgpm = kgpmOf(sk);
-            mine.push({
-              orderId: o.id, poNumber: o.po, bomPieceId: bl.id, markNo: bl.mark, partCode: null, cutLengthMm: m.cutMm, sourceKind: 'CUT_PIECE', sourceId: r.id!, sourceLengthMm: r.lengthMm, sectionKey: sk,
-              // Source pieces taken by the first mark; the other marks of the same pieces take none (bars 0).
-              bars: i === 0 ? take : 0, pcs: m.per * take, kg: kgpm ? r3((kgpm * m.cutMm * m.per * take) / 1000) : null, leftoverMm: p.out.offcutMm, grade: r.grade, heatNo: null, nablOpen: false, verificationPending: true,
-              sourceLabel: `${p.b.ref} ${r.label} ${p.b.section} × ${r.lengthMm}`,
-            });
-          });
+          // Source pieces taken by the first row; the other rows of the same pieces (other marks / type lines) take none (bars 0).
+          let barsGiven = false;
+          for (const m of p.out.marks) {
+            const ts = p.split.get(markKey(m.mark)) ?? [];
+            const rs = rem.get(markKey(m.mark)) ?? [];
+            let want = m.per * take;
+            for (let j = 0; j < ts.length && want > 0; j++) {
+              const give = Math.min(want, rs[j]);
+              if (give <= 0) continue;
+              rs[j] -= give;
+              want -= give;
+              const bl = ts[j].line;
+              const sk = bl.sectionKey ?? p.src.sectionKey ?? up(p.b.section).replace(/\s+/g, '');
+              const kgpm = kgpmOf(sk);
+              mine.push({
+                orderId: o.id, poNumber: o.po, bomPieceId: bl.id, markNo: bl.mark, partCode: null, cutLengthMm: m.cutMm, sourceKind: 'CUT_PIECE', sourceId: r.id!, sourceLengthMm: r.lengthMm, sectionKey: sk,
+                bars: barsGiven ? 0 : take, pcs: give, kg: kgpm ? r3((kgpm * m.cutMm * give) / 1000) : null, leftoverMm: p.out.offcutMm, grade: r.grade, heatNo: null, nablOpen: false, verificationPending: true,
+                sourceLabel: `${p.b.ref} ${r.label} ${p.b.section} × ${r.lengthMm}${bl.mark !== m.mark ? ` (plan mark ${m.mark})` : ''}`,
+              });
+              barsGiven = true;
+            }
+            if (want > 0) applied.push({ Step: '2 Request', Ref: p.b.ref, Result: `${want} pcs of ${m.mark} from ${r.label} found no BOM line with open qty – not allocated` });
+          }
         }
         if (left > 0) applied.push({ Step: '2 Request', Ref: p.b.ref, Result: `${left} source pc(s) not on a stock row (sheet row not loaded?) – not allocated` });
-        payloadLines.push({ ref: p.b.ref, source: p.src.label, sourcePcs: p.out.sourcePcs, marks: p.out.marks, offcutMm: p.out.offcutMm, offcutPct: p.out.offcutPct, checks: p.out.checks, mismatches: p.out.mismatches });
+        payloadLines.push({ ref: p.b.ref, source: p.src.label, sourcePcs: p.out.sourcePcs, marks: p.out.marks, bomLines: p.out.marks.map((m) => ({ mark: m.mark, lines: (p.split.get(markKey(m.mark)) ?? []).map((t) => ({ mark: t.line.mark, bomPieceId: t.line.id, pcs: t.pcs })) })), offcutMm: p.out.offcutMm, offcutPct: p.out.offcutPct, checks: p.out.checks, mismatches: p.out.mismatches });
       }
       if (!mine.length) continue;
       const pcs = mine.reduce((a, x) => a + x.pcs, 0);
-      const reason = `Reuse plan 11-12-2026 (Puja, ${GALV_JOB_TAG}) for ${o.po}: ${lines.map((p) => `${p.b.ref} ${p.out.sourcePcs} pc(s) → ${p.out.marks.map((m) => `${m.mark} ${m.pcs}`).join(' + ')} (offcut ${p.out.offcutMm} mm / ${p.out.offcutPct} %${p.out.checks.length ? `; ${p.out.checks.join('; ')}` : ''})`).join(' · ')}. Puja decides – on approval the pieces count as cut (From stock) and come off the indent; re-cut / trim / checks on the rework items.`.slice(0, 1000);
+      const reason = `Reuse plan 11-12-2026 (Puja, ${GALV_JOB_TAG}) for ${o.po}: ${lines.map((p) => `${p.b.ref} ${p.out.sourcePcs} pc(s) → ${p.out.marks.map((m) => `${m.mark} ${m.pcs}${p.bomPieceOf.get(markKey(m.mark))?.how === 'TYPE' ? ` (${splitText(p.split.get(markKey(m.mark)) ?? [])})` : ''}`).join(' + ')} (offcut ${p.out.offcutMm} mm / ${p.out.offcutPct} %${p.out.checks.length ? `; ${p.out.checks.join('; ')}` : ''})`).join(' · ')}. Puja decides – on approval the pieces count as cut (From stock) and come off the indent; re-cut / trim / checks on the rework items.`.slice(0, 1000);
       try {
         const r = await raiseAllocationRequest(o.id, mine, reason, au!, { job: GALV_JOB_TAG, pujaDecides: `Puja decides – galvanised / stock pieces reuse plan 11-12-2026 (${BRIEF_ORDERS[k].label})`, lines: payloadLines });
         reqOf.set(k, r.requestId);
@@ -539,24 +652,29 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
         applied.push({ Step: '2 Request', Ref: lines.map((p) => p.b.ref).join(', '), Result: `NOT raised: ${(e as Error).message}` });
         continue;
       }
-      // Rework items (Factory › Rework, Reassign · modify): one per line + mark – starts when Puja approves.
+      // Rework items (Factory › Rework, Reassign · modify): one per line + mark (type lines: one per BOM line, full mark
+      // 1-FH-1 / 3-FH-1) – starts when Puja approves.
       const reqId = reqOf.get(k)!;
       for (const p of lines)
-        for (const m of p.out.marks) {
-          const n = Number((await q<{ n: number | null }>(`SELECT max(substring(item_no from '[0-9]+$')::int) AS n FROM rework_items WHERE item_no ~ '^RWK-[0-9]+$'`))[0]?.n ?? 0) + 1;
-          const stepsTxt = [
-            p.out.asIs ? 'use as is' : `re-cut ${p.src.rows[0]?.lengthMm ?? p.b.sourceMm} mm → ${p.out.marks.map((x) => `${x.per} × ${x.cutMm} (${x.mark})`).join(' + ')} (kerf ${kerf} mm, offcut ${p.out.offcutMm} mm per piece)`,
-            ...p.out.checks,
-            'QC hole pattern vs the order drawing → drill / re-drill if needed',
-            p.b.order === 'KESCO' ? 'paint over galvanising' : 'zinc-rich touch-up on cut ends / new holes',
-            'marking by metal tag / paint (no punching on a galvanised surface)',
-          ];
-          const w = await prisma.reworkItem.create({
-            data: { itemNo: `RWK-${String(n).padStart(4, '0')}`, kind: 'REASSIGN_MODIFY', orderId: o.id, markNo: up(m.mark).slice(0, 40), pieces: m.pcs, weightKg: kgpmOf(p.bomPieceOf.get(markKey(m.mark))?.sectionKey ?? null) ? r3(((kgpmOf(p.bomPieceOf.get(markKey(m.mark))!.sectionKey) ?? 0) * m.cutMm * m.pcs) / 1000) : null, description: `Reuse plan 11-12-2026 (Puja): ${m.pcs} pcs ${m.mark} from ${p.src.label} (${p.b.ref}). ${stepsTxt.map((s, i) => `${i + 1}. ${s}`).join(' → ')}. Stock allocation request #${reqId}. [${GALV_JOB_TAG}]`.slice(0, 1000), createdByName: user!.name },
-          });
-          await log(prisma, 'rework_items', w.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ itemNo: w.itemNo, kind: 'REASSIGN_MODIFY', po: o.po, mark: m.mark, pieces: m.pcs, request: reqId, ref: p.b.ref }));
-          applied.push({ Step: '2 Rework item', Ref: p.b.ref, Result: `${w.itemNo} OPEN – ${o.po} ${m.mark} ${m.pcs} pcs (starts when Puja approves request #${reqId})` });
-        }
+        for (const m0 of p.out.marks)
+          for (const t of p.split.get(markKey(m0.mark)) ?? []) {
+            const typed = p.bomPieceOf.get(markKey(m0.mark))?.how === 'TYPE';
+            const m = { mark: typed ? t.line.mark : m0.mark, pcs: t.pcs, cutMm: m0.cutMm };
+            const sk = t.line.sectionKey;
+            const n = Number((await q<{ n: number | null }>(`SELECT max(substring(item_no from '[0-9]+$')::int) AS n FROM rework_items WHERE item_no ~ '^RWK-[0-9]+$'`))[0]?.n ?? 0) + 1;
+            const stepsTxt = [
+              p.out.asIs ? 'use as is' : `re-cut ${p.src.rows[0]?.lengthMm ?? p.b.sourceMm} mm → ${p.out.marks.map((x) => `${x.per} × ${x.cutMm} (${x.mark})`).join(' + ')} (kerf ${kerf} mm, offcut ${p.out.offcutMm} mm per piece)`,
+              ...p.out.checks,
+              'QC hole pattern vs the order drawing → drill / re-drill if needed',
+              p.b.order === 'KESCO' ? 'paint over galvanising' : 'zinc-rich touch-up on cut ends / new holes',
+              'marking by metal tag / paint (no punching on a galvanised surface)',
+            ];
+            const w = await prisma.reworkItem.create({
+              data: { itemNo: `RWK-${String(n).padStart(4, '0')}`, kind: 'REASSIGN_MODIFY', orderId: o.id, markNo: up(m.mark).slice(0, 40), pieces: m.pcs, weightKg: kgpmOf(sk) ? r3(((kgpmOf(sk) ?? 0) * m.cutMm * m.pcs) / 1000) : null, description: `Reuse plan 11-12-2026 (Puja): ${m.pcs} pcs ${m.mark}${typed ? ` (plan mark ${m0.mark})` : ''} from ${p.src.label} (${p.b.ref}). ${stepsTxt.map((s, i) => `${i + 1}. ${s}`).join(' → ')}. Stock allocation request #${reqId}. [${GALV_JOB_TAG}]`.slice(0, 1000), createdByName: user!.name },
+            });
+            await log(prisma, 'rework_items', w.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ itemNo: w.itemNo, kind: 'REASSIGN_MODIFY', po: o.po, mark: m.mark, pieces: m.pcs, request: reqId, ref: p.b.ref }));
+            applied.push({ Step: '2 Rework item', Ref: p.b.ref, Result: `${w.itemNo} OPEN – ${o.po} ${m.mark} ${m.pcs} pcs (starts when Puja approves request #${reqId})` });
+          }
     }
   }
   // Rework items of earlier runs: approved request → approved by the decider; rejected / withdrawn → cancelled.
@@ -705,25 +823,38 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
     return demOf.get(k)!;
   };
   const groupLeft = new Map<string, { available: number; provisional: number; len: number | null; text: string }>();
-  const reuseNow = (orderId: number, mark: string) => planned.filter((p) => p.order?.id === orderId && p.out.status === 'PROPOSED').flatMap((p) => p.out.marks).filter((x) => markKey(x.mark) === markKey(mark)).reduce((a, x) => a + x.pcs, 0);
+  /** Reuse proposed now on a BOM mark (key of the BOM line's own mark: exact plan mark, or a type line 1-FH-1). */
+  const reuseOn = (orderId: number, bomMarkKey: string) =>
+    planned
+      .filter((p) => p.order?.id === orderId && p.out.status === 'PROPOSED')
+      .flatMap((p) => [...p.split.values()].flat())
+      .filter((t) => markKey(t.line.mark) === bomMarkKey)
+      .reduce((a, t) => a + t.pcs, 0);
   const takenByCut = new Map<string, number>();
   if (steps.cut)
     for (const c of CUT_BRIEF) {
       const o = orders.get(c.order);
       if (!o) continue;
       const u = uploadOf.get(o.id);
-      const bom = bomOf.get(o.id) ?? [];
-      const first = bom.find((l) => markKey(l.mark) === markKey(c.marks[0].mark) && !l.hold);
+      // Plan marks → BOM lines (exact mark, else the type lines 1-FH-1 / 3-FH-1 …).
+      const mts = c.marks.map((m) => ({ m, mt: planLines(o.id, m.mark) }));
+      const first = mts[0].mt.lines[0];
       const sk = c.section ? keyOf(c.section) : (first?.sectionKey ?? null);
       const why: string[] = [];
-      for (const m of c.marks) {
-        const bl = bom.find((l) => markKey(l.mark) === markKey(m.mark) && !l.hold);
+      let blocked = false;
+      for (const { m, mt } of mts) {
+        const bl = mt.lines[0];
         if (!bl) why.push(`${m.mark} not on the BOM (or on supply hold)`);
-        else if (sk && bl.sectionKey && !sectionMatch(bl.sectionKey, sk)) why.push(`${m.mark}: BOM section ${bl.section} (${bl.sectionKey}), brief ${c.section} – BOM section used`);
+        else if (mt.differ) {
+          why.push(`${m.mark}: ${mt.differ} – blocked, never guessed`);
+          blocked = true;
+        } else if (sk && bl.sectionKey && !sectionMatch(bl.sectionKey, sk)) why.push(`${m.mark}: BOM section ${bl.section} (${bl.sectionKey}), brief ${c.section} – BOM section used`);
       }
       const secKey = first?.sectionKey ?? sk;
       const line: CutPlanLine = { c, order: o, sectionKey: secKey, barMm: c.barMm, status: 'NOT MADE', why, pieces: [], needBars: 0, planBars: 0, patterns: null, source: c.source, sources: '' };
       cutPlan.push(line);
+      // Type lines that differ: the line is blocked (listed under "Not done" with the NOT MADE lines).
+      if (blocked) continue;
       if (!secKey) {
         why.push('section not known – no card');
         continue;
@@ -771,33 +902,49 @@ export async function runGalvReuse1112(ctx: JobCtx): Promise<JobReport> {
       // Pieces: open demand (gated: first-off sample, drawing validation) less the reuse proposed now.
       const dem = await loadDem(o.id, secKey);
       const gates = await markGates(dem.map((d) => ({ orderId: d.orderId, markNo: d.markNo })));
-      for (const m of c.marks) {
-        const ds = dem.filter((d) => markKey(d.markNo) === markKey(m.mark));
-        const tk = `${o.id}|${markKey(m.mark)}`;
-        let want = m.pcs;
-        let openAll = ds.reduce((a, d) => a + d.open, 0) - (takenByCut.get(tk) ?? 0);
-        const reuse = reuseNow(o.id, m.mark);
-        openAll -= reuse;
-        if (!ds.length) {
+      for (const { m, mt } of mts) {
+        // The BOM marks of the plan mark (type lines: lowest prefix first, then BOM order), each with its open qty less the
+        // reuse proposed now and what earlier cut lines took; pieces go to them in that order up to each one's open qty.
+        const typed = mt.how === 'TYPE';
+        const groups = [...new Set(mt.lines.map((l) => markKey(l.mark)))]
+          .map((k) => {
+            const ds = dem.filter((d) => markKey(d.markNo) === k);
+            const reuse = reuseOn(o.id, k);
+            return { k, ds, reuse, open: ds.reduce((a, d) => a + d.open, 0) - (takenByCut.get(`${o.id}|${k}`) ?? 0) - reuse };
+          })
+          .filter((g) => g.ds.length);
+        if (!groups.length) {
           why.push(`${m.mark}: nothing open to cut (cut / on other cards already, or BOM qty not set)`);
           continue;
         }
-        const gt = gates.get(`${o.id}|${up(ds[0].markNo)}`);
-        if (gt && gt.ok === false) {
-          why.push(`${m.mark}: drawing not validated (${gt.reason}) – not on the card`);
-          continue;
-        }
+        const live = groups.filter((g) => {
+          const gt = gates.get(`${o.id}|${up(g.ds[0].markNo)}`);
+          if (gt && gt.ok === false) why.push(`${typed ? g.ds[0].markNo : m.mark}: drawing not validated (${gt.reason}) – not on the card`);
+          return !(gt && gt.ok === false);
+        });
+        if (!live.length) continue;
+        let want = m.pcs;
+        const openAll = live.reduce((a, g) => a + Math.max(0, g.open), 0);
+        const reuse = live.reduce((a, g) => a + g.reuse, 0);
         if (openAll < want) {
-          why.push(`${m.mark}: ${Math.max(0, openAll)} open for cutting (after ${reuse} from the reuse proposed now), brief ${want}${ds.some((d) => d.lengthMm !== d.bomLengthMm) ? '; first-off / verified blank length applies' : ''}`);
-          want = Math.max(0, openAll);
+          why.push(`${m.mark}: ${openAll} open for cutting (after ${reuse} from the reuse proposed now), brief ${want}${live.some((g) => g.ds.some((d) => d.lengthMm !== d.bomLengthMm)) ? '; first-off / verified blank length applies' : ''}`);
+          want = openAll;
         }
-        takenByCut.set(tk, (takenByCut.get(tk) ?? 0) + want);
-        for (const d of ds) {
-          if (want <= 0) break;
-          const t = Math.min(want, d.open);
-          want -= t;
-          if (t > 0) line.pieces.push({ key: d.key, mark: d.markNo, lengthMm: d.lengthMm, pcs: t, d });
+        const parts: string[] = [];
+        for (const g of live) {
+          let gw = Math.min(want, Math.max(0, g.open));
+          if (gw <= 0) continue;
+          want -= gw;
+          takenByCut.set(`${o.id}|${g.k}`, (takenByCut.get(`${o.id}|${g.k}`) ?? 0) + gw);
+          parts.push(`${g.ds[0].markNo} ${gw}`);
+          for (const d of g.ds) {
+            if (gw <= 0) break;
+            const t = Math.min(gw, d.open);
+            gw -= t;
+            if (t > 0) line.pieces.push({ key: d.key, mark: d.markNo, lengthMm: d.lengthMm, pcs: t, d });
+          }
         }
+        if (typed && parts.length) why.push(`${m.mark} → ${parts.join(' + ')} (type lines in BOM order, each up to its open qty)`);
       }
       if (!line.pieces.length) continue;
       const need = barPatterns(g.len, line.pieces, { kerfMm: kerf, endAllowanceMm: endAllow, perBar: c.perBar });

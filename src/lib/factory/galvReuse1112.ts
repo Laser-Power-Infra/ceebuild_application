@@ -13,6 +13,14 @@
 //    kerfs; above OFFCUT_MAX_PCT (2 %) of L = blocked unless the job box names the line in override=… with a reason.
 //  - Cutting order Rev 1: pieces on bars in the order given (several marks of one line share bars), kerf per cut + end
 //    allowance (plan settings), per-bar limit when Puja gave one ("2 per bar").
+//  - Sections (dry run #106): the sheet writes bare sizes ("50X6", "75X40", "100X50X6"). Two figures = "FT A×B", the
+//    section master decides FLAT / ISMC (sectionKeyWithMaster); three figures = ISA A×B×C only when that key is in the
+//    master; two sizes in one cell, both / neither type in the master, Puja's long 50x6 angles and a size the reuse plan
+//    takes as another section (75X6 for the A3 angle) stay SECTION TO VERIFY with the reason – never invented (galvSection).
+//  - Plan marks (KESCo order 26): Puja names FH-1, the BOM has the type lines 1-FH-1 / 3-FH-1 (Type A / B). A plan mark
+//    without an exact BOM line takes its "<digits>-<mark>" lines (matchPlanMark), all of one section + cut length (else
+//    blocked "type lines differ – …"); pieces are split over them in BOM order up to each line's open qty (splitOverLines).
+import { sectionKey, sectionKeyWithMaster, type SectionMasterIndex } from '@/lib/bom/parse';
 import { poNoKey } from '@/lib/orders/poNumber';
 import { markKey } from './readyParts';
 
@@ -244,7 +252,7 @@ export function rowWeight(r: Pick<GalvRow, 'weightKg' | 'lengthMm' | 'qty'>, kgP
 export const rowRemarks = (r: GalvRow) => r.notes.map((n) => `${n.label}: ${n.value}`).join(' · ');
 
 /** Note of the stock row: tags first (hold reason last before the first "|"), then the key and the facts. */
-export function stockNote(r: GalvRow, o: { flags: string[]; kg: number | null; kgBasis: string; upcl: string[] }): string {
+export function stockNote(r: GalvRow, o: { flags: string[]; kg: number | null; kgBasis: string; upcl: string[]; sectionNote?: string | null }): string {
   const tags = ['[GALVANISED]', ...(o.upcl.length ? [keepForTag(o.upcl)] : []), ...(r.lengthMm && r.lengthMm > 0 ? [] : [`[ON HOLD] ${MEASURE_FLAG} – length not on the GALV sheet${r.lengthText ? ` ("${r.lengthText}")` : ''}`])];
   const rem = rowRemarks(r);
   return [
@@ -252,6 +260,7 @@ export function stockNote(r: GalvRow, o: { flags: string[]; kg: number | null; k
     `source ${GALV_SOURCE}`,
     galvRef(r.srNo ?? ''),
     'finish Galvanised',
+    o.sectionNote ? `section: ${o.sectionNote}` : null,
     `weight ${o.kg === null ? '–' : `${o.kg} kg`} (${o.kgBasis})`,
     GALV_GRADE_TEXT,
     o.flags.length ? `flags: ${o.flags.join(', ')}` : null,
@@ -287,6 +296,136 @@ export function sectionMatch(a: string | null | undefined, b: string | null | un
   if (sx && fy && sx[1] === fy[0] && sx[2] === fy[1]) return 'SHORT';
   if (sy && fx && sy[1] === fx[0] && sy[2] === fx[1]) return 'SHORT';
   return null;
+}
+
+/** Long 50x6 pieces 2200–3240 mm: angles by Puja (11-12-2026) – kept out of reuse, never read as a flat. */
+export const longAngle50x6 = (sectionKey: string | null | undefined, lengthMm: number | null | undefined) => {
+  const k = String(sectionKey ?? '').toUpperCase();
+  const L = Number(lengthMm ?? 0);
+  return (k === 'ISA50X50X6' || k === '50X6') && L >= 2200 && L <= 3240;
+};
+
+export interface GalvSection {
+  /** Key of the stock row: the master key found, else as before (master-keyed text, else the text without spaces). */
+  key: string | null;
+  /** Key of the text without the bare-size rule ("50X6") – kept for the short-form matches (register rows, BOM angle, kept out). */
+  rawKey: string | null;
+  /** In the section master (else SECTION TO VERIFY). */
+  known: boolean;
+  /** "bare size 50X6 → FLAT50X6 by the section master", or why the row stays SECTION TO VERIFY; null = a master key as written. */
+  note: string | null;
+  /** The key came from the bare-size rule. */
+  bare: boolean;
+}
+
+const NUM = '(\\d+(?:\\.\\d+)?)';
+const BARE2 = new RegExp(`^${NUM}X${NUM}$`);
+const BARE3 = new RegExp(`^${NUM}X${NUM}X${NUM}$`);
+
+/**
+ * Section of a GALV sheet cell (dry run #106: the Section column is a bare size). A master key as written is taken as is.
+ * Two figures A×B = "FT A×B" with the section master deciding FLAT / ISMC (sectionKeyWithMaster) – both or neither type
+ * in the master = to verify; three figures A×B×C = ISA A×B×C only when that key is in the master. Two sizes in one cell,
+ * Puja's long 50x6 angles (2200–3240 mm) and a size the reuse plan takes as another section (`expect`: 75X6 for the A3
+ * angle, while the master reads FLAT75X6) stay SECTION TO VERIFY with the reason. Never invents a section.
+ */
+export function galvSection(
+  text: string | null | undefined,
+  idx: SectionMasterIndex,
+  o: { inMaster?: (key: string) => boolean; lengthMm?: number | null; expect?: { key: string; why: string } | null } = {},
+): GalvSection {
+  const t = String(text ?? '').trim();
+  if (!t) return { key: null, rawKey: null, known: false, note: null, bare: false };
+  const has = o.inMaster ?? ((k: string) => idx.has(k));
+  const raw = sectionKeyWithMaster(t, idx, { storedKey: true }) ?? t.toUpperCase().replace(/\s+/g, '');
+  if (has(raw)) return { key: raw, rawKey: raw, known: true, note: null, bare: false };
+  const stay = (note: string): GalvSection => ({ key: raw, rawKey: raw, known: false, note, bare: false });
+  const n = t.toUpperCase().replace(/[×*]/g, 'X').replace(/(\d)\s*MM\b/g, '$1').replace(/\s+/g, '');
+  if (/[\/,;&+]/.test(n)) return stay(`two sizes in one cell ("${t}") – not read, verify at count`);
+  let cand: string | null;
+  const m2 = BARE2.exec(n);
+  const m3 = BARE3.exec(n);
+  if (m2) {
+    if (longAngle50x6(raw, o.lengthMm)) return stay(`bare size ${n} at ${o.lengthMm} mm – Puja named the long 50x6 pieces (2200–3240 mm) angles: flat or angle to verify, not read as a flat`);
+    const flat = `FLAT${m2[1]}X${m2[2]}`;
+    const ch = `ISMC${m2[1]}X${m2[2]}`;
+    if (has(flat) && has(ch)) return stay(`bare size ${n}: both ${flat} and ${ch} in the section master – verify`);
+    cand = sectionKeyWithMaster(`FT ${m2[1]}X${m2[2]}`, idx);
+    if (!cand || !has(cand)) return stay(`bare size ${n}: neither ${flat} nor ${ch} in the section master`);
+  } else if (m3) {
+    cand = sectionKey(`ISA${n}`);
+    if (!cand || !has(cand)) return stay(`bare size ${n}: angle ${cand ?? `ISA${n}`} not in the section master`);
+  } else return stay(`${raw} not in the section master`);
+  if (o.expect && !sectionMatch(cand, o.expect.key) && sectionMatch(raw, o.expect.key)) return stay(`bare size ${n} would be ${cand} by the section master, but ${o.expect.why} – flat or angle to verify`);
+  return { key: cand, rawKey: raw, known: true, note: `bare size ${n} → ${cand} by the section master`, bare: true };
+}
+
+// ------------------------------------------------------------------ plan marks → BOM lines (KESCo type lines)
+
+/** "1-FH-1" → { prefix 1, rest "FH-1" } (drawing type prefix); no "<digits>-" prefix = null. */
+export function typePrefixOf(mark: string | null | undefined): { prefix: number; rest: string } | null {
+  const m = /^\s*(\d+)\s*-\s*(\S.*?)\s*$/.exec(String(mark ?? ''));
+  return m ? { prefix: Number(m[1]), rest: m[2] } : null;
+}
+
+export interface PlanMarkLine {
+  mark: string;
+  sectionKey: string | null;
+  lengthMm: number;
+}
+
+export interface PlanMarkMatch<T> {
+  /** EXACT = BOM lines of the plan mark itself; TYPE = its type lines "<digits>-<mark>"; NONE = not on the BOM. */
+  how: 'EXACT' | 'TYPE' | 'NONE';
+  /** EXACT: every line of the mark (BOM order). TYPE: one line per type mark (first in BOM order), lowest prefix first. */
+  lines: T[];
+  /** TYPE lines of another section / cut length – the plan line is blocked (never guessed). */
+  differ: string | null;
+}
+
+/**
+ * BOM lines a plan mark names (one helper for every plan-mark lookup of the job). The exact mark first (mark key, case /
+ * spaces / hyphens ignored); none = the lines whose mark is "<digits>-<plan mark>" (KESCo 1-FH-1 / 3-FH-1 for FH-1),
+ * lowest prefix first, then BOM order. They must share the section key and BOM cut length, else `differ`.
+ */
+export function matchPlanMark<T extends PlanMarkLine>(planMark: string, bom: readonly T[]): PlanMarkMatch<T> {
+  const k = markKey(planMark);
+  if (!k) return { how: 'NONE', lines: [], differ: null };
+  const exact = bom.filter((l) => markKey(l.mark) === k);
+  if (exact.length) return { how: 'EXACT', lines: exact, differ: null };
+  const typed = bom
+    .map((l, i) => ({ l, i, t: typePrefixOf(l.mark) }))
+    .filter((x) => x.t && markKey(x.t.rest) === k)
+    .sort((a, b) => a.t!.prefix - b.t!.prefix || a.i - b.i)
+    .map((x) => x.l);
+  if (!typed.length) return { how: 'NONE', lines: [], differ: null };
+  const sig = new Set(typed.map((l) => `${l.sectionKey ?? '–'}|${l.lengthMm}`));
+  const differ = sig.size > 1 ? `type lines differ – ${typed.map((l) => `${l.mark}: ${l.sectionKey ?? '–'} ${l.lengthMm}`).join(', ')}` : null;
+  const seen = new Set<string>();
+  const lines = typed.filter((l) => {
+    const mk = markKey(l.mark);
+    if (seen.has(mk)) return false;
+    seen.add(mk);
+    return true;
+  });
+  return { how: 'TYPE', lines, differ };
+}
+
+/** Pieces split over lines in order, each up to its open qty (null / negative = 0); left = pieces no line had room for. */
+export function splitOverLines(pcs: number, open: readonly (number | null | undefined)[]): { parts: number[]; left: number } {
+  let left = Math.max(0, pcs);
+  const parts = open.map((o) => {
+    const t = Math.min(left, Math.max(0, o ?? 0));
+    left -= t;
+    return t;
+  });
+  return { parts, left };
+}
+
+/** Open qty of a plan mark over its type lines (sum; null when no line has a BOM qty). */
+export function openOverLines(open: readonly (number | null | undefined)[]): number | null {
+  const set = open.filter((o): o is number => o !== null && o !== undefined);
+  return set.length ? set.reduce((a, o) => a + o, 0) : null;
 }
 
 // ------------------------------------------------------------------ reuse geometry
@@ -349,7 +488,7 @@ export function keptOut(sectionKey: string | null | undefined, lengthMm: number 
   const L = Number(lengthMm ?? 0);
   if (k === 'FLAT75X6' && L === 1350) return 'FL 75x6 × 1350 – kept for M2 (Puja 11-12-2026)';
   if (L === 2800 || L === 2680) return `${L} mm post piece – not for reuse (Puja 11-12-2026)`;
-  if ((k === 'ISA50X50X6' || k === '50X6') && L >= 2200 && L <= 3240) return `long 50x6 angle piece ${L} mm – not for reuse (Puja 11-12-2026)`;
+  if (longAngle50x6(k, L)) return `long 50x6 angle piece ${L} mm – not for reuse (Puja 11-12-2026)`;
   return null;
 }
 
@@ -522,6 +661,8 @@ export interface ReuseLineIn {
   bomMm: Map<string, number[]>;
   /** Open qty per mark key (BOM − cut − on cards − allocated); null = BOM qty not set. */
   open: Map<string, number | null>;
+  /** The BOM lines of a plan mark cannot be used (type lines differ …): blocked with this reason, never guessed. */
+  markProblem?: string | null;
   kerfMm: number;
   /** The job box names this line in override=… : the reason; null = no override. */
   override: string | null;
@@ -561,6 +702,7 @@ export function planReuseLine(i: ReuseLineIn): ReuseLineOut {
   const out = (status: ReuseLineOut['status'], why: string | null, extra: Partial<ReuseLineOut> = {}): ReuseLineOut => ({ status, sourcePcs: 0, marks: [], offcutMm: 0, offcutPct: 0, asIs: false, checks, mismatches, why, ...extra });
   const L = i.sourceMm ?? b.sourceMm;
   if (i.sourceMm !== null && i.sourceMm !== b.sourceMm) mismatches.push(`source length ${i.sourceMm} mm in the data, ${b.sourceMm} mm in the brief`);
+  if (i.markProblem) return out(b.hold ? 'HOLD' : 'BLOCKED', b.hold ? `${b.hold}; ${i.markProblem}` : i.markProblem);
   // Cut length per mark: the BOM length (the BOM wins; Puja's figure is checked against it).
   const marks: { mark: string; cutMm: number; per: number }[] = [];
   for (const c of b.cuts) {

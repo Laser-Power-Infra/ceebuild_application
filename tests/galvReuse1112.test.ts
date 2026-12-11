@@ -13,10 +13,13 @@ import {
   cleanMark,
   galvRef,
   galvRefToken,
+  galvSection,
   keepForOf,
   keepForOk,
   keptOut,
+  matchPlanMark,
   offcutBlocked,
+  openOverLines,
   overrideHit,
   parseCsv,
   parseGalvCsv,
@@ -29,10 +32,13 @@ import {
   sectionMatch,
   skipReason,
   sourceCut,
+  splitOverLines,
   stockNote,
+  typePrefixOf,
   upclPosOf,
   type ReuseBrief,
 } from '../src/lib/factory/galvReuse1112';
+import { sectionMasterIndex } from '../src/lib/bom/parse';
 import { cutPieceUse, holdReasonOf, isGalvanisedPiece } from '../src/lib/factory/readyParts';
 import { matchOpenStock, type StockSource, type UncoveredNeed } from '../src/lib/satya/openStock';
 
@@ -250,4 +256,101 @@ test('cutting order bars: B2 57 on 5700 = 19 bars, A1/A2/A3 80 on 5000 at 2 per 
   assert.deepEqual([short.barsUsed, short.placed.get('b2'), short.unplaced], [10, 30, 27]);
   const none = barPatterns(5700, [{ key: 'x', mark: 'X', lengthMm: 6000, pcs: 2 }], { kerfMm: 3, endAllowanceMm: 0 });
   assert.deepEqual([none.barsUsed, none.unplaced], [0, 2]);
+});
+
+// ------------------------------------------------------------------ dry run #106: bare sizes + KESCo type-prefixed marks
+
+test('bare sizes: two figures read as FT A×B, the section master decides FLAT / ISMC', () => {
+  const flatOnly = sectionMasterIndex([{ sectionKey: 'FLAT50X6', sectionType: 'FLAT' }]);
+  const f = galvSection('50X6', flatOnly);
+  assert.deepEqual([f.key, f.rawKey, f.known, f.bare], ['FLAT50X6', '50X6', true, true]);
+  assert.equal(f.note, 'bare size 50X6 → FLAT50X6 by the section master');
+  const chOnly = sectionMasterIndex([{ sectionKey: 'ISMC75X40', sectionType: 'CHANNEL' }]);
+  assert.deepEqual([galvSection('75X40', chOnly).key, galvSection('75 x 40', chOnly).known], ['ISMC75X40', true]);
+  // A typed section of the master stays as written (no note).
+  assert.deepEqual(galvSection('FL 50x6', flatOnly), { key: 'FLAT50X6', rawKey: 'FLAT50X6', known: true, note: null, bare: false });
+  // Neither / both types in the master = to verify (never invented).
+  const neither = galvSection('50X6', sectionMasterIndex([{ sectionKey: 'FLAT65X6', sectionType: 'FLAT' }]));
+  assert.deepEqual([neither.key, neither.known], ['50X6', false]);
+  assert.match(neither.note ?? '', /neither FLAT50X6 nor ISMC50X6/);
+  const both = galvSection('75X40', sectionMasterIndex([{ sectionKey: 'ISMC75X40', sectionType: 'CHANNEL' }, { sectionKey: 'FLAT75X40', sectionType: 'FLAT' }]));
+  assert.equal(both.known, false);
+  assert.match(both.note ?? '', /both FLAT75X40 and ISMC75X40/);
+});
+
+test('bare sizes: three figures = angle only when in the master; two sizes in one cell stay to verify', () => {
+  const noIsa = galvSection('100X50X6', sectionMasterIndex([{ sectionKey: 'ISMC100X50', sectionType: 'CHANNEL' }]));
+  assert.deepEqual([noIsa.key, noIsa.known], ['100X50X6', false]);
+  assert.match(noIsa.note ?? '', /angle ISA100X50X6 not in the section master/);
+  const isa = galvSection('100X50X6', sectionMasterIndex([{ sectionKey: 'ISA100X50X6', sectionType: 'ANGLE' }]));
+  assert.deepEqual([isa.key, isa.known, isa.note], ['ISA100X50X6', true, 'bare size 100X50X6 → ISA100X50X6 by the section master']);
+  const m = sectionMasterIndex([{ sectionKey: 'ISMC75X40', sectionType: 'CHANNEL' }, { sectionKey: 'FLAT75X8', sectionType: 'FLAT' }, { sectionKey: 'FLAT50X6', sectionType: 'FLAT' }]);
+  for (const cell of ['75X40/75X8', '100X50X6/50X6']) {
+    const two = galvSection(cell, m);
+    assert.equal(two.known, false, cell);
+    assert.match(two.note ?? '', /two sizes in one cell/);
+  }
+});
+
+test('bare sizes: Puja long 50x6 angles and a size the reuse plan takes as an angle stay to verify', () => {
+  const m = sectionMasterIndex([{ sectionKey: 'FLAT50X6', sectionType: 'FLAT' }, { sectionKey: 'FLAT75X6', sectionType: 'FLAT' }, { sectionKey: 'ISA75X75X6', sectionType: 'ANGLE' }]);
+  const long = galvSection('50X6', m, { lengthMm: 2500 });
+  assert.deepEqual([long.key, long.known], ['50X6', false]);
+  assert.match(long.note ?? '', /angles/);
+  assert.match(keptOut(long.key, 2500) ?? '', /long 50x6/);
+  assert.equal(galvSection('50X6', m, { lengthMm: 1445 }).key, 'FLAT50X6');
+  assert.equal(galvSection('75X6', m).key, 'FLAT75X6');
+  const a3 = galvSection('75X6', m, { expect: { key: 'ISA75X75X6', why: "Puja's reuse plan takes Sr No 16 for A3" } });
+  assert.deepEqual([a3.key, a3.known], ['75X6', false]);
+  assert.match(a3.note ?? '', /would be FLAT75X6 .*A3.* flat or angle to verify/);
+  assert.equal(sectionMatch(a3.key, 'ISA75X75X6'), 'SHORT');
+  assert.equal(galvSection('75X6', m, { expect: { key: 'FLAT75X6', why: 'B2' } }).key, 'FLAT75X6');
+  // The job's master map decides "in the master" when given.
+  assert.equal(galvSection('50X6', m, { inMaster: () => false }).known, false);
+});
+
+const KESCO_BOM = [
+  { id: 11, mark: '1-FH-1', sectionKey: 'FLAT50X6', lengthMm: 130 },
+  { id: 12, mark: '1-FLP-1', sectionKey: 'FLAT50X6', lengthMm: 20 },
+  { id: 13, mark: '1-FCH-2', sectionKey: 'FLAT50X6', lengthMm: 1940 },
+  { id: 31, mark: '3-FH-1', sectionKey: 'FLAT50X6', lengthMm: 130 },
+  { id: 33, mark: '3-FCH-2', sectionKey: 'FLAT50X6', lengthMm: 1900 },
+];
+
+test('plan marks: FH-1 = the type lines 1-FH-1 + 3-FH-1 (lowest prefix first); exact mark wins', () => {
+  assert.deepEqual(typePrefixOf('3-FH-1'), { prefix: 3, rest: 'FH-1' });
+  assert.equal(typePrefixOf('FH-1'), null);
+  const fh = matchPlanMark('FH-1', KESCO_BOM);
+  assert.deepEqual([fh.how, fh.lines.map((l) => l.mark), fh.differ], ['TYPE', ['1-FH-1', '3-FH-1'], null]);
+  assert.deepEqual(matchPlanMark('fh 1', [KESCO_BOM[3], KESCO_BOM[0]]).lines.map((l) => l.id), [11, 31]);
+  assert.equal(matchPlanMark('FH-1', [{ ...KESCO_BOM[0], mark: '1 - fh-1' }]).how, 'TYPE');
+  const exact = matchPlanMark('FH-1', [...KESCO_BOM, { id: 99, mark: 'FH-1', sectionKey: 'FLAT50X6', lengthMm: 130 }]);
+  assert.deepEqual([exact.how, exact.lines.map((l) => l.id)], ['EXACT', [99]]);
+  assert.equal(matchPlanMark('FH-1', [{ id: 7, mark: '1-FH-10', sectionKey: 'FLAT50X6', lengthMm: 130 }]).how, 'NONE');
+  assert.equal(matchPlanMark('FCV-1', KESCO_BOM).how, 'NONE');
+});
+
+test('plan marks: type lines of another length / section are blocked, never guessed', () => {
+  const ch = matchPlanMark('FCH-2', KESCO_BOM);
+  assert.equal(ch.how, 'TYPE');
+  assert.equal(ch.differ, 'type lines differ – 1-FCH-2: FLAT50X6 1940, 3-FCH-2: FLAT50X6 1900');
+  assert.match(matchPlanMark('FH-1', [KESCO_BOM[0], { ...KESCO_BOM[3], sectionKey: 'FLAT50X8' }]).differ ?? '', /FLAT50X8/);
+  const r = base(brief('APP-FCH-2'), { bomMm: new Map([['FCH2', [1940, 1900]]]), open: new Map<string, number | null>([['FCH2', 10]]), markProblem: `FCH-2: ${ch.differ}` });
+  assert.equal(r.status, 'BLOCKED');
+  assert.match(r.why ?? '', /type lines differ/);
+});
+
+test('plan marks: a qty is split over the type lines in BOM order up to each line open qty', () => {
+  assert.deepEqual(splitOverLines(300, [262, 40]), { parts: [262, 38], left: 0 });
+  assert.deepEqual(splitOverLines(100, [null, 80]), { parts: [0, 80], left: 20 });
+  assert.deepEqual(splitOverLines(50, [-5, 60]), { parts: [0, 50], left: 0 });
+  assert.equal(openOverLines([262, 40]), 302);
+  assert.equal(openOverLines([null, 5]), 5);
+  assert.equal(openOverLines([null, undefined]), null);
+  // The reuse line sees the summed open qty of the type lines: 920 FH-1 + 92 FLP-2 fit (open 786 + 240).
+  const r = base(brief('GALV-SrNo-375'), { bomMm: new Map([['FH1', [130]], ['FLP2', [100]]]), open: new Map([['FH1', openOverLines([786, 240])], ['FLP2', openOverLines([630, 120])]]) });
+  assert.equal(r.status, 'PROPOSED');
+  const fh = r.marks.find((m) => m.mark === 'FH-1')!;
+  const split = splitOverLines(fh.pcs, [786, 240]);
+  assert.deepEqual([fh.pcs, split.parts, split.left], [920, [786, 134], 0]);
 });
