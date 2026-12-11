@@ -19,6 +19,9 @@ import {
   type Cell,
 } from '@/lib/legacy/laserPurchase';
 import { lpAggregate, lpBlocks, lpRows, lpSnapshots, type LpFilter, type LpRow, type LpTabMeta } from '@/modules/legacy/server/laserPurchase';
+import { laserSyncStatus, type LaserSyncStatus } from '@/modules/legacy/server/laserPurchaseSync';
+import { LASER_PURCHASE_SYNC_MIGRATION, noAccessText, shareWith } from '@/lib/legacy/laserPurchaseSync';
+import { LaserSyncButton } from '@/modules/legacy/ui/LaserSyncButton';
 
 export const metadata = { title: 'Project purchase history (Laser) · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -29,6 +32,70 @@ const ANCHOR = 'lp-rows';
 const dmy = (iso: string | null | undefined) => (iso ? `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}` : '–');
 const n = (x: number) => x.toLocaleString('en-IN');
 const field = 'rounded border border-slate-300 px-2 py-1 text-xs';
+/** dd-mm-yyyy hh:mm in IST. */
+const dmyhm = (iso: string) => {
+  const d = new Date(new Date(iso).getTime() + 5.5 * 3600_000).toISOString();
+  return `${dmy(d.slice(0, 10))} ${d.slice(11, 16)}`;
+};
+
+/**
+ * Google Sheet connection (rule 245, Puja 11-12-2026 "connect the gsheet directly"): the sheet, the last sync and its
+ * result, Sync now (Admin); no access = which Google account must get Viewer access on the sheet (address only).
+ */
+function SheetSync({ s, admin }: { s: LaserSyncStatus | null; admin: boolean }) {
+  if (!s) return null;
+  if (!s.ready)
+    return <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Google Sheet connection not set up yet – apply migration {LASER_PURCHASE_SYNC_MIGRATION} (Admin › Maintenance › Migrations).</p>;
+  const name = s.title ?? (s.sheetId ? `sheet ${s.sheetId}` : '–');
+  const tone = s.kind === 'loaded' || s.kind === 'no-change' ? 'text-emerald-700' : s.kind ? 'text-rose-700' : 'text-slate-500';
+  const result = s.lastText ? (s.lastText.length > 240 ? `${s.lastText.slice(0, 239)}…` : s.lastText) : null;
+  const who = shareWith(s.accounts);
+  return (
+    <div className="mb-2 flex flex-col gap-1 text-xs">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+        <span>
+          Connected to Google Sheet{' '}
+          {s.sheetHref ? (
+            <a href={s.sheetHref} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 underline">
+              “{name}”
+            </a>
+          ) : (
+            <b>“{name}”</b>
+          )}{' '}
+          – {s.lastRunAt ? <>last synced {dmyhm(s.lastRunAt)}</> : 'not synced yet'}
+          {result && (
+            <span className={tone} title={s.lastText ?? undefined}>
+              {' '}
+              ({result})
+            </span>
+          )}
+          <span className="text-slate-500"> · {s.enabled ? `daily ${s.schedule === '0 7 * * *' ? '07:00 IST' : `(${s.schedule ?? '–'}, IST)`}` : 'daily sync switched off (Admin › Scheduler)'}</span>
+        </span>
+        {admin && s.sheetId && <LaserSyncButton />}
+      </div>
+      {s.sheetProblem && <p className="rounded bg-rose-50 px-2 py-1 text-rose-800">{s.sheetProblem}</p>}
+      {s.kind === 'no-access' && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">
+          {who.length ? (
+            <>
+              <b>The app cannot open the sheet.</b> Give <b>Viewer</b> access on the sheet to {who.length > 1 ? 'one of these Google accounts' : 'this Google account'}:
+              <ul className="my-1 list-disc pl-5">
+                {who.map((w) => (
+                  <li key={w} className="font-mono">
+                    {w}
+                  </li>
+                ))}
+              </ul>
+              How: open the sheet › Share › type the address › Viewer › Send (no need to notify) › then press Sync now here. If the sheet&apos;s owner allows sharing only inside its own organisation, the owner has to allow this address.
+            </>
+          ) : (
+            noAccessText(s.accounts)
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * Sales › Project purchase history (Laser) – rule 245 (Puja 11-12-2026). Laser Power & Infra's Power BI report
@@ -38,13 +105,20 @@ const field = 'rounded border border-slate-300 px-2 py-1 text-xs';
  * (list total = tile). Admin / Management only (values, party names).
  */
 export default async function Page({ searchParams }: { searchParams: SP }) {
-  await pageRequires('management.open');
+  const role = await pageRequires('management.open');
   const raw = await searchParams;
   const get = (k: string) => (typeof raw[k] === 'string' ? (raw[k] as string).trim() : '');
-  const { ready, snapshots } = await lpSnapshots().catch((e) => {
-    console.error('[laser purchases]', e);
-    return { ready: false, snapshots: [] };
-  });
+  const [{ ready, snapshots }, sync] = await Promise.all([
+    lpSnapshots().catch((e) => {
+      console.error('[laser purchases]', e);
+      return { ready: false, snapshots: [] };
+    }),
+    laserSyncStatus().catch((e) => {
+      console.error('[laser purchases] sync status', e);
+      return null;
+    }),
+  ]);
+  const syncBox = <SheetSync s={sync} admin={role === 'Admin'} />;
   const snap = snapshots.find((s) => String(s.id) === get('snap')) ?? snapshots[0] ?? null;
   const tabs = snap ? tabsInOrder(snap.tabs) : [];
   const [tab, meta] = tabs.find(([k]) => k === get('t')) ?? tabs[0] ?? [null, undefined];
@@ -57,7 +131,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
 
   const sourceLine = (
     <p className="mb-2 text-xs text-slate-600">
-      Source: Google Sheet “{LASER_PURCHASE_SOURCE}” = Laser Power &amp; Infra&apos;s Power BI report PROJECT PURCHASE EXECUTION TRACKING – Laser&apos;s purchase orders to its vendors; Ceebuild&apos;s own orders are Laser POs with the same nos. (e.g. OZ26826-003, N926Y-00023). Loaded as-is (Admin › Maintenance › LASER_PURCHASE_HIST_1112, or n8n), never edited here; values in Rs crore as exported (0.0015 Cr = Rs 0.15 L = Rs 15,000). <RuleTag n={245} /> <RuleTag n={63} />
+      Source: Google Sheet “{LASER_PURCHASE_SOURCE}” = Laser Power &amp; Infra&apos;s Power BI report PROJECT PURCHASE EXECUTION TRACKING – Laser&apos;s purchase orders to its vendors; Ceebuild&apos;s own orders are Laser POs with the same nos. (e.g. OZ26826-003, N926Y-00023). Read directly from the Google Sheet (daily + Sync now) and kept as dated snapshots, as-is (alternates: Admin › Maintenance › LASER_PURCHASE_HIST_1112 file upload, or n8n), never edited here; values in Rs crore as exported (0.0015 Cr = Rs 0.15 L = Rs 15,000). <RuleTag n={245} /> <RuleTag n={63} />
     </p>
   );
   if (!ready || !snap || !tab || !meta) {
@@ -65,6 +139,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       <Screen>
         <PageHead eyebrow="Sales" title="Project purchase history (Laser)" />
         {sourceLine}
+        {syncBox}
         <div className="tiles">
           <Tile label="POs" value="–" src="not loaded" />
           <Tile label="Ceebuild orders" value="–" src="not loaded" />
@@ -72,7 +147,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           {!ready
             ? `Not loaded – migration ${LASER_PURCHASE_MIGRATION} is not applied yet (Admin › Maintenance › Migrations). Figures show “–”, never 0.`
-            : `No snapshot loaded yet – Admin › Maintenance: upload “${LASER_PURCHASE_FILE}” (the Google Sheet downloaded as .xlsx), Dry run LASER_PURCHASE_HIST_1112, check the report, then Apply.`}
+            : `No snapshot loaded yet – Sync now (Admin) reads the Google Sheet (or wait for the daily sync). Alternate: Admin › Maintenance: upload “${LASER_PURCHASE_FILE}” (the sheet downloaded as .xlsx), Dry run LASER_PURCHASE_HIST_1112, check the report, then Apply.`}
         </p>
       </Screen>
     );
@@ -131,6 +206,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
     <Screen>
       <PageHead eyebrow="Sales" title="Project purchase history (Laser)" />
       {sourceLine}
+      {syncBox}
 
       {/* Snapshots: latest = default; older ones stay. */}
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
@@ -138,7 +214,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         {snapshots.map((s, i) => (
           <Link key={s.id} href={filterHref(LASER_PURCHASE_HREF, { snap: i === 0 ? null : s.id, t: tab })} className={`rounded-full border px-3 py-1 ${s.id === snap.id ? 'border-slate-900 font-bold' : 'border-slate-300'}`}>
             {dmy(s.snapshotDate)}
-            {i === 0 ? ' (latest)' : ''} · {n(Object.values(s.rowCounts).reduce((t, x) => t + Number(x || 0), 0))} rows · {s.source === 'N8N' ? 'n8n' : 'file'}
+            {i === 0 ? ' (latest)' : ''} · {n(Object.values(s.rowCounts).reduce((t, x) => t + Number(x || 0), 0))} rows · {s.source === 'N8N' ? 'n8n' : s.source === 'GSHEET' ? 'Google Sheet' : 'file'}
           </Link>
         ))}
       </div>

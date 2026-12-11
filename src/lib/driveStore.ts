@@ -2,6 +2,7 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { google, type drive_v3 } from 'googleapis';
+import { serviceAccountEmailOf } from '@/lib/legacy/laserPurchaseSync';
 
 /**
  * Google Drive file store (Puja 06-12-2026: "whatever uploads are done … saved directly under the Google Drive";
@@ -23,15 +24,37 @@ export const DRIVE_ROOT = env.DRIVE_ROOT_FOLDER_ID || '';
 export const driveConfigured = !!(env.GOOGLE_DRIVE_SA_KEY && DRIVE_ROOT);
 
 let api: drive_v3.Drive | null = null;
+function saKey(): { client_email: string; private_key: string } {
+  const raw = env.GOOGLE_DRIVE_SA_KEY as string;
+  const json = raw.trim().startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8');
+  return JSON.parse(json) as { client_email: string; private_key: string };
+}
 function drive(): drive_v3.Drive {
   if (!driveConfigured) throw new Error('Google Drive is not configured (GOOGLE_DRIVE_SA_KEY / DRIVE_ROOT_FOLDER_ID missing).');
   if (api) return api;
-  const raw = env.GOOGLE_DRIVE_SA_KEY as string;
-  const json = raw.trim().startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8');
-  const key = JSON.parse(json) as { client_email: string; private_key: string };
+  const key = saKey();
   const auth = new google.auth.JWT({ email: key.client_email, key: key.private_key, scopes: ['https://www.googleapis.com/auth/drive'] });
   api = google.drive({ version: 'v3', auth });
   return api;
+}
+
+/**
+ * Reading a file shared with the service account (rule 245: the Laser Google Sheet) needs only the key – no
+ * DRIVE_ROOT_FOLDER_ID. Read-only scope. The key never leaves this module; callers get a short-lived access token and
+ * the account's e-mail address (to tell the user whom to share a file with).
+ */
+export const serviceAccountConfigured = () => !!env.GOOGLE_DRIVE_SA_KEY;
+export const serviceAccountEmail = () => (serviceAccountConfigured() ? serviceAccountEmailOf(env.GOOGLE_DRIVE_SA_KEY) : null);
+let readAuth: InstanceType<typeof google.auth.JWT> | null = null;
+export async function serviceAccountReadToken(): Promise<string> {
+  if (!serviceAccountConfigured()) throw new Error('Google service account not configured (GOOGLE_DRIVE_SA_KEY missing).');
+  if (!readAuth) {
+    const key = saKey();
+    readAuth = new google.auth.JWT({ email: key.client_email, key: key.private_key, scopes: ['https://www.googleapis.com/auth/drive.readonly'] });
+  }
+  const t = await readAuth.getAccessToken();
+  if (!t.token) throw new Error('Google service account sign-in gave no access token.');
+  return t.token;
 }
 
 const ALL = { supportsAllDrives: true } as const;

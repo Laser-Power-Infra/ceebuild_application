@@ -9,6 +9,34 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Tests: tests/draftBomIndent.test.ts, tests/indentAllOpen1112.test.ts, tests/drawingReadOnArrival.test.ts. Rule book 224 note.
 - How to test: order with a DRAFT BOM → RM indent › Generate indent: amber note, button "Generate draft from the draft BOM (not issuable)" → draft with the red badge, Issue off (server refuses too). BOM tab › ✓ Correct BOM → reload RM indent: new draft from the ✓ Correct BOM, the old one Cancelled "Replaced by …". Maintenance › INDENT_ALL_OPEN_1112 dry run → Orders sheet "Generate (draft BOM)" for draft-BOM orders; Summary counts.
 
+### Project purchase history: Google Sheet connected directly (rule 245, 11-12-2026, Puja)
+- Request: "connect the gsheet directly" – no manual download / upload of "Project Purchase Execution Tracking – Power BI Data". This one sheet is an explicit exception to "Google Sheets are not linked": the sheet is only the source, the app still keeps dated snapshots in its own DB (as-is, never deleted).
+- Sync:
+  - The server exports the sheet as .xlsx through the Drive API. It tries the app's Google service account first (GOOGLE_DRIVE_SA_KEY, read-only scope, no Drive root folder needed), then the mailbox's Drive sign-in (GMAIL_DRIVE=on). Sheets over the 10 MB export limit go through the sheet's own xlsx export link.
+  - The file goes through the same loader as Maintenance LASER_PURCHASE_HIST_1112 (`planLaserLoad` → `applyLaserLoad`): every tab as-is, PO mapping by rules only.
+  - Snapshot source GSHEET, titled with the sheet's title. The snapshot date comes from the About tab, else the sheet's last change (IST).
+  - A new snapshot is made only when the cells differ from a loaded snapshot. The content hash is taken over the cells of every tab (`cells:<sha-256>`), because two exports of the same data can differ in their bytes. Otherwise the result is "No change".
+- Sheet id: exec_settings LASER_PURCHASE_SHEET_ID (group "Legacy data"; the migration seeds it with Laser's sheet id, and Admin can change it; a pasted sheet link is read as its id). If that row is missing or blank, env LASER_PURCHASE_SHEET_ID is used. The code holds no sheet id.
+- Job `laser-purchase-sync`: runs daily at 07:00 IST, with Run now on Admin › Scheduler. Each run logs one of:
+  - "Snapshot loaded – #n (date), rows …"
+  - "No change – …"
+  - "No access – give Viewer access on the Google Sheet to <address> …" (the run shows as ERROR)
+- Page Sales › Project purchase history (Laser):
+  - Header line: "Connected to Google Sheet “<title>” – last synced <time> (<result>)", the daily time, and "Sync now" (Admin only).
+  - When access is denied, an amber box names the Google account(s) that need Viewer access on the sheet and how to give it. It shows the service account's e-mail address, read from the key at runtime (the address only, never key material), and/or the mailbox address.
+  - Snapshot chips show "Google Sheet".
+- Unchanged: the Maintenance job LASER_PURCHASE_HIST_1112 (file upload, byte hash) and POST /api/n8n/laser-purchase-import stay as alternate ways.
+- Migration 20261220130000_laser_purchase_gsheet (additive, idempotent; apply from Admin › Maintenance): the setting row, the scheduler row, and the CHECK on laser_purchase_snapshots.source widened to allow 'GSHEET'.
+- Code: src/lib/legacy/laserPurchaseSync.ts (pure rules), src/modules/legacy/server/laserPurchaseSync.ts (sync, status, Sync now), src/lib/googleSheetExport.ts, src/lib/driveStore.ts (serviceAccountEmail / serviceAccountReadToken), src/lib/mailbox.ts (mailboxDriveEnabled / mailboxDriveToken), planLaserLoad / applyLaserLoad options (hashOf, fallbackDate, source), src/modules/legacy/ui/LaserSyncButton.tsx, src/app/actions/laserPurchaseSync.ts, scheduler jobs.ts. Rule book 245 updated.
+- How to test:
+  1. Apply the migration (Admin › Maintenance › Migrations).
+  2. Open Sales › Project purchase history (Laser). The header says "not synced yet".
+  3. As Admin press Sync now. Without access, the amber box shows the address to share with (the service account e-mail).
+  4. Share the sheet with that address as Viewer, then Sync now again: "Snapshot loaded – #n …" appears, a new snapshot chip "Google Sheet" is added, and the tabs fill.
+  5. Sync now once more: "No change – … same as the latest snapshot".
+  6. Admin › Scheduler shows the job laser-purchase-sync with each run.
+  7. Tests: tests/laserPurchaseSync.test.ts (+ tests/laserPurchaseHist.test.ts).
+
 ### Supplied marks netted in plan / cards / lot allocation / indent (rule 235, 11-12-2026, Puja)
 - Gap (found in rule 236 Step 3): OZ26826-003 has 13 marks recorded SUPPLIED (order_mark_supply) and M1 / M2 / A1-KIT / A1-KIT2 / K1 SHORT_SUPPLY, but Generate plan, the draft daily plan / cards and the automatic lot allocation still counted the full BOM (100 sets × pcs per set). They would have brought back cutting jobs and lot bars for marks already supplied.
 - Rule: one "made" count per order + mark for every planning consumer = max(cut, supplied). This is the same total as Assign to order (rule 235): packing lists of dispatches + the highest legacy record (order_mark_supply SUPPLIED / supplied_trace), pro rata to the dispatched / Tally kg when there is no mark-wise record ("Assumed"). Each consumer already counts what was cut in the app, so on top it nets only the supplied pieces that no cutting entry accounts for, per mark in BOM order. SHORT_SUPPLY pieces are never supplied, so the owed pieces stay open. An order without supply records is unchanged.

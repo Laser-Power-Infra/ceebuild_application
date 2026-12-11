@@ -31,10 +31,12 @@ import {
   type PoMap,
   type SnapshotRef,
 } from '@/lib/legacy/laserPurchase';
+import { GSHEET_HASH_PREFIX, workbookCanon } from '@/lib/legacy/laserPurchaseSync';
 
 // Project purchase history (Laser) – rule 245 (Puja 11-12-2026). Loader shared by the Maintenance job
-// LASER_PURCHASE_HIST_1112 (workbook file) and POST /api/n8n/laser-purchase-import (batches per tab), and the reads of
-// the page /sales/laser-purchases. Rules: src/lib/legacy/laserPurchase.ts. Tables: migration
+// LASER_PURCHASE_HIST_1112 (workbook file), the Google Sheet sync (job laser-purchase-sync / Sync now – the same
+// planLaserLoad / applyLaserLoad, src/modules/legacy/server/laserPurchaseSync.ts) and POST /api/n8n/laser-purchase-import
+// (batches per tab), and the reads of the page /sales/laser-purchases. Rules: src/lib/legacy/laserPurchase.ts. Tables: migration
 // 20261219140000_laser_purchase_history (raw SQL – not in schema.prisma, like the other recent tables).
 
 const sql = Prisma.sql;
@@ -85,7 +87,7 @@ export async function loadPoIndex(): Promise<{ idx: PoIndex; orders: Map<number,
   };
 }
 
-async function snapshotRefs(): Promise<SnapshotRef[]> {
+export async function snapshotRefs(): Promise<SnapshotRef[]> {
   const r = await prisma.$queryRaw<{ id: number; file_hash: string | null; snapshot_date: Date; loaded_at: Date; loaded_by: string | null }[]>`
     SELECT id, file_hash, snapshot_date, loaded_at, loaded_by FROM laser_purchase_snapshots ORDER BY id`;
   return r.map((x) => ({ id: x.id, fileHash: x.file_hash, snapshotDate: x.snapshot_date.toISOString().slice(0, 10), loadedAt: x.loaded_at.toISOString(), loadedBy: x.loaded_by }));
@@ -109,18 +111,31 @@ export interface LaserLoadPlan {
   ready: boolean;
 }
 
+/** Content hash of a workbook: sha-256 over its cells (same data = same hash, whatever the file bytes). */
+export const workbookCellsHash = (book: WorkbookTab[]) => `${GSHEET_HASH_PREFIX}${createHash('sha256').update(workbookCanon(book)).digest('hex')}`;
+
+export interface LaserPlanOptions {
+  /** Typed snapshot date (Maintenance box) – wins over the About tab. */
+  snapshotDate?: unknown;
+  /** Used when neither a typed date nor the About tab gives one (Google Sheet sync: the sheet's last change, IST). */
+  fallbackDate?: { date: string; basis: string } | null;
+  /** 'file' (default) = sha-256 of the file bytes; 'cells' = of the cells (Google Sheet sync – exports differ in bytes). */
+  hashOf?: 'file' | 'cells';
+}
+
 /** Reads the workbook and decides everything the apply will write (nothing written here). */
-export async function planLaserLoad(buf: Buffer, fileName: string, opts: { snapshotDate?: unknown } = {}): Promise<LaserLoadPlan> {
-  const hash = createHash('sha256').update(buf).digest('hex');
+export async function planLaserLoad(buf: Buffer, fileName: string, opts: LaserPlanOptions = {}): Promise<LaserLoadPlan> {
   const book = await readLaserWorkbook(buf);
+  const hash = opts.hashOf === 'cells' ? workbookCellsHash(book) : createHash('sha256').update(buf).digest('hex');
   const tabs = book.map((t) => planTab(t.sheet, t.rows, t.firstRowNo));
   const missingTabs = LASER_TABS.filter((s) => !tabs.some((t) => t.spec.key === s.key)).map((s) => s.sheet);
   const about = rowLines(tabs.find((t) => t.spec.key === 'about')?.records ?? []);
   const typed = normDate(opts.snapshotDate);
   if (opts.snapshotDate && !typed) throw new UserError(`snapshotDate "${String(opts.snapshotDate)}" is not a date – write yyyy-mm-dd (e.g. snapshotDate=2026-12-09).`);
   const fromAbout = snapshotDateFromAbout(about);
-  const snapshotDate = typed ?? fromAbout;
-  const dateBasis = typed ? 'typed in the box' : fromAbout ? 'read from the About tab' : 'not found – type snapshotDate=yyyy-mm-dd in the box';
+  const fallback = opts.fallbackDate?.date ? opts.fallbackDate : null;
+  const snapshotDate = typed ?? fromAbout ?? fallback?.date ?? null;
+  const dateBasis = typed ? 'typed in the box' : fromAbout ? 'read from the About tab' : fallback ? fallback.basis : 'not found – type snapshotDate=yyyy-mm-dd in the box';
   const ready = await lpTablesReady();
   const dup = ready ? duplicateSnapshot(hash, await snapshotRefs()) : null;
   const { idx, orders } = await loadPoIndex();
@@ -182,8 +197,18 @@ async function insertRows(db: Db, snapshotId: number, tab: string, records: read
   return n;
 }
 
-/** Apply of a planned file load: one snapshot + every row (loaded_by = the run user, so Undo finds it). */
-export async function applyLaserLoad(plan: LaserLoadPlan, byName: string, userId: number | null): Promise<{ snapshotId: number | null; rows: number; note: string }> {
+/**
+ * Apply of a planned load: one snapshot + every row (loaded_by = the run user, so the Maintenance Undo finds it). The
+ * Google Sheet sync loads through here too, as source GSHEET with the sheet's title.
+ */
+export async function applyLaserLoad(
+  plan: LaserLoadPlan,
+  byName: string,
+  userId: number | null,
+  opts: { source?: 'FILE' | 'GSHEET'; sourceTitle?: string | null } = {},
+): Promise<{ snapshotId: number | null; rows: number; note: string }> {
+  const source = opts.source ?? 'FILE';
+  const sourceTitle = opts.sourceTitle?.trim() || LASER_PURCHASE_SOURCE;
   if (!plan.ready) throw notReady();
   if (plan.dup) return { snapshotId: null, rows: 0, note: `Already loaded as snapshot #${plan.dup.id} – nothing loaded.` };
   if (!plan.snapshotDate) throw new UserError('Snapshot date not found in the About tab – type snapshotDate=yyyy-mm-dd in the box.');
@@ -200,7 +225,7 @@ export async function applyLaserLoad(plan: LaserLoadPlan, byName: string, userId
       const id = (
         await tx.$queryRaw<{ id: number }[]>`
           INSERT INTO laser_purchase_snapshots (source, source_title, snapshot_date, file_name, file_hash, loaded_by, row_counts, tabs, note)
-          VALUES ('FILE', ${LASER_PURCHASE_SOURCE}, ${new Date(`${plan.snapshotDate}T00:00:00Z`)}::date, ${plan.fileName}, ${plan.hash}, ${byName}, ${JSON.stringify(counts)}::jsonb, ${JSON.stringify(tabs)}::jsonb, ${note})
+          VALUES (${source}, ${sourceTitle}, ${new Date(`${plan.snapshotDate}T00:00:00Z`)}::date, ${plan.fileName}, ${plan.hash}, ${byName}, ${JSON.stringify(counts)}::jsonb, ${JSON.stringify(tabs)}::jsonb, ${note})
           RETURNING id`
       )[0].id;
       let rows = 0;
@@ -211,7 +236,7 @@ export async function applyLaserLoad(plan: LaserLoadPlan, byName: string, userId
           recordId: id,
           fieldName: 'loaded',
           oldValue: 'NONE (New Record)',
-          newValue: JSON.stringify({ source: LASER_PURCHASE_SOURCE, snapshotDate: plan.snapshotDate, file: plan.fileName, hash: plan.hash, rows, tabs: counts, ceebuildPos: plan.stats.mapped }).slice(0, 4000),
+          newValue: JSON.stringify({ source, title: sourceTitle, snapshotDate: plan.snapshotDate, file: plan.fileName, hash: plan.hash, rows, tabs: counts, ceebuildPos: plan.stats.mapped }).slice(0, 4000),
           userId,
           userName: byName.slice(0, 200),
         },
@@ -298,7 +323,7 @@ export async function importLaserBatch(input: LaserBatchInput, byName = 'n8n (au
 
 export interface LpSnapshot {
   id: number;
-  source: 'FILE' | 'N8N';
+  source: 'FILE' | 'N8N' | 'GSHEET';
   sourceTitle: string;
   snapshotDate: string;
   fileName: string | null;
@@ -311,7 +336,7 @@ export interface LpSnapshot {
 
 export async function lpSnapshots(): Promise<{ ready: boolean; snapshots: LpSnapshot[] }> {
   if (!(await lpTablesReady())) return { ready: false, snapshots: [] };
-  const r = await prisma.$queryRaw<{ id: number; source: 'FILE' | 'N8N'; source_title: string; snapshot_date: Date; file_name: string | null; loaded_at: Date; loaded_by: string | null; row_counts: Record<string, number>; tabs: Record<string, LpTabMeta>; note: string | null }[]>`
+  const r = await prisma.$queryRaw<{ id: number; source: LpSnapshot['source']; source_title: string; snapshot_date: Date; file_name: string | null; loaded_at: Date; loaded_by: string | null; row_counts: Record<string, number>; tabs: Record<string, LpTabMeta>; note: string | null }[]>`
     SELECT id, source, source_title, snapshot_date, file_name, loaded_at, loaded_by, row_counts, tabs, note FROM laser_purchase_snapshots ORDER BY snapshot_date DESC, id DESC`;
   return {
     ready: true,
