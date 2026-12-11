@@ -1,8 +1,11 @@
-import { N8N_USER, isN8nRequest } from '@/lib/n8n';
+import { after } from 'next/server';
+import { isN8nRequest } from '@/lib/n8n';
 import { UserError } from '@/lib/actionResult';
 import { importTallyRows } from '@/modules/finance/server/tallyImport';
 
 export const dynamic = 'force-dynamic';
+// The Tally mapping run continues after the response (Next `after()`), within the route's max duration.
+export const maxDuration = 3600;
 
 /**
  * Daily Tally auto-sync (Puja 01-12-2026). n8n posts the rows of one or more Tally reports (as exported,
@@ -14,6 +17,9 @@ export const dynamic = 'force-dynamic';
  * Allowed reports: every code in TALLY_REPORTS (T01-T18 + T02O / T08O; see /finance/tally-coverage). Append by GUID, never deleted; rows before
  * 01-04-2025 are skipped. Reply per report: { report, table, runId, rowsIn, inserted, updated, unchanged,
  * skippedBeforeFrom, rejected, errors[] }. The app never connects to Tally itself.
+ * Rule 243 (Puja 11-12-2026, "same for the Tally data too"): after every real load the whole Tally mapping chain runs in
+ * the background (src/modules/finance/server/tallyMapping.ts) – every rule-based mapping, whatever report came, no
+ * switch; its "Tally mapping run" line is on Admin › Scheduler. The reply does not wait for it (mapping: "started").
  */
 export async function POST(req: Request) {
   if (!isN8nRequest(req)) return Response.json({ error: 'Unauthorized' }, { status: 401 });
@@ -39,22 +45,17 @@ export async function POST(req: Request) {
       }
     }
     const failed = results.filter((x) => 'error' in x).length;
-    // Save the reconciliation's matches in the Tally link table after a real load (display only; never blocks the import).
-    if (body?.dryRun !== true && failed < results.length) {
-      const { refreshTallyLinks } = await import('@/modules/finance/server/tallyLinks');
-      await refreshTallyLinks().catch(() => null);
-      // Sales <-> order mapping (Puja 06-12-2026): rule matches link, scrap = no order, AI picks stay in the AI review list.
-      if (list.some((r) => String(r?.report ?? '').toUpperCase() === 'T01')) {
-        const { runSalesOrderAutoLink } = await import('@/modules/finance/server/salesOrderMap');
-        await runSalesOrderAutoLink(N8N_USER).catch((e) => console.error('[n8n tally-import] sales map', e));
-      }
-      // Receipts -> orders = app collections (fix list 10), after the sales map so new invoice links are used.
-      if (list.some((r) => ['T01', 'T09'].includes(String(r?.report ?? '').toUpperCase()))) {
-        const { runReceiptAutoLink } = await import('@/modules/finance/server/receiptMap');
-        await runReceiptAutoLink(N8N_USER).catch((e) => console.error('[n8n tally-import] receipts map', e));
-      }
-    }
-    return Response.json(Array.isArray(body?.reports) ? { results } : results[0], { status: failed === results.length ? 400 : 200 });
+    // Rule 243: a real load (not a dry run) starts the Tally mapping run right after the response – sales, receipts,
+    // delivery notes, job-work bills, purchase recon, steel sizes, unbilled dispatch, galvanising challans, legacy cycle.
+    const loaded = results.filter((x): x is Awaited<ReturnType<typeof importTallyRows>> => !('error' in x) && !x.dryRun).map((x) => x.report);
+    const mapping = loaded.length ? 'started' : 'not run (nothing loaded)';
+    if (loaded.length)
+      after(async () => {
+        const { runTallyMapping } = await import('@/modules/finance/server/tallyMapping');
+        await runTallyMapping({ trigger: `n8n tally-import ${[...new Set(loaded)].join(', ')}`.slice(0, 200), ai: true }).catch((e) => console.error('[n8n tally-import] mapping', e));
+      });
+    const reply = Array.isArray(body?.reports) ? { results, mapping } : { ...results[0], mapping };
+    return Response.json(reply, { status: failed === results.length ? 400 : 200 });
   } catch (e) {
     if (e instanceof UserError) return Response.json({ error: e.message }, { status: 400 });
     console.error('[n8n tally-import]', e);

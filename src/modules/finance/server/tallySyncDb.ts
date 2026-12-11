@@ -6,7 +6,8 @@ import { SYNC_MAP, lastSyncDate, mapSyncRows, tallySyncUrl, type SyncRow } from 
 // 192.168.1.190 (same tables as its old SQLite file). This reads it READ-ONLY and loads every report into the app's
 // tl_* tables through the same importer (append by GUID, from 01-04-2025, snapshots by as-on date, nothing deleted,
 // each report logged in tl_load_run). URL in TALLY_SYNC_DB_URL (server .env.production – never in the repo).
-// Daily job 'tally-sync-load'; by hand: scripts/tally_from_syncdb.ts [--apply].
+// Daily job 'tally-sync-load'; by hand: scripts/tally_from_syncdb.ts [--apply]. Both run the Tally mapping chain after
+// an applied load (rule 243, src/modules/finance/server/tallyMapping.ts).
 
 const url = () => tallySyncUrl();
 export const tallySyncDbConfigured = () => !!url();
@@ -63,15 +64,21 @@ export async function loadFromTallySyncDb(opts: { apply: boolean; only?: Set<str
   }
 }
 
-/** Daily job: load everything new from the Tally sync DB. */
+/** Daily job: load everything new from the Tally sync DB, then the Tally mapping run (rule 243). */
 export async function tallySyncLoadJob() {
   // Not configured = the job FAILS (it used to report OK with "skipped" and the app silently stayed on old Tally data).
-  if (!tallySyncDbConfigured()) throw new Error('Tally sync DB not configured (TALLY_SYNC_DB_URL / DATABASE_URL) – Tally data not loaded.');
-  const r = await loadFromTallySyncDb({ apply: true, byName: 'job: tally-sync-load' });
-  // After the load (fix list 6 / 10): sales map (rules only, saved links kept), then receipts -> orders = app collections.
-  const { N8N_USER } = await import('@/lib/n8n');
-  const u = { ...N8N_USER, username: 'scheduler', name: 'job: tally-sync-load' };
-  const sales = await (await import('./salesOrderMap')).runSalesOrderAutoLink(u, { ai: false }).catch((e) => ({ error: String(e) }));
-  const receipts = await (await import('./receiptMap')).runReceiptAutoLink(u).catch((e) => ({ error: String(e) }));
-  return { sales, receipts, syncDate: r.syncDate, inserted: r.reports.reduce((t, x) => t + (x.inserted ?? 0), 0), updated: r.reports.reduce((t, x) => t + (x.updated ?? 0), 0), empty: r.reports.filter((x) => x.note !== 'loaded').map((x) => `${x.code} ${x.note}`) };
+  let r: Awaited<ReturnType<typeof loadFromTallySyncDb>> | null = null;
+  let loadError: Error | null = null;
+  if (!tallySyncDbConfigured()) loadError = new Error('Tally sync DB not configured (TALLY_SYNC_DB_URL / DATABASE_URL) – Tally data not loaded.');
+  else
+    try {
+      r = await loadFromTallySyncDb({ apply: true, byName: 'job: tally-sync-load' });
+    } catch (e) {
+      loadError = e as Error;
+    }
+  // Rule 243 (Puja 11-12-2026): every rule-based Tally mapping right after the load – also when the load failed, so
+  // anything missed is still mapped (rules only, no AI; saved links kept). Its own line on Admin › Scheduler.
+  const mapping = await (await import('./tallyMapping')).runTallyMapping({ trigger: 'tally-sync-load', by: 'job: tally-sync-load', ai: false });
+  if (loadError) throw loadError;
+  return { mapping: mapping.line, syncDate: r!.syncDate, inserted: r!.reports.reduce((t, x) => t + (x.inserted ?? 0), 0), updated: r!.reports.reduce((t, x) => t + (x.updated ?? 0), 0), empty: r!.reports.filter((x) => x.note !== 'loaded').map((x) => `${x.code} ${x.note}`) };
 }

@@ -17,6 +17,11 @@ async function main() {
   console.log(`Last successful sync: ${r.syncDate ?? '–'}${apply ? '' : '   (DRY RUN – nothing written)'}`);
   for (const x of r.reports)
     console.log(`${x.code.padEnd(5)} ${x.table.padEnd(22)} ${x.note}${x.rowsIn !== undefined ? ` | read ${x.rowsIn} | inserted ${x.inserted} | updated ${x.updated} | unchanged ${x.unchanged} | rejected ${x.rejected}` : ''}`);
+  if (apply) {
+    // Rule 243: the Tally mapping run right after the load (rules only, logged on Admin › Scheduler).
+    const { runTallyMapping } = await import('../src/modules/finance/server/tallyMapping');
+    console.log((await runTallyMapping({ trigger: 'scripts/tally_from_syncdb.ts', by: 'scripts/tally_from_syncdb.ts', ai: false })).line);
+  }
 }
 
 main().then(

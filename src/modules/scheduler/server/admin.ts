@@ -5,11 +5,17 @@ import type { AuthUser } from '@/lib/auth/server';
 import { logEdit } from '@/modules/registers/server/parse';
 import { cronValid, nextRun, schedulerAllowed, slotKey } from '@/lib/scheduler/cron';
 import { isDeliverable, recipientList } from '@/lib/scheduler/delivery';
+import { TALLY_MAPPING_JOB } from '@/lib/finance/tallyMapping';
 import { JOB_RUNNERS } from './jobs';
 import { runJob, schedulerRunning } from './runner';
 
+/** Jobs that cannot be switched off on this page (rule 243: Tally mapping, no on/off switch). */
+const ALWAYS_ON_JOBS: string[] = [TALLY_MAPPING_JOB];
+
 /** /admin/scheduler (Admin): jobs, enable / disable, schedule, run now, last runs. */
 export async function schedulerView() {
+  // Rule 243: the Tally mapping catch-up job is made by the app when missing (no migration).
+  await (await import('@/modules/finance/server/tallyMapping')).ensureTallyMappingJob().catch(() => undefined);
   const [jobs, runs] = await Promise.all([
     prisma.scheduledJob.findMany({ orderBy: [{ sortOrder: 'asc' }, { jobKey: 'asc' }] }),
     prisma.scheduledJobRun.findMany({ orderBy: { id: 'desc' }, take: 100 }),
@@ -27,6 +33,7 @@ export async function schedulerView() {
       description: j.description,
       delivery: j.delivery,
       hasRunner: !!JOB_RUNNERS[j.jobKey],
+      alwaysOn: ALWAYS_ON_JOBS.includes(j.jobKey),
       deliverable: isDeliverable(j.jobKey),
       autoSend: j.autoSend,
       mailTo: j.mailTo,
@@ -52,6 +59,7 @@ async function job(jobKey: string) {
 export async function setJobEnabled(jobKey: string, enabled: boolean, user: AuthUser) {
   const j = await job(jobKey);
   if (j.kind !== 'SCHEDULED') throw new UserError('External jobs run on n8n; switch them there.');
+  if (!enabled && ALWAYS_ON_JOBS.includes(jobKey)) throw new UserError('The Tally mapping run is always on (rule 243, Puja 11-12-2026: Tally data is mapped as soon as it arrives). Change its time instead.');
   await prisma.$transaction(async (tx) => {
     await tx.scheduledJob.update({ where: { jobKey }, data: { enabled, updatedByName: user.name, updatedAt: new Date() } });
     await logEdit(tx, user, 'scheduled_jobs', 0, `${jobKey}.enabled`, String(j.enabled), String(enabled));

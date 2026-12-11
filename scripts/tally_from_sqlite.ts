@@ -41,6 +41,11 @@ async function main() {
     for (const e of res.errors.slice(0, 5)) console.log(`    row ${e.row}: ${e.error}`);
   }
   db.close();
+  if (apply) {
+    // Rule 243: the Tally mapping run right after the load (rules only, logged on Admin › Scheduler).
+    const { runTallyMapping } = await import('../src/modules/finance/server/tallyMapping');
+    console.log((await runTallyMapping({ trigger: 'scripts/tally_from_sqlite.ts', by: 'scripts/tally_from_sqlite.ts', ai: false })).line);
+  }
 }
 
 main().then(

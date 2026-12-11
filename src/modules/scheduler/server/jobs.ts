@@ -161,6 +161,13 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'order-mail-sync': async () => (await import('@/modules/orderMails/server/sync')).orderMailSyncJob(),
   // Tally sync PostgreSQL ceebuild_tally_data -> tl_* tables (user 05-12-2026).
   'tally-sync-load': async () => (await import('@/modules/finance/server/tallySyncDb')).tallySyncLoadJob(),
+  // Rule 243 (Puja 11-12-2026): daily catch-up of the Tally mapping run that follows every Tally load – the same chain
+  // (rules only, no AI) for anything missed. Always on (its row is made by the app; it cannot be switched off).
+  'tally-mapping': async () => {
+    const r = await (await import('@/modules/finance/server/tallyMapping')).runTallyMapping({ trigger: 'daily catch-up', by: 'Tally mapping (daily catch-up)', ai: false, log: false });
+    if (!r.ok) throw new Error(r.line);
+    return r.line;
+  },
   // Puja 06-12-2026: monthly Accounts gap mail (open / escalated / marked fixed, ageing) – auto-send OFF by default.
   'accounts-gaps-monthly': async () => (await import('@/modules/accounts/server/gapRegister')).gapMonthlyRun({ baseUrl: baseUrl() }),
   'mis-monthly': async () => (await import('@/modules/management/server/mis')).misMonthlyRun({ baseUrl: baseUrl() }),
