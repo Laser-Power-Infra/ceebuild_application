@@ -54,6 +54,8 @@ export async function generateIndentAction(orderId: unknown, strategy: unknown, 
     const r = await generateIndentStockFirst(id, strategy, remarks, user);
     // Indent auto-approve (Puja 05-12-2026): lines passing the rules are accepted at once; the rest wait for Satya.
     if (r.indent) await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove({ orderIds: [id] }).catch(() => null);
+    // Rule 244: an MC of the order waiting for its indent ("generate again" / no draft) is re-tried (background).
+    (await import('@/modules/orders/server/mcRelease')).retryMcReleaseLater({ orderIds: [id], why: 'indent generated' });
     return r;
   }, { fallback: 'Could not generate the indent' });
 }

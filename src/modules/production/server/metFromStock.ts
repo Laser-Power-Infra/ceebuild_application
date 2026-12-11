@@ -187,7 +187,7 @@ export async function releaseAfterValidation(cardId: number): Promise<string | n
  * Production planning of the pieces met from stock for one order (cutting jobs + cards + release attempt).
  * dry = what would be made (nothing saved, gates only). Never throws for a planning gap – the reasons are in the report.
  */
-export async function planMetFromStock(orderId: number, user: AuthUser, opts: { dry?: boolean } = {}): Promise<MfsPlanReport> {
+export async function planMetFromStock(orderId: number, user: AuthUser, opts: { dry?: boolean; cap?: (d: Demand) => number; capNote?: string } = {}): Promise<MfsPlanReport> {
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, cancelStatus: true } });
   const rep: MfsPlanReport = { orderId, poNumber: order?.poNumber ?? `#${orderId}`, jobs: null, bars: [], newCards: [], cards: [], heldMarks: [], cutPieces: 0, provisional: false, notes: [] };
   if (!order) {
@@ -229,13 +229,16 @@ export async function planMetFromStock(orderId: number, user: AuthUser, opts: { 
     const planned: Planned[] = [];
     const demandBy = new Map<string, Demand[]>();
     for (const k of keys) {
-      const d = await openDemand(prisma, k, null, null, prio, { orderIds: [orderId] });
+      const d = await openDemand(prisma, k, null, null, prio, { orderIds: [orderId], ...(opts.cap ? { detail: true } : {}) });
       if (!d.lines.length && d.draftBoms.length) rep.provisional = true;
-      const gates = await markGates(d.lines.map((x) => ({ orderId: x.orderId, markNo: x.markNo })));
-      const held = d.lines.filter((x) => gates.get(`${x.orderId}|${up(x.markNo)}`)?.ok === false);
+      // Rule 244: an MC covering part of the order caps each line at the MC's share (pieces cut / on cards netted).
+      const lines = opts.cap ? d.lines.map((x) => ({ ...x, open: opts.cap!(x) })).filter((x) => x.open > 0) : d.lines;
+      const gates = await markGates(lines.map((x) => ({ orderId: x.orderId, markNo: x.markNo })));
+      const held = lines.filter((x) => gates.get(`${x.orderId}|${up(x.markNo)}`)?.ok === false);
       for (const h of held) if (!rep.heldMarks.includes(h.markNo)) rep.heldMarks.push(h.markNo);
-      demandBy.set(k, d.lines.filter((x) => !held.includes(x)));
+      demandBy.set(k, lines.filter((x) => !held.includes(x)));
     }
+    if (opts.cap && opts.capNote) rep.notes.push(opts.capNote);
     for (const g of groups) {
       if (g.bars <= 0) continue;
       const avail = (demandBy.get(g.sectionKey) ?? []).map((d) => ({ ...d, open: d.open - (taken.get(d.key) ?? 0) })).filter((d) => d.open > 0);

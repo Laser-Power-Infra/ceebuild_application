@@ -13,6 +13,7 @@ import { askAi } from './ai';
 import { parseMentions, type MentionKind, MENTION_KINDS } from '@/lib/assistant/mentions';
 import { lookupMention, recordsText, suggestMentions } from './records';
 import type { AuthUser } from '@/lib/auth/server';
+import { isMcText } from '@/lib/orders/mfgClearance';
 
 /**
  * Ask Ceebuild chat (side panel on every ops page). Guided mode for everyone (no AI, no API); AI mode only
@@ -349,12 +350,17 @@ export async function storeAttachment(user: AuthUser, input: Record<string, unkn
   const order = await prisma.order.findFirst({ where: { poNumber: { equals: po, mode: 'insensitive' } }, select: { id: true, poNumber: true } });
   if (!order) throw new UserError(`No order with PO ${po}.`);
   const kind = ['PO', 'BOM', 'DRAWING', 'OTHER'].includes(String(input.kind)) ? String(input.kind) : 'OTHER';
-  return prisma.$transaction(async (tx) => {
+  // Rule 244: a file named as an MC is an MC document of the order – the order's MCs before it.
+  const mcRel = isMcText(a.fileName) ? await import('@/modules/orders/server/mcRelease') : null;
+  const mcBefore = mcRel ? await mcRel.mcSnapshot(order.id) : null;
+  const out = await prisma.$transaction(async (tx) => {
     const doc = await tx.orderDocument.create({ data: { orderId: order.id, kind, fileName: a.fileName, s3Key: a.s3Key, mimeType: a.contentType, sizeBytes: a.sizeBytes, source: 'UPLOAD', uploadedByName: user.name } });
     await tx.assistantAttachment.update({ where: { id: a.id }, data: { status: 'STORED', recordTable: 'orders', recordId: order.id, recordDocId: doc.id, confirmedByName: user.name, confirmedAt: new Date() } });
     await editLog(tx, user, 'order_documents', doc.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ orderId: order.id, kind, fileName: a.fileName, from: `assistant_attachments #${a.id}` }));
     return { stored: true, orderId: order.id, poNumber: order.poNumber };
   });
+  mcRel?.mcArrivedLater(order.id, mcBefore, user.name, 'MC document stored on the order');
+  return out;
 }
 
 export async function discardAttachment(user: AuthUser, id: unknown) {

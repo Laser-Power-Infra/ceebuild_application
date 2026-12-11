@@ -1,5 +1,7 @@
 import { dmy, MC_SOURCE_LABEL } from '@/lib/orders/mfgClearance';
+import { mcReleaseLines, type McReleaseState } from '@/lib/orders/mcRelease';
 import { orderMcRegister } from '@/modules/orders/server/mfgClearance';
+import { mcReleaseStates } from '@/modules/orders/server/mcRelease';
 import { mcRegisterFormAction } from '@/app/actions/mfgClearance';
 
 const field = { border: '1px solid #cbd5e1', borderRadius: 6, padding: '2px 6px' } as const;
@@ -19,6 +21,8 @@ const STATUS: Record<string, { label: string; color: string }> = {
 export async function McRegisterBox({ orderId, canEdit, canDecide, ok, err }: { orderId: number; canEdit: boolean; canDecide: boolean; ok?: string | null; err?: string | null }) {
   const reg = await orderMcRegister(orderId).catch(() => null);
   if (!reg) return null;
+  // Rule 244: what the new MC released (indent + production order) or why it waits.
+  const release = reg.ready ? await mcReleaseStates(orderId).catch(() => new Map<number, McReleaseState>()) : new Map<number, McReleaseState>();
   const tone = reg.view.state === 'MC' ? '#a7f3d0' : reg.view.state === 'TO_CONFIRM' ? '#fcd34d' : '#fecaca';
   const bg = reg.view.state === 'MC' ? '#f0fdf4' : reg.view.state === 'TO_CONFIRM' ? '#fffbeb' : '#fff1f2';
   return (
@@ -31,7 +35,7 @@ export async function McRegisterBox({ orderId, canEdit, canDecide, ok, err }: { 
         <table className="small" style={{ width: '100%', marginTop: 6, borderCollapse: 'collapse' }}>
           <thead>
             <tr style={{ textAlign: 'left', color: '#475569' }}>
-              {['MC no.', 'MC date', 'Lot / qty covered', 'Status', 'Source', 'Recorded by', ''].map((h) => (
+              {['MC no.', 'MC date', 'Lot / qty covered', 'Status', 'Source', 'Recorded by', 'Indent / production order', ''].map((h) => (
                 <th key={h} style={{ padding: '2px 4px' }}>{h}</th>
               ))}
             </tr>
@@ -58,6 +62,22 @@ export async function McRegisterBox({ orderId, canEdit, canDecide, ok, err }: { 
                     {e.note && <div className="muted">{e.note}</div>}
                   </td>
                   <td style={{ padding: '2px 4px' }}>{e.recordedBy ?? '–'}</td>
+                  <td style={{ padding: '2px 4px', maxWidth: 360 }}>
+                    {(() => {
+                      const s = e.id !== null ? release.get(e.id) : undefined;
+                      if (!s) return <span className="muted">–</span>;
+                      const l = mcReleaseLines(s);
+                      const color = l.tone === 'ok' ? '#047857' : '#b45309';
+                      return (
+                        <>
+                          <div style={{ color: s.indent.status === 'WAITING' ? '#b45309' : color }}>{l.indent}</div>
+                          <div style={{ color: s.prod.status === 'WAITING' ? '#b45309' : color }}>{l.prod}</div>
+                          {!s.scope.whole && <div className="muted">{s.scope.text}</div>}
+                          {!s.done && <div className="muted">re-tried by itself when the blocker clears (rule 244)</div>}
+                        </>
+                      );
+                    })()}
+                  </td>
                   <td style={{ padding: '2px 4px' }}>
                     {canDecide && reg.ready && open && (
                       <>

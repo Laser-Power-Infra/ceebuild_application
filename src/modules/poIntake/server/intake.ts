@@ -15,6 +15,7 @@ import { PO_FIELDS, type PoExtraction, type PoFieldKey, type PoLineDraft, type P
 import { enrichExtraction } from '@/lib/po/enrich';
 import { guardOwnFields, normaliseLine, parseDate, poKey, companyTokens } from '@/lib/po/normalise';
 import { poNoKey, poNoKeySql } from '@/lib/orders/poNumber';
+import { isMcText } from '@/lib/orders/mfgClearance';
 import { autoDocketPick, matchQuotedItems, rankDockets, runPoChecks, type DocketCandidate } from '@/lib/po/checks';
 import { getPlanSettings } from '@/modules/settings/server';
 import { createOrderInTx } from '@/modules/orders/server/mutations';
@@ -423,6 +424,8 @@ export async function confirmIntake(intakeId: number, input: ConfirmIntakeInput,
     { timeout: 60_000 },
   );
 
+  // Rule 244: an MC that came with the PO (document named / filed as MC) is a new MC of the new order – nothing before it.
+  if (intake.documents.some((d) => isMcText(d.fileName))) (await import('@/modules/orders/server/mcRelease')).mcArrivedLater(orderId, new Set(), user.name, 'MC with the PO when the order was booked');
   try {
     return { id: orderId, job: await runIndentJob(orderId, user) };
   } catch (e) {
@@ -741,9 +744,13 @@ export async function attachN8nFile(intakeId: number, meta: { name: string; kind
   if (already) return { skipped: true, reason: 'already attached', documentId: already.id };
   const f: IntakeFile = { name, type: meta.mimeType || geminiMimeOf(name) || 'application/octet-stream', buffer, kind: aiKind(name, toKind(meta.kind), intake.extracted as unknown as PoExtraction | null) };
   const s3Key = await storeFile(f);
+  // Rule 244: a late MC file on an order already booked from the PO mail – the order's MCs before it.
+  const mcRel = orderId && isMcText(name) ? await import('@/modules/orders/server/mcRelease') : null;
+  const mcBefore = mcRel && orderId ? await mcRel.mcSnapshot(orderId) : null;
   const doc = await prisma.orderDocument.create({
     data: { intakeId, orderId, kind: f.kind, fileName: name, s3Key, mimeType: f.type, sizeBytes: buffer.length, source: 'N8N_MAIL', gmailMessageId: intake.gmailMessageId, uploadedByName: N8N_USER.name },
   });
+  if (mcRel && orderId) mcRel.mcArrivedLater(orderId, mcBefore, N8N_USER.name, 'MC file with the PO mail');
   return { documentId: doc.id, kind: f.kind };
 }
 

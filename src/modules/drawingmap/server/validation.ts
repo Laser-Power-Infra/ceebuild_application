@@ -80,6 +80,8 @@ export async function acceptLines(orderId: number, pieceIdsIn: unknown, user: Au
     },
     { timeout: 60_000, maxWait: 10_000 },
   );
+  // Rule 244: an MC of the order waiting for these lines – indent / production order re-tried (background).
+  (await import('@/modules/orders/server/mcRelease')).retryMcReleaseLater({ orderIds: [orderId], why: 'BOM lines approved' });
   return { accepted: rows.length };
 }
 

@@ -82,6 +82,8 @@ export interface Demand extends OpenLine {
   /** DemandOpts.detail: BOM qty of the line (all sets) and pieces still to cut on open cards of the line. */
   bomQty?: number;
   onCards?: number;
+  /** DemandOpts.detail: pieces of the line already cut (rule 244 MC cap). */
+  cut?: number;
 }
 
 export interface DemandOpts {
@@ -196,7 +198,7 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
       unitWtKg: kpm !== null ? r3((planLen * kpm) / 1000) : num(p.unitWtKg),
       uploadId: p.uploadId,
       bomStatus: upBy.get(o.id)?.status ?? 'DRAFT',
-      ...(dopts.detail ? { bomQty: qty, onCards: cardBy.get(p.id) ?? 0 } : {}),
+      ...(dopts.detail ? { bomQty: qty, onCards: cardBy.get(p.id) ?? 0, cut: done } : {}),
       // BOM qty per set of the mark: planBars balances the marks of a set (optimizer, 06-12-2026).
       ...({ qtyPerSet: num(p.qtyPerSet) } as unknown as Partial<OpenLine>),
     });

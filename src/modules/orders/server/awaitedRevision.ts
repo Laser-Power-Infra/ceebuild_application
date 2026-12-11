@@ -96,6 +96,9 @@ export async function applyFreshPo(id: number, input: FreshPoInput, user: AuthUs
     if (alias[0] && Number(alias[0].order_id) !== order.id) throw new UserError(`PO ${plan.poNo} is already saved on another order (alias).`);
   }
   const note = `Fresh PO applied ${new Date().toISOString().slice(0, 10)}: ${plan.summary}.`;
+  // Rule 244: a fresh MC no. with the fresh PO is a new MC – the order's MCs before it (indent + production order released).
+  const mcRel = plan.mcNo ? await import('./mcRelease') : null;
+  const mcBefore = mcRel ? await mcRel.mcSnapshot(order.id) : null;
   let conv: { converted: number; oldPo: string } | null = null;
   await prisma.$transaction(async (tx) => {
     // Backlog 3.10 (Puja 08-12-2026): on a PO-awaited order the provisional lines BECOME the PO lines (same ids,
@@ -121,6 +124,7 @@ export async function applyFreshPo(id: number, input: FreshPoInput, user: AuthUs
       data: { tableName: 'order_awaited_revisions', recordId: id, fieldName: 'apply_fresh_po', oldValue: `AWAITED ${rev.qty} ${rev.unit} @ ${rev.rate} (${rev.basis})`.slice(0, 5000), newValue: `${note} ${plan.samePo ? `Amendment on order ${order.poNumber} (was ${order.amendmentNo ?? '–'})` : `Alias ${plan.poNo} -> order ${order.poNumber}`}`.slice(0, 5000), ...auditUser(user) },
     });
   });
+  mcRel?.mcArrivedLater(order.id, mcBefore, user.name, 'fresh PO / MC applied');
   const done = conv as { converted: number; oldPo: string } | null;
   if (done) return `${note} Provisional lines are now the PO lines (same lines, every entry kept); PO no. ${done.oldPo} -> ${plan.poNo} (the old no. still finds the order).`;
   return `${note}${plan.samePo ? ' Amendment recorded on the order.' : ` ${plan.poNo} saved on order ${order.poNumber}.`}`;

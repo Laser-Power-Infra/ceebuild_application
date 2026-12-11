@@ -237,7 +237,9 @@ export async function addOrderMc(orderId: number, input: McInput, user: AuthUser
     VALUES (${orderId}, ${row.mcNo}, ${row.mcDate}::date, ${row.mcDate ? 'MC' : null}, ${row.lot}, ${row.qty}, ${row.qtyUnit}, 'RECORDED', 'MANUAL', ${key}, 'Entered on the order', ${row.link}, ${row.note}, ${user.name}, ${user.name})
     RETURNING id`);
   await logMc(ins[0].id, 'ALL_FIELDS', null, { order: order.poNumber, ...row }, user);
-  return `MC ${[mcNo, mcDate ? `dt ${mcDate.split('-').reverse().join('-')}` : null].filter(Boolean).join(' ')} recorded on PO ${order.poNumber}.`;
+  // Rule 244: a new MC releases the indent and the production order through the gates (in the background).
+  (await import('./mcRelease')).mcReceivedLater(orderId, ins[0].id, user.name, 'MC entered on the order');
+  return `MC ${[mcNo, mcDate ? `dt ${mcDate.split('-').reverse().join('-')}` : null].filter(Boolean).join(' ')} recorded on PO ${order.poNumber}. Indent and production order are released through the gates (rule 244) – see the MC row.`;
 }
 
 /**
@@ -279,16 +281,22 @@ export async function decideOrderMc(orderId: number, input: McInput & { id?: unk
     status = 'RECORDED';
   }
   const lot = text(input.lot, 120) ?? e.lot;
+  let savedId: number;
   if (e.id === null) {
     const ins = await prisma.$queryRaw<{ id: number }[]>(sql`INSERT INTO order_mfg_clearances (order_id, mc_no, mc_date, date_basis, lot, qty, qty_unit, status, source, source_key, source_ref, source_link, note, recorded_by, confirmed_by_name, confirmed_at, created_by_name)
       VALUES (${orderId}, ${mcNo}, ${mcDate}::date, ${mcDate ? basis : null}, ${lot}, ${e.qty}, ${e.qtyUnit}, ${status}, ${e.source}, ${e.sourceKey}, ${e.sourceRef}, ${e.link}, ${note}, ${e.recordedBy}, ${user.name}, now(), ${user.name})
       ON CONFLICT (order_id, source_key) DO NOTHING RETURNING id`);
     if (!ins.length) throw new UserError('Saved meanwhile by someone else – reload the page.');
     await logMc(ins[0].id, op === 'dismiss' ? 'DISMISSED' : 'CONFIRMED', null, { order: order?.poNumber, mcNo, mcDate, lot, status, source: e.source, sourceRef: e.sourceRef, note }, user);
+    savedId = ins[0].id;
   } else {
     await prisma.$executeRaw(sql`UPDATE order_mfg_clearances SET mc_no = ${mcNo}, mc_date = ${mcDate}::date, date_basis = ${mcDate ? basis : null}, lot = ${lot}, status = ${status}, note = ${note}, confirmed_by_name = ${user.name}, confirmed_at = now(), updated_at = now() WHERE id = ${e.id}`);
     await logMc(e.id, op === 'dismiss' ? 'DISMISSED' : 'CONFIRMED', { mcNo: e.mcNo, mcDate: e.mcDate, lot: e.lot, status: e.status, note: e.note }, { mcNo, mcDate, lot, status, note }, user);
+    savedId = e.id;
   }
+  // Rule 244: an MC to confirm that Puja confirms is a new MC – indent + production order through the gates (background).
+  // A found MC that was already shown as recorded is not new (it was on the order before).
+  if (op === 'confirm' && e.status === 'TO_CONFIRM') (await import('./mcRelease')).mcReceivedLater(orderId, savedId, user.name, 'MC confirmed by Puja');
   return op === 'dismiss' ? `${e.sourceRef ?? 'Entry'}: dismissed (not an MC).` : `MC ${mcNo ?? ''}${mcDate ? ` dt ${mcDate.split('-').reverse().join('-')}` : ''} confirmed on PO ${order?.poNumber ?? ''}.`;
 }
 
