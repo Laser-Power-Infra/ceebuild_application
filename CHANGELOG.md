@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### DB backup on the server before a migration / import (11-12-2026, Puja: "refer the server connected")
+- New GitHub Actions workflow `.github/workflows/db-backup.yml` ("DB backup (server)", Run workflow with a reason): runs on the self-hosted runner of the app server, takes the DB connection the running app uses (container ceebuild-dashboard, else `.env.production`; never printed, Prisma-only URL parameters dropped), joins the app container's Docker network, reads the server version and runs `pg_dump -Fc` of the same major version (postgres:<major>-alpine image) into `D:\ceebuild-dashboard\db-backups\ceebuild_<yyyyMMdd_HHmmss>.dump` + `.list` (pg_restore table of contents) + `.reason.txt` (reason, run link, tables with data, sha256). Nothing is deleted.
+- Run summary shows file, MB, seconds, tables with data, sha256, free disk and the last 5 backups. Restore by hand on the server: `pg_restore --clean --if-exists -d <db url> <file>`.
+- Use: before Admin › Maintenance › Migrations › Apply (and before data imports). How to test: Actions › DB backup (server) › Run workflow → green, file in the folder.
+
 ### Monthly purchase MIS rebuilt on Tally data + "bill pending" (11-12-2026, Puja)
 - Request: "Fix the monthly purchase MIS – why is there no data?"; then "basis will be Tally data" and the final rule: app receipts not yet booked in Tally are ADDED to the figures, marked "Bill pending – not yet booked in Tally".
 - Cause: Purchase › Monthly purchase MIS (/planning/purchase?x=mis) read only purchase_proposals (the WP7 proposal flow, not how purchases are recorded) + cash buys, so every figure was 0.

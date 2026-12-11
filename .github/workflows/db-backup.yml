@@ -1,0 +1,116 @@
+name: DB backup (server)
+
+# Full backup of the app database before a migration or a data import (CLAUDE.md: "take a DB backup before a
+# migration or data import"; Puja 11-12-2026 "refer the server connected"). Runs on the self-hosted runner of the app
+# server, reads the DB connection the running app uses (container ceebuild-dashboard, else .env.production) – the
+# value is never printed – and writes a pg_dump custom-format file to D:\ceebuild-dashboard\db-backups on the server.
+# Restore (by hand, on the server): pg_restore --clean --if-exists -d <db url> <file>. Nothing is deleted here.
+# Start it from GitHub › Actions › "DB backup (server)" › Run workflow (reason = e.g. the migration name).
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Why (e.g. before migration 20261219100000_order_mail_sync)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup-ceebuild
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: pg_dump on the server
+    runs-on: self-hosted
+    timeout-minutes: 60
+    steps:
+      - name: Back up the app database
+        shell: powershell
+        env:
+          APP_DIR: D:\ceebuild-dashboard\ceebuild_application
+          BACKUP_DIR: D:\ceebuild-dashboard\db-backups
+          REASON: ${{ inputs.reason }}
+        run: |
+          try {
+            $ErrorActionPreference = "Continue"
+            # Never print a connection string: any postgres://user:pass@ in tool output is cut before it is shown.
+            function Hide([string]$s) { return ($s -replace '(postgres(ql)?://)[^@\s]+@', '$1***@') }
+
+            # 1. The connection the running app uses (container env), else the server's .env.production.
+            $url = (docker exec ceebuild-dashboard printenv DATABASE_URL 2>$null | Out-String).Trim()
+            $from = 'running container ceebuild-dashboard'
+            if (-not $url) {
+              $envFile = Join-Path $env:APP_DIR '.env.production'
+              if (Test-Path $envFile) {
+                $line = Get-Content $envFile | Where-Object { $_ -match '^\s*DATABASE_URL\s*=' } | Select-Object -Last 1
+                if ($line) { $url = ($line -split '=', 2)[1].Trim().Trim('"').Trim("'") }
+              }
+              $from = '.env.production'
+            }
+            if (-not $url) { throw 'DATABASE_URL not found (container ceebuild-dashboard / .env.production).' }
+
+            # 2. Keep only libpq parameters (Prisma's schema= / connection_limit= … make pg_dump refuse the URL).
+            $libpq = @('sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'sslpassword', 'application_name', 'connect_timeout', 'options', 'target_session_attrs', 'channel_binding', 'gssencmode', 'host', 'port', 'user', 'password', 'dbname')
+            $parts = $url -split '\?', 2
+            $clean = $parts[0]
+            if ($parts.Count -gt 1) {
+              $keep = @($parts[1] -split '&' | Where-Object { $libpq -contains (($_ -split '=', 2)[0]) })
+              if ($keep.Count) { $clean = $clean + '?' + ($keep -join '&') }
+            }
+            $env:PGURL = $clean
+
+            # 3. Same Docker network as the app, so the DB host resolves exactly as it does for the app.
+            $net = ((docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' ceebuild-dashboard 2>$null | Out-String).Trim() -split '\s+')[0]
+            $netArgs = if ($net) { @('--network', $net) } else { @() }
+
+            New-Item -ItemType Directory -Force -Path $env:BACKUP_DIR | Out-Null
+            $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+            $name = "ceebuild_$stamp.dump"
+            $env:DUMP_NAME = $name
+            # Scripts with LF endings (sh refuses CRLF); no quotes pass through PowerShell 5's native-argument quoting.
+            $verSh = Join-Path $env:BACKUP_DIR '.version.sh'
+            [IO.File]::WriteAllText($verSh, "set -eu`npsql `"`$PGURL`" -tAc 'show server_version_num'`n")
+            $dumpSh = Join-Path $env:BACKUP_DIR '.dump.sh'
+            [IO.File]::WriteAllText($dumpSh, (@(
+              'set -eu',
+              'F="/backup/$DUMP_NAME"',
+              'pg_dump "$PGURL" -Fc -Z 6 --no-owner --no-privileges -f "$F.part"',
+              'pg_restore -l "$F.part" > "$F.list"',
+              'mv "$F.part" "$F"',
+              'echo "tables_with_data=$(grep -c " TABLE DATA " "$F.list")"',
+              'echo "entries=$(grep -vc "^;" "$F.list")"',
+              'echo "sha256=$(sha256sum "$F" | cut -d" " -f1)"'
+            ) -join "`n") + "`n")
+
+            # 4. Server version first, then pg_dump of the same major version (pg_dump must not be older).
+            $vOut = & docker run --rm @netArgs -e PGURL -v "$($env:BACKUP_DIR):/backup" postgres:17-alpine sh /backup/.version.sh 2>&1 | ForEach-Object { "$_" }
+            if ($LASTEXITCODE -ne 0) { throw "Could not reach the database: $(Hide (($vOut | Select-Object -Last 5) -join ' / '))" }
+            $num = [int](($vOut | Where-Object { $_ -match '^\d{5,6}$' } | Select-Object -Last 1))
+            if (-not $num) { throw "Server version not read: $(Hide (($vOut | Select-Object -Last 5) -join ' / '))" }
+            $major = [math]::Floor($num / 10000)
+            Write-Host "PostgreSQL server $major (version_num $num); connection from $from; network $net"
+
+            $before = Get-Date
+            $dOut = & docker run --rm @netArgs -e PGURL -e DUMP_NAME -v "$($env:BACKUP_DIR):/backup" "postgres:$major-alpine" sh /backup/.dump.sh 2>&1 | ForEach-Object { "$_" }
+            $code = $LASTEXITCODE
+            Remove-Item $verSh, $dumpSh -Force -ErrorAction SilentlyContinue
+            if ($code -ne 0) { throw "pg_dump failed (exit $code): $(Hide (($dOut | Select-Object -Last 8) -join ' / '))" }
+
+            $file = Join-Path $env:BACKUP_DIR $name
+            if (-not (Test-Path $file)) { throw "Backup file not written: $file" }
+            $mb = [math]::Round((Get-Item $file).Length / 1MB, 1)
+            $secs = [math]::Round(((Get-Date) - $before).TotalSeconds)
+            $stats = ($dOut | Where-Object { $_ -match '^(tables_with_data|entries|sha256)=' }) -join ', '
+            $reasonFile = "$file.reason.txt"
+            Set-Content -Path $reasonFile -Encoding utf8 -Value "reason: $env:REASON`ntaken: $(Get-Date -Format s) on $env:COMPUTERNAME`nrun: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID`n$stats"
+            $free = [math]::Round((Get-PSDrive ($env:BACKUP_DIR.Substring(0, 1))).Free / 1GB, 1)
+            $recent = (Get-ChildItem $env:BACKUP_DIR -Filter 'ceebuild_*.dump' | Sort-Object LastWriteTime -Descending | Select-Object -First 5 | ForEach-Object { "$($_.Name) $([math]::Round($_.Length / 1MB, 1)) MB" }) -join '%0A'
+            Write-Host "::notice title=DB backup OK::$file ($mb MB, $secs s)%0AReason: $env:REASON%0A$stats%0A$($env:BACKUP_DIR.Substring(0, 1)): $free GB free%0ALatest backups:%0A$recent"
+          } catch {
+            Write-Host "::error title=DB backup failed::$(Hide $_.Exception.Message)"
+            exit 1
+          }
