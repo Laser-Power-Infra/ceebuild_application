@@ -705,10 +705,11 @@ export interface PendingPo {
   followUpDue: boolean;
 }
 
-export async function pendingAsOn(asOf: string): Promise<PendingPo[]> {
+/** Tally POs pending as on a date. `pre` = lines already loaded by the caller (monthly purchase MIS) – same result. */
+export async function pendingAsOn(asOf: string, pre?: PLine[]): Promise<PendingPo[]> {
   return guard(async () => {
     const [lines, ps, notes, ann] = await Promise.all([
-      purchaseLines(),
+      pre ?? purchaseLines(),
       purchaseSettings(),
       prisma.purchaseLineFollowup.findMany({ where: { tallyPoNo: { not: null } }, orderBy: { id: 'desc' } }),
       prisma.purchaseAnnexure.findMany({ where: { status: { not: 'CANCELLED' } }, select: { id: true, annexureNo: true, tallyPoNo: true, vendorId: true, sendStatus: true } }),

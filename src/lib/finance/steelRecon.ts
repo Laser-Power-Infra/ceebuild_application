@@ -12,7 +12,7 @@
  *   f UNEXPLAINED            – what is left; escalated to Puja above STEEL_GAP_ESCALATE_PCT (acc_settings, 2 %)
  * Effect sign: + = makes Tally higher than the factory (Tally − factory). Pure.
  */
-import { sameParty } from '@/lib/stores/tallyIncoming';
+import { isSteelItem, sameParty } from '@/lib/stores/tallyIncoming';
 import { sameBill } from './docMatch';
 
 export type SteelGapKind = 'PURCHASE_NOT_IN_TALLY' | 'TALLY_NOT_IN_FACTORY' | 'CONSUMPTION_NOT_BOOKED' | 'DISPATCH_DIFF' | 'SCRAP_DIFF' | 'UNEXPLAINED';
@@ -34,6 +34,11 @@ export interface FactoryReceipt {
   kg: number;
   rate: number | null;
   href: string;
+  /** Our PO no. (Tally order ref) on the receipt – optional rule 3 (monthly purchase MIS: bought-out receipts without an
+   *  invoice no.). The steel check does not pass it. */
+  poRef?: string | null;
+  /** ₹ amount of a receipt without a weight (emergency / small cash buy, monthly purchase MIS) – optional rule 4. */
+  amountRs?: number | null;
 }
 export interface TallyPurchase {
   key: string;
@@ -46,6 +51,8 @@ export interface TallyPurchase {
   href: string;
   /** Item name not read as a steel section (kg unknown / not mapped). */
   itemUnmapped?: boolean;
+  /** Tally order ref (our PO no.) – used only by rule 3 (receipts with a poRef). */
+  orderRef?: string | null;
 }
 export interface TallyPayment {
   party: string | null;
@@ -155,10 +162,15 @@ const normParty = (s: string | null | undefined) => String(s ?? '').toUpperCase(
 const days = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
 const dmy = (d: string | null) => (d ? d.split('-').reverse().join('-') : '');
 
-/** Factory receipt ↔ Tally purchase: same party and invoice no.; else same party, kg within tolerance, dates close. */
+/**
+ * Factory receipt ↔ Tally purchase – the one received-not-booked matching (steel check / Accounts daily mail and the
+ * monthly purchase MIS): 1. same party and invoice no.; 2. same party, kg within tolerance, dates close. Only for
+ * receipts that carry them (MIS): 3. same party + our PO no. as the Tally order ref, voucher not before the receipt −
+ * matchDays; 4. a receipt without kg (cash buy): same party, voucher ₹ within the tolerance, dates close.
+ */
 export function matchReceipts(receipts: FactoryReceipt[], purchases: TallyPurchase[], partyOf: SteelReconInput['partyOf'], matchDays: number, tolPct: number) {
   const used = new Set<string>();
-  const pairs: { r: FactoryReceipt; p: TallyPurchase[]; how: 'INVOICE' | 'PARTY_KG' }[] = [];
+  const pairs: { r: FactoryReceipt; p: TallyPurchase[]; how: 'INVOICE' | 'PARTY_KG' | 'PO_REF' | 'AMOUNT' }[] = [];
   const left: FactoryReceipt[] = [];
   const pk = (s: string | null) => normParty(partyOf(s) ?? s);
   // 1. invoice no. (a Tally voucher can have several lines: all of them)
@@ -175,18 +187,82 @@ export function matchReceipts(receipts: FactoryReceipt[], purchases: TallyPurcha
       pairs.push({ r, p: same, how: 'INVOICE' });
     } else left.push(r);
   }
-  // 2. party + kg + date
+  // 2. party + kg + date (a receipt without kg but with a ₹ amount – cash buy – goes to rule 4)
   const rest: FactoryReceipt[] = [];
   for (const r of left) {
-    const cand = purchases
-      .filter((p) => !used.has(p.key) && r.supplier && p.party && pk(p.party) === pk(r.supplier) && Math.abs(days(p.date, r.date)) <= matchDays && p.kg > 0 && Math.abs(p.kg - r.kg) <= Math.max(1, (r.kg * tolPct) / 100))
-      .sort((a, b) => Math.abs(days(a.date, r.date)) - Math.abs(days(b.date, r.date)));
+    const cand =
+      r.kg > 0 || r.amountRs == null
+        ? purchases
+            .filter((p) => !used.has(p.key) && r.supplier && p.party && pk(p.party) === pk(r.supplier) && Math.abs(days(p.date, r.date)) <= matchDays && p.kg > 0 && Math.abs(p.kg - r.kg) <= Math.max(1, (r.kg * tolPct) / 100))
+            .sort((a, b) => Math.abs(days(a.date, r.date)) - Math.abs(days(b.date, r.date)))
+        : [];
     if (cand[0]) {
       used.add(cand[0].key);
       pairs.push({ r, p: [cand[0]], how: 'PARTY_KG' });
     } else rest.push(r);
   }
-  return { pairs, receiptsOnly: rest, tallyOnly: purchases.filter((p) => !used.has(p.key)) };
+  // Rules 3 and 4 run only for receipts that carry a PO no. / a ₹ amount (the steel check passes neither).
+  const voucherLines = (p: TallyPurchase) => purchases.filter((x) => !used.has(x.key) && x.voucherNo === p.voucherNo && x.date === p.date && pk(x.party) === pk(p.party));
+  // 3. party + our PO no. (Tally order ref): all lines of the nearest voucher dated on or after the receipt − matchDays
+  const rest3: FactoryReceipt[] = [];
+  for (const r of rest) {
+    const ref = normDoc(r.poRef);
+    const cand =
+      ref && r.supplier
+        ? purchases
+            .filter((p) => !used.has(p.key) && p.party && pk(p.party) === pk(r.supplier) && normDoc(p.orderRef) === ref && days(p.date, r.date) >= -matchDays)
+            .sort((a, b) => Math.abs(days(a.date, r.date)) - Math.abs(days(b.date, r.date)))
+        : [];
+    if (cand[0]) {
+      const same = voucherLines(cand[0]);
+      same.forEach((p) => used.add(p.key));
+      pairs.push({ r, p: same, how: 'PO_REF' });
+    } else rest3.push(r);
+  }
+  // 4. receipt without kg (cash buy): party + voucher ₹ within the tolerance + date
+  const rest4: FactoryReceipt[] = [];
+  for (const r of rest3) {
+    const amt = r.amountRs ?? 0;
+    let hit: TallyPurchase[] | null = null;
+    if (r.kg <= 0 && amt > 0 && r.supplier) {
+      const seen = new Set<string>();
+      let best: { lines: TallyPurchase[]; gap: number } | null = null;
+      for (const p of purchases) {
+        if (used.has(p.key) || !p.party || pk(p.party) !== pk(r.supplier) || Math.abs(days(p.date, r.date)) > matchDays) continue;
+        const vk = `${p.voucherNo}|${p.date}|${pk(p.party)}`;
+        if (seen.has(vk)) continue;
+        seen.add(vk);
+        const lines = voucherLines(p);
+        const total = lines.reduce((t, x) => t + x.amount, 0);
+        const gap = Math.abs(days(p.date, r.date));
+        if (Math.abs(total - amt) <= Math.max(1, (amt * tolPct) / 100) && (!best || gap < best.gap)) best = { lines, gap };
+      }
+      hit = best?.lines ?? null;
+    }
+    if (hit) {
+      hit.forEach((p) => used.add(p.key));
+      pairs.push({ r, p: hit, how: 'AMOUNT' });
+    } else rest4.push(r);
+  }
+  return { pairs, receiptsOnly: rest4, tallyOnly: purchases.filter((p) => !used.has(p.key)) };
+}
+
+/** Steel-check document text of a factory receipt (the gap line's doc; its Fix key is steelLineKey({ kind, doc })). */
+export const receiptGapDoc = (r: Pick<FactoryReceipt, 'receiptNo' | 'invoiceNo'>) => `Receipt ${r.receiptNo}${r.invoiceNo ? ` · inv ${r.invoiceNo}` : ''}`;
+
+/**
+ * Tally purchase line taken into the steel receipt matching: an RM steel item, a steel-looking item / ledger name, or a
+ * voucher whose supplier bill no. is on a factory receipt of the same party (Puja 06-12-2026: "Tally invoice no. should
+ * have matched"). Same rule for the steel check and the monthly purchase MIS.
+ */
+export function steelMatchCandidate(
+  p: { itemName: string | null; ledgerName: string | null; invoiceNo: string | null; party: string | null },
+  receipts: Pick<FactoryReceipt, 'invoiceNo' | 'supplier'>[],
+  isRm: (name: string | null | undefined) => boolean,
+  partyOf: SteelReconInput['partyOf'],
+): boolean {
+  if (isRm(p.itemName) || isSteelItem(p.itemName ?? p.ledgerName)) return true;
+  return !!p.invoiceNo && receipts.some((r) => sameBill(r.invoiceNo, p.invoiceNo, sameParty(partyOf(p.party) ?? p.party, r.supplier)));
 }
 
 function paidNote(r: FactoryReceipt, payments: TallyPayment[], partyOf: SteelReconInput['partyOf']): string {
@@ -230,7 +306,7 @@ export function steelRecon(i: SteelReconInput): SteelReconResult {
   const m = matchReceipts(i.receipts, i.purchases, i.partyOf, i.matchDays, i.qtyTolPct);
   // a. factory receipts with no Tally purchase (older ones first)
   for (const r of m.receiptsOnly) {
-    push({ ref: `rc:${r.id}`, kind: 'PURCHASE_NOT_IN_TALLY', ...STEEL_GAP.PURCHASE_NOT_IN_TALLY, date: r.date, doc: `Receipt ${r.receiptNo}${r.invoiceNo ? ` · inv ${r.invoiceNo}` : ''}`, party: r.supplier, kg: r1(r.kg), effectKg: -r1(r.kg), valueRs: val(r.kg, r.rate), note: paidNote(r, i.payments, i.partyOf), href: r.href });
+    push({ ref: `rc:${r.id}`, kind: 'PURCHASE_NOT_IN_TALLY', ...STEEL_GAP.PURCHASE_NOT_IN_TALLY, date: r.date, doc: receiptGapDoc(r), party: r.supplier, kg: r1(r.kg), effectKg: -r1(r.kg), valueRs: val(r.kg, r.rate), note: paidNote(r, i.payments, i.partyOf), href: r.href });
   }
   // matched with a kg difference beyond tolerance: the difference is a purchase gap too
   for (const pr of m.pairs) {

@@ -4,10 +4,9 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { TALLY_FROM_DATE } from '@/lib/finance/tally';
 import { isRmItem, kgOfQty } from '@/lib/finance/takeover';
-import { isSteelItem, sameParty } from '@/lib/stores/tallyIncoming';
 import { CUT_OPS } from '@/lib/satya/stock';
 import { findDocKey } from '@/lib/finance/docMatch';
-import { sameBill, normDoc, steelRecon, type DocKg, type FactoryReceipt, type MonthKg, type SteelReconResult, type TallyPayment, type TallyPurchase } from '@/lib/finance/steelRecon';
+import { normDoc, steelMatchCandidate, steelRecon, type DocKg, type FactoryReceipt, type MonthKg, type SteelReconResult, type TallyPayment, type TallyPurchase } from '@/lib/finance/steelRecon';
 import { summaryData } from '@/modules/satya/server/summary';
 import { galvOverview } from '@/modules/registers/server/galvLots';
 import { partyResolver } from '@/modules/accounts/server/partyMap';
@@ -106,9 +105,8 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
   for (const p of purchRaw) {
     const rm = isRm(p.itemName);
     // A voucher whose supplier bill no. is on a factory receipt is always taken, whatever its item / ledger name
-    // (Puja 06-12-2026: "Tally invoice no. should have matched").
-    const billed = !!p.supplierInvoiceNo && receipts.some((r) => sameBill(r.invoiceNo, p.supplierInvoiceNo, sameParty(resolve(p.partyName) ?? p.partyName, r.supplier)));
-    if (!rm && !isSteelItem(p.itemName ?? p.ledgerName) && !billed) continue;
+    // (Puja 06-12-2026: "Tally invoice no. should have matched") – same rule as the monthly purchase MIS.
+    if (!steelMatchCandidate({ itemName: p.itemName, ledgerName: p.ledgerName, invoiceNo: p.supplierInvoiceNo, party: p.partyName }, receipts, isRm, resolve)) continue;
     const kg = kgOfQty(num(p.qty), p.uom) ?? 0;
     const amount = num(p.amount) ?? 0;
     if (rm && kg > 0) {
