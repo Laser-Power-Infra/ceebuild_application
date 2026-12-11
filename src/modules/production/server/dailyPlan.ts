@@ -38,6 +38,7 @@ import { sectionMachineMap } from './sectionMachines';
 import { mappedMachine } from '@/lib/factory/machineTypeBoard';
 import { markPriorityMap } from './markPriority';
 import { markPriorityAt } from '@/lib/planning/markPriority';
+import { backfillRemarkSql, liftBackfilled } from '@/lib/inspection/inspectionBackfill';
 import { rankStageRows, sortStageRows } from '@/lib/planning/stagePriority';
 import { stagePriorityCtx } from './stagePriority';
 import { markGates } from '@/modules/drawingValidation/server/service';
@@ -208,7 +209,7 @@ export async function barStock(db: Db, keys: string[], excludePlanId: number | n
     // Rows held by a pending STOCK_ASSIGN request (user 04-12-2026) are never planned until Puja approves.
     db.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, sectionKey: { in: keys }, id: { notIn: await heldIds() } }, select: { sectionKey: true, lengthMm: true, qty: true, kind: true, reservedIndentNo: true } }),
     // Usable decisions (Puja 06-12-2026): accepted, accepted – re-planned and accepted on debit note.
-    db.rmReceiptLot.findMany({ where: { sectionKey: { in: keys }, decision: { in: [...USABLE_DECISIONS] }, ...(delLots.length ? { id: { notIn: delLots } } : {}) }, select: { sectionKey: true, measuredLengthMm: true, nos: true } }),
+    db.rmReceiptLot.findMany({ where: { sectionKey: { in: keys }, decision: { in: [...USABLE_DECISIONS] }, ...(delLots.length ? { id: { notIn: delLots } } : {}) }, select: { id: true, sectionKey: true, measuredLengthMm: true, nos: true } }),
     db.$queryRaw<{ sectionKey: string; len: number; bars: number }[]>(sql`SELECT l.section_key AS "sectionKey", l.bar_length_mm AS len, sum(l.qty_bars)::int AS bars
       FROM daily_plan_line l JOIN daily_plan p ON p.plan_id = l.plan_id WHERE p.status IN ('DRAFT', 'RELEASED') ${excludePlanId ? sql`AND p.plan_id <> ${excludePlanId}` : sql``} GROUP BY 1, 2`),
     // Bars of received lots already cut on CLOSED plans (pieces cut / pieces per bar of the card) – they are gone.
@@ -235,7 +236,10 @@ export async function barStock(db: Db, keys: string[], excludePlanId: number | n
   for (const s of stock) add(s.sectionKey, s.lengthMm, s.qty, s.kind === 'OFFCUT' ? 'offcut' : s.reservedIndentNo ? `old stock (reserved ${lbl(s.reservedIndentNo)})` : 'old stock');
   // Received bars less those already cut on closed plans (never below 0 per section + length).
   const lotBars = new Map<string, number>();
-  for (const l of lots) lotBars.set(`${l.sectionKey}|${l.measuredLengthMm}`, (lotBars.get(`${l.sectionKey}|${l.measuredLengthMm}`) ?? 0) + l.nos);
+  // Rule 225: bars used up by an inspection backfill (cut for pieces inspected before) are not stock.
+  const { consumedBars, consumedOf } = await import('@/modules/rm/server/lotAllocationRead');
+  const usedUp = await consumedBars(lots.map((l) => l.id));
+  for (const l of lots) lotBars.set(`${l.sectionKey}|${l.measuredLengthMm}`, (lotBars.get(`${l.sectionKey}|${l.measuredLengthMm}`) ?? 0) + Math.max(0, l.nos - consumedOf(usedUp, l.id)));
   for (const c of cutClosed) {
     const k = `${c.sectionKey}|${c.len}`;
     if (lotBars.has(k)) lotBars.set(k, Math.max(0, lotBars.get(k)! - Number(c.bars)));
@@ -2223,7 +2227,9 @@ export interface CutWaitingRow { orderId: number; poNumber: string; markNo: stri
 export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]> {
   if (!operations.length || operations.some((o) => CUT_STAGES.includes(o as never))) return [];
   const [pe, onCards, routes, orders, machines, unmapped] = await Promise.all([
-    prisma.$queryRaw<{ orderId: number; mark: string; op: string; pcs: number; sectionKey: string | null; lengthMm: number | null }[]>(sql`SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, operation AS op, sum(pieces)::int AS pcs, max(section_key) AS "sectionKey", max(length_mm) AS "lengthMm"
+    // bf = pieces of an inspection backfill (rule 225): inspected already, so done at every later stage too.
+    prisma.$queryRaw<{ orderId: number; mark: string; op: string; pcs: number; bf: number; sectionKey: string | null; lengthMm: number | null }[]>(sql`SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, operation AS op, sum(pieces)::int AS pcs,
+        coalesce(sum(pieces) FILTER (WHERE ${Prisma.raw(backfillRemarkSql('remarks'))}), 0)::int AS bf, max(section_key) AS "sectionKey", max(length_mm) AS "lengthMm"
       FROM production_entries GROUP BY 1, 2, 3`),
     // Pieces cut on card lines (those reach the later stages through their own card).
     prisma.$queryRaw<{ orderId: number; mark: string; pcs: number }[]>(sql`SELECT l.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, coalesce(sum(e.qty_made), 0)::int AS pcs
@@ -2250,13 +2256,17 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
     for (const x of (r.processRoute as { op: string }[]) ?? []) set.add(x.op);
     R.set(k, set);
   }
-  const by = new Map<string, { done: number[]; sectionKey: string | null; lengthMm: number | null }>();
+  const by = new Map<string, { done: number[]; bfAt: number[]; bf: number; sectionKey: string | null; lengthMm: number | null }>();
   for (const p of pe) {
     if (!O.has(p.orderId)) continue;
     const k = `${p.orderId}|${p.mark}`;
-    const e = by.get(k) ?? { done: GROUPS.map(() => 0), sectionKey: null, lengthMm: null };
+    const e = by.get(k) ?? { done: GROUPS.map(() => 0), bfAt: GROUPS.map(() => 0), bf: 0, sectionKey: null, lengthMm: null };
     const g = GROUPS.findIndex((x) => x.includes(p.op));
-    if (g >= 0) e.done[g] += p.pcs;
+    if (g >= 0) {
+      e.done[g] += p.pcs;
+      e.bfAt[g] += p.bf;
+    }
+    e.bf = Math.max(e.bf, p.bf);
     if (g === 0) {
       e.sectionKey = e.sectionKey ?? p.sectionKey;
       e.lengthMm = e.lengthMm ?? p.lengthMm;
@@ -2268,6 +2278,8 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
     const g = GROUPS.findIndex((x) => x.includes(u.op));
     if (e && g > 0) e.done[g] += u.pcs;
   }
+  // Rule 225: backfilled (already inspected) pieces count as done at every later stage – never "waiting".
+  for (const e of by.values()) e.done = liftBackfilled(e.done, e.bfAt, e.bf);
   const keys = [...new Set([...by.values()].map((v) => v.sectionKey).filter((x): x is string => !!x))];
   const sm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true } })).map((x) => [x.sectionKey, x.label]));
   const out: CutWaitingRow[] = [];

@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { dayReport } from '@/modules/production/server/dailyPlan';
 import type { FactoryMachine, FactoryToday } from '../types';
+// Rule 225: inspection-backfill lots (OUT and IN on the same assumed date) never count in the turnaround.
+import { backfillNoSql } from '@/lib/inspection/inspectionBackfill';
 
 const sql = Prisma.sql;
 
@@ -34,7 +36,7 @@ export async function avgGalvTurnaroundDays(): Promise<number | null> {
   const [r] = await prisma.$queryRaw<{ days: number | null }[]>(sql`
     SELECT avg(t.days)::float AS days FROM (
       SELECT min(c.challan_date) FILTER (WHERE c.direction = 'IN') - min(c.challan_date) FILTER (WHERE c.direction = 'OUT') AS days
-      FROM galv_challans c GROUP BY c.order_id
+      FROM galv_challans c WHERE NOT (${Prisma.raw(backfillNoSql('c.challan_no'))}) GROUP BY c.order_id
     ) t WHERE t.days IS NOT NULL AND t.days >= 0`);
   return r?.days == null ? null : Math.round(r.days * 10) / 10;
 }

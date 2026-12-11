@@ -37,6 +37,7 @@ import { lotWeights } from '@/lib/stores/inward';
 import { pendingReasonOf } from '@/lib/rm/lotAllocate';
 import { allocateAndReserve, lotAllocationViews, orderLotIds, type LotAllocView } from './lotAllocations';
 import { autoPartDrawingsAfterReceipt } from './receiptDrawings';
+import { BACKFILL_NO_PREFIX } from '@/lib/inspection/inspectionBackfill';
 
 const yesNo = (v: unknown): boolean | null => (v === true || v === 'YES' || v === 'yes' ? true : v === false || v === 'NO' || v === 'no' ? false : null);
 const sql = Prisma.sql;
@@ -683,7 +684,8 @@ interface StoredPlanSettings extends CutSettings {
 /** Usable lots: Accept, Accept – re-planned (debit note) and old debit-note lots. Rejected / pending lots are not cut. */
 async function usableLots(tx: Tx | typeof prisma, orderId: number) {
   const lots = await tx.rmReceiptLot.findMany({
-    where: { receipt: { orderId }, decision: { in: [...USABLE_DECISIONS] } },
+    // Rule 225: inspection-backfill receipts (BF-IC…) record RM already cut for inspected pieces – never re-planned.
+    where: { receipt: { orderId, NOT: { receiptNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, decision: { in: [...USABLE_DECISIONS] } },
     select: { sectionKey: true, measuredLengthMm: true, nos: true },
     orderBy: [{ sectionKey: 'asc' }, { measuredLengthMm: 'asc' }, { id: 'asc' }],
   });

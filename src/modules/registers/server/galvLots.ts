@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { partyKey } from '@/lib/legacy/masters';
+import { BACKFILL_NO_PREFIX } from '@/lib/inspection/inspectionBackfill';
 import {
   galvaniserBalances,
   linkProblems,
@@ -127,6 +128,8 @@ async function zincRates(): Promise<ZincRateRow[]> {
 export async function galvOverview(money: boolean): Promise<GalvOverview> {
   const [challans, links, issues, rates, parties] = await Promise.all([
     prisma.galvChallan.findMany({
+      // Rule 225: inspection-backfill lots (BF-IC…, galvaniser / kg not known) are not open lots, zinc or black at a galvaniser.
+      where: { NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } },
       orderBy: [{ challanDate: 'asc' }, { id: 'asc' }],
       select: { id: true, orderId: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, vendorId: true, blackWtKg: true, galvWtKg: true, contractZincPct: true, order: { select: { poNumber: true } } },
     }),

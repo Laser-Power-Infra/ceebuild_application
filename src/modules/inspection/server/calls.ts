@@ -41,6 +41,8 @@ import { callDueDate } from '@/lib/cockpit/readiness';
 import { stagePriority } from '@/lib/planning/stagePriority';
 import { stagePriorityCtx } from '@/modules/production/server/stagePriority';
 import { drawingRefsForMarks, type MarkDrawingRef } from '@/modules/drawingmap/server/drawingRefs';
+// Rule 225: inspection-backfill receipts (BF-IC…, no heat no. / TC by design) never turn a call's heat check red.
+import { backfillNoSql } from '@/lib/inspection/inspectionBackfill';
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | typeof prisma;
@@ -124,7 +126,7 @@ async function loadOrderFacts(db: Db, orderId: number) {
     db.inspectionCall.findMany({ where: { orderId }, orderBy: { id: 'desc' }, include: { lines: { orderBy: { id: 'asc' } } } }),
     db.$queryRaw<{ sectionKey: string; heatNo: string | null }[]>(sql`SELECT l.section_key AS "sectionKey", l.heat_no AS "heatNo"
       FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id
-      WHERE r.order_id = ${orderId} AND l.decision = 'ACCEPTED'`),
+      WHERE r.order_id = ${orderId} AND l.decision = 'ACCEPTED' AND NOT (${Prisma.raw(backfillNoSql('r.receipt_no'))})`),
     db.$queryRaw<{ pcs: number }[]>(sql`SELECT coalesce(sum(i.pieces_cleared), 0)::int AS pcs FROM inspections i
       WHERE i.order_id = ${orderId} AND NOT EXISTS (SELECT 1 FROM inspection_calls c WHERE c.inspection_id = i.id)`),
     // Packing / weight list made for a call (Puja 28-11): the checklist item turns green on its own.

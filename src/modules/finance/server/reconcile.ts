@@ -20,6 +20,7 @@ import { reconcileSales,
 import type { ReconDrill, ReconView } from '../types';
 import { partyIdMap, partyResolver } from '@/modules/accounts/server/partyMap';
 import { tallyHref, tallyLoaded } from './tally';
+import { BACKFILL_NO_PREFIX } from '@/lib/inspection/inspectionBackfill';
 
 // Finance → Reconciliation (Puja 01-12-2026 "Key checks"; legacy D15 / D16). Loads the Tally rows
 // (T05, T06), the app indent / PO lines, galvanising + outside job-work challans and the rate contracts,
@@ -111,7 +112,8 @@ export async function getReconciliation(): Promise<ReconView> {
 
   if (loaded.T06) {
     const [galv, outside, tally, parties, aliases, contracts] = await Promise.all([
-      prisma.galvChallan.findMany({ select: { id: true, orderId: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, vendorId: true, blackWtKg: true, galvWtKg: true, order: { select: { poNumber: true } }, lines: { select: { pieces: true } } } }),
+      // Rule 225: inspection-backfill galvanising lots (BF-IC…) record work billed in Tally long ago – never a movement to charge.
+      prisma.galvChallan.findMany({ where: { NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, select: { id: true, orderId: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, vendorId: true, blackWtKg: true, galvWtKg: true, order: { select: { poNumber: true } }, lines: { select: { pieces: true } } } }),
       prisma.outsideChallan.findMany({ where: { kind: 'JOB_WORK' }, select: { id: true, challanNo: true, direction: true, partyId: true, partyName: true, partyRef: true, challanDate: true, lines: { select: { qty: true, weightKg: true, card: { select: { orderId: true, poNumber: true, process: true } } } } } }),
       prisma.tlJobwork.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
       prisma.partyMaster.findMany({ select: { id: true, name: true } }),
