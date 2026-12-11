@@ -52,13 +52,13 @@ test('flat 50x6 = 2.355 kg/m, round 16 = d² x 0.00617', () => {
   assert.equal(r.kgPerM, 1.58);
 });
 
-test('pipe 20 NB: class from "(B)" = medium 1.56; no class = class to confirm, no value', () => {
+test('pipe 20 NB: class from "(B)" = medium 1.58 (IS 1239 Pt 1 – Puja 11-12-2026); no class = class to confirm, no value', () => {
   assert.equal(stdSectionKey(null, 'Ø20 NB pipe'), 'PIPE20NB');
   assert.equal(pipeClassOf('Pipe 20 NB (B)'), 'MEDIUM');
   assert.equal(pipeClassOf('GI PIPE-LIGHT', '20NB'), 'LIGHT');
   assert.equal(pipeClassOf('20 NB medium', 'class C'), null, 'two classes = not decided');
   const b = itemStandardKgm('PIPE20NB', ['Pipe 20 NB (B)']);
-  assert.equal(b.kgPerM, 1.56);
+  assert.equal(b.kgPerM, 1.58);
   assert.equal(b.pipeClass, 'MEDIUM');
   const n = itemStandardKgm('PIPE20NB', ['Ø20 NB pipe', 'A2 KIT latch']);
   assert.equal(n.kgPerM, null);

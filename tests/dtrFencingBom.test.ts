@@ -38,7 +38,7 @@ const REV2: [string, string, number, number | null, number, number, number, numb
   ['L1', 'Round 16', 1.58, 450, 1, 0.711, 0.71, 165],
   ['L1 KIT-1', 'Flat 50x6', 2.355, 150, 1, 0.353, 0.35, 165],
   ['L1 KIT-2', 'Flat 50x6', 2.355, 50, 3, 0.118, 0.35, 495],
-  ['A2 KIT', 'Pipe 20 NB (B)', 1.56, 60, 1, 0.094, 0.09, 165],
+  ['A2 KIT', 'Pipe 20 NB (B)', 1.58, 60, 1, 0.095, 0.09, 165], // sheet 1.56 / 0.094 – IS 1239 Pt 1 medium 1.58 (Puja 11-12-2026)
   ['KABJA', 'Bought-out', 0.35, null, 2, 0.35, 0.7, 330],
   ['MW', 'Bought-out', 4.5, 8800, 1, 39.6, 39.6, 165],
 ];
