@@ -41,6 +41,7 @@ import {
 } from '@/modules/costing/server/itemBom';
 import { costingDetail, docketCosting, listCostings, previewCosting, saveCosting } from '@/modules/costing/server/compute';
 import { extractFromSheet, extractWithAi } from '@/modules/costing/server/extract';
+import { aiConfigureBom } from '@/modules/costing/server/aiConfigure';
 import { freezeQuotation, quotationHistory } from '@/modules/costing/server/snapshot';
 import { reviewManualPrices } from '@/modules/costing/server/manualReview';
 import { overrideDocketRateAge } from '@/modules/costing/server/rateAge';
@@ -170,13 +171,22 @@ export async function suggestDrawingsAction(itemId: unknown, structureType: unkn
   });
 }
 
+/**
+ * After a BOM is made from a drawing (approved library or enquiry drawing), Claude sets it up in the background
+ * (Minmoy 11-12-2026): reads the drawing + enquiry line and corrects / adds lines (logged). Never blocks the create.
+ */
+function aiSetUpLater(bomId: number, user: Parameters<typeof aiConfigureBom>[1]) {
+  void aiConfigureBom(bomId, user).catch((e) => console.warn(`[costing] AI BOM set-up #${bomId} not done: ${(e as Error).message?.slice(0, 300)}`));
+}
+
 export async function createBomFromLinesAction(itemId: unknown, input: unknown) {
   const o = obj(input);
-  return write((user) =>
-    createBomFromLines(
+  return write(async (user) => {
+    const source = o.source === 'MANUAL' ? 'MANUAL' : 'ENQUIRY_DRAWING';
+    const r = await createBomFromLines(
       toId(itemId, 'item'),
       {
-        source: o.source === 'MANUAL' ? 'MANUAL' : 'ENQUIRY_DRAWING',
+        source,
         lines: o.lines,
         fileName: typeof o.fileName === 'string' ? o.fileName : null,
         s3Key: typeof o.s3Key === 'string' ? o.s3Key : null,
@@ -186,12 +196,23 @@ export async function createBomFromLinesAction(itemId: unknown, input: unknown) 
         structureType: typeof o.structureType === 'string' ? o.structureType : null,
       },
       user,
-    ),
-  );
+    );
+    if (source === 'ENQUIRY_DRAWING' && typeof o.s3Key === 'string' && o.s3Key) aiSetUpLater(r.id, user);
+    return r;
+  });
 }
 
 export async function createBomFromDrawingAction(itemId: unknown, drawingId: unknown, structureType: unknown) {
-  return write((user) => createBomFromDrawing(toId(itemId, 'item'), toId(drawingId, 'drawing'), typeof structureType === 'string' ? structureType : null, user));
+  return write(async (user) => {
+    const r = await createBomFromDrawing(toId(itemId, 'item'), toId(drawingId, 'drawing'), typeof structureType === 'string' ? structureType : null, user);
+    aiSetUpLater(r.id, user);
+    return r;
+  });
+}
+
+/** "AI: check & set up BOM" button: Claude reads the drawing + enquiry line and sets the BOM up line by line. */
+export async function aiConfigureBomAction(bomId: unknown) {
+  return write((user) => aiConfigureBom(toId(bomId, 'BOM'), user), { fallback: 'AI BOM set-up failed' });
 }
 
 export async function updateBomLineAction(lineId: unknown, field: unknown, value: unknown) {

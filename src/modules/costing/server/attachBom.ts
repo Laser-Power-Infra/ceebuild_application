@@ -4,7 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { getObject } from '@/lib/s3';
-import { geminiJson, getGeminiModel, type GeminiFile } from '@/lib/gemini';
+import { claudeJson, claudeRunSettings, type ClaudeFile } from '@/lib/ai/claudeRead';
+import { RunBudget } from '@/lib/ai/runBudget';
 import { sha256, withAiCache, type AiCacheStore } from '@/lib/accounts/aiCache';
 import { attachmentKeys, attachmentName, attachBomLines, fabPartOf, ATTACH_BOM_SCHEMA, type AttachBomAnswer, type AttachBomItem } from '@/lib/costing/attachBom';
 import { holdBomChecks, releaseBomChecks } from '@/modules/bomCheck/server/trigger';
@@ -16,7 +17,7 @@ import { saveCosting } from './compute';
  * drawings, BOQ sheet) is read ONCE by AI together with the docket's lines; each line without a BOM gets a draft
  * BOM (structure / nuts & bolts / bought-out) with the files as reference, then a draft costing (price shown in
  * grey) and ONE BOM check for the batch. Prices are applied only through the normal check / approval.
- * Cost: one Gemini Flash call per set of files (thinking off), cached by content hash in drawing_ai_cache.
+ * Cost: one Claude call per set of files (per-run cap ai_run_max_usd), cached by content hash in drawing_ai_cache.
  */
 const MAX_FILES = 8;
 const MAX_BYTES = 14 * 1024 * 1024;
@@ -61,7 +62,7 @@ export async function bomFromAttachments(docketId: number, user: AuthUser, opts:
   // Files: PDFs / images go to the AI as they are; sheets as CSV text (fewer tokens).
   const keys = attachmentKeys(docket.attachments).slice(0, MAX_FILES);
   if (!keys.length) throw new UserError('The docket has no attachments. Attach the enquiry drawing / BOQ to the docket first.');
-  const files: GeminiFile[] = [];
+  const files: ClaudeFile[] = [];
   const sheets: string[] = [];
   const used: string[] = [];
   let bytes = 0;
@@ -96,7 +97,26 @@ Using the attached enquiry documents and drawings (bill of materials tables, par
 - A plate part (yoke plate, gusset, base plate, cleat plate) shown only as a sketch: section = "PL <width>x<thickness>" of the rectangular blank it is cut from (overall size of the shape incl. the edge around the holes, e.g. holes 330 c/c dia 21.5 -> width ~ 385), lengthMm = the other blank side. Never give a plate as thickness only ("PL 16").
 - drawingRef = drawing no. used; note = a short open point (e.g. drawing shows 3 per pole, enquiry 4). Never guess numbers: null when not shown.`;
   const hash = sha256([prompt, ...files.map((f) => sha256(f.data))].join('|'));
-  const ai = await withAiCache(store, PURPOSE, hash, () => geminiJson<AttachBomAnswer>({ files, prompt, schema: ATTACH_BOM_SCHEMA, maxOutputTokens: 16384, purpose: 'costing_bom_extract', refTable: 'docker-party-name', refId: docketId, cacheIf: (d) => ((d as AttachBomAnswer)?.items?.length ?? 0) > 0 }), (d) => (d?.items?.length ?? 0) > 0);
+  // Claude only (Minmoy 11-12-2026: no Gemini / n8n for the BOM), inside the per-run cap.
+  const st = await claudeRunSettings();
+  const ai = await withAiCache(
+    store,
+    PURPOSE,
+    hash,
+    () =>
+      claudeJson<AttachBomAnswer>({
+        files,
+        system: 'You read enquiry documents and drawings for a steel fabrication company (Ceebuild). Answer with ONE JSON object only, no other text. Never invent a value that is not in the documents.',
+        prompt: `${prompt}\n\nAnswer with one JSON object following this schema (OpenAPI style; "nullable" fields may be null):\n${JSON.stringify(ATTACH_BOM_SCHEMA)}`,
+        budget: new RunBudget(st.capUsd),
+        model: st.model,
+        purpose: 'costing_bom_extract',
+        refTable: 'docker-party-name',
+        refId: docketId,
+        userName: user.name,
+      }),
+    (d) => (d?.items?.length ?? 0) > 0,
+  );
 
   const lines: AttachBomLineResult[] = [];
   const made: number[] = [];
@@ -142,7 +162,7 @@ Using the attached enquiry documents and drawings (bill of materials tables, par
     const run = await runBomCheck(docketId, { trigger: 'BOM_CREATED', triggerDetail: `BOM from attachments: ${made.length} BOM(s) – ${used.join(', ')}`.slice(0, 500), byName: user.name, skipOffer: true });
     check = { runId: run.runId, status: run.status };
   }
-  return { files: used, cached: ai.cached, model: ai.model ?? getGeminiModel(), made: made.length, lines, check };
+  return { files: used, cached: ai.cached, model: ai.model ?? st.model, made: made.length, lines, check };
 }
 
 /** Standard piece of a steel part from the approved drawing library (description match), as an AI-style answer. */

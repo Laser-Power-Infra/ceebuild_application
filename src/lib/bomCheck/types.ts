@@ -2,7 +2,7 @@
 //
 // The BOM confirmation against an offer is no longer a manual approval: fixed rules C1-C12 decide
 // Pass / Fail (AI only reads drawings / GTP and writes the explanation of differences). All pass =
-// "Approved – auto"; any fail = "Pending – Puja" (mail). Hard fails (C2, C3, C4, C6 section missing)
+// "Approved – auto"; any fail = "Pending – Puja" (mail). Hard fails (C2, C4, C6 section missing; C3 Unit is soft)
 // cannot be approved: the BOM must be corrected. Puja's approval to SEND the offer is unchanged.
 
 import type { PickupContext } from '../costing/zinc';
@@ -39,7 +39,7 @@ export interface CheckResult {
   code: CheckCode;
   title: string;
   status: CheckStatus;
-  /** A failure that cannot be approved (only corrected): C2, C3, C4, C6 section missing. */
+  /** A failure that cannot be approved (only corrected): C2, C4, C6 section missing (C3 Unit is soft). */
   hardFail: boolean;
   reason: string;
   /** One line per difference / failure (fed to the AI explanation, shown on the report). */

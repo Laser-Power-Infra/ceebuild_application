@@ -1,6 +1,5 @@
 import 'server-only';
 import { UserError } from '@/lib/actionResult';
-import { getGroqApiKey, groqChat } from '@/lib/groqHelper';
 import { autoMapHeaders, findHeaderRow, parsePieces } from '@/lib/bom/parse';
 import { cleanLines, parseAiLines, type BomLineDraft } from '@/lib/costing/drawings';
 import { parseMixedBom, type MixedGroup } from '@/lib/costing/mixedBom';
@@ -68,15 +67,10 @@ Rules:
   frame, bars, mesh, clamps, bolts) with its section, the length from the dimensions shown (sum the stacked dimensions;
   null if not dimensioned) and the qty per set counted from the views. Return an empty list only if no steel member is shown.`;
 
-const TEXT_MODELS = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'];
-const VISION_MODELS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
-
-/**
- * 11-12-2026 ("AI extraction failed" – Groq down): Claude reads first, inside the USD per-run cap
- * (src/lib/ai/runBudget.ts); Groq only when Claude is not configured or fails.
- */
 /** The AI's own reason when it returns no lines (shown to the user instead of a bare "no piece list"). */
 let lastAiNote: string | null = null;
+/** Why the last Claude read failed (shown to the user). */
+let lastError: string | null = null;
 
 const TAKEOFF = `
 IMPORTANT – this screen needs a take-off even when the drawing has no BOM table:
@@ -90,8 +84,12 @@ Answer: {"lines":[...],"note":"..."}`;
 
 async function claudeFirst(text: string | null, images: string[], fileName: string): Promise<string | null> {
   lastAiNote = null;
+  lastError = null;
   const { claudeConfigured, claudeJson, claudeRunSettings } = await import('@/lib/ai/claudeRead');
-  if (!claudeConfigured()) return null;
+  if (!claudeConfigured()) {
+    lastError = 'CLAUDE_API_KEY is not set on the server';
+    return null;
+  }
   const { RunBudget } = await import('@/lib/ai/runBudget');
   const st = await claudeRunSettings();
   try {
@@ -114,17 +112,9 @@ async function claudeFirst(text: string | null, images: string[], fileName: stri
   } catch (e) {
     console.warn(`[costing] Claude extraction failed: ${(e as Error).message?.slice(0, 300)}`);
     if (e instanceof UserError && /per-run limit|cut off/.test(e.message)) throw e;
+    lastError = (e as Error).message?.slice(0, 200) ?? null;
     return null;
   }
-}
-
-async function groq(models: string[], user: unknown): Promise<string> {
-  const key = getGroqApiKey();
-  if (!key) throw new UserError('AI is not configured (CLAUDE_API_KEY / GROQ_API_KEY missing on the server). Upload the BOM as xlsx or enter the lines.');
-  const r = await groqChat({ purpose: 'costing_bom_extract', models, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], temperature: 0, maxTokens: 6000, timeoutMs: 90_000 });
-  if (r.ok) return r.text;
-  console.warn(`[costing] Groq failed: ${r.error.slice(0, 300)}`);
-  throw new UserError('AI extraction failed. Upload the BOM as xlsx, or pick an approved drawing, or enter the lines.');
 }
 
 const MAX_TEXT = 60_000;
@@ -134,24 +124,14 @@ export async function extractWithAi(input: { text?: string; images?: string[]; f
   const text = String(input.text ?? '').slice(0, MAX_TEXT);
   const images = (input.images ?? []).filter((s) => typeof s === 'string' && /^data:image\/(png|jpeg);base64,/.test(s)).slice(0, 3);
   if (images.some((s) => s.length > 4_500_000)) throw new UserError('Page image too large.');
-  let reply: string;
-  let how: string;
   const fileName = input.fileName ?? 'drawing';
   const hasText = text.replace(/\s/g, '').length >= 40;
-  const viaClaude = hasText || images.length ? await claudeFirst(hasText ? text : null, images, fileName) : null;
-  if (viaClaude) {
-    reply = viaClaude;
-    how = `from ${[hasText ? 'the PDF text' : null, images.length ? `${images.length} page image(s)` : null].filter(Boolean).join(' + ')} (Claude)`;
-  } else if (hasText) {
-    reply = await groq(TEXT_MODELS, `Drawing file: ${input.fileName ?? 'drawing'}\nText extracted from the drawing (layout may be broken; rows of the BOM table are usually on one line):\n\n${text}`);
-    how = 'from the PDF text';
-  } else if (images.length) {
-    reply = await groq(VISION_MODELS, [
-      { type: 'text', text: `Read the bill of materials / piece list on this drawing (${input.fileName ?? 'drawing'}).` },
-      ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
-    ]);
-    how = `from ${images.length} page image(s) (scanned drawing)`;
-  } else throw new UserError('The PDF has no readable text or images.');
+  if (!hasText && !images.length) throw new UserError('The PDF has no readable text or images.');
+  // Claude only (Minmoy 11-12-2026: "use Claude AI" for the BOM – no Groq / Gemini / n8n), inside the per-run cap.
+  const viaClaude = await claudeFirst(hasText ? text : null, images, fileName);
+  if (!viaClaude) throw new UserError(`AI (Claude) could not read this drawing${lastError ? ` (${lastError})` : ''}. Upload the BOM as xlsx, or pick an approved drawing, or enter the lines.`);
+  const reply = viaClaude;
+  const how = `from ${[hasText ? 'the PDF text' : null, images.length ? `${images.length} page image(s)` : null].filter(Boolean).join(' + ')} (Claude)`;
   const lines = cleanLines(parseAiLines(reply));
   if (lines.length === 0) throw new UserError(`The AI found no piece list on this drawing${lastAiNote ? ` (AI: ${lastAiNote})` : ''}. Upload the BOM as xlsx, or pick an approved drawing, or enter the lines.`);
   return { lines, note: `Extracted by AI ${how}: ${lines.length} line(s). Check every line against the drawing before confirming.` };
