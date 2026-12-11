@@ -106,6 +106,17 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Raw material on indents (MT)', '/purchase#pend-ind', 'list', 'purchase position card: section roll-up + order × section rows, totals row = tile (Puja 06-12-2026)'],
     ['RM to order (MT)', '/purchase?pos=toorder#pend-ind-orders', 'list', 'order × section rows with To order; heading shows the list total next to the tile figure'],
   ]),
+  // Monthly purchase MIS (Puja 11-12-2026): Tally T05 basis + app receipts not yet booked (bill pending).
+  ...T('/planning/purchase?x=mis', 'Monthly purchase MIS', 'src/modules/purchaseExtras/ui/PurchaseMis.tsx', [
+    ['Booked in Tally', '#mis-supplier', 'filter', 'supplier table below (Total row = tile); a row opens its Tally voucher lines; "–" + Tally T05 not loaded when the month is not loaded'],
+    ['Bill pending – not yet booked', '#mis-bill-pending', 'filter', 'bill-pending list (app receipts / cash buys with no Tally voucher) – list total = tile'],
+    ['Total (booked + bill pending)', '#mis-category', 'filter', 'category table below, Total row = tile'],
+    ['Lines without a qty', '#mis-category', 'filter', 'category rows open their lines (kg "–")'],
+    ['POs placed / RM ordered / Bought-out ordered', '#mis-pos-list', 'filter', 'supplier rows open the PO lines (order indent tab)'],
+    ['Received / On time / lot decisions', '#mis-grn-list', 'filter', 'supplier table + receipts list (receipt on the order)'],
+    ['POs pending / Overdue / Balance value', '/purchase/section?v=pending&asOf=<date>', 'list', 'same function (pendingAsOn) as Purchase orders › Pending as on date'],
+    ['Emergency / Small cash / Bill pending', '#mis-cash', 'filter', 'cash buy list of the month'],
+  ]),
   ...T('/factory/summary', 'Factory summary', 'src/modules/satya/ui/SummaryPage.tsx', [['Stock tile tree (total → group → party → order)', null, 'filter', 'filters the stock list below']]),
   ...T('/factory/production-plan', 'Production plan & machines', 'src/modules/production/ui/MachineTypeBoard.tsx', [['Machine type tiles (machines · production orders · pcs open · load next 5 days)', '/factory/production-plan?tab=orders&type=<type>#machine-types', 'filter', 'lists the open card lines of the type below the tiles']]),
   ...T('/factory/stores', 'Stock other than RM', 'src/app/(ops)/factory/stores/page.tsx', [['Store tiles', null, 'filter']]),

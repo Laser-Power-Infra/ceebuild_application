@@ -25,6 +25,7 @@ import { CATEGORY_LABEL, PURCHASE_CATEGORIES } from '@/lib/orderExec/purchase';
 import { RATING_FACTORS, RATING_FACTOR_LABEL } from '@/lib/purchase/extras';
 import { Badge, Card, dmy, inputCls, rs, run, td, th, useLoad } from '@/modules/orderExec/ui/shared';
 import { KantaRecordCell } from '@/modules/factory/ui/KantaSlips';
+import { PurchaseMis as Mis } from './PurchaseMis';
 
 type Act = <T>(p: Promise<import('@/lib/actionResult').ActionResult<T>>) => Promise<void>;
 
@@ -52,8 +53,18 @@ const RISK_TONE: Record<string, string> = { LATE: 'red', AT_RISK: 'red', SLIPPED
 // Puja 06-12-2026: the extras are left-panel sub-items of RM Purchase Plan (?x=…); no button row.
 export function PurchaseExtras({ role, tab: urlTab = null }: { role: string; tab?: string | null }) {
   const tab = (TABS.find(([k]) => k === urlTab)?.[0] ?? 'deliveries') as (typeof TABS)[number][0];
-  const [month, setMonth] = useState(new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 7));
-  const { data, error, setError, reload } = useLoad(() => purchaseExtrasAction(month), [month]);
+  // Monthly purchase MIS loads its own data (Tally T05 + app receipts) – Puja 11-12-2026.
+  if (tab === 'mis')
+    return (
+      <Card title="Purchase extras – Monthly purchase MIS">
+        <Mis />
+      </Card>
+    );
+  return <ExtrasTab role={role} tab={tab} />;
+}
+
+function ExtrasTab({ role, tab }: { role: string; tab: Exclude<(typeof TABS)[number][0], 'mis'> }) {
+  const { data, error, setError, reload } = useLoad(() => purchaseExtrasAction(), []);
   const act: Act = async (p) => setError(await run(p, reload));
   const admin = can(role, 'purchase.approve');
   const canPropose = can(role, 'purchase.propose');
@@ -70,8 +81,6 @@ export function PurchaseExtras({ role, tab: urlTab = null }: { role: string; tab
         <Ratings admin={admin} />
       ) : tab === 'rules' ? (
         <Rules data={data.rules} admin={admin} act={act} />
-      ) : tab === 'mis' ? (
-        <Mis mis={data.mis} month={month} setMonth={setMonth} />
       ) : (
         <Suggestions />
       )}
@@ -336,42 +345,6 @@ function Rules({ data, admin, act }: { data: Data['rules']; admin: boolean; act:
           ))}
         </tbody>
       </table>
-    </div>
-  );
-}
-
-function Mis({ mis, month, setMonth }: { mis: Data['mis']; month: string; setMonth: (m: string) => void }) {
-  const tiles: [string, string][] = [
-    ['POs proposed', String(mis.posProposed)],
-    ['POs approved', `${mis.posApproved} · ${rs(mis.approvedValue)}`],
-    ['POs rejected', String(mis.posRejected)],
-    ['Received', `${mis.received} (${mis.onTimePct ?? '–'} % on time)`],
-    ['Avg rejection', mis.avgRejectionPct === null ? '–' : `${mis.avgRejectionPct} %`],
-    ['Avg approval time', mis.avgApprovalHours === null ? '–' : `${mis.avgApprovalHours} h`],
-    ['Emergency purchases', `${mis.emergency.count} · ${rs(mis.emergency.amount)}`],
-    ['Small cash', `${mis.smallCash.count} · ${rs(mis.smallCash.amount)}`],
-  ];
-  return (
-    <div className="flex flex-col gap-3">
-      <label className="text-xs">Month <input type="month" className={inputCls} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></label>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        {tiles.map(([l, v]) => (
-          <div key={l} className="rounded border border-slate-200 p-2">
-            <div className="text-[11px] text-slate-500">{l}</div>
-            <div className="text-sm font-semibold text-slate-800">{v}</div>
-          </div>
-        ))}
-      </div>
-      <div className="grid gap-3 md:grid-cols-2">
-        <table className="min-w-full">
-          <thead><tr>{['Category', 'POs', 'Value'].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
-          <tbody>{mis.byCategory.map((c) => <tr key={c.category} className="border-t border-slate-100"><td className={td}>{c.category}</td><td className={td}>{c.pos}</td><td className={td}>{rs(c.value)}</td></tr>)}</tbody>
-        </table>
-        <table className="min-w-full">
-          <thead><tr>{['Top vendors', 'POs', 'Value'].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
-          <tbody>{mis.topVendors.map((c) => <tr key={c.vendor} className="border-t border-slate-100"><td className={td}>{c.vendor}</td><td className={td}>{c.pos}</td><td className={td}>{rs(c.value)}</td></tr>)}</tbody>
-        </table>
-      </div>
     </div>
   );
 }

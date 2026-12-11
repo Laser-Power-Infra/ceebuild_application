@@ -6,6 +6,7 @@ import { assertCan } from '@/lib/useCanEdit';
 import { obj } from '@/modules/registers/server/parse';
 import * as x from '@/modules/purchaseExtras/server/extras';
 import * as sg from '@/modules/purchaseExtras/server/suggestions';
+import * as mis from '@/modules/purchaseExtras/server/monthlyMis';
 import * as vc from '@/modules/admin/server/vendorChecks';
 import { listVendorApprovals } from '@/modules/admin/server/masters';
 import * as nom from '@/modules/inspection/server/nominations';
@@ -16,12 +17,19 @@ import * as nom from '@/modules/inspection/server/nominations';
 const s = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 
 // ---- WP7 purchase extras
-export async function purchaseExtrasAction(month: unknown) {
+export async function purchaseExtrasAction() {
+  return read(async () => {
+    await assertCan('purchasePlan.view');
+    const [deliveries, cash, rules] = await Promise.all([x.deliveries(), x.listCashBuys(), x.acceptanceRules()]);
+    return { deliveries, cash, rules };
+  });
+}
+/** Monthly purchase MIS (Puja 11-12-2026): Tally T05 purchases + app receipts not yet booked (bill pending), POs, GRN. */
+export async function purchaseMisAction(month: unknown) {
   return read(async () => {
     await assertCan('purchasePlan.view');
     const m = /^\d{4}-\d{2}$/.test(s(month)) ? s(month) : new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 7);
-    const [deliveries, cash, mis, rules] = await Promise.all([x.deliveries(), x.listCashBuys(), x.monthlyMis(m), x.acceptanceRules()]);
-    return { deliveries, cash, mis, rules };
+    return mis.purchaseMonthlyMis(m);
   });
 }
 export async function vendorRatingsAction() {
