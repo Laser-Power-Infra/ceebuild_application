@@ -2,6 +2,30 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Supplied marks netted in plan / cards / lot allocation / indent (rule 235, 11-12-2026, Puja)
+- Gap (found in rule 236 Step 3): OZ26826-003 has 13 marks recorded SUPPLIED (order_mark_supply) and M1 / M2 / A1-KIT / A1-KIT2 / K1 SHORT_SUPPLY, but Generate plan, the draft daily plan / cards and the automatic lot allocation still counted the full BOM (100 sets × pcs per set). They would have brought back cutting jobs and lot bars for marks already supplied.
+- Rule: one "made" count per order + mark for every planning consumer = max(cut, supplied). This is the same total as Assign to order (rule 235): packing lists of dispatches + the highest legacy record (order_mark_supply SUPPLIED / supplied_trace), pro rata to the dispatched / Tally kg when there is no mark-wise record ("Assumed"). Each consumer already counts what was cut in the app, so on top it nets only the supplied pieces that no cutting entry accounts for, per mark in BOM order. SHORT_SUPPLY pieces are never supplied, so the owed pieces stay open. An order without supply records is unchanged.
+- Wired into:
+  - Production plan: Generate plan / Re-plan (cutting jobs). The audit log notes `suppliedNotPlanned`.
+  - openDemand: daily plan options and Save plan cards, the receipt plan (cards from received material, offcut use, extra orders), the cutting optimizer input, companion lines, met from stock and the cutting review.
+  - Machine plan: a stage counts as done up to the supplied pieces.
+  - RM lot AUTO allocation:
+    - An order's open kg is net of its supplied kg.
+    - Once part of its section was supplied, the indent line's order is capped at its open need, so a fully supplied mark gets no bars. The rest goes by priority, then Free.
+    - The bars freed in Step 3 are placed by the same demand.
+    - MANUAL rows and COUNTED (pinned) rows are untouched.
+  - Stock first plan reduce: checked against the BOM less what was supplied.
+  - RM indent Generate: uses the same function, so behaviour is unchanged.
+  - Cockpit delivery forecast: the balance kg uses kg made per mark for orders with a mark-wise record.
+- Not changed: kept / booked cutting jobs, existing cards, MANUAL / COUNTED lot rows, issued indents and data. The receipt lot decision mapping (accept / debit note) still maps against the full BOM. No migration.
+- Code: src/lib/satya/openNeed.ts (suppliedBeyondCut, netSupplied, suppliedOfMarks, madeKgOfOrders), src/modules/production/server/suppliedSoFar.ts (madeByOrderMark, suppliedBeyondCutByMark, madeKgByOrder; madePiecesByMark delegates), openDemand (dailyPlan.ts), generateProductionPlan (jobs.ts), machineDays (stageBalance in src/lib/planning/machineDays.ts), lotAllocations.ts (suppliedKgBySection) + lotAllocate.ts (suppliedKg cap, autoLots), stockPlanReduce (bomLessSupplied), cockpit deliveries (fabBalanceKgOf). Rule book 235 updated.
+- How to test (OZ26826-003):
+  - Order › Production plan › Generate plan: no new cutting jobs for the 13 supplied marks; M1 / M2 / A1-KIT / A1-KIT2 / K1 are still planned for the owed pieces (BOM − supplied).
+  - Daily plan › new plan line for a section of the order: the open balance does not list the supplied marks.
+  - Machine plan: the supplied marks are not in the load.
+  - An order without dispatches or supply records: Generate plan / daily plan figures are the same as before.
+  - Tests: tests/suppliedNetting.test.ts (+ openNeed, lotAllocate, machineDays, stockPlanReduce, cockpitForecast, alreadyCutIndent, order9Split).
+
 ### Purchase screens: indent no. only (rule 240, 11-12-2026, Puja)
 - Request: "is anything related to client on the purchase dashboard?" → "yes, indent no only" (with "tracking only through indent no against clients", as on the RM indent register, rule 230).
 - Rule: every page of the Purchase menu names the client side only by the indent no. (IND-… as stored on rm_indents) – no client PO no., client / party name, docket, project / site, order state or order link. An indent no. opens the RM indent register filtered to it (`/planning/indent?rind=IND-…`; legacy / draft indents are plain text). Same screens for Management / Admin.

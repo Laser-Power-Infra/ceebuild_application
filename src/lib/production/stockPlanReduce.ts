@@ -35,6 +35,22 @@ export const coverNote = (ref: string, mark: string, n: number) => `[FROM STOCK 
 /** edit_logs new value: "7 – covered from stock – allocation #12 (B2 −3)". */
 export const coverLogText = (newValue: number | string, label: string, mark: string, n: number) => `${newValue} – ${COVERED_TEXT} – ${label} (${mark} −${n})`;
 
+/**
+ * Rule 235 extended (Puja 11-12-2026, OZ26826-003): the BOM qty per mark (markKey) a cover's excess is checked against =
+ * BOM less the pieces supplied without a cutting entry (`beyond`, keyed `${orderId}|${MARK}` – suppliedBeyondCut), never
+ * below 0; null (BOM qty unknown) stays null. Nothing supplied = the BOM as it is.
+ */
+export function bomLessSupplied(bom: Map<string, number | null>, beyond: Map<string, number>): Map<string, number | null> {
+  const out = new Map(bom);
+  for (const [k, n] of beyond) {
+    const mk = markKey(k.slice(k.indexOf('|') + 1));
+    const q = out.get(mk);
+    if (q === undefined || q === null || !(n > 0)) continue;
+    out.set(mk, Math.max(0, q - n));
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ cutting job lines
 
 export interface PlannedLine {

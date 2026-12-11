@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { markKey } from '@/lib/factory/readyParts';
 import { ABS_GROUPS, ABS_JOB_TAG } from '@/lib/factory/absPartsReuse';
 import {
+  bomLessSupplied,
   COVER_DONE,
   COVER_FAILED,
   COVER_FIELDS,
@@ -374,7 +375,11 @@ async function loadOrderPlan(orderId: number): Promise<OrderPlan> {
       createdAt: indAt.get(l.indentId) ?? new Date(0),
       note: l.orderNote,
     }));
-  return { jobs, cards, ops, cut: by(cut), bom: bomBy, pieceStock: by(stock), indent, cutSet: { kerfMm: st.kerfMm, endAllowanceMm: st.endAllowanceMm, nestPlusMm: st.nestPlusMm ?? 0 } };
+  // Rule 235 extended (Puja 11-12-2026): the BOM a cover is checked against is net of the pieces supplied without a cutting
+  // entry (order_mark_supply SUPPLIED, dispatch packing lists, supplied_trace; pro rata when no mark-wise record).
+  const { suppliedBeyondCutByMark } = await import('./suppliedSoFar');
+  const bomOpen = bomLessSupplied(bomBy, await suppliedBeyondCutByMark(prisma, [orderId]));
+  return { jobs, cards, ops, cut: by(cut), bom: bomOpen, pieceStock: by(stock), indent, cutSet: { kerfMm: st.kerfMm, endAllowanceMm: st.endAllowanceMm, nestPlusMm: st.nestPlusMm ?? 0 } };
 }
 
 /** Operations of cards with what was entered at each (all lines / orders of the card). Shared with the galvanised parts job. */

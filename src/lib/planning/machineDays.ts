@@ -94,6 +94,21 @@ export interface DayStage {
   markPriority?: number | null;
 }
 
+/**
+ * Pending / ready pieces of a mark per stage of its route: done at a stage = the higher of its production entries
+ * (`entries`) and the pieces supplied (rule 235 extended, Puja 11-12-2026 – order_mark_supply SUPPLIED / dispatch packing
+ * lists / supplied_trace; SHORT_SUPPLY never supplied), never above the BOM qty. `supplied` 0 = entries only (as before).
+ */
+export function stageBalance(route: Operation[], qty: number, entries: (op: Operation) => number, supplied = 0): { op: Operation; pending: number; ready: number }[] {
+  const done = (op: Operation) => Math.min(qty, supplied > 0 ? Math.max(supplied, entries(op)) : entries(op));
+  return route.map((op, i) => {
+    const d = done(op);
+    const pending = Math.max(0, qty - d);
+    const prevDone = i === 0 ? qty : done(route[i - 1]);
+    return { op, pending, ready: i === 0 ? pending : Math.max(0, Math.min(pending, prevDone - d)) };
+  });
+}
+
 export interface DayItem {
   orderId: number;
   po: string;

@@ -2,7 +2,8 @@
 // orders, but every lot sat on one order). Pure: the server (src/modules/rm/server/lotAllocations.ts) loads the inputs.
 //
 // Each lot's bars go, in order:
-//   (a) INDENT   – the order of the lot's indent (PO) line, up to that line's open bars; a lot without an indent line
+//   (a) INDENT   – the order of the lot's indent (PO) line, up to that line's open bars (and, when pieces of that order's
+//                  section were already supplied – rule 235 extended, 11-12-2026 – never above its open need); a lot without an indent line
 //                  goes to its receipt's order up to that order's open demand (all of it when that order's demand is
 //                  not known, e.g. its BOM is still a draft – the old behaviour);
 //   (b) PRIORITY – other live orders with open demand of the same section (kg), High > Normal > Low, then due date;
@@ -31,8 +32,14 @@ export interface AllocLot {
 export interface AllocDemand {
   orderId: number;
   sectionKey: string;
-  /** Open kg = BOM − cut − reserved − already allocated from other lots. */
+  /** Open kg = BOM − supplied (rule 235) − reserved − already allocated from other lots. */
   openKg: number;
+  /**
+   * kg of the section's pieces already supplied without a cutting entry (rule 235 extended, Puja 11-12-2026 – order_mark_
+   * supply SUPPLIED, dispatch packing lists, pro rata to the dispatched kg). > 0 = the INDENT step for this order is capped
+   * at its open kg (a fully supplied mark gets nothing). 0 / absent = the INDENT step as before.
+   */
+  suppliedKg?: number;
   /** Shortest open piece (mm); null = not known. */
   minPieceMm: number | null;
   /** Priority rank: 1 High, 2 Normal, 3 Low. */
@@ -87,10 +94,13 @@ export function allocateLots(lots: AllocLot[], demand: AllocDemand[], opts: Allo
         if (d) d.openKg = Math.max(0, d.openKg - bars * kgb);
       }
     };
-    // (a) the indent line's order, up to the line's open bars
+    // (a) the indent line's order, up to the line's open bars – and, when part of that order's pieces of the section were
+    // already supplied (rule 235 extended), never above its open need (open kg in whole bars).
     if (lot.indentLineId !== null && lot.indentOrderId !== null) {
       const lo = lineOpen.get(lot.indentLineId) ?? 0;
-      const n = Math.min(left, lo);
+      const own = open.get(`${lot.indentOrderId}|${lot.sectionKey}`);
+      const cap = own && (own.suppliedKg ?? 0) > 0 ? (kgb > 0 ? Math.ceil(own.openKg / kgb - 1e-9) : own.openKg > 1e-6 ? lo : 0) : Infinity;
+      const n = Math.max(0, Math.min(left, lo, cap));
       give(lot.indentOrderId, n, 'INDENT');
       lineOpen.set(lot.indentLineId, lo - n);
     } else if (lot.indentLineId === null) {
@@ -114,6 +124,11 @@ export function allocateLots(lots: AllocLot[], demand: AllocDemand[], opts: Allo
     out.push(...shares.values());
   }
   return out;
+}
+
+/** Lots the automatic rule may (re)allocate: a lot with an active MANUAL row is never touched (kept as re-allocated by hand). */
+export function autoLots<T extends { id: number }>(lots: T[], manualLotIds: Set<number>): T[] {
+  return lots.filter((l) => !manualLotIds.has(l.id));
 }
 
 /** Bars of a lot pinned to an order: counted on its ISSUED indent (Puja 11-12-2026, src/lib/rm/receivedBars.ts). */

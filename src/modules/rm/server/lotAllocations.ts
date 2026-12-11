@@ -4,10 +4,12 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { hasAnyRole } from '@/lib/auth/session';
-import { allocateLots as allocatePure, checkManualShares, checkPinnedKept, sameShares, withPinned, type AllocDemand, type AllocLot, type AllocShare } from '@/lib/rm/lotAllocate';
+import { allocateLots as allocatePure, autoLots, checkManualShares, checkPinnedKept, sameShares, withPinned, type AllocDemand, type AllocLot, type AllocShare } from '@/lib/rm/lotAllocate';
 import { COUNTED_BASIS } from '@/lib/rm/receivedBars';
 import { lotShares } from './lotAllocationRead';
 import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
+import { netSupplied } from '@/lib/satya/openNeed';
+import { suppliedBeyondCutByMark } from '@/modules/production/server/suppliedSoFar';
 
 // Received lot -> orders (Puja 06-12-2026, Aanchal 4-5 Dec): every lot's bars are split over the orders that need them
 // (indent line's order first, then other live orders by priority, the rest Free stock) in rm_lot_allocations.
@@ -121,13 +123,56 @@ async function openDemand(keys: string[], lotIds: number[]): Promise<{ demand: A
   for (const j of jobs) (j.source_type === 'STOCK' ? stockKg : rcptKg).set(k(j.order_id, j.section_key), j.kg);
   const allocKg = new Map(allocs.map((a) => [k(a.order_id, a.section_key), a.kg]));
   const assignedKg = new Map(assigned.map((a) => [k(a.order_id, a.section_key), a.kg]));
+  const sup = await suppliedKgBySection(orderIds, keys);
   const demand = bom.map((b) => {
     const key = k(b.order_id, b.section_key);
     // Stock jobs are planned on the assigned bars, so the larger of the two (never both).
     const covered = Math.max(stockKg.get(key) ?? 0, assignedKg.get(key) ?? 0) + Math.max(rcptKg.get(key) ?? 0, allocKg.get(key) ?? 0);
-    return { orderId: b.order_id, sectionKey: b.section_key, openKg: Math.max(0, b.kg - covered), minPieceMm: b.min_len, rank: pr.get(b.order_id)?.rank ?? 2, due: b.due ? b.due.toISOString().slice(0, 10) : null };
+    const s = sup.get(key);
+    return {
+      orderId: b.order_id,
+      sectionKey: b.section_key,
+      openKg: Math.max(0, b.kg - (s?.kg ?? 0) - covered),
+      minPieceMm: s?.minOpenMm !== undefined ? (s.minOpenMm ?? b.min_len) : b.min_len,
+      rank: pr.get(b.order_id)?.rank ?? 2,
+      due: b.due ? b.due.toISOString().slice(0, 10) : null,
+      ...(s && s.kg > 0 ? { suppliedKg: r3(s.kg) } : {}),
+    };
   });
   return { demand, correct: new Set(orderIds) };
+}
+
+/**
+ * Rule 235 extended (Puja 11-12-2026, OZ26826-003): kg per order + section of the BOM pieces already supplied without a
+ * cutting entry (suppliedBeyondCutByMark – order_mark_supply SUPPLIED, dispatch packing lists, supplied_trace; pro rata
+ * to the dispatched / Tally kg when no mark-wise record), netted per mark in BOM order (netSupplied) over the lines the
+ * demand counts; `minOpenMm` = the shortest piece still open (null = none open). Orders without supply are not in the map.
+ */
+async function suppliedKgBySection(orderIds: number[], keys: string[]): Promise<Map<string, { kg: number; minOpenMm: number | null }>> {
+  const out = new Map<string, { kg: number; minOpenMm: number | null }>();
+  const beyond = await suppliedBeyondCutByMark(prisma, orderIds);
+  const supOrders = [...new Set([...beyond.keys()].map((x) => Number(x.split('|')[0])))];
+  if (!supOrders.length) return out;
+  // Every counted line of the mark (any section) in BOM order: a mark's supplied pieces go against its lines in order.
+  const lines = await prisma.$queryRaw<{ order_id: number; mark: string; section_key: string; qty: number; len: number; kgm: number }[]>(sql`
+    SELECT o.id AS order_id, p.mark_no AS mark, p.section_key, floor(p.total_qty)::int AS qty, p.length_mm AS len, coalesce(s.kg_per_m, p.kg_per_m, 0)::float AS kgm
+    FROM orders o
+    JOIN bom_uploads u ON u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = o.id) AND u.status = 'CORRECT'
+    JOIN bom_pieces p ON p.upload_id = u.id
+    LEFT JOIN section_master s ON s.section_key = p.section_key
+    WHERE o.id IN (${Prisma.join(supOrders)}) AND p.mark_no IS NOT NULL AND p.section_key IS NOT NULL AND p.length_mm > 0 AND p.total_qty > 0 AND NOT p.supply_hold AND (p.raw ->> 'Sale item') IS NULL AND NOT p.scope_removed AND NOT p.client_supply AND coalesce(p.raw ->> 'fabOverride', '') <> 'BOUGHT_OUT'
+    ORDER BY o.id, p.row_no, p.id`);
+  const net = netSupplied(lines.map((l) => ({ orderId: l.order_id, markNo: l.mark, qty: Number(l.qty) })), beyond);
+  const want = new Set(keys);
+  lines.forEach((l, i) => {
+    if (!want.has(l.section_key)) return;
+    const key = `${l.order_id}|${l.section_key}`;
+    const e = out.get(key) ?? { kg: 0, minOpenMm: null };
+    e.kg += net[i].supplied * (Number(l.len) / 1000) * (Number(l.kgm) || 0);
+    if (net[i].open > 0) e.minOpenMm = e.minOpenMm === null ? Number(l.len) : Math.min(e.minOpenMm, Number(l.len));
+    out.set(key, e);
+  });
+  return out;
 }
 
 /** Orders (of the given) whose latest BOM is ✓ Correct – their demand is known. */
@@ -162,7 +207,7 @@ export async function allocateLots(lotIdsIn: number[], user: AllocUser, opts: { 
   const manual = new Set(
     (await prisma.$queryRaw<{ lot_id: number }[]>(sql`SELECT DISTINCT lot_id FROM rm_lot_allocations WHERE active AND basis = 'MANUAL' AND lot_id IN (${Prisma.join(lotIds)})`)).map((r) => r.lot_id),
   );
-  const lots = all.filter((l) => !manual.has(l.id));
+  const lots = autoLots(all, manual);
   // A deleted lot (Puja 07-12-2026, entry delete approved) loses its AUTO rows like a rejected one.
   const live = lots.filter((l) => l.decision !== 'REJECTED' && l.decision !== 'DELETED');
   const rejected = lots.filter((l) => l.decision === 'REJECTED' || l.decision === 'DELETED');

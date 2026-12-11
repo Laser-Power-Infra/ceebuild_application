@@ -8,20 +8,23 @@ import { numSetting } from '@/lib/orderExec/settings';
 import { routeFromRegister } from '@/lib/planning/dailyPlan';
 import { cutStep } from '@/lib/planning/jobSteps';
 import { isOperation, OUTSIDE_OK_OPS, type Operation } from '@/lib/planning/machines';
-import { machineDayCapacity, machineDays, nextWorkDays, type DayItem, type DayMachine, type MachineDayResult } from '@/lib/planning/machineDays';
+import { machineDayCapacity, machineDays, nextWorkDays, stageBalance, type DayItem, type DayMachine, type MachineDayResult } from '@/lib/planning/machineDays';
 import { CUT_STAGES, orderRoute, plannedRoute } from '@/lib/planning/prodStages';
 import { getPlanSettings } from '@/modules/settings/server';
 import { execSettings, istToday, openOrders } from '@/modules/orderExec/server/common';
 import { orderPriorities } from './priority';
 import { markPriorityMap } from './markPriority';
 import { markPriorityAt } from '@/lib/planning/markPriority';
+import { suppliedOfMarks } from '@/lib/satya/openNeed';
+import { madeByOrderMark } from './suppliedSoFar';
 
 // Machine plan – next 5 days (Puja 06-12-2026, point 8 + "plan machine-wise first, daily capacity assessment for 5
 // days"). Assessment only: nothing is saved, production cards still come from the daily plan.
 //
 // Open demand is read here (not from dailyPlan.ts's openDemand, which gives the cutting balance only; its BOM query is
 // copied in short): the latest validated ("CORRECT") BOM of each open order, per mark: BOM pieces (bought-outs left out) less the pieces made at each
-// stage (production_entries, card entries are booked there too). Route per mark = edited route > route on its latest
+// stage (production_entries, card entries are booked there too; the pieces supplied count as made at every stage –
+// rule 235, stageBalance). Route per mark = edited route > route on its latest
 // production card (from the drawing steps) > register PROCESS ROUTE > cutting only (plannedRoute order).
 
 const sql = Prisma.sql;
@@ -109,6 +112,10 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
   ]);
   const madeBy = new Map<string, number>();
   for (const m of made) madeBy.set(`${m.orderId}|${m.mark}|${m.op}`, (madeBy.get(`${m.orderId}|${m.mark}|${m.op}`) ?? 0) + m.pieces);
+  // Rule 235 extended (Puja 11-12-2026, OZ26826-003): pieces supplied (order_mark_supply SUPPLIED, dispatch packing lists,
+  // supplied_trace; pro rata to the dispatched / Tally kg when no mark-wise record) have passed every stage – a stage's
+  // done = the higher of its entries and the supplied pieces. SHORT_SUPPLY marks stay open; no supply = as before.
+  const suppliedBy = suppliedOfMarks(await madeByOrderMark(prisma, ids));
   const cardBy = new Map(cardRoutes.map((c) => [`${c.orderId}|${c.mark}`, Array.isArray(c.route) ? (c.route as { op?: string; perPiece?: number }[]) : []]));
   const overBy = new Map(overrides.map((r) => [`${r.orderId}|${upper(r.markNo)}`, r.route]));
   const regBy = new Map<string, string[]>();
@@ -156,12 +163,7 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
     };
     // Pieces made per stage; cutting counts both cut operations (a mark may be cut on either).
     const doneAt = (op: Operation) => (CUT_STAGES.includes(op) ? CUT_STAGES.reduce((t, c) => t + (madeBy.get(`${k}|${c}`) ?? 0), 0) : (madeBy.get(`${k}|${op}`) ?? 0));
-    const stages = route.map((op, i) => {
-      const done = Math.min(m.qty, doneAt(op));
-      const prevDone = i === 0 ? m.qty : Math.min(m.qty, doneAt(route[i - 1]));
-      const pending = Math.max(0, m.qty - done);
-      return { op, pending, ready: i === 0 ? pending : Math.max(0, Math.min(pending, prevDone - done)), perPiece: perPiece(op), markPriority: markPriorityAt(markPrio, o.id, m.markNo, op) };
-    });
+    const stages = stageBalance(route, m.qty, doneAt, suppliedBy.get(k) ?? 0).map((x) => ({ ...x, perPiece: perPiece(x.op), markPriority: markPriorityAt(markPrio, o.id, m.markNo, x.op) }));
     if (!stages.some((x) => x.pending > 0)) continue;
     if (m.sectionKey?.trim()) {
       const sk = upper(m.sectionKey);
