@@ -86,7 +86,7 @@ export const JOBS = {
   TALLY_HISTORY: { label: 'Tally sales ↔ orders: unlink wrong links, create supply-history orders per Tally order ref (Puja sheet 06-12-2026), re-run auto-link', files: [] as string[], run: runTallyHistory, tag: 'tally-history', backup: ['tl_order_links', 'order_ref_aliases'] },
   RM_FIX_0612: { label: 'RM fixes 06-12-2026: wrong receipt weights -> standard kg (vendor checks re-run without messages, unsent notes rebuilt), legacy indent bars; report of received MT by date, same invoice twice, receipts on Draft indents', files: [] as string[], run: runRmFix, tag: 'rm-fix-0612', backup: ['rm_receipt_lots', 'wa_outbox', 'vendor_notices'] },
   AIL_REMAP_0612: { label: 'Aanchal receipts 04/05-12 (inv AIL/P/26-27/1340, 1344): R-PO-138 4700 mm line for Badarpur, RCV-261205-191833 5000 mm × 84 moved to it (over length +300 mm, offcut pending vendor reply), 4270 mm × 1 to LCC 4P-6, Flat 50x8 5550 accepted, standard weights', files: [] as string[], run: runAilRemap, tag: 'ail-remap-0612', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_indents'] },
-  BOM_BACKFILL_0612: { label: 'BOM backfill: every order gets a BOM (register > quotation > Tally sales, DRAFT – not validated) + LEGACY / DRAFT indent, and the old cycle of LEGACY indents closed: PO (Tally purchase) -> stock assigned -> sold (Tally sales) – needs migration 20261211210000_legacy_cycle_entries', files: [] as string[], run: runBomBackfill, tag: 'bom-backfill-0612', backup: ['bom_uploads', 'bom_pieces', 'register_lines', 'rm_indents', 'rm_indent_lines', 'legacy_cycle_entries'] },
+  BOM_BACKFILL_0612: { label: 'BOM backfill: every order gets a BOM (register > quotation > Tally sales, DRAFT – not validated) + LEGACY / DRAFT indent, and the old cycle of LEGACY indents closed: PO (Tally purchase) -> stock assigned -> sold (Tally sales); open cycles are extended after every Tally load too (rule 243) – needs migration 20261211210000_legacy_cycle_entries', files: [] as string[], run: runBomBackfill, tag: 'bom-backfill-0612', backup: ['bom_uploads', 'bom_pieces', 'register_lines', 'rm_indents', 'rm_indent_lines', 'legacy_cycle_entries'] },
   SECTION_REKEY_0612: { label: 'Section names the same everywhere: every stored section key re-keyed with the current key function (FT / FL decided by the section master), section master duplicates listed / merged, then receipt lot weights typed in MT -> standard kg; report of changed keys and sections that cannot be mapped', files: [] as string[], run: runSectionRekey, tag: 'section-rekey-0612', backup: REKEY_BACKUP },
   LOT_ALLOC_0612: { label: 'RM lots -> orders: every received lot (not rejected, no allocation yet) split over the indent line\'s order, then other live orders by priority (High > Normal > Low, due date), the rest Free stock – needs migration 20261211230000_rm_lot_allocations', files: [] as string[], run: runLotAlloc, tag: 'lot-alloc-0612', backup: ['rm_lot_allocations'] },
   ORDER9_REPORT_0912: { label: 'Order 9 (OZ26826-003, Assam DTR fencing) – REPORT ONLY (Dry run): every table row of order 9, rows anywhere naming OZ26826-003 / CEE-000538 / CEE-000542 / M926Y-101 / 133 set / LG-9-CIND164, BOM pieces (M1/M2), indent lines, stock-assign approvals, production entry #10, and what makes up the 36,220 kg "dispatched" (old dispatch register / Tally / app). Apply is refused.', files: [] as string[], run: runOrderReport, tag: 'order9-report' },
@@ -552,6 +552,17 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // piece / flags back from the copy), then the run's BOM uploads (pieces go with them). Indents go below.
       if (r.job === 'BOM_BACKFILL_0612') {
         if ((await c.query("SELECT to_regclass('legacy_cycle_entries') AS t")).rows[0]?.t) {
+          // Open entries the run extended (rule 243, edit_logs field EXTENDED) get their values back from the run's copy.
+          const bce = bk('legacy_cycle_entries');
+          if (bce) {
+            const ext = await c.query(
+              `UPDATE legacy_cycle_entries x SET po_ref = b.po_ref, supplier = b.supplier, tl_purchase_ids = b.tl_purchase_ids, received_kg = b.received_kg, assigned_kg = b.assigned_kg, sold_kg = b.sold_kg,
+                 tl_sales_ids = b.tl_sales_ids, po_status = b.po_status, status = b.status, candidates = b.candidates, note = b.note
+               FROM ${bce} b WHERE x.id = b.id AND x.id IN (SELECT record_id FROM "edit-logs" WHERE table_name = 'legacy_cycle_entries' AND field_name = 'EXTENDED' AND user_name = $1)`,
+              [r.run_user],
+            );
+            if (ext.rowCount) done.push(`${ext.rowCount} extended legacy cycle entries restored`);
+          }
           const ce = await c.query('DELETE FROM legacy_cycle_entries WHERE created_by_name = $1', [r.run_user]);
           done.push(`${ce.rowCount} legacy cycle entries deleted`);
         }

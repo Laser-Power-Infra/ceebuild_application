@@ -50,10 +50,11 @@ async function main() {
   if (dryRun) console.log(`would load ${res.rowsIn - res.skippedBeforeFrom - res.rejected} rows`);
   for (const e of res.errors.slice(0, 30)) console.log(`  row ${e.row}: ${e.error}`);
   if (!dryRun) {
-    // Tally link table: save the reconciliation's matches so order cost lines show their voucher.
-    const { refreshTallyLinks } = await import('../src/modules/finance/server/tallyLinks');
-    const l = await refreshTallyLinks().catch((e: Error) => ({ error: e.message }));
-    console.log('error' in l ? `tally links: ${l.error}` : `tally links: ${l.saved} new, ${l.seen} already saved`);
+    // Rule 243: the Tally mapping run right after the load (recon links, sales / receipts / notes / job-work bills ->
+    // orders, steel sizes, unbilled dispatch, galvanising challans, legacy cycle) – rules only, logged on Admin › Scheduler.
+    const { runTallyMapping } = await import('../src/modules/finance/server/tallyMapping');
+    const m = await runTallyMapping({ trigger: `scripts/tally_import.ts ${res.report}`, by: 'scripts/tally_import.ts', ai: false });
+    console.log(m.line);
   }
   process.exit(0);
 }

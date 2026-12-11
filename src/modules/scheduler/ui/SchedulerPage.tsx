@@ -64,9 +64,9 @@ export function SchedulerPage() {
                 Save
               </Btn>
             </div>,
-            <label key="e" className="inline-flex items-center gap-1 text-xs">
-              <input type="checkbox" checked={j.enabled} disabled={busy} onChange={(e) => void run(setJobEnabledAction(j.jobKey, e.target.checked))} />
-              {j.enabled ? 'on' : 'off'}
+            <label key="e" className="inline-flex items-center gap-1 text-xs" title={j.alwaysOn ? 'Always on – Tally data is mapped as soon as it arrives (rule 243)' : undefined}>
+              <input type="checkbox" checked={j.enabled} disabled={busy || j.alwaysOn} onChange={(e) => void run(setJobEnabledAction(j.jobKey, e.target.checked))} />
+              {j.alwaysOn ? 'always on' : j.enabled ? 'on' : 'off'}
             </label>,
             <span key="n" className="text-xs text-slate-600">{fmtDT(j.nextRun)}</span>,
             <div key="l" className="max-w-[280px] text-xs">
@@ -86,7 +86,7 @@ export function SchedulerPage() {
       </Card>
       <Card title="Last runs">
         <SimpleTable
-          head={['When', 'Job', 'Slot', 'Trigger', 'Status', 'Time', 'By / host', 'Error']}
+          head={['When', 'Job', 'Slot', 'Trigger', 'Status', 'Time', 'By / host', 'Result / error']}
           rows={(data?.runs ?? []).map((r) => [
             <span key="w" className="text-xs">{fmtDT(r.startedAt)}</span>,
             <span key="j" className="font-mono text-[11px]">{r.jobKey}</span>,
@@ -95,7 +95,11 @@ export function SchedulerPage() {
             <Badge key="st" tone={r.status === 'OK' ? 'green' : r.status === 'ERROR' ? 'red' : 'amber'}>{r.status}</Badge>,
             r.durationMs !== null ? `${(r.durationMs / 1000).toFixed(1)} s` : '–',
             <span key="b" className="text-xs text-slate-500">{r.byName}{r.host ? ` · ${r.host}` : ''}</span>,
-            <span key="e" className="text-xs text-rose-700">{r.error ?? ''}</span>,
+            // Rule 243: the "Tally mapping run" line (counts per mapping) is the run's result.
+            <div key="e" className="max-w-[420px] text-xs">
+              {r.error && <div className="text-rose-700">{r.error}</div>}
+              {r.result && <div className="line-clamp-3 font-mono text-[10px] text-slate-500" title={r.result}>{r.result}</div>}
+            </div>,
           ])}
         />
       </Card>

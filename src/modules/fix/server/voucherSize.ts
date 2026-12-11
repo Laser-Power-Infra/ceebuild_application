@@ -338,6 +338,25 @@ async function apply(rowKey: string, input: FixInput, user: AuthUser): Promise<s
   return `Saved: ${pick} ${kgTxt(r.kg)}${ai ? ' – AI suggestion, kept for Puja’s review' : ''}.`;
 }
 
+/**
+ * Rule 243 (Puja 11-12-2026, Tally data mapped on arrival): after every Tally load the sizes the rules found (GRN of the
+ * same bill > GRN same supplier > AD Report gate inward > indent / our PO ref – never AI) are saved per voucher, the
+ * same as "Sizes from …" on the Fix screen. A saved size is never overwritten; the rest stay "size pending" for Stores.
+ */
+export async function runVoucherSizeAutoSave(user: AuthUser): Promise<{ saved: number; pending: number; skipped?: string }> {
+  const ok = await prisma.$queryRaw<{ t: string | null }[]>`SELECT to_regclass('tally_voucher_size')::text AS t`.catch(() => [{ t: null }]);
+  if (!ok[0]?.t) return { saved: 0, pending: 0, skipped: `migration ${VSIZE_MIGRATION} not applied` };
+  const v = await voucherSizeView();
+  let saved = 0;
+  for (const r of v.rows) {
+    if (r.status !== 'FOUND' || !r.lines.length) continue;
+    await saveSizes(r, r.lines, r.source ?? 'RULE', r.how, r.ref, user);
+    await saveFix({ listKey: 'vsize', rowKey: vsizeRowKey(r.id), action: 'MAP', ruleOk: true, ruleNote: r.how.slice(0, 300), targetLabel: `Sizes ${sizesTxt(r.lines)}`, owner: 'Stores' }, { ...user, name: `Auto – rule (${user.name})` });
+    saved++;
+  }
+  return { saved, pending: v.rows.filter((r) => r.status === 'PENDING').length };
+}
+
 export const vsizeProvider: FixProvider = {
   listKey: 'vsize',
   title: 'Steel – size per voucher (generic Tally items)',

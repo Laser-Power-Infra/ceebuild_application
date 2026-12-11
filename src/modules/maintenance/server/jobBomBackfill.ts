@@ -31,29 +31,25 @@ import {
   cycleStatus,
   draftIndentLines,
   indentPlanKind,
-  mapOrderCycle,
   orderKind,
   pickBomSource,
   poKeyIndex,
   tallyPieces,
-  billedKg,
   type BackfillPiece,
   type BomSource,
-  type CycleLineIn,
-  type CycleLineOut,
-  type CyclePurchase,
   type IndentPlanKind,
   type TallySaleLine,
 } from '@/lib/legacy/bomBackfill';
+import type { CycleOrderLine } from '@/lib/legacy/legacyCycle';
 import { LEGACY_INDENT_STATUS, planLegacyIndents, type LegacyIndentPlan, type LegacyRegLine } from '@/lib/legacy/legacyIndent';
+import { CYCLE_TABLE_MIGRATION, runLegacyCycle } from '@/modules/legacy/server/legacyCycle';
 import { loadSoldOrders, writeLegacyIndents } from './jobLegacyIndents';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
-const CYCLE_TABLE_MIGRATION = '20261211210000_legacy_cycle_entries';
-const CYCLE_PO_BY = 'Legacy cycle (Tally purchase)';
+const CYCLE_RUN_LABEL = { NEW: 'New', EXTEND: 'Extended (open cycle)', SAME: 'No change' } as const;
 
 type RegLine = RegisterLineForBom & {
   orderId: number | null;
@@ -95,7 +91,7 @@ export async function runBomBackfill(ctx: JobCtx): Promise<JobReport> {
   const sql = Prisma.sql;
   const { poNoKey } = await import('@/lib/orders/poNumber');
   const { normalizeDocketNo } = await import('@/lib/dockets');
-  const { sectionFromItem, cleanItem, isSteelItem } = await import('@/lib/stores/tallyIncoming');
+  const { sectionFromItem, cleanItem } = await import('@/lib/stores/tallyIncoming');
   const { draftPieces } = await import('@/lib/register/transform');
   const { writeRegisterDraftBom } = await import('@/lib/register/draftBomDb');
   const { checkPieces } = await import('@/lib/bom/checks');
@@ -105,7 +101,6 @@ export async function runBomBackfill(ctx: JobCtx): Promise<JobReport> {
 
   const has = async (q: ReturnType<typeof sql>) => ((await prisma.$queryRaw<{ n: number }[]>(q).catch(() => [{ n: 0 }]))[0]?.n ?? 0) > 0;
   const linkCol = await has(sql`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'register_lines' AND column_name = 'app_indent_line_id'`);
-  const cycleTable = await has(sql`SELECT count(*)::int AS n FROM pg_class WHERE relname = 'legacy_cycle_entries' AND relkind = 'r'`);
   const ps = await getPlanSettings().catch(() => null);
   const stdBar = ps?.stdBarMm ?? 6000;
   const recon = await reconSettings().catch(() => DEFAULT_RECON);
@@ -335,95 +330,18 @@ export async function runBomBackfill(ctx: JobCtx): Promise<JobReport> {
   }
 
   // ------------------------------------------------------------ legacy cycle (all LEGACY indent lines)
-  const doneLines = cycleTable ? new Set((await prisma.$queryRaw<{ id: number }[]>(sql`SELECT DISTINCT indent_line_id AS id FROM legacy_cycle_entries WHERE indent_line_id IS NOT NULL`).catch(() => [])).map((r) => r.id)) : new Set<number>();
-  const legLines = await prisma.rmIndentLine.findMany({
-    where: { indent: { status: LEGACY_INDENT_STATUS } },
-    select: { id: true, indentId: true, sectionKey: true, forMark: true, wtKg: true, orderRef: true, orderedToName: true, orderNote: true, indent: { select: { orderId: true, indentNo: true } } },
-    orderBy: { id: 'asc' },
-  });
-  const regOfLine = linkCol ? new Map((await prisma.$queryRaw<{ id: number; app_indent_line_id: number }[]>(sql`SELECT id, app_indent_line_id FROM register_lines WHERE app_indent_line_id IS NOT NULL`).catch(() => [])).map((r) => [r.app_indent_line_id, r.id])) : new Map<number, number>();
-  const cycleIn = new Map<number, CycleLineIn[]>();
-  for (const l of legLines) {
-    if (doneLines.has(l.id)) continue;
-    const arr = cycleIn.get(l.indent.orderId) ?? [];
-    arr.push({ indentLineId: l.id, indentId: l.indentId, registerLineId: regOfLine.get(l.id) ?? null, mark: l.forMark, sectionKey: l.sectionKey, kg: num(l.wtKg) ?? 0, poRef: l.orderRef, supplier: l.orderedToName });
-    cycleIn.set(l.indent.orderId, arr);
-  }
-  // Dry run: the LEGACY indents this run would make are in the cycle too (line ids 0).
+  // One server function (rule 243): the same cycle runs after every Tally load, so new Tally purchases / sales extend
+  // the open cycles; here it also takes the LEGACY indents a dry run would make (line ids 0).
+  const extra: CycleOrderLine[] = [];
   if (!apply)
     for (const p of plans) {
       if (p.indent === 'LEGACY_REGISTER')
-        for (const ip of p.legacyPlan) for (const l of ip.lines) cycleIn.set(p.id, [...(cycleIn.get(p.id) ?? []), { indentLineId: 0, indentId: 0, registerLineId: l.registerLineId, mark: l.forMark, sectionKey: l.sectionKey, kg: l.wtKg ?? 0, poRef: l.orderRef, supplier: l.orderedToName }]);
+        for (const ip of p.legacyPlan) for (const l of ip.lines) extra.push({ orderId: p.id, indentLineId: 0, indentId: 0, registerLineId: l.registerLineId, mark: l.forMark, sectionKey: l.sectionKey, kg: l.wtKg ?? 0, poRef: l.orderRef, supplier: l.orderedToName });
       if (p.indent === 'LEGACY_BOM' && p.source === 'TALLY_SALES')
-        for (const l of bomIndentLines(tallyPieces(p.tally, sectionOf, kgPerMOf).map((x) => ({ ...x })), kgPerMOf, stdBar)) cycleIn.set(p.id, [...(cycleIn.get(p.id) ?? []), { indentLineId: 0, indentId: 0, registerLineId: null, mark: null, sectionKey: l.sectionKey, kg: l.kg ?? 0, poRef: null, supplier: null }]);
+        for (const l of bomIndentLines(tallyPieces(p.tally, sectionOf, kgPerMOf).map((x) => ({ ...x })), kgPerMOf, stdBar)) extra.push({ orderId: p.id, indentLineId: 0, indentId: 0, registerLineId: null, mark: null, sectionKey: l.sectionKey, kg: l.kg ?? 0, poRef: null, supplier: null });
     }
-
-  // Tally purchases (steel, kg units) with their sections: item name, else the per-voucher size (generic items).
-  const purRows = cycleIn.size
-    ? await prisma.$queryRaw<{ id: bigint; voucher_no: string | null; voucher_date: Date; party_name: string | null; order_ref: string | null; item_name: string | null; qty: number | null; uom: string | null; rate: number | null }[]>(sql`
-        SELECT id, voucher_no, voucher_date, party_name, order_ref, item_name, qty::float AS qty, uom, rate::float AS rate FROM tl_purchase`).catch(() => [])
-    : [];
-  const sizeRows = cycleIn.size ? await prisma.$queryRaw<{ tl_purchase_id: bigint; section_key: string }[]>(sql`SELECT tl_purchase_id, section_key FROM tally_voucher_size`).catch(() => []) : [];
-  const sizeOf = new Map<string, string[]>();
-  for (const s of sizeRows) sizeOf.set(String(s.tl_purchase_id), [...(sizeOf.get(String(s.tl_purchase_id)) ?? []), s.section_key]);
-  const purchases: CyclePurchase[] = [];
-  for (const r of purRows) {
-    if (!r.item_name || !isSteelItem(r.item_name)) continue;
-    const kg = billedKg(r.qty, r.uom);
-    if (kg === null || kg <= 0) continue;
-    const k = sectionFromItem(r.item_name);
-    const keys = k ? [k] : (sizeOf.get(String(r.id)) ?? []);
-    if (!keys.length) continue;
-    purchases.push({ id: String(r.id), voucherNo: r.voucher_no, date: ymd(r.voucher_date)!, party: r.party_name, orderRef: r.order_ref, rate: r.rate, kg, sectionKeys: keys });
-  }
-  // Sales kg already given out by earlier cycle entries of the order (a re-run never sells the same kg twice).
-  const soldBefore = new Map(
-    cycleTable ? (await prisma.$queryRaw<{ order_id: number; kg: number }[]>(sql`SELECT order_id, sum(sold_kg)::float AS kg FROM legacy_cycle_entries GROUP BY order_id`).catch(() => [])).map((r) => [r.order_id, r.kg]) : [],
-  );
-  const cycleOut = new Map<number, CycleLineOut[]>();
-  for (const [orderId, ls] of cycleIn) {
-    const all = (salesBy.get(orderId) ?? []).map((s) => ({ id: String(s.id), date: ymd(s.voucher_date)!, kg: (billedKg(s.qty, s.uom) ?? 0) * s.share })).filter((s) => s.kg > 0);
-    const first = all.length ? all.map((s) => s.date).sort()[0] : null;
-    let used = soldBefore.get(orderId) ?? 0;
-    const sales = all
-      .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
-      .map((s) => {
-        const take = Math.min(used, s.kg);
-        used -= take;
-        return { ...s, kg: s.kg - take };
-      })
-      .filter((s) => s.kg > 1e-6);
-    cycleOut.set(orderId, mapOrderCycle(ls, purchases, sales, { firstSaleDate: first, poWaitDays: recon.poWaitDays, qtyTolPct: recon.qtyTolPct, poKey: poNoKey }));
-  }
-  let cycleWritten = 0;
-  let poSet = 0;
-  if (apply && user && cycleTable) {
-    for (const [orderId, out] of cycleOut) {
-      await prisma.$transaction(
-        async (tx) => {
-          for (const l of out) {
-            if (l.newPo && l.indentLineId) {
-              await tx.rmIndentLine.update({
-                where: { id: l.indentLineId },
-                data: { orderedToKind: 'SUPPLIER', orderedToName: l.newPo.supplier, orderRef: l.newPo.ref.slice(0, 100), orderRate: l.newPo.rate, orderDate: new Date(`${l.newPo.date}T00:00:00Z`), orderNote: `${l.note}`.slice(0, 500), orderedByName: CYCLE_PO_BY },
-              });
-              await tx.editLog.create({ data: { tableName: 'rm_indent_lines', recordId: l.indentLineId, fieldName: 'order_ref', oldValue: l.poRef, newValue: JSON.stringify({ ...l.newPo, tallyPurchase: l.purchaseIds, job: 'BOM_BACKFILL_0612' }), userId: user.id, userName: user.name } });
-              poSet++;
-            }
-            await tx.$executeRaw(sql`
-              INSERT INTO legacy_cycle_entries (order_id, indent_id, indent_line_id, register_line_id, mark_no, section_key, po_ref, supplier, tl_purchase_ids, received_kg, assigned_kg, sold_kg, tl_sales_ids, po_status, status, candidates, note, source, created_by_name)
-              VALUES (${orderId}, ${l.indentId || null}, ${l.indentLineId || null}, ${l.registerLineId}, ${l.mark}, ${l.sectionKey}, ${l.newPo?.ref ?? l.poRef}, ${l.newPo?.supplier ?? l.supplier},
-                ${l.purchaseIds.map((x) => BigInt(x))}::bigint[], ${l.receivedKg}, ${r3(l.kg)}, ${l.soldKg}, ${l.salesIds.map((x) => BigInt(x))}::bigint[], ${l.poStatus}, ${l.status},
-                ${l.candidates.length ? JSON.stringify(l.candidates) : null}::jsonb, ${l.note.slice(0, 1000)}, 'LEGACY_CYCLE', ${user.name})`);
-            cycleWritten++;
-          }
-          const t = out.reduce((a, l) => ({ p: a.p + l.receivedKg, a: a.a + l.kg, s: a.s + l.soldKg }), { p: 0, a: 0, s: 0 });
-          await tx.editLog.create({ data: { tableName: 'legacy_cycle_entries', recordId: orderId, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ orderId, lines: out.length, purchasedKg: r3(t.p), assignedKg: r3(t.a), soldKg: r3(t.s), job: 'BOM_BACKFILL_0612' }), userId: user.id, userName: user.name } });
-        },
-        { timeout: 120_000 },
-      );
-    }
-  }
+  const cycle = await runLegacyCycle({ apply, user, extra, tag: 'BOM_BACKFILL_0612' });
+  const cycleOut = cycle.byOrder;
 
   // ------------------------------------------------------------ report
   const O = new Map(allOrders.map((o) => [o.id, o.poNumber]));
@@ -472,7 +390,8 @@ export async function runBomBackfill(ctx: JobCtx): Promise<JobReport> {
       { Item: 'Legacy cycle: orders / indent lines', Value: `${cycleOut.size} / ${allCycle.length}` },
       { Item: 'Legacy cycle: PO mapped / from register / to confirm / old stock', Value: (['PO_MAPPED', 'PO_FROM_REGISTER', 'PO_TO_CONFIRM', 'OLD_STOCK'] as const).map((s) => allCycle.filter((l) => l.poStatus === s).length).join(' / ') },
       { Item: 'Legacy cycle: orders CLOSED (purchased ≈ assigned ≈ sold)', Value: cyClosed },
-      { Item: 'Legacy cycle written', Value: apply ? (cycleTable ? `${cycleWritten} entries, ${poSet} indent lines got their PO` : `NOT written – apply migration ${CYCLE_TABLE_MIGRATION} first`) : cycleTable ? 'dry run' : `migration ${CYCLE_TABLE_MIGRATION} not applied – apply it before the run` },
+      { Item: 'Legacy cycle written', Value: apply ? (cycle.cycleTable ? `${cycle.inserted} new entries, ${cycle.extended} open entries extended, ${cycle.poSet} indent lines got their PO` : `NOT written – apply migration ${CYCLE_TABLE_MIGRATION} first`) : cycle.cycleTable ? 'dry run' : `migration ${CYCLE_TABLE_MIGRATION} not applied – apply it before the run` },
+      { Item: 'Legacy cycle: complete entries kept / open entries with nothing new', Value: `${cycle.kept} / ${cycle.unchanged}` },
       { Item: 'Tolerance / PO wait days (recon settings)', Value: `${recon.qtyTolPct} % / ${recon.poWaitDays} days` },
       { Item: 'Register link column', Value: linkCol ? 'yes' : 'NO – migration 20261208190000_legacy_indent_link: register LEGACY indents fall back to LG-<order>-BOM' },
     ],
@@ -484,7 +403,7 @@ export async function runBomBackfill(ctx: JobCtx): Promise<JobReport> {
     'No source': noSource.map((p) => ({ Order: p.po, Party: p.client ?? '', PO: p.po, State: p.state ?? '', Note: NO_SOURCE_NOTE })),
     'Cycle per order': cycleRows,
     'PO to confirm': toConfirm,
-    'Cycle lines': [...cycleOut.entries()].flatMap(([orderId, out]) => out.map((l) => ({ Order: O.get(orderId) ?? orderId, 'Indent line': l.indentLineId || '(new)', Mark: l.mark ?? '', Section: l.sectionKey, 'PO': l.newPo?.ref ?? l.poRef ?? '', PO_status: PO_STATUS_LABEL[l.poStatus], 'Received kg': l.receivedKg, 'Assigned kg': r3(l.kg), 'Sold kg': l.soldKg, Status: l.status, Note: l.note }))),
+    'Cycle lines': [...cycleOut.entries()].flatMap(([orderId, out]) => out.map((l) => ({ Order: O.get(orderId) ?? orderId, 'Indent line': l.indentLineId || '(new)', Mark: l.mark ?? '', Section: l.sectionKey, 'PO': l.newPo?.ref ?? l.poRef ?? '', PO_status: PO_STATUS_LABEL[l.poStatus], 'Received kg': l.receivedKg, 'Assigned kg': r3(l.kg), 'Sold kg': l.soldKg, Status: l.status, Run: CYCLE_RUN_LABEL[l.action], Note: l.note }))),
     Cancelled: skipped,
     'Ambiguous PO key': ambiguousRows,
   };

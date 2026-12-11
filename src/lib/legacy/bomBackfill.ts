@@ -336,11 +336,29 @@ const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00
  *  3. none = OLD_STOCK ("From old stock / PO not found").
  * Then the order's Tally sales kg goes out FIFO by voucher date over the lines (assigned kg); a line is CLOSED when
  * sold ≈ assigned (qtyTolPct), else OPEN; PO_TO_CONFIRM stays so until confirmed.
+ * = mapCyclePo (steps 1–2) + fifoSales (step 3) + finishCycleLine; the parts are used on their own by the cycle
+ * extension after each Tally load (src/lib/legacy/legacyCycle.ts, rule 243).
  */
 export function mapOrderCycle(
   lines: CycleLineIn[],
   purchases: CyclePurchase[],
   sales: { id: string; date: string; kg: number }[],
+  o: { firstSaleDate: string | null; poWaitDays: number; qtyTolPct: number; poKey: (s: string | null | undefined) => string },
+): CycleLineOut[] {
+  const out = mapCyclePo(lines, purchases, o);
+  const sold = fifoSales(out.map((l) => l.kg), sales);
+  out.forEach((l, i) => {
+    l.soldKg = sold[i].soldKg;
+    l.salesIds = sold[i].salesIds;
+    finishCycleLine(l, o.qtyTolPct);
+  });
+  return out;
+}
+
+/** Steps 1–2 of mapOrderCycle: the PO side of each line (sold 0, status OPEN, note = the PO note only). */
+export function mapCyclePo(
+  lines: CycleLineIn[],
+  purchases: CyclePurchase[],
   o: { firstSaleDate: string | null; poWaitDays: number; qtyTolPct: number; poKey: (s: string | null | undefined) => string },
 ): CycleLineOut[] {
   const out: CycleLineOut[] = lines.map((l) => ({ ...l, poStatus: 'OLD_STOCK' as PoStatus, newPo: null, purchaseIds: [], candidates: [], receivedKg: 0, soldKg: 0, salesIds: [], status: 'OPEN' as const, note: '' }));
@@ -399,27 +417,40 @@ export function mapOrderCycle(
       }
     }
   }
-  // 3. sold: the order's Tally sales FIFO by date over the lines
+  return out;
+}
+
+/** Step 3: the order's Tally sales kg FIFO by voucher date over the lines' assigned kg (in the order given). */
+export function fifoSales(kgs: number[], sales: { id: string; date: string; kg: number }[]): { soldKg: number; salesIds: string[] }[] {
   const q = [...sales].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)).map((s) => ({ ...s, left: s.kg }));
   let i = 0;
-  for (const l of out) {
-    let need = l.kg;
+  return kgs.map((kg) => {
+    let need = kg;
+    let sold = 0;
+    const ids: string[] = [];
     while (need > 1e-6 && i < q.length) {
       const take = Math.min(need, q[i].left);
       if (take > 0) {
-        l.soldKg += take;
-        if (!l.salesIds.includes(q[i].id)) l.salesIds.push(q[i].id);
+        sold += take;
+        if (!ids.includes(q[i].id)) ids.push(q[i].id);
       }
       need -= take;
       q[i].left -= take;
       if (q[i].left <= 1e-6) i++;
     }
-    l.soldKg = r3(l.soldKg);
-    l.status = l.poStatus === 'PO_TO_CONFIRM' ? 'PO_TO_CONFIRM' : within(l.soldKg, l.kg, o.qtyTolPct) ? 'CLOSED' : 'OPEN';
-    if (l.status === 'OPEN') l.note = `${l.note}${l.note ? '; ' : ''}${r3(l.kg - l.soldKg)} kg not sold`;
-  }
-  return out;
+    return { soldKg: r3(sold), salesIds: ids };
+  });
 }
+
+/** Status + note of a line from its PO side and sold kg: CLOSED when sold ≈ assigned, PO_TO_CONFIRM stays, else OPEN. */
+export function finishCycleLine(l: CycleLineOut, qtyTolPct: number): CycleLineOut {
+  l.status = l.poStatus === 'PO_TO_CONFIRM' ? 'PO_TO_CONFIRM' : within(l.soldKg, l.kg, qtyTolPct) ? 'CLOSED' : 'OPEN';
+  if (l.status === 'OPEN') l.note = `${l.note}${l.note ? '; ' : ''}${r3(l.kg - l.soldKg)} kg not sold`;
+  return l;
+}
+
+/** Sold kg of a line is complete (sold ≈ assigned within qtyTolPct). */
+export const cycleSoldDone = (soldKg: number, assignedKg: number, qtyTolPct: number) => within(soldKg, assignedKg, qtyTolPct);
 
 /** Cycle of an order: CLOSED when purchased ≈ assigned ≈ sold (qtyTolPct), else the gap in words (never scrap). */
 export function cycleStatus(t: { purchasedKg: number; assignedKg: number; soldKg: number }, qtyTolPct: number): { status: 'CLOSED' | 'OPEN'; gap: string } {

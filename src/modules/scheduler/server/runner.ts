@@ -87,6 +87,10 @@ export function startScheduler() {
   };
   g.__ceebuildScheduler = setInterval(() => void loop(), TICK_MS);
   g.__ceebuildScheduler.unref?.();
+  // Rule 243: the Tally mapping catch-up job row is made by the app when missing (no migration needed).
+  void import('@/modules/finance/server/tallyMapping')
+    .then((m) => m.ensureTallyMappingJob())
+    .catch((e) => console.warn(`[scheduler] tally-mapping job row: ${(e as Error).message}`));
   console.log('[scheduler] started (SCHEDULER_ENABLED=1)');
   return true;
 }
