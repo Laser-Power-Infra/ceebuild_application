@@ -18,6 +18,7 @@ import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 import { KantaRecordCell, KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
 import { CopiesCell } from '@/modules/registers/ui/CopyUpload';
 import { MaterialPicker, type PickRow } from '@/components/hub/MaterialPicker';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import type { ChallanView, MarkOutsideRow, OutsideCardView, PartyBalance, ProcessRow } from '../types';
 
 // Outside job work (Puja 01-12-2026): threading is not done at Ceebuild. Threaded marks (foundation bolts,
@@ -94,9 +95,9 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
     .filter((x) => x.avail > 0)
     .map(({ c, avail }) => ({
       key: String(c.id),
-      label: <><b>{c.poNumber}</b> · {c.markNo} · {c.cardNo}</>,
-      detail: [c.processLabel, c.partyName, c.sectionLabel && c.cutLengthMm ? `${c.sectionLabel} × ${c.cutLengthMm}` : c.sectionLabel, c.threadSize].filter(Boolean).join(' · '),
-      search: `${c.poNumber} ${c.markNo} ${c.cardNo} ${c.partyName} ${c.sectionLabel ?? ''}`,
+      label: <><b>{worksOrderNo(c.orderId)}</b> · {c.markNo} · {c.cardNo}</>,
+      detail: [c.processLabel, c.partyName, c.sectionLabel && c.cutLengthMm ? `${c.sectionLabel} × ${c.cutLengthMm}` : c.sectionLabel, c.threadSize].filter(Boolean).join(' · '), // party-ok: job worker (G.M. Dalui), not the client
+      search: `${worksOrderNo(c.orderId)} ${c.markNo} ${c.cardNo} ${c.partyName} ${c.sectionLabel ?? ''}`, // party-ok: job worker (G.M. Dalui), not the client
       available: avail,
     }));
   const entryForm = (
@@ -148,8 +149,8 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
           {!!ov?.balances.length && (
             <div className="flex flex-wrap gap-2">
               {ov.balances.map((b) => (
-                <div key={`${b.partyName}|${b.process}`} className="rounded border border-slate-200 bg-white px-3 py-2 text-sm">
-                  <b>{b.partyName}</b> · {b.process}: {b.cards} open card(s) · <b>{b.withParty}</b> pcs with party · {b.toCheck} to check{b.overdue ? <span className="ml-1 font-bold text-red-700">· {b.overdue} overdue</span> : null}
+                <div key={`${b.partyName}|${b.process}` /* party-ok: job worker, not the client */} className="rounded border border-slate-200 bg-white px-3 py-2 text-sm">
+                  <b>{b.partyName /* party-ok: job worker, not the client */}</b> · {b.process}: {b.cards} open card(s) · <b>{b.withParty}</b> pcs with party · {b.toCheck} to check{b.overdue ? <span className="ml-1 font-bold text-red-700">· {b.overdue} overdue</span> : null}
                 </div>
               ))}
             </div>
@@ -161,7 +162,7 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
             </select>
             <select className={field} value={filter.orderId} onChange={(e) => setFilter({ ...filter, orderId: e.target.value })}>
               <option value="">All orders</option>
-              {ov?.orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+              {ov?.orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
             </select>
             <input className={field} placeholder="Card / mark / PO" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
           </div>
@@ -179,8 +180,8 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
                       <a className="font-semibold text-blue-700 underline" href={`/api/production/outside/pdf?card=${c.id}`} target="_blank" rel="noreferrer">{c.cardNo}</a>
                       {c.prodCardNo && <div className="text-xs text-slate-500">from {c.prodCardNo}</div>}
                     </td>
-                    <td className={td}>{c.processLabel}<div className="text-xs text-slate-600">{c.partyName}{c.contactPerson ? ` · ${c.contactPerson}` : ''}</div></td>
-                    <td className={td}>{c.poNumber} <BomChip orderId={c.orderId} /><div className="font-semibold">{c.markNo}</div><div className="text-xs text-slate-500">{c.sectionLabel} {c.cutLengthMm ? `${c.cutLengthMm} mm` : ''}</div></td>
+                    <td className={td}>{c.processLabel}<div className="text-xs text-slate-600">{c.partyName /* party-ok: job worker, not the client */}{c.contactPerson ? ` · ${c.contactPerson}` : ''}</div></td>
+                    <td className={td}>{worksOrderNo(c.orderId)} <BomChip orderId={c.orderId} /><div className="font-semibold">{c.markNo}</div><div className="text-xs text-slate-500">{c.sectionLabel} {c.cutLengthMm ? `${c.cutLengthMm} mm` : ''}</div></td>
                     <td className={td}>{c.process === 'THREADING' ? `${c.threadSize ?? '?'} × ${c.threadPitchMm ?? '?'} · ${c.threadLengthMm ?? '?'} mm` : '–'}{!c.partDrawingFileId && <div className="text-xs text-amber-700">no production drawing</div>}</td>
                     <td className={td}>{c.qty}</td>
                     <td className={td}>{c.cut ?? '–'}</td>
@@ -321,7 +322,7 @@ function NewCard({ ov, run, busy, canEdit }: { ov: Overview; run: Run; busy: boo
         </select>
         <select className={field} value={v.orderId} onChange={s('orderId')}>
           <option value="">Order (PO)</option>
-          {ov.orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+          {ov.orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
         </select>
         <input className={field} placeholder="Mark no." value={v.markNo} onChange={s('markNo')} />
         <input className={field} placeholder="Qty" value={v.qty} onChange={s('qty')} />
@@ -366,7 +367,7 @@ function MarksTab({ orders, canEdit }: { orders: { id: number; poNumber: string 
       <p className="text-xs text-slate-600">Automatic: BOM description / mark with “thread”, “bolt”, “stay rod”, “eye bolt”, “stud” (FB-/SR-/EB- marks). Override per mark; the daily plan routes the “needs threading” marks to an outside card after cutting.</p>
       <select className={field} value={orderId} onChange={(e) => setOrderId(e.target.value)}>
         <option value="">Choose the order</option>
-        {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+        {orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
       </select>
       {msg && <p className="text-sm">{msg}</p>}
       <table className="w-full border-collapse bg-white">
@@ -420,7 +421,7 @@ function ChallansTab({ canEdit }: { canEdit: boolean }) {
             <td className={td}>{c.date}</td>
             <td className={td}>{c.kind === 'KEYWAY' ? 'Square bar keyway' : 'Job work'}</td>
             <td className={td}>{c.direction}</td>
-            <td className={td}>{c.partyName}{c.partyRef ? ` (${c.partyRef})` : ''}</td>
+            <td className={td}>{c.partyName /* party-ok: job worker, not the client */}{c.partyRef ? ` (${c.partyRef})` : ''}</td>
             <td className={td}>{c.lines.map((l, k) => <div key={k}>{l.cardNo ? `${l.cardNo} ` : ''}{l.description} × {l.qty}</div>)}</td>
             <td className={td}>{c.createdBy}</td>
             {/* Annealing / threading challan copies, out and party's return (user 05-12-2026: "ANIL in / out" = annealing). */}

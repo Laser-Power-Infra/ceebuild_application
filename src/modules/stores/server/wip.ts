@@ -5,7 +5,8 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { balanceOf, itemKey } from '@/lib/stores/storesMaster';
 import { STORE_ITEM_KINDS, WIP_STAGES, countDiff, itemsFromIndents, stagesLeft, wipItem, wipText, type IndentItemIn, type StoreItemKind } from '@/lib/stores/wip';
-import { audit, reqDate, str, todayIst, ymd } from './common';
+import { audit, factoryItemNamer, reqDate, str, todayIst, ymd } from './common';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Stores additions (Puja 05-12-2026): item master from every indent ever made, semi-finished / finished product
 // receipts with the stage completed + work left, physical counts confirmed by Satya, issues by employee code mapped to
@@ -67,7 +68,7 @@ export async function receiveWip(input: Record<string, unknown>, user: AuthUser)
   if (!order) throw new UserError('Order not found.');
   const marks = await markChoices(orderId);
   const m = marks.find((x) => x.markNo!.toUpperCase() === markNo);
-  const it = wipItem(kind, order.poNumber, markNo, m?.description ?? m?.section ?? null);
+  const it = wipItem(kind, order.poNumber, markNo, m?.description ?? m?.section ?? null, orderId);
   const date = reqDate(input.date ?? todayIst(), 'Date');
   const moveId = await prisma.$transaction(async (tx) => {
     const item = await tx.storeItem.upsert({
@@ -84,7 +85,7 @@ export async function receiveWip(input: Record<string, unknown>, user: AuthUser)
     throw e;
   });
   void moveId;
-  return `${pcs} pcs of ${markNo} (PO ${order.poNumber}) received – ${wipText(kind, stageDone, left, workLeft)}.`;
+  return `${pcs} pcs of ${markNo} (${worksOrderNo(orderId)}) received – ${wipText(kind, stageDone, left, workLeft)}.`;
 }
 
 export interface WipRow {
@@ -116,6 +117,7 @@ export async function wipStock(): Promise<WipRow[]> {
   const det = new Map(details.map((d) => [d.moveId, d]));
   const orders = await prisma.order.findMany({ where: { id: { in: [...new Set(details.map((d) => d.orderId).filter((x): x is number => !!x))] } }, select: { id: true, poNumber: true } });
   const po = new Map(orders.map((o) => [o.id, o.poNumber]));
+  const itemName = await factoryItemNamer(items.map((i) => i.name)); // rule 241: "(PO …)" -> "(WO-29)"
   return items
     .map((i) => {
       const last = [...i.moves].reverse().find((m) => det.has(m.id));
@@ -123,13 +125,13 @@ export async function wipStock(): Promise<WipRow[]> {
       const kind = (STORE_ITEM_KINDS as readonly string[]).includes(i.category) ? (i.category as StoreItemKind) : 'SEMI_FINISHED';
       const kgIn = i.moves.reduce((t, m) => t + Number(det.get(m.id)?.kg ?? 0), 0);
       return {
-        itemId: i.id, name: i.name, kind, orderId: d?.orderId ?? null, poNumber: d?.orderId ? (po.get(d.orderId) ?? null) : null, markNo: d?.markNo ?? null, partNo: d?.partNo ?? null,
+        itemId: i.id, name: itemName(i.name), kind, orderId: d?.orderId ?? null, poNumber: d?.orderId ? (po.get(d.orderId) ?? null) : null, markNo: d?.markNo ?? null, partNo: d?.partNo ?? null,
         balance: balanceOf(i.moves.map((m) => ({ direction: m.direction, qty: Number(m.qty) }))), kg: kgIn || null, stageDone: d?.stageDone ?? null, stagesLeft: d?.stagesLeft ?? [],
         workLeft: d?.workLeft ?? null, status: wipText(kind, d?.stageDone ?? null, d?.stagesLeft ?? [], d?.workLeft ?? null), lastDate: last ? ymd(last.moveDate) : null,
       };
     })
     .filter((r) => r.balance > 0)
-    .sort((a, b) => (a.poNumber ?? '').localeCompare(b.poNumber ?? '') || (a.markNo ?? '').localeCompare(b.markNo ?? ''));
+    .sort((a, b) => (a.orderId ?? 0) - (b.orderId ?? 0) || (a.markNo ?? '').localeCompare(b.markNo ?? ''));
 }
 
 // ---------------------------------------------------------------- physical count (Satya confirms)
@@ -176,7 +178,8 @@ export async function listCounts() {
   if (!rows) return null;
   const items = await prisma.storeItem.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.itemId))] } }, select: { id: true, name: true, uom: true } });
   const by = new Map(items.map((i) => [i.id, i]));
-  return rows.map((r) => ({ id: r.id, item: by.get(r.itemId)?.name ?? `#${r.itemId}`, uom: by.get(r.itemId)?.uom ?? '', date: ymd(r.countDate), book: r.bookQty.toNumber(), physical: r.physicalQty.toNumber(), diff: countDiff(r.bookQty.toNumber(), r.physicalQty.toNumber()), status: r.status, remarks: r.remarks, by: r.countedByName, confirmedBy: r.confirmedByName }));
+  const name = await factoryItemNamer(items.map((i) => i.name)); // rule 241: "(PO …)" -> "(WO-29)"
+  return rows.map((r) => ({ id: r.id, item: name(by.get(r.itemId)?.name ?? `#${r.itemId}`), uom: by.get(r.itemId)?.uom ?? '', date: ymd(r.countDate), book: r.bookQty.toNumber(), physical: r.physicalQty.toNumber(), diff: countDiff(r.bookQty.toNumber(), r.physicalQty.toNumber()), status: r.status, remarks: r.remarks, by: r.countedByName, confirmedBy: r.confirmedByName }));
 }
 
 // ---------------------------------------------------------------- issues by employee -> client orders
@@ -196,17 +199,19 @@ export async function employeeIssues() {
     prisma.person.findMany({ where: { id: { in: det.map((d) => d.personId).filter((x): x is number => !!x) } }, select: { id: true, name: true } }),
   ]);
   const pn = new Map(people.map((p) => [p.id, p.name]));
+  const itemName = await factoryItemNamer(moves.map((m) => m.item.name));
   const out = [];
   for (const d of det) {
     const m = moves.find((x) => x.id === d.moveId);
     if (!m) continue;
     const name = d.personId ? pn.get(d.personId) : null;
+    // Rule 241 (Puja 11-12-2026): the orders by works order no. (factory screen).
     const orders = name
-      ? await prisma.$queryRaw<{ po_number: string }[]>(sql`
-          SELECT DISTINCT o.po_number FROM production_entries e JOIN orders o ON o.id = e.order_id
-          WHERE e.entry_date = ${m.moveDate} AND e.operator_name ILIKE ${name}`)
+      ? await prisma.$queryRaw<{ order_id: number }[]>(sql`
+          SELECT DISTINCT e.order_id FROM production_entries e
+          WHERE e.entry_date = ${m.moveDate} AND e.operator_name ILIKE ${name} AND e.order_id IS NOT NULL ORDER BY 1`)
       : [];
-    out.push({ moveId: m.id, date: ymd(m.moveDate), item: m.item.name, qty: Number(m.qty), uom: m.item.uom, empCode: d.empCode, name: name ?? null, orders: orders.map((o) => o.po_number) });
+    out.push({ moveId: m.id, date: ymd(m.moveDate), item: itemName(m.item.name), qty: Number(m.qty), uom: m.item.uom, empCode: d.empCode, name: name ?? null, orders: orders.map((o) => worksOrderNo(o.order_id)) });
   }
   return out;
 }

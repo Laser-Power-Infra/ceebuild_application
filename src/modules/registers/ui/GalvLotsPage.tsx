@@ -25,6 +25,7 @@ import { isAdminRole } from '@/lib/auth/session';
 import { LotZincList, ZincMapAdmin, ZincRatioCell } from './ZincMapParts';
 import { TemplateHeader, TemplateTable } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 const S = FACTORY_SCREENS['FAC-01'];
 
@@ -160,7 +161,7 @@ export function GalvLotsPage({ role, lotNos = {}, initial }: { role: string; /**
               values: {
                 lot: `${lotNos[l.id] ? `${lotNos[l.id]} ` : ''}${l.challanNo}`,
                 date: l.date,
-                order: l.poNumber,
+                order: worksOrderNo(l.orderId),
                 party: l.party || '',
                 sent: l.figures.blackSentKg,
                 returned: l.figures.blackReturnedKg,
@@ -184,7 +185,7 @@ export function GalvLotsPage({ role, lotNos = {}, initial }: { role: string; /**
                 // Puja 10-12-2026: BOM status + link of the lot's order.
                 order: (
                   <span className="flex flex-col items-start gap-0.5">
-                    {l.poNumber}
+                    {worksOrderNo(l.orderId)}
                     <BomChip orderId={l.orderId} />
                   </span>
                 ),
@@ -300,7 +301,7 @@ function LinkTrip({ data, onDone, onError }: { data: GalvOverview; onDone: () =>
             <option value="">Choose…</option>
             {pending.map((i) => (
               <option key={i.id} value={i.id}>
-                {i.challanNo} · {i.date} · {i.party || '–'} · PO {i.poNumber} · galv {kg(i.galvWtKg)} kg (linked {kg(i.linkedGalvKg)})
+                {i.challanNo} · {i.date} · {i.party || '–'} · {worksOrderNo(i.orderId)} · galv {kg(i.galvWtKg)} kg (linked {kg(i.linkedGalvKg)})
               </option>
             ))}
           </select>
@@ -315,7 +316,7 @@ function LinkTrip({ data, onDone, onError }: { data: GalvOverview; onDone: () =>
                 <option value="">Lot…</option>
                 {lotsFor.map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.challanNo} · {l.date} · PO {l.poNumber} · balance {kg(l.figures.balanceBlackKg)} kg
+                    {l.challanNo} · {l.date} · {worksOrderNo(l.orderId)} · balance {kg(l.figures.balanceBlackKg)} kg
                   </option>
                 ))}
               </select>
@@ -362,7 +363,7 @@ function ZincIssues({ data, canEdit, money, run }: { data: GalvOverview; canEdit
             {lots.map((l) => {
               // One zinc issue per lot (galvLots.ts): a lot that already has zinc is shown, not pickable (returns: no lot).
               const had = data.zincIssues.find((z) => z.outChallanId === l.id && z.kg > 0);
-              return <option key={l.id} value={l.id} disabled={!!had && Number(f.kg) > 0}>{l.challanNo} · {l.date} · PO {l.poNumber}{had ? ` – zinc already issued ${had.date} (correct that entry)` : ''}</option>;
+              return <option key={l.id} value={l.id} disabled={!!had && Number(f.kg) > 0}>{l.challanNo} · {l.date} · {worksOrderNo(l.orderId)}{had ? ` – zinc already issued ${had.date} (correct that entry)` : ''}</option>;
             })}
           </select>
           <input aria-label="Lot reference" className={fieldCls} placeholder="Lot / challan ref" value={f.lotRef} onChange={(e) => setF({ ...f, lotRef: e.target.value })} />

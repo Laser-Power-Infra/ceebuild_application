@@ -9,6 +9,7 @@ import { SummaryPage } from '@/modules/satya/ui/SummaryPage';
 import { TemplateHeader } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { fixHref } from '@/lib/ui/fixHref';
+import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'Factory Summary · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -19,13 +20,14 @@ const S = FACTORY_SCREENS['SAT-01'];
 export default async function Page({ searchParams }: { searchParams: Promise<{ order?: string }> }) {
   const role = await pageRequires('production.view');
   const sp = await searchParams;
-  const orderId = Number(sp.order) || null;
+  // Rule 241 (Puja 11-12-2026): the order by its works order no. (?order=29 or ?order=WO-29), never its client PO.
+  const orderId = parseWorksOrderNo(sp.order) ?? (Number(sp.order) || null);
   // Inspection trigger (idempotent; auto-send OFF = logged only). Also run by n8n /api/n8n/production-triggers.
   if (can(role, 'production.edit')) await runInspectionTriggers('system (Summary page)').catch((e) => console.error('[satya] triggers', e));
-  const [data, order, startNow] = await Promise.all([summaryData(role), orderId ? prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } }) : null, startNowTile()]);
+  const [data, order, startNow] = await Promise.all([summaryData(role), orderId ? prisma.order.findUnique({ where: { id: orderId }, select: { id: true } }) : null, startNowTile()]);
   return (
     <div className="space-y-4 p-3 sm:p-4">
-      <SatyaTabs active="summary" orderId={orderId} orderLabel={order?.poNumber ?? null} />
+      <SatyaTabs active="summary" orderId={orderId} orderLabel={order ? worksOrderNo(order.id) : null} />
       <TemplateHeader screen={S.id} title={S.title} sub="Stock tile tree → section list · order progress · inspection triggers" help={S.help} />
       <SummaryPage data={data} startNow={startNow} approvalsHref={fixHref(role, '/approvals')} />
     </div>

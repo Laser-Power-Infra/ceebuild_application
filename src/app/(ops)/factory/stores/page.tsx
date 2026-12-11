@@ -29,6 +29,7 @@ import { moveStoresIndentForm, raiseStoresIndentForm } from '@/app/actions/tmpl'
 import { netOfOpenIndents } from '@/lib/tmpl/rules';
 import { CountTab, EmployeeIssues, SyncIndentItems, WipTab } from '@/modules/stores/ui/WipTabs';
 import { SparesTab } from '@/modules/stores/ui/SparesTab';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'Stores · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -257,7 +258,7 @@ async function Inward({ edit, money, back }: { edit: boolean; money: boolean; ba
           <input name="lotNo" placeholder="Lot / heat" className={`${field} w-28`} />
           <select name="orderId" className={field} defaultValue="">
             <option value="">For order (optional)</option>
-            {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+            {orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
           </select>
           <button className={btn}>Receive</button>
         </form>
@@ -408,10 +409,10 @@ async function Complaints({ status, edit, back }: { status: string; edit: boolea
           <select name="source" className={field} defaultValue="CLIENT">
             {COMPLAINT_SOURCES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
-          <input name="partyName" placeholder="Party" className={`${field} w-40`} />
+          <input name="partyName" placeholder="Vendor / contractor (client: pick the order)" className={`${field} w-56`} />
           <select name="orderId" className={field} defaultValue="">
             <option value="">Order</option>
-            {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+            {orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
           </select>
           <input name="subject" placeholder="Subject" className={`${field} w-64`} required />
           <input name="details" placeholder="Details" className={`${field} w-64`} />
@@ -440,13 +441,17 @@ async function Complaints({ status, edit, back }: { status: string; edit: boolea
           { key: 'status', label: 'Status', filter: true },
         ]}
         actionLabel="Status / action"
-        rows={rows.map((c) => ({
+        rows={rows.map((c) => {
+          // Rule 241 (Puja 11-12-2026): a client complaint names the order by its works order no. on this factory screen,
+          // never the client; a vendor / contractor / transporter keeps its name.
+          const who = c.source === 'CLIENT' ? (c.orderId ? worksOrderNo(c.orderId) : '') : (c.partyName ?? ''); // party-ok: shown only for vendor / contractor / transporter complaints
+          return {
           id: c.id,
           tags: [c.status, ...(c.age.overdue ? ['OVERDUE'] : [])],
           tone: c.age.overdue ? ('blocked' as const) : undefined,
-          values: { no: c.complaintNo, date: ymd(c.raisedDate), source: [c.source, c.partyName].filter(Boolean).join(' · '), subject: [c.subject, c.details].filter(Boolean).join(' – '), owner: c.ownerName ?? '', target: ymd(c.targetDate) ?? '', age: c.age.days, status: c.age.overdue ? 'Overdue' : c.status.replace(/_/g, ' ') },
+          values: { no: c.complaintNo, date: ymd(c.raisedDate), source: [c.source, who].filter(Boolean).join(' · '), subject: [c.subject, c.details].filter(Boolean).join(' – '), owner: c.ownerName ?? '', target: ymd(c.targetDate) ?? '', age: c.age.days, status: c.age.overdue ? 'Overdue' : c.status.replace(/_/g, ' ') },
           cells: {
-            source: <>{c.source}<div className="text-xs text-slate-500">{c.partyName}</div></>,
+            source: <>{c.source}<div className="text-xs text-slate-500">{who}</div></>,
             subject: <>{c.subject}<div className="text-xs text-slate-500">{c.details}</div></>,
             status: <StatusPill status={c.age.overdue ? 'Overdue' : c.status.replace(/_/g, ' ')} tone={c.age.overdue ? 'blocked' : c.status === 'CLOSED' ? 'ok' : c.status === 'IN_PROGRESS' ? 'info' : 'due'} />,
           },
@@ -464,7 +469,8 @@ async function Complaints({ status, edit, back }: { status: string; edit: boolea
           ) : (
             <span className="text-xs">{c.actionTaken ?? ''}</span>
           ),
-        }))}
+          };
+        })}
       />
     </>
   );

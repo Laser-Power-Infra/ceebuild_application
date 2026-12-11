@@ -386,7 +386,7 @@ export async function recentReceipts(limit = 40) {
 
 export async function pendingLotReviews() {
   const rv = await prisma.rmLotReview.findMany({ where: { pujaDecision: null }, orderBy: { id: 'asc' } });
-  const lots = await prisma.rmReceiptLot.findMany({ where: { id: { in: rv.map((r) => r.lotId) } }, include: { receipt: { select: { receiptNo: true, supplier: true, order: { select: { poNumber: true } } } } } });
+  const lots = await prisma.rmReceiptLot.findMany({ where: { id: { in: rv.map((r) => r.lotId) } }, include: { receipt: { select: { receiptNo: true, supplier: true, orderId: true } } } });
   const lm = new Map(lots.map((l) => [l.id, l]));
   return rv.map((r) => ({ ...r, lot: lm.get(r.lotId) ?? null }));
 }
@@ -740,10 +740,10 @@ export async function readTcWithAi(tcId: number, user: AuthUser, opts: { file?: 
 }
 
 /** TC screen: receipts with their TCs and heats (flags are internal). */
-export async function tcRegister(filter: { q?: string } = {}) {
+export async function tcRegister(filter: { q?: string; /** Works order no. typed (rule 241): that order's receipts. */ orderId?: number | null } = {}) {
   const q = (filter.q ?? '').trim();
   const receipts = await prisma.rmReceipt.findMany({
-    where: q ? { OR: [{ receiptNo: { contains: q, mode: 'insensitive' } }, { supplier: { contains: q, mode: 'insensitive' } }, { order: { poNumber: { contains: q, mode: 'insensitive' } } }] } : {},
+    where: filter.orderId ? { orderId: filter.orderId } : q ? { OR: [{ receiptNo: { contains: q, mode: 'insensitive' } }, { supplier: { contains: q, mode: 'insensitive' } }, { order: { poNumber: { contains: q, mode: 'insensitive' } } }] } : {},
     orderBy: { id: 'desc' },
     take: 60,
     include: { order: { select: { id: true, poNumber: true } }, lots: { select: { id: true, sectionLabel: true, sectionKey: true, heatNo: true, nos: true, measuredLengthMm: true } } },

@@ -7,12 +7,22 @@ import { INDENT_COLUMNS, LOT_COLUMNS, type IndentRow, type IndentsMeta, type Lot
 import { Badge, type Tone } from './parts';
 import { useState } from 'react';
 import { AllocatedTo, ReallocateButton, canReallocate } from './LotAllocation';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Puja 10-12-2026: PO + BOM chip (status + link to the latest BOM) on indent and RM lot lines.
 const poLink = <R extends { orderId: number; poNumber: string }>(r: R) => (
   <span className="flex flex-col items-start gap-0.5">
     <a href={`/orders/${r.orderId}`} className="font-semibold text-blue-700 hover:underline">
       {r.poNumber}
+    </a>
+    <BomChip orderId={r.orderId} />
+  </span>
+);
+// Factory screen (rule 241, Puja 11-12-2026): the RM lots list names the order by its works order no. WO-<id> only.
+const woLink = (r: LotRow) => (
+  <span className="flex flex-col items-start gap-0.5">
+    <a href={factoryOrderHref(r.orderId)} className="font-semibold text-blue-700 hover:underline">
+      {worksOrderNo(r.orderId)}
     </a>
     <BomChip orderId={r.orderId} />
   </span>
@@ -69,9 +79,10 @@ export function IndentsPage() {
 export function LotsPage({ role = null }: { role?: string | null }) {
   const [reload, setReload] = useState(0);
   const realloc = canReallocate(role);
-  const columns = LOT_COLUMNS.map((c) =>
+  // No client column; the PO column becomes the works order no. (no PO facet / sort – rule 241).
+  const columns = LOT_COLUMNS.filter((c) => c.key !== 'client').map((c) =>
     c.key === 'poNumber'
-      ? { ...c, render: poLink<LotRow> }
+      ? { ...c, label: 'Works order', filter: false, sortable: false, render: woLink }
       : c.key === 'lengthStatus'
         ? { ...c, render: (r: LotRow) => <Badge tone={LEN_TONE[r.lengthStatus] ?? 'slate'}>{r.lengthStatus}</Badge> }
         : c.key === 'decision'
@@ -89,8 +100,8 @@ export function LotsPage({ role = null }: { role?: string | null }) {
                 ...c,
                 render: (r: LotRow) => (
                   <span className="flex flex-col gap-1">
-                    <AllocatedTo allocations={r.allocations} />
-                    {realloc && r.decision !== 'Reject (whole lot)' && <ReallocateButton lotId={r.id} label={`${r.receiptNo} · ${r.section} ${r.measuredLengthMm} mm × ${r.nos}`} onDone={() => setReload((n) => n + 1)} />}
+                    <AllocatedTo allocations={r.allocations} factory />
+                    {realloc && r.decision !== 'Reject (whole lot)' && <ReallocateButton lotId={r.id} label={`${r.receiptNo} · ${r.section} ${r.measuredLengthMm} mm × ${r.nos}`} onDone={() => setReload((n) => n + 1)} factory />}
                   </span>
                 ),
               }
@@ -111,7 +122,7 @@ export function LotsPage({ role = null }: { role?: string | null }) {
         rowId={(r) => String(r.id)}
         fetchPage={listLotsAction}
         fetchFacet={listLotsFacetAction}
-        searchPlaceholder="Search PO, GRN, supplier, section, heat no"
+        searchPlaceholder="Search WO no., GRN, supplier, section, heat no"
         rowClassName={(r) => (r.lengthStatus === 'Short' ? 'bg-rose-50' : undefined)}
         header={({ meta, total, extra, setExtra }) => (
           <div className="flex flex-wrap gap-3">

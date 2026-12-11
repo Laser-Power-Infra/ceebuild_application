@@ -80,7 +80,7 @@ test('hole sources: first with a hole wins, a "none" only when nothing has a hol
 
 const line = (o: Partial<CardLineLite>): CardLineLite => ({ orderId: 1, poNumber: 'PO-A', markNo: 'M1', partNo: null, bomLineId: 1, cutLengthMm: 1000, route: [{ op: 'CROPPING' }], routeSource: 'DRAWING', outsideProcess: null, holeSources: null, ...o });
 
-test('mixed bar of two orders: each cut with its own PO + mark (Part No. first) and its own next step', () => {
+test('mixed bar of two orders: each cut with its own works order no. + mark (Part No. first) and its own next step', () => {
   const lines = [
     line({ orderId: 1, poNumber: 'PO-A', markNo: 'SC-1', partNo: '4P-5', bomLineId: 11, cutLengthMm: 1476, route: [{ op: 'CROPPING' }, { op: 'PUNCHING' }, { op: 'NUMBERING' }], holeSources: { partDrawing: holesFromPositions([{ diaMm: 18 }, { diaMm: 18 }]) } }),
     line({ orderId: 2, poNumber: 'PO-B', markNo: 'CL-12', bomLineId: 22, cutLengthMm: 385, route: [{ op: 'CROPPING' }, { op: 'BENDING' }, { op: 'NUMBERING' }] }),
@@ -93,17 +93,19 @@ test('mixed bar of two orders: each cut with its own PO + mark (Part No. first) 
   assert.equal(g[0].head, 'Bar 1 (5940)');
   assert.equal(g[1].head, 'Bars 2–4 (5940)');
   assert.deepEqual(g[0].cuts.map(barCutText), [
-    '1476 × 3 [PO-A 4P-5 · SC-1] → Punch 2 × Ø18, then Marking',
-    '385 × 3 [PO-B CL-12] → Bend, then Marking',
-    '75 × 2 [PO-A SC-9] → Punch Ø14 holes – count: see part drawing',
+    '1476 × 3 [WO-1 4P-5 · SC-1] → Punch 2 × Ø18, then Marking',
+    '385 × 3 [WO-2 CL-12] → Bend, then Marking',
+    '75 × 2 [WO-1 SC-9] → Punch Ø14 holes – count: see part drawing',
   ]);
+  // Rule 241 (Puja 11-12-2026): the client PO no. is never printed on a cut.
+  assert.ok(!g.flatMap((x) => x.cuts.map(barCutText)).some((s) => s.includes('PO-')));
   // A plan without tags keeps "[–]"; the next step only where one mark has that length on the card.
   const old = cardBarGroups({ barLengthMm: 6000, pattern: [{ cuts: [1476, 1476, 999], bars: 2 }], lines });
   assert.deepEqual(old[0].cuts.map(barCutText), ['1476 × 2 [–] → Punch 2 × Ø18, then Marking', '999 × 1 [–]']);
 });
 
 test('combined job card with two patterns: each job its own pattern and bar count, bars numbered on', () => {
-  const jl = (o: Partial<JobLineLite>): JobLineLite => ({ key: 'k', poNumber: 'PO-A', markNo: 'M1', partNo: null, lengthMm: 1000, pieces: 0, next: null, ...o });
+  const jl = (o: Partial<JobLineLite>): JobLineLite => ({ key: 'k', orderId: 1, poNumber: 'PO-A', markNo: 'M1', partNo: null, lengthMm: 1000, pieces: 0, next: null, ...o });
   const jobs = jobCardBarGroups([
     {
       jobNo: 'J-1-3',
@@ -112,15 +114,15 @@ test('combined job card with two patterns: each job its own pattern and bar coun
       pattern: [1870, 1870, 2200],
       lines: [jl({ key: 'a', markNo: 'A-1', lengthMm: 1870, pieces: 4, next: 'Punch 2 × Ø18, then Marking' }), jl({ key: 'b', markNo: 'A-2', lengthMm: 1870, pieces: 2, next: 'Bend' }), jl({ key: 'c', markNo: 'A-3', partNo: 'BO-1', lengthMm: 2200, pieces: 3, next: 'Marking only' })],
     },
-    { jobNo: 'J-2-1', barLengthMm: 6000, bars: 2, pattern: [2900, 2900], lines: [jl({ key: 'd', poNumber: 'PO-B', markNo: 'B-7', lengthMm: 2900, pieces: 4, next: 'Cut only – no further step' })] },
+    { jobNo: 'J-2-1', barLengthMm: 6000, bars: 2, pattern: [2900, 2900], lines: [jl({ key: 'd', orderId: 2, poNumber: 'PO-B', markNo: 'B-7', lengthMm: 2900, pieces: 4, next: 'Cut only – no further step' })] },
   ]);
   assert.deepEqual(jobs.map((j) => [j.jobNo, j.bars]), [['J-1-3', 3], ['J-2-1', 2]]);
   assert.deepEqual(jobs[0].groups.map((g) => g.head), ['Bars 1–2 (6000)', 'Bar 3 (6000)']);
-  assert.deepEqual(jobs[0].groups[0].cuts.map(barCutText), ['1870 × 2 [PO-A A-1] → Punch 2 × Ø18, then Marking', '2200 × 1 [PO-A BO-1 · A-3] → Marking only']);
-  assert.deepEqual(jobs[0].groups[1].cuts.map(barCutText), ['1870 × 2 [PO-A A-2] → Bend', '2200 × 1 [PO-A BO-1 · A-3] → Marking only']);
+  assert.deepEqual(jobs[0].groups[0].cuts.map(barCutText), ['1870 × 2 [WO-1 A-1] → Punch 2 × Ø18, then Marking', '2200 × 1 [WO-1 BO-1 · A-3] → Marking only']);
+  assert.deepEqual(jobs[0].groups[1].cuts.map(barCutText), ['1870 × 2 [WO-1 A-2] → Bend', '2200 × 1 [WO-1 BO-1 · A-3] → Marking only']);
   // The second job's own pattern, numbered after the first job's bars.
   assert.deepEqual(jobs[1].groups.map((g) => g.head), ['Bars 4–5 (6000)']);
-  assert.deepEqual(jobs[1].groups[0].cuts.map(barCutText), ['2900 × 2 [PO-B B-7] → Cut only – no further step']);
+  assert.deepEqual(jobs[1].groups[0].cuts.map(barCutText), ['2900 × 2 [WO-2 B-7] → Cut only – no further step']);
 });
 
 test('job bars: a slot no line covers stays "[–]"', () => {

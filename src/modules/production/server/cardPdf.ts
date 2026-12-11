@@ -12,11 +12,13 @@ import { approvedByLetter, isApprovedForProduction } from '@/lib/drawingmap/appr
 import { orderMcHeader } from '@/modules/orders/server/mfgClearance';
 import { bomStatusFor } from '@/lib/bom/statusDb';
 import { bomPrintText, type BomStatus } from '@/lib/bom/chip';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Production card PDF (Puja build guide step 4; no QR on the printed card – Puja 10-12-2026): card no. (large), date, section, bar length, cutting
-// pattern bar by bar (each cut: length x pcs, PO + mark, next step with hole count / dia – Puja 10-12-2026,
+// pattern bar by bar (each cut: length x pcs, WO no. + mark, next step with hole count / dia – Puja 10-12-2026,
 // src/lib/planning/cutNextStep.ts), then per mark: order, mark, cut length, pieces, operations with machine; the part drawing
-// of each mark is appended (one copy per drawing file). No money / rates.
+// of each mark is appended (one copy per drawing file). No money / rates. Rule 241 (Puja 11-12-2026): the order is printed
+// as its works order no. WO-<id> only – no client PO, party, project or site.
 
 // Standard PDF fonts only cover WinAnsi: replace the few typographic characters we use. "Ø" (hole dia) and "°"
 // (bend angle) are WinAnsi characters the standard Helvetica draws (checked with pdf-lib 10-12-2026), so they stay.
@@ -113,7 +115,7 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   y -= 14;
   // BOM line right after the MC line, text only: "BOM: OK validated by Satya 09-12-2026 (R0 | file.xlsx)", per order
   // on the card (Puja 10-12-2026); full width (no QR on the card), wrapped when several orders share the card.
-  const boms = [...new Map(c.lines.map((l) => [l.orderId, l.poNumber])).entries()].flatMap(([id, po], _i, all) => {
+  const boms = [...new Map(c.lines.map((l) => [l.orderId, worksOrderNo(l.orderId)])).entries()].flatMap(([id, po], _i, all) => {
     const s = bom?.get(id);
     return s ? [bomPrintText(s, { ascii: true, po: all.length > 1 ? po : null })] : [];
   });
@@ -126,8 +128,8 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   }
   text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
   y -= 18;
-  text('Cutting pattern - bar by bar: cut length x pcs per bar [PO mark] > next step after cutting', 30, 10, bold);
-  // Bar by bar, one row per distinct cut with its order tag (PO + mark) and the next step (holes with dia) from the
+  text('Cutting pattern - bar by bar: cut length x pcs per bar [WO mark] > next step after cutting', 30, 10, bold);
+  // Bar by bar, one row per distinct cut with its order tag (WO no. + mark) and the next step (holes with dia) from the
   // mark's route (Puja 10-12-2026), so pieces of different orders / marks are not mixed up.
   const newPage = () => {
     page = doc.addPage([842, 595]);
@@ -162,7 +164,7 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   }
   y -= 20;
   const cols = [30, 170, 335, 385, 425, 460, 700];
-  const head = ['Order / client', 'Part No | Mark (code)', 'BOM line', 'Cut mm', 'Pcs', 'Route', 'Part drawing'];
+  const head = ['Works order', 'Part No | Mark (code)', 'BOM line', 'Cut mm', 'Pcs', 'Route', 'Part drawing'];
   head.forEach((h, k) => text(h, cols[k], 9, bold));
   for (const l of c.lines) {
     y -= 14;
@@ -170,7 +172,7 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
       page = doc.addPage([842, 595]);
       y = 560;
     }
-    text(`${l.poNumber}`.slice(0, 27), cols[0], 8);
+    text(worksOrderNo(l.orderId), cols[0], 8);
     // Part No. (4P-5 / BO-n) is the shop key: printed first, in bold, when set.
     text(`${markLabel(l.markNo, l.partNo)}${l.partCode ? ` (${l.partCode})` : ''}`.slice(0, 34), cols[1], 8, l.partNo ? bold : font);
     text(l.bomLineId ? `#${l.bomLineId}` : '-', cols[2], 8);
@@ -190,9 +192,9 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
       y -= 11;
       page.drawText(safe(`${HOLD_NOTE} - this BOM line is excluded from supply (DISCLAIMER on the assembly drawing)`), { x: cols[0] + 6, y, size: 7, font: bold, color: red });
     }
-    if (l.client || l.routeHold) {
+    if (l.routeHold) {
       y -= 11;
-      text(`${(l.client ?? '').slice(0, 60)}${l.routeHold ? `   ! ${l.routeHold}` : ''}`.slice(0, 160), cols[0] + 6, 7);
+      text(`! ${l.routeHold}`.slice(0, 160), cols[0] + 6, 7);
     }
   }
 }

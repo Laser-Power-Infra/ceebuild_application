@@ -126,7 +126,7 @@ export function DimensionChecksPage({ role, initial }: { role: string; initial?:
             <label><span className={labelCls}>Order</span>
               <select className={fieldCls} value={head.orderId} onChange={(e) => setHead({ ...head, orderId: e.target.value })}>
                 <option value="">–</option>
-                {opts.orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+                {opts.orders.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
               </select>
             </label>
             <label><span className={labelCls}>Machine</span>

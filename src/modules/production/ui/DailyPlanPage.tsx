@@ -26,6 +26,7 @@ import {
   validateCardAction,
 } from '@/app/actions/dailyPlan';
 import { can } from '@/lib/auth/permissions';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 import { qrSvg } from '@/lib/qr';
 import { entryUrl } from '@/lib/planning/prodStages';
 import { overrideCardDrawingAction } from '@/app/actions/approvedDrawings';
@@ -120,7 +121,7 @@ export function DailyPlanPage({
   const [boardTab, setBoardTab] = useState<BoardTab>('PLAN');
   const allLots = opts?.lots ?? [];
   // User 05-12-2026: once a row is added to the plan it is no longer offered in Plan now (no double planning) – rows
-  // in the New plan lines and in today's saved draft plans (item = PO no. + section) are left out.
+  // in the New plan lines and in today's saved draft plans (item = works order no. + section, rule 241) are left out.
   const planned = useMemo(() => {
     const k = new Set<string>();
     for (const l of lines) if (l.sectionKey && l.item) k.add(`${l.item}|${l.sectionKey}`);
@@ -145,7 +146,7 @@ export function DailyPlanPage({
   const cutF = useMemo(() => resolveCutFilter(cut, cutRows), [cut, cutRows]);
   const cutOn = cutFilterOn(cutF);
   const cutOpts = useMemo(() => cutFilterOptions(cutRows, cutF), [cutRows, cutF]);
-  const lotsBase = useMemo(() => filterRows(allLots, bf).filter((r) => !(r.tab === 'PLAN' && planned.has(`${r.poNumber}|${r.sectionKey}`))), [allLots, bf, planned]);
+  const lotsBase = useMemo(() => filterRows(allLots, bf).filter((r) => !(r.tab === 'PLAN' && planned.has(`${worksOrderNo(r.orderId)}|${r.sectionKey}`))), [allLots, bf, planned]);
   const lots = useMemo(() => (cutOn ? lotsBase.filter((r) => cutMatchAny(cutF, r.section || r.sectionKey, openLengths(r))) : lotsBase), [lotsBase, cutOn, cutF]);
   // Cards of each plan with an open line of the section / length; plan lines (bars) by section only.
   const shownPlans = useMemo(
@@ -244,7 +245,7 @@ export function DailyPlanPage({
   const addFromRow = (r: SmRow) => {
     const sec = opts?.sections.find((x) => x.sectionKey === r.sectionKey);
     const pf = planPrefill(r, barsForOrder(r.bars, r.indentedLengths), sec?.kgPerM ?? null);
-    const line: Line = { item: r.poNumber, sectionKey: r.sectionKey, barLengthMm: pf ? String(pf.barLengthMm) : '', qtyBars: pf ? String(pf.bars) : '', remarks: '', orderId: r.orderId };
+    const line: Line = { item: worksOrderNo(r.orderId), sectionKey: r.sectionKey, barLengthMm: pf ? String(pf.barLengthMm) : '', qtyBars: pf ? String(pf.bars) : '', remarks: '', orderId: r.orderId };
     setLines((ls) => [...ls.filter((l) => l.sectionKey), line]);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -318,7 +319,7 @@ export function DailyPlanPage({
                           );
                         return (
                           <select className={field} value={l.barLengthMm} onChange={(e) => setLine(i, 'barLengthMm', e.target.value)} disabled={!s}>
-                            <option value="">{row ? `Bar length (indented for ${row.poNumber})` : 'Bar length (in stock / reserved)'}</option>
+                            <option value="">{row ? `Bar length (indented for ${worksOrderNo(row.orderId)})` : 'Bar length (in stock / reserved)'}</option>
                             {offered.map((x) => (
                               <option key={x.lengthMm} value={x.lengthMm}>
                                 {x.lengthMm} mm – {x.available} available ({x.source})
@@ -379,11 +380,11 @@ export function DailyPlanPage({
             <details className="rounded border bg-white p-3 text-sm" open={admin}>
               <summary className="cursor-pointer font-semibold">Order priority ({opts.priorities.filter((p) => p.priority === 'HIGH').length} High) – the plan fills bars and machines in this order</summary>
               <table className="mt-2 w-full text-xs">
-                <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">PO / client</th><th>Due</th><th>Open pcs</th><th>Open kg</th><th>Priority</th><th>Basis</th></tr></thead>
+                <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">Works order</th><th>Due</th><th>Open pcs</th><th>Open kg</th><th>Priority</th><th>Basis</th></tr></thead>
                 <tbody>
                   {opts.priorities.map((p) => (
                     <tr key={p.orderId} className="border-t align-top">
-                      <td className="p-1"><a className="text-blue-700 underline" href={`/orders/${p.orderId}`}>{p.poNumber}</a><div className="text-slate-500">{p.client}</div><McTag mc={mc.get(p.orderId)} orderId={p.orderId} /> <BomChip orderId={p.orderId} /></td>
+                      <td className="p-1"><a className="text-blue-700 underline" href={factoryOrderHref(p.orderId)}>{worksOrderNo(p.orderId)}</a> <McTag mc={mc.get(p.orderId)} orderId={p.orderId} /> <BomChip orderId={p.orderId} /></td>
                       <td>{p.deliveryDue ?? '–'}</td>
                       <td>{p.openPieces}</td>
                       <td>{kg(p.openKg)}</td>
@@ -395,8 +396,8 @@ export function DailyPlanPage({
                             disabled={busy}
                             onChange={(e) => {
                               const v = e.target.value;
-                              const why = v === 'AUTO' ? '' : (window.prompt(`Reason for ${p.poNumber} = ${v}`) ?? '');
-                              void run(setOrderPriorityAction(p.orderId, v, why), (x) => `${x.poNumber}: priority ${x.priority === 'AUTO' ? 'back to auto' : x.priority}. Regenerate draft cards to apply.`);
+                              const why = v === 'AUTO' ? '' : (window.prompt(`Reason for ${worksOrderNo(p.orderId)} = ${v}`) ?? '');
+                              void run(setOrderPriorityAction(p.orderId, v, why), (x) => `${worksOrderNo(p.orderId)}: priority ${x.priority === 'AUTO' ? 'back to auto' : x.priority}. Regenerate draft cards to apply.`);
                             }}
                           >
                             <option value="AUTO">Auto ({p.source === 'AUTO' ? p.label : 'from due / forecast'})</option>
@@ -462,7 +463,7 @@ export function DailyPlanPage({
                     <span>{c.sectionLabel} · bar {c.barLengthMm} mm · {c.barsUsed} bar(s) · {c.pieces} pcs · scrap {c.scrapPct}% ({c.scrapMm} mm/bar)</span>
                     <span className="text-xs text-slate-500">{c.status}</span>
                     {/* Puja 10-12-2026: BOM of every order on the card (status + link). */}
-                    <BomChips orders={c.lines.map((l) => ({ orderId: l.orderId, poNumber: l.poNumber }))} />
+                    <BomChips orders={c.lines.map((l) => ({ orderId: l.orderId }))} />
                     {c.validated ? (
                       <span className="rounded bg-green-50 px-2 py-0.5 text-xs text-green-800" title={c.validated.note ?? ''}>
                         Validated by {c.validated.by} · {new Date(c.validated.at).toLocaleString('en-IN')}
@@ -515,7 +516,7 @@ export function DailyPlanPage({
                     <a className="text-blue-700 underline" href={`/api/production/cards/pdf?card=${c.id}`} target="_blank" rel="noreferrer">print</a>
                   </div>
                   <div className="mt-1 text-xs text-slate-700">
-                    Pattern bar by bar (cut length × pcs per bar [PO mark] → next step after cutting):
+                    Pattern bar by bar (cut length × pcs per bar [WO mark] → next step after cutting):
                     {/* Puja 10-12-2026: hole count / dia or the next stage against every cut (src/lib/planning/cutNextStep.ts). */}
                     {cardBarGroups(c).map((g) => (
                       <div key={g.firstBar} className="ml-2">
@@ -530,11 +531,11 @@ export function DailyPlanPage({
                     ))}
                   </div>
                   <table className="mt-2 w-full text-xs">
-                    <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">PO / client</th><th>Mark</th><th>Part code</th><th>BOM line</th><th>Cut mm</th><th>Pcs</th><th>Kg</th><th>Route</th><th>Drawing</th><th>Priority</th><th>Entry / QR</th></tr></thead>
+                    <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">Works order</th><th>Mark</th><th>Part code</th><th>BOM line</th><th>Cut mm</th><th>Pcs</th><th>Kg</th><th>Route</th><th>Drawing</th><th>Priority</th><th>Entry / QR</th></tr></thead>
                     <tbody>
                       {c.lines.map((l) => (
                         <tr key={l.id} className="border-t align-top">
-                          <td className="p-1">{l.poNumber}<ProvisionalTag po={l.poNumber} /><div className="text-slate-500">{l.client}</div><McTag mc={mc.get(l.orderId)} orderId={l.orderId} /></td>
+                          <td className="p-1">{worksOrderNo(l.orderId)}<ProvisionalTag /* party-ok: provisional check only, the PO is not shown */ po={l.poNumber} /> <McTag mc={mc.get(l.orderId)} orderId={l.orderId} /></td>
                           <td className="font-semibold"><PartMark markNo={l.markNo} partNo={l.partNo} hold={l.supplyHold} /><div className="font-normal text-slate-500">{l.member}</div></td>
                           <td>{l.partCode ?? '–'}</td>
                           <td>#{l.bomLineId}</td>
@@ -606,7 +607,7 @@ export function DailyPlanPage({
             <label className="text-xs">to <input type="date" className={field} value={rTo || date} min={date} onChange={(e) => setRTo(e.target.value)} /></label>
             <select className={field} value={rOrder} onChange={(e) => setROrder(e.target.value)}>
               <option value="">All orders</option>
-              {(opts?.priorities ?? []).map((o) => <option key={o.orderId} value={o.orderId}>{o.poNumber}</option>)}
+              {(opts?.priorities ?? []).map((o) => <option key={o.orderId} value={o.orderId}>{worksOrderNo(o.orderId)}</option>)}
             </select>
             <a className="text-blue-700 underline" href={`/api/production/entries/export?from=${report.from}&to=${report.to}${rOrder ? `&orderId=${rOrder}` : ''}`}>Excel</a>
             <a className="text-blue-700 underline" href="/production/daily/list">Entry list</a>
@@ -622,8 +623,8 @@ export function DailyPlanPage({
           </table>
           <h3 className="font-semibold">Roll-up by order / mark</h3>
           <table className="w-full text-xs">
-            <thead className="bg-slate-50 text-left"><tr><th className="p-1">PO</th><th>Mark</th><th>BOM line</th><th>Planned</th><th>Cut</th><th>Last operation</th><th>Status</th></tr></thead>
-            <tbody>{report.orders.map((o, k) => <tr key={k} className="border-t"><td className="p-1">{o.poNumber}</td><td>{o.markNo}</td><td>#{o.bomLineId}</td><td>{o.planned}</td><td>{o.cut}</td><td>{o.lastOp}</td><td>{o.status}</td></tr>)}</tbody>
+            <thead className="bg-slate-50 text-left"><tr><th className="p-1">Works order</th><th>Mark</th><th>BOM line</th><th>Planned</th><th>Cut</th><th>Last operation</th><th>Status</th></tr></thead>
+            <tbody>{report.orders.map((o, k) => <tr key={k} className="border-t"><td className="p-1">{worksOrderNo(o.orderId)}</td><td>{o.markNo}</td><td>#{o.bomLineId}</td><td>{o.planned}</td><td>{o.cut}</td><td>{o.lastOp}</td><td>{o.status}</td></tr>)}</tbody>
           </table>
           <h3 className="font-semibold">Entries (server time)</h3>
           <table className="w-full text-xs">

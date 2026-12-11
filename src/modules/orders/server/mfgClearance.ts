@@ -5,6 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { gmailThreadLink } from '@/lib/orders/mailThreads';
 import { poNoKey } from '@/lib/orders/poNumber';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import {
   mcCandidates,
   mcHeaderLine,
@@ -147,7 +148,10 @@ export async function orderMcRecord(orderIds: number[]): Promise<Record<number, 
   return Object.fromEntries(await orderMcMap(orderIds.slice(0, 500)));
 }
 
-/** The one header line of the production card / factory job card (orders by id, or by PO no. as printed). */
+/**
+ * The one header line of the production card / factory job card (orders by id, or by PO no.). Factory prints only
+ * (rule 241, Puja 11-12-2026): several orders are named by their works order no. WO-<id>, never the client PO.
+ */
 export async function orderMcHeader(qy: { orderIds?: number[]; poNumbers?: string[] }): Promise<string> {
   try {
     let orders: { id: number; poNumber: string }[] = [];
@@ -158,7 +162,7 @@ export async function orderMcHeader(qy: { orderIds?: number[]; poNumbers?: strin
     }
     const map = await orderMcMap(orders.map((o) => o.id));
     const ordered = qy.orderIds?.length ? [...new Set(qy.orderIds)].map((id) => orders.find((o) => o.id === id)).filter((o): o is (typeof orders)[number] => !!o) : orders;
-    return mcHeaderLine(ordered.map((o) => ({ po: o.poNumber, view: map.get(o.id) })));
+    return mcHeaderLine(ordered.map((o) => ({ po: worksOrderNo(o.id), view: map.get(o.id) })));
   } catch (e) {
     console.error('[mfg clearance header]', e);
     return 'MC: –';

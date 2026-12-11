@@ -3,8 +3,8 @@
 // (PDF + Daily Plan screen) and the factory job card (J-<order>-<n>).
 //
 // Each bar is printed bar by bar ("Bar 1", repeated identical bars "Bars 2–5"), one sub-line per distinct cut:
-//   1870 × 2 [PO-A 4P-5 · SC-1] → Punch 2 × Ø18, then Bend → Marking
-// = cut length × pieces per bar, PO no. + mark (Part No. in front when set), next step after cutting from the
+//   1870 × 2 [WO-29 4P-5 · SC-1] → Punch 2 × Ø18, then Bend → Marking
+// = cut length × pieces per bar, works order no. (WO-<order id>, never the client PO – rule 241, Puja 11-12-2026) + mark (Part No. in front when set), next step after cutting from the
 // mark's route (edited route > drawing steps > register route > cutting only, src/lib/planning/prodStages.ts) and
 // the rest of the route in short form.
 //
@@ -25,6 +25,7 @@
 // no dia on record = "dia: see part drawing", no hole data at all = "holes: see part drawing".
 
 import { markLabel } from '../assembly/partNo';
+import { worksOrderNo } from '../orders/worksOrder';
 import { MAX_PUNCH_DIA } from './jobSteps';
 import { CUT_STAGES, STAGE_ORDER } from './prodStages';
 
@@ -246,9 +247,10 @@ export function nextStep(i: NextStepInput): NextStep {
 
 // ------------------------------------------------------------------ bar by bar
 
-/** A cut's mark as printed: PO no. + mark (Part No. in front when set) and its next step (null = not known). */
+/** A cut's mark as printed: works order no. + mark (Part No. in front when set) and its next step (null = not known). */
 export interface CutMark {
-  poNumber?: string | null;
+  /** Order of the cut, printed as its works order no. WO-<id> (rule 241 – the client PO no. is never printed). */
+  orderId?: number | null;
   markNo: string;
   partNo?: string | null;
   next?: string | null;
@@ -258,7 +260,7 @@ export interface BarCutRow {
   lengthMm: number;
   /** Pieces of this cut per bar. */
   qty: number;
-  /** "[PO mark]", "[–]" when the cut has no order tag. */
+  /** "[WO-29 mark]", "[–]" when the cut has no order tag. */
   tag: string;
   next: string | null;
 }
@@ -273,10 +275,10 @@ export interface BarGroupRow {
   scrapPct: number | null;
 }
 
-/** "[PO-A 4P-5 · SC-1]", "[–]" without a mark. */
-export const cutTagText = (m: CutMark | null | undefined) => (m ? `[${[m.poNumber, markLabel(m.markNo, m.partNo)].filter(Boolean).join(' ')}]` : '[–]');
+/** "[WO-29 4P-5 · SC-1]", "[–]" without a mark. */
+export const cutTagText = (m: CutMark | null | undefined) => (m ? `[${[m.orderId ? worksOrderNo(m.orderId) : null, markLabel(m.markNo, m.partNo)].filter(Boolean).join(' ')}]` : '[–]');
 
-/** "1870 × 2 [PO-A SC-1] → Punch 2 × Ø18, then Bend → Marking". */
+/** "1870 × 2 [WO-29 SC-1] → Punch 2 × Ø18, then Bend → Marking". */
 export const barCutText = (c: BarCutRow) => `${c.lengthMm} × ${c.qty} ${c.tag}${c.next ? ` → ${c.next}` : ''}`;
 
 /**
@@ -314,7 +316,8 @@ export function barGroups<T>(
 
 export interface CardLineLite {
   orderId: number;
-  poNumber: string;
+  /** Not printed (rule 241): the cut tag shows the works order no. */
+  poNumber?: string;
   markNo: string;
   partNo?: string | null;
   bomLineId?: number | null;
@@ -358,7 +361,7 @@ export function cardBarGroups(c: { barLengthMm: number; pattern: readonly { cuts
     if (tag) {
       const same = (l: CardLineLite) => l.orderId === tag.orderId && up(l.markNo) === up(tag.markNo);
       const line = c.lines.find((l) => l.bomLineId != null && String(l.bomLineId) === String(tag.key) && l.orderId === tag.orderId) ?? c.lines.find((l) => same(l) && l.cutLengthMm === len) ?? c.lines.find(same) ?? null;
-      return { mark: { poNumber: tag.poNumber ?? line?.poNumber ?? null, markNo: tag.markNo, partNo: line?.partNo ?? null }, next: line ? nextOf(line) : null };
+      return { mark: { orderId: tag.orderId, markNo: tag.markNo, partNo: line?.partNo ?? null }, next: line ? nextOf(line) : null };
     }
     const cands = c.lines.filter((l) => l.cutLengthMm === len);
     const marks = new Set(cands.map((l) => `${l.orderId}|${up(l.markNo)}`));
@@ -371,7 +374,10 @@ export function cardBarGroups(c: { barLengthMm: number; pattern: readonly { cuts
 export interface JobLineLite {
   /** Stable key of the job line on the card (e.g. card no. + line id). */
   key: string;
-  poNumber: string;
+  /** Order of the job line: the cut tag prints its works order no. WO-<id> (rule 241). */
+  orderId?: number | null;
+  /** Not printed (rule 241). */
+  poNumber?: string;
   markNo: string;
   partNo?: string | null;
   lengthMm: number | null;
@@ -423,7 +429,7 @@ export function jobCardBarGroups(jobs: readonly JobCardJobLite[]): { jobNo: stri
     const byKey = new Map(j.lines.map((l) => [l.key, l]));
     const groups = barGroups<string>(allocateJobBars(j.pattern, j.bars, j.lines), j.barLengthMm, (key) => {
       const l = key ? byKey.get(key) : undefined;
-      return l ? { mark: { poNumber: l.poNumber, markNo: l.markNo, partNo: l.partNo }, next: l.next } : { mark: null, next: null };
+      return l ? { mark: { orderId: l.orderId ?? null, markNo: l.markNo, partNo: l.partNo }, next: l.next } : { mark: null, next: null };
     }, start);
     start += Math.max(0, j.bars);
     return { jobNo: j.jobNo, bars: j.bars, groups };

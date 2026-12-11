@@ -128,11 +128,10 @@ export interface EntriesMeta {
   cutKg: number;
 }
 
+// Factory list (rule 241, Puja 11-12-2026): the order is its works order no. WO-<id> (rendered from orderId) – no client
+// PO, client, project ref. or State column (no facet / sort that would list them).
 const ORDER_COLS: DataColumn<EntryRow>[] = [
-  { key: 'poNumber', label: 'PO no', kind: 'text', sortable: true, filter: true, sticky: true, width: 140 },
-  { key: 'client', label: 'Client', kind: 'text', sortable: true, filter: true, width: 180 },
-  { key: 'projectRef', label: 'Project ref.', kind: 'text', sortable: true, filter: true, width: 150 },
-  { key: 'state', label: 'State', kind: 'text', sortable: true, filter: true, width: 110 },
+  { key: 'poNumber', label: 'Works order', kind: 'text', sortable: false, filter: false, sticky: true, width: 110 },
 ];
 
 const COLS: DataColumn<EntryRow>[] = [

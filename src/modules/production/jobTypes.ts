@@ -124,7 +124,7 @@ export interface StartOption {
   sectionLabel: string;
   barLengthMm: number;
   freeBars: number;
-  jobs: { jobId: number; jobNo: string; poNumber: string; source: string; location: string | null; freeBars: number; pattern: number[]; remnantMm: number; marks: string[] }[];
+  jobs: { jobId: number; jobNo: string; orderId: number; poNumber: string; source: string; location: string | null; freeBars: number; pattern: number[]; remnantMm: number; marks: string[] }[];
 }
 
 /** Approved drawing of a job-card mark, printed next to its part drawing (Puja 10-12-2026). */
@@ -147,10 +147,8 @@ export interface JobCardPrint {
   startedAt: string;
   startedBy: string | null;
   machineCode: string | null;
-  poNumber: string;
-  client: string | null;
-  state: string | null;
-  projectRef: string | null;
+  /** Works order no(s). "WO-29" / "WO-29 + WO-31" (rule 241: no client PO, party, project or State on a factory card). */
+  wo: string;
   jobNo: string;
   source: string | null;
   location: string | null;
@@ -162,17 +160,17 @@ export interface JobCardPrint {
   cutMethod: string | null;
   remnantMm: number;
   scrapMm: number;
-  /** Combined card: one per section + bar length, with every order's pieces (each tagged PO + mark). */
+  /** Combined card: one per section + bar length, with every order's pieces (each tagged WO no. + mark). */
   combinedNo: string | null;
-  orders: { id: number; poNumber: string; client: string | null; projectRef: string | null; state: string | null }[];
-  lines: { poNumber: string; jobNo: string; cardNo: string; partDrawingId: number | null; assemblyDrawingId: number | null; markNo: string; partNo: string | null; drawingNo: string | null; drawingRev: string | null; memberName: string | null; lengthMm: number | null; pieces: number; steps: JobStep[]; holdReason: string | null; partCode: string | null; approved?: JobCardApproved | null }[];
-  /** Confirmed part codes on the card (cutting / punching / drilling / bending by part code), with the mark / PO split. */
-  partCodes: { code: string; lengthMm: number | null; pieces: number; split: { poNumber: string; markNo: string; partNo: string | null; pieces: number }[] }[];
+  orders: { id: number; wo: string }[];
+  lines: { orderId: number; wo: string; jobNo: string; cardNo: string; partDrawingId: number | null; assemblyDrawingId: number | null; markNo: string; partNo: string | null; drawingNo: string | null; drawingRev: string | null; memberName: string | null; lengthMm: number | null; pieces: number; steps: JobStep[]; holdReason: string | null; partCode: string | null; approved?: JobCardApproved | null }[];
+  /** Confirmed part codes on the card (cutting / punching / drilling / bending by part code), with the mark / WO split. */
+  partCodes: { code: string; lengthMm: number | null; pieces: number; split: { wo: string; markNo: string; partNo: string | null; pieces: number }[] }[];
   /**
    * Every job portion of the card with its own pattern and bars (a combined card has one per order / job, Puja
-   * 10-12-2026), bar by bar: each cut with PO + mark and the next step after cutting (src/lib/planning/cutNextStep.ts).
+   * 10-12-2026), bar by bar: each cut with WO no. + mark and the next step after cutting (src/lib/planning/cutNextStep.ts).
    */
-  jobs: { jobNo: string; cardNo: string; poNumber: string; source: string | null; location: string | null; barLengthMm: number | null; bars: number; pattern: number[]; cutsPerBar: number; cutMethod: string | null; remnantMm: number; scrapMm: number; barGroups: BarGroupRow[] }[];
+  jobs: { jobNo: string; cardNo: string; orderId: number; wo: string; source: string | null; location: string | null; barLengthMm: number | null; bars: number; pattern: number[]; cutsPerBar: number; cutMethod: string | null; remnantMm: number; scrapMm: number; barGroups: BarGroupRow[] }[];
 }
 
 export interface FeatureInput {

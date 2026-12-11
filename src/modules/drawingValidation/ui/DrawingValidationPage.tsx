@@ -2,6 +2,7 @@
 
 import { isAdminRole } from '@/lib/auth/session';
 import { BomChip } from '@/components/BomChip';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ActionResult } from '@/lib/actionResult';
@@ -125,7 +126,7 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
           <option value="">Choose an order…</option>
           {orders.map((o) => (
             <option key={o.id} value={o.id}>
-              {o.poNumber} {o.client ? `– ${o.client}` : ''} {o.pending ? `· ${o.pending} to validate` : ''} {o.awaiting ? `· ${o.awaiting} clarification awaited` : ''}
+              {worksOrderNo(o.id)} {o.pending ? `· ${o.pending} to validate` : ''} {o.awaiting ? `· ${o.awaiting} clarification awaited` : ''}
             </option>
           ))}
         </select>
@@ -139,11 +140,11 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
       {view && (
         <>
           <div className="flex flex-wrap gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700">
+            {/* Rule 241 (Puja 11-12-2026): works order no. only – no client PO, party or project on the factory screen. */}
             <span>
-              <b>PO</b> {view.order.poNumber}
+              <b>WO</b> {worksOrderNo(view.order.id)}
             </span>
             <BomChip orderId={view.order.id} />
-            <span>{view.order.client}{view.order.project ? ` (${view.order.project})` : ''}</span>
             <span>
               <b>Our drawings need client approval:</b> {view.order.needsClientApproval === null ? 'not set (order set-up) – printed for approval' : view.order.needsClientApproval ? 'Yes' : 'No – internal production drawings'}
             </span>

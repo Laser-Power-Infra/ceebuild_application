@@ -17,6 +17,7 @@ import { SHIFTS, type EntriesMeta, type EntryOptions, type EntryRow } from '../c
 import { effectiveRouting, loadBoms, loadSavedRoutings, normMark } from './data';
 import { parseLabour } from '@/lib/planning/entryDetails';
 import { resolveLabour } from './labour';
+import { parseWorksOrderNo } from '@/lib/orders/worksOrder';
 
 const sql = Prisma.sql;
 type Tx = Prisma.TransactionClient;
@@ -44,6 +45,8 @@ function spec(orderId: number | null): TableSpec {
     fields: {
       id: { text: sql`e.id::text`, raw: sql`e.id`, kind: 'number', searchable: false },
       orderId: { text: sql`e.order_id::text`, raw: sql`e.order_id`, kind: 'number', searchable: false },
+      // Works order no. (rule 241): the factory list searches "WO-29"; its column shows it from orderId.
+      wo: txt(sql`('WO-' || e.order_id::text)`),
       poNumber: txt(sql`o.po_number`),
       client: txt(CLIENT_LABEL_SQL),
       entryDate: { text: sql`to_char(e.entry_date, 'YYYY-MM-DD')`, raw: sql`e.entry_date`, kind: 'date', searchable: false },
@@ -94,15 +97,19 @@ export async function entryOptions(orderId: number): Promise<EntryOptions> {
   };
 }
 
-/** Orders for the cross-order entry form: PO / client / docket contains `q`, newest first. */
+/**
+ * Orders for the cross-order entry form: PO / client / docket contains `q`, newest first. A typed works order no.
+ * ("WO-29", rule 241) finds that order; the factory form shows only the WO no.
+ */
 export async function searchOrders(q: string) {
-  const term = q.trim().slice(0, 100);
+  const wo = parseWorksOrderNo(q);
+  const term = wo ? '' : q.trim().slice(0, 100);
   const like = `%${term.replace(/([\\%_])/g, '\\$1')}%`;
   return prisma.$queryRaw<{ id: number; poNumber: string; client: string | null; docketNo: string | null }[]>(sql`
     SELECT o.id, o.po_number AS "poNumber", ${CLIENT_LABEL_SQL} AS client,
       coalesce(d.docket_no_qtn_no, o.docket_no) AS "docketNo"
     FROM orders o JOIN "docket-party-name" d ON d.id = o.docket_id
-    WHERE EXISTS (SELECT 1 FROM bom_uploads u WHERE u.order_id = o.id)
+    WHERE EXISTS (SELECT 1 FROM bom_uploads u WHERE u.order_id = o.id) AND (${wo ?? 0}::int = 0 OR o.id = ${wo ?? 0}::int)
       AND (${term} = '' OR o.po_number ILIKE ${like} OR coalesce(o.client, d.party_name, '') ILIKE ${like} OR coalesce(d.docket_no_qtn_no, '') ILIKE ${like})
     ORDER BY o.po_date DESC, o.id DESC LIMIT 20`);
 }

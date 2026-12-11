@@ -4,10 +4,13 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { approveAllocationLinesAction } from '@/app/actions/tmpl';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 export interface PendingLine {
   id: number;
   requestId: number | null;
+  /** Shown as the works order no. WO-<id> (rule 241, Factory › Start from stock). */
+  orderId: number;
   poNumber: string;
   markNo: string;
   pcs: number;
@@ -53,7 +56,7 @@ export function LineWiseApproval({ lines }: { lines: PendingLine[] }) {
           const n = ls.filter((l) => picked[l.id]).length;
           return (
             <div key={g} className="overflow-x-auto rounded border border-slate-200 bg-white p-2">
-              <div className="mb-1 text-xs font-semibold text-slate-800">Request #{g} · {ls[0].poNumber} · {ls.length} line(s)</div>
+              <div className="mb-1 text-xs font-semibold text-slate-800">Request #{g} · {worksOrderNo(ls[0].orderId)} · {ls.length} line(s)</div>
               <table className="w-full min-w-[640px] text-xs">
                 <thead>
                   <tr className="text-left text-slate-500">

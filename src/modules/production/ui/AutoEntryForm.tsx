@@ -8,6 +8,7 @@ import { autoEntryOptionsAction, previewAutoEntryAction, saveAutoEntryAction } f
 import { SHIFTS } from '../columns';
 import { EMPTY_LABOUR, LabourPicker, labourMissing } from './LabourPicker';
 import type { AutoEntryOptions, AutoEntryPreview } from '../autoEntryTypes';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 
 const today = () => {
   const d = new Date();
@@ -150,8 +151,7 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
               <table className="min-w-full text-xs">
                 <thead className="sticky top-0 bg-white text-left text-slate-500">
                   <tr>
-                    <th className="px-2 py-1">PO (project · state)</th>
-                    <th className="px-2 py-1">Client</th>
+                    <th className="px-2 py-1">Works order</th>
                     <th className="px-2 py-1">Mark / BOM line</th>
                     <th className="px-2 py-1">Drawing</th>
                     <th className="px-2 py-1">Job / card</th>
@@ -166,10 +166,8 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
                     return (
                       <tr key={s.jobLineId} className={`border-t border-slate-100 ${s.holdReason ? 'bg-amber-50' : ''}`}>
                         <td className="px-2 py-1">
-                          <a className="font-semibold text-blue-700 hover:underline" href={`/orders/${s.orderId}?tab=production`}>{s.poNumber}</a>
-                          <div className="text-slate-500">{[s.projectRef, s.state].filter(Boolean).join(' · ') || <span className="text-amber-700">project ref. / state missing</span>}</div>
+                          <a className="font-semibold text-blue-700 hover:underline" href={factoryOrderHref(s.orderId)}>{worksOrderNo(s.orderId)}</a>
                         </td>
-                        <td className="px-2 py-1">{s.client ?? '–'}</td>
                         <td className="px-2 py-1">
                           <b>{s.markNo}</b> {s.memberName ? <span className="text-slate-500">{s.memberName}</span> : null}
                           {s.holdReason && <div className="text-amber-800">HOLD: {s.holdReason}</div>}
@@ -179,7 +177,7 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
                         <td className="px-2 py-1 text-right tabular-nums">{s.pending}</td>
                         <td className="px-2 py-1 text-right">
                           <input
-                            aria-label={`Pieces for ${s.poNumber} ${s.markNo}`}
+                            aria-label={`Pieces for ${worksOrderNo(s.orderId)} ${s.markNo}`}
                             inputMode="numeric"
                             disabled={!!s.holdReason}
                             className="w-16 rounded border border-slate-300 px-1 py-0.5 text-right tabular-nums"

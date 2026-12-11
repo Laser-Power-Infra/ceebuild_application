@@ -12,6 +12,7 @@ import { isAdminRole } from '@/lib/auth/session';
 import { galvOutLotRows } from '@/modules/registers/server/galvOutLotRows';
 import { GalvOutLotsCard } from '@/modules/registers/ui/GalvOutLotsCard';
 import { Msg } from '@/modules/stores/ui/kit';
+import { factoryLogRow } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'Galvanising lots & zinc · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -71,7 +72,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       </section>
       <section className="m-3 rounded-lg border border-slate-200 bg-white p-3">
         <h2 className="mb-2 text-sm font-bold">Entries done and what the app mapped them to – galvanising</h2>
-        <EntryLog rows={rows} admin={false} />
+        {/* Rule 241 (Puja 11-12-2026): the order is its works order no. on this factory screen. */}
+        <EntryLog rows={rows.map((r) => factoryLogRow(r))} admin={false} />
       </section>
     </>
   );

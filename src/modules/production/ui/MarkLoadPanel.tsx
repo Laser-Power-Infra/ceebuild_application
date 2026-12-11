@@ -3,12 +3,14 @@
 import { useMemo, useState } from 'react';
 import { fmtNum } from '@/components/ServerTable';
 import type { MarkLoad } from '@/lib/planning/machines';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 type Sort = 'units' | 'hours' | 'mark' | 'pending';
 type Status = 'ALL' | 'PENDING' | 'DONE';
 
-const poLabel = (m: MarkLoad) => m.po?.poNumber ?? '–';
-const poSub = (m: MarkLoad) => [m.po?.projectRef, m.po?.state].filter(Boolean).join(' · ');
+// Rule 241 (Puja 11-12-2026): marks are grouped by works order no. WO-<id> – no client PO, project ref. or State.
+const poLabel = (m: MarkLoad) => (m.po ? worksOrderNo(m.po.orderId) : '–');
+const poSub = (_m: MarkLoad) => '';
 
 /** Links of a mark: its job card (order production plan) and its production drawing (in-app viewer). */
 export function MarkLinks({ m }: { m: MarkLoad }) {
@@ -24,9 +26,9 @@ export function MarkLinks({ m }: { m: MarkLoad }) {
 }
 
 /**
- * Marks of one operation on the machine load (Puja 28-11-2026): collapsed = count per PO; "Show all"
- * expands every mark grouped by PO (project ref. and state) with qty and hours, search, sort and
- * filters (PO, mark, done / pending). Replaces the old "…and N more marks" text.
+ * Marks of one operation on the machine load (Puja 28-11-2026): collapsed = count per works order; "Show all"
+ * expands every mark grouped by works order no. with qty and hours, search, sort and filters (WO, mark,
+ * done / pending). Replaces the old "…and N more marks" text.
  */
 export function MarkLoadPanel({ marks, unit }: { marks: MarkLoad[]; unit: string }) {
   const [open, setOpen] = useState(false);
@@ -92,9 +94,9 @@ export function MarkLoadPanel({ marks, unit }: { marks: MarkLoad[]; unit: string
       {open && (
         <div className="rounded-lg border border-slate-200 bg-white">
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-2">
-            <input aria-label="Search mark or PO" placeholder="Search mark / PO / project" className={`${sel} w-48`} value={q} onChange={(e) => setQ(e.target.value)} />
-            <select aria-label="PO" className={sel} value={po} onChange={(e) => setPo(e.target.value)}>
-              <option value="ALL">All POs</option>
+            <input aria-label="Search mark or WO no." placeholder="Search mark / WO no." className={`${sel} w-48`} value={q} onChange={(e) => setQ(e.target.value)} />
+            <select aria-label="Works order" className={sel} value={po} onChange={(e) => setPo(e.target.value)}>
+              <option value="ALL">All works orders</option>
               {byPo.map((g) => (
                 <option key={g.key} value={g.key}>{g.key}</option>
               ))}

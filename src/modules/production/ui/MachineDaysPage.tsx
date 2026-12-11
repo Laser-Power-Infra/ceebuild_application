@@ -9,6 +9,7 @@ import { AlertTable, type AlertColumn } from '@/components/ui/AlertTable';
 import { McTag } from '@/modules/orders/ui/McTag';
 import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 import { MarksWithPriority } from '@/modules/production/ui/MarkPriorityBadge';
+import { factoryOrderHref } from '@/lib/orders/worksOrder';
 
 const dmy = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -18,7 +19,8 @@ const mt = (kg: number) => `${(Math.round(kg / 100) / 10).toLocaleString('en-IN'
 const amt = (v: number, unit: string) => (unit === 'kg' ? mt(v) : `${n0(v)} ${unit}`);
 type NoWeightRow = MachineDayPlan['noWeight'][number];
 const NO_WEIGHT_COLS: AlertColumn<NoWeightRow>[] = [
-  { key: 'po', header: 'PO', sortable: true },
+  // `po` = the works order no. (WO-29) – built by the server for the factory (rule 241).
+  { key: 'po', header: 'Works order', sortable: true },
   { key: 'markNo', header: 'Mark', sortable: true, render: (x) => <span className="font-semibold">{x.markNo}</span> },
   { key: 'op', header: 'Stage', sortable: true, value: (x) => (isOperation(x.op) ? OPERATION_LABELS[x.op] : x.op) },
 ];
@@ -50,7 +52,7 @@ export function MachineDaysPage({ data, error, machinesHref = null, settingsHref
           In this load without a manufacturing clearance (shown only, not held back):{' '}
           {noMc.map(([id, po]) => (
             <span key={id} className="mr-2 whitespace-nowrap">
-              <a className="text-blue-700 underline" href={`/orders/${id}`}>{po}</a> <McTag mc={mc.get(id)} orderId={id} />
+              <a className="text-blue-700 underline" href={factoryOrderHref(id)}>{po}</a> <McTag mc={mc.get(id)} orderId={id} />
             </span>
           ))}
         </p>
@@ -144,8 +146,7 @@ export function MachineDaysPage({ data, error, machinesHref = null, settingsHref
           <table className="min-w-full text-xs">
             <thead className="text-left text-[11px] uppercase text-slate-500">
               <tr>
-                <th className="p-1">PO</th>
-                <th className="p-1">Client</th>
+                <th className="p-1">Works order</th>
                 <th className="p-1">Marks</th>
                 <th className="p-1">Pieces</th>
                 <th className="p-1">Weight</th>
@@ -155,13 +156,12 @@ export function MachineDaysPage({ data, error, machinesHref = null, settingsHref
               {open.orders.map((o) => (
                 <tr key={o.orderId} className="border-t border-slate-100">
                   <td className="p-1">
-                    <a className="text-blue-700 underline" href={`/orders/${o.orderId}`}>
+                    <a className="text-blue-700 underline" href={factoryOrderHref(o.orderId)}>
                       {o.po}
                     </a>
                     <div><McTag mc={mc.get(o.orderId)} orderId={o.orderId} /></div>
                     <div className="mt-0.5"><BomChip orderId={o.orderId} /></div>
                   </td>
-                  <td className="p-1">{o.client ?? '–'}</td>
                   <td className="p-1"><MarksWithPriority marks={o.marks} prio={o.prio} /></td>
                   <td className="p-1 tabular-nums">{n0(o.pcs)}</td>
                   <td className="p-1 tabular-nums">{o.kg > 0 ? `${n0(o.kg)} kg` : '–'}</td>

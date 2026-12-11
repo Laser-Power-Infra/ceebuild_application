@@ -5,6 +5,8 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { sendWhatsApp } from '@/lib/whatsapp';
 import { outboxStatusFor } from '@/lib/stores/inward';
+import { wipNameForFactory, wipNamePos } from '@/lib/stores/wip';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 export type Tx = Prisma.TransactionClient;
 export type Db = Tx | typeof prisma;
@@ -85,6 +87,18 @@ export async function updateStoresSettings(input: Record<string, unknown>, user:
       await audit(tx, user, 'stores_settings', 1, k, b[k], v);
     }
   });
+}
+
+/**
+ * Store item names as the factory sees them (rule 241, Puja 11-12-2026): an old WIP / FG item name "(PO <po no.>)" shows
+ * the works order no. "(WO-29)" instead – one read of the orders; other names unchanged.
+ */
+export async function factoryItemNamer(names: string[]): Promise<(name: string) => string> {
+  const pos = wipNamePos(names);
+  if (!pos.length) return (n) => n;
+  const orders = await prisma.order.findMany({ where: { poNumber: { in: pos } }, select: { id: true, poNumber: true } }).catch(() => []);
+  const wo = new Map(orders.map((o) => [o.poNumber.toUpperCase(), worksOrderNo(o.id)]));
+  return (n) => wipNameForFactory(n, (po) => wo.get(po.toUpperCase()));
 }
 
 /** Client / party / project names that must never reach a vendor (customer master + the orders' names). */

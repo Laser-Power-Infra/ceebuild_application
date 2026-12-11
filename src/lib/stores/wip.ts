@@ -5,6 +5,7 @@
 // - "kitna kaam baki h ya current production stage completed till": such an entry records the stage completed and the
 //   work still to be done.
 import { categoryOf, itemKey } from './storesMaster';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const STORE_ITEM_KINDS = ['ITEM', 'SEMI_FINISHED', 'FINISHED'] as const;
 export type StoreItemKind = (typeof STORE_ITEM_KINDS)[number];
@@ -53,9 +54,25 @@ export function wipText(kind: StoreItemKind, stageDone: string | null, left: rea
 }
 
 /** Store item name / key of a semi-finished or finished product: one item per order + mark. */
-export function wipItem(kind: Exclude<StoreItemKind, 'ITEM'>, poNumber: string, markNo: string, description: string | null) {
-  const name = `${kind === 'FINISHED' ? 'FG' : 'WIP'} ${markNo.toUpperCase()}${description ? ` ${description}` : ''} (PO ${poNumber})`.slice(0, 200);
+export function wipItem(kind: Exclude<StoreItemKind, 'ITEM'>, poNumber: string, markNo: string, description: string | null, orderId?: number | null) {
+  // Rule 241 (Puja 11-12-2026): the item name is read on the factory floor – the order is its works order no. (WO-29);
+  // the key keeps the PO so an item made before stays the same item.
+  const ref = orderId ? worksOrderNo(orderId) : `PO ${poNumber}`;
+  const name = `${kind === 'FINISHED' ? 'FG' : 'WIP'} ${markNo.toUpperCase()}${description ? ` ${description}` : ''} (${ref})`.slice(0, 200);
   return { name, key: `${kind === 'FINISHED' ? 'FG' : 'WIP'}|${poNumber.toUpperCase()}|${markNo.toUpperCase()}` };
+}
+
+/**
+ * Item name for a factory screen (rule 241): a WIP / FG name made before 11-12-2026 ends "(PO <po no.>)" – shown as
+ * "(WO-29)" (`woOfPo` = works order no. of a PO no.), or "(order)" when the PO is not found. Other names unchanged.
+ */
+export function wipNameForFactory(name: string, woOfPo: (po: string) => string | null | undefined): string {
+  return name.replace(/\(PO ([^)]+)\)\s*$/, (_m, po: string) => `(${woOfPo(po.trim()) || 'order'})`);
+}
+
+/** PO nos. named in old WIP / FG item names "(PO …)" (to look up their works order nos. in one read). */
+export function wipNamePos(names: string[]): string[] {
+  return [...new Set(names.map((n) => /\(PO ([^)]+)\)\s*$/.exec(n)?.[1]?.trim()).filter((x): x is string => !!x))];
 }
 
 export type IndentSource = 'RM' | 'BO' | 'ERP';

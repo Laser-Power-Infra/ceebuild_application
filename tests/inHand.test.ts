@@ -36,10 +36,12 @@ test('orders in hand Excel: dates dd-mm-yyyy, stage % columns in flow order, det
   const head = summary[1];
   assert.deepEqual(head.slice(-3), ['BOM %', 'Cutting %', 'Testing %']);
   const p1 = summary[2];
-  assert.deepEqual(p1.slice(0, 9), ['P1', 'Client P1', '05-10-2026', '09-10-2026', 'client mail', '12-10-2026', 'Draft', '', '20-12-2026']);
-  assert.equal(p1[9], 1000);
+  // Rule 241: works order no. (orderId 2 = WO-2), no PO no. / client column.
+  assert.deepEqual(p1.slice(0, 8), ['WO-2', '05-10-2026', '09-10-2026', 'client mail', '12-10-2026', 'Draft', '', '20-12-2026']);
+  assert.ok(!summary.flat().some((c) => /Client P|^P[12]$/.test(String(c))));
+  assert.equal(p1[8], 1000);
   assert.deepEqual(p1.slice(-3), [100, 40, '']);
   assert.deepEqual(summary[3].slice(-3), ['–', '', '']);
-  assert.deepEqual(details[2], ['P1', 'Cutting', 40, '400 of 1000 kg']);
+  assert.deepEqual(details[2], ['WO-2', 'Cutting', 40, '400 of 1000 kg']);
   assert.equal(details.length, 5);
 });

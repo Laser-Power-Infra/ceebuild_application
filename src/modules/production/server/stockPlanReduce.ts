@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { markKey } from '@/lib/factory/readyParts';
 import { ABS_GROUPS, ABS_JOB_TAG } from '@/lib/factory/absPartsReuse';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import {
   COVER_DONE,
   COVER_FAILED,
@@ -865,20 +866,23 @@ export async function orderStockCover(orderIds: number[]): Promise<Map<number, O
   return out;
 }
 
-/** Stock rows reserved / allocated to orders: "PO · mark × pcs (allocation #, status)" per row key (STORE|id, CUTPIECE|id) – one batch. */
+/**
+ * Stock rows reserved / allocated to orders: "WO-29 · mark × pcs (allocation #, status)" per row key (STORE|id,
+ * CUTPIECE|id) – one batch. Factory › Stock only: the order is named by its works order no. (rule 241, Puja 11-12-2026).
+ */
 export async function stockRowRefs(storeIds: number[], cutIds: number[]): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
   const add = (k: string, t: string) => out.set(k, [...(out.get(k) ?? []), t]);
   if (cutIds.length || storeIds.length) {
-    const rows = await q<{ id: number; source_kind: string; source_id: number; reserved_stock_id: number | null; status: string; mark_no: string; pcs: number; po_number: string; req: number | null }>(
+    const rows = await q<{ id: number; source_kind: string; source_id: number; reserved_stock_id: number | null; status: string; mark_no: string; pcs: number; order_id: number; req: number | null }>(
       prisma,
-      `SELECT a.id, a.source_kind, a.source_id, a.reserved_stock_id, a.status, a.mark_no, a.pcs, o.po_number, a.approval_request_id AS req FROM stock_allocations a JOIN orders o ON o.id = a.order_id
+      `SELECT a.id, a.source_kind, a.source_id, a.reserved_stock_id, a.status, a.mark_no, a.pcs, a.order_id, a.approval_request_id AS req FROM stock_allocations a
         WHERE a.status IN ('PENDING', 'APPROVED') AND ((a.source_kind = 'CUT_PIECE' AND a.source_id = ANY($1::int[])) OR (a.source_kind <> 'CUT_PIECE' AND (a.source_id = ANY($2::int[]) OR a.reserved_stock_id = ANY($2::int[]))))`,
       cutIds,
       storeIds,
     );
     for (const r of rows) {
-      const t = `${r.po_number} · ${r.mark_no} × ${r.pcs} (allocation #${r.id}${r.status === 'PENDING' ? ', pending Puja' : ', approved'})`;
+      const t = `${worksOrderNo(r.order_id)} · ${r.mark_no} × ${r.pcs} (allocation #${r.id}${r.status === 'PENDING' ? ', pending Puja' : ', approved'})`;
       if (r.source_kind === 'CUT_PIECE') {
         // Approved cut pieces have left the row (pcs taken off) – only the pieces still held are shown on it.
         if (r.status === 'PENDING') add(`CUTPIECE|${r.source_id}`, t);
@@ -887,13 +891,16 @@ export async function stockRowRefs(storeIds: number[], cutIds: number[]): Promis
     }
   }
   if (storeIds.length) {
-    const jl = await q<{ source_id: number; po_number: string; mark_no: string; pcs: number }>(
+    const jl = await q<{ source_id: number; order_id: number; mark_no: string; pcs: number }>(
       prisma,
-      `SELECT j.source_id, o.po_number, l.mark_no, coalesce(sum(l.pieces_planned), 0)::int AS pcs FROM production_jobs j JOIN production_job_lines l ON l.job_id = j.id JOIN orders o ON o.id = j.order_id
+      `SELECT j.source_id, j.order_id, l.mark_no, coalesce(sum(l.pieces_planned), 0)::int AS pcs FROM production_jobs j JOIN production_job_lines l ON l.job_id = j.id
         WHERE j.source_type = 'STOCK' AND j.source_id = ANY($1::int[]) GROUP BY 1, 2, 3 ORDER BY 1, 3`,
       storeIds,
     );
-    for (const j of jl) if (!(out.get(`STORE|${j.source_id}`) ?? []).some((t) => t.startsWith(`${j.po_number} · ${j.mark_no} `))) add(`STORE|${j.source_id}`, `${j.po_number} · ${j.mark_no} × ${j.pcs} (cutting job)`);
+    for (const j of jl) {
+      const wo = worksOrderNo(j.order_id);
+      if (!(out.get(`STORE|${j.source_id}`) ?? []).some((t) => t.startsWith(`${wo} · ${j.mark_no} `))) add(`STORE|${j.source_id}`, `${wo} · ${j.mark_no} × ${j.pcs} (cutting job)`);
+    }
   }
   return out;
 }

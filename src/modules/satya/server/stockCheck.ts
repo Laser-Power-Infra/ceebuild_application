@@ -5,7 +5,8 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
 import { galvOverview } from '@/modules/registers/server/galvLots';
-import { indentLabeller } from '@/modules/orders/server/indentLabel';
+import { indentLabeller, orderIdOfIndent } from '@/modules/orders/server/indentLabel';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { normaliseClientName } from '@/lib/orders/clientRef';
 import { countFrom, stockFromSetting, summarise, type StockCheckRow, type StockCheckSummary } from '@/lib/satya/stockCheck';
 import { recordPhysicalCount } from './physicalStock';
@@ -48,7 +49,7 @@ export const stockCheckView = cache(async (): Promise<{ rows: StockCheckRow[]; s
   for (const s of store) {
     const g = grade.get(`STORE:${s.id}`);
     const counted = countFrom(!!g && !g.physicalVerificationPending, ymd(g?.updatedAt), stockFrom);
-    rows.push({ group: 'STORE', key: `STORE:${s.id}`, storeId: s.id, section: s.section, lengthMm: s.lengthMm, pcs: s.qty, kg: Math.round(kgOf(s.sectionKey, s.lengthMm, s.qty)), onOrder: label(s.reservedIndentNo), assignedLabel: label(s.reservedIndentNo), location: s.location, verified: !!counted, pendingOut: pending.has(`rm_store_stock:${s.id}`), lastCount: counted, since: ymd(s.createdAt), note: s.kind === 'FULL' ? 'Full bars' : 'Offcuts' });
+    rows.push({ group: 'STORE', key: `STORE:${s.id}`, storeId: s.id, section: s.section, lengthMm: s.lengthMm, pcs: s.qty, kg: Math.round(kgOf(s.sectionKey, s.lengthMm, s.qty)), onOrder: label(s.reservedIndentNo), assignedLabel: label(s.reservedIndentNo), factoryOrder: orderIdOfIndent(s.reservedIndentNo) ? worksOrderNo(orderIdOfIndent(s.reservedIndentNo)) : (s.reservedIndentNo ?? null), location: s.location, verified: !!counted, pendingOut: pending.has(`rm_store_stock:${s.id}`), lastCount: counted, since: ymd(s.createdAt), note: s.kind === 'FULL' ? 'Full bars' : 'Offcuts' });
   }
 
   // Received lots: bars still uncut = lot nos − bars pulled by the cutting cards of that lot.
@@ -64,12 +65,12 @@ export const stockCheckView = cache(async (): Promise<{ rows: StockCheckRow[]; s
     const short = g?.manualReason?.startsWith('SHORT') ?? false;
     // A grade row alone is not a count (it is also written at receipt grading): counted = verified or a short count.
     const counted = countFrom(!!g && (!g.physicalVerificationPending || short), ymd(g?.updatedAt), stockFrom);
-    rows.push({ group: 'ON_ORDER', key: `LOT:${l.id}`, section: l.sectionLabel ?? secLabel.get(l.sectionKey) ?? l.sectionKey, lengthMm: l.measuredLengthMm, pcs: left, kg: Math.round(kgOf(l.sectionKey, l.measuredLengthMm, left)), onOrder: orderLabel.get(l.receipt.orderId) ?? null, location: `Receipt ${l.receipt.receiptNo}`, verified: !!counted && !g!.physicalVerificationPending, pendingOut: short, lastCount: counted, since: ymd(l.receipt.receiptDate), note: short ? g!.manualReason!.replace(/^SHORT\s*/, 'Short: ') : null });
+    rows.push({ group: 'ON_ORDER', key: `LOT:${l.id}`, section: l.sectionLabel ?? secLabel.get(l.sectionKey) ?? l.sectionKey, lengthMm: l.measuredLengthMm, pcs: left, kg: Math.round(kgOf(l.sectionKey, l.measuredLengthMm, left)), onOrder: orderLabel.get(l.receipt.orderId) ?? null, factoryOrder: l.receipt.orderId ? worksOrderNo(l.receipt.orderId) : null, location: `Receipt ${l.receipt.receiptNo}`, verified: !!counted && !g!.physicalVerificationPending, pendingOut: short, lastCount: counted, since: ymd(l.receipt.receiptDate), note: short ? g!.manualReason!.replace(/^SHORT\s*/, 'Short: ') : null });
   }
 
   for (const c of cut) {
     const counted = countFrom(!c.physicalVerificationPending, ymd(c.updatedAt), stockFrom);
-    rows.push({ group: 'CUT', key: `CUT:${c.id}`, section: c.sectionLabel ?? secLabel.get(c.sectionKey) ?? c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, kg: Math.round(kgOf(c.sectionKey, c.lengthMm, c.pcs)), onOrder: c.fromOrderId ? (orderLabel.get(c.fromOrderId) ?? null) : null, location: c.location, verified: !!counted, pendingOut: pending.has(`cut_piece_stock:${c.id}`), lastCount: counted, since: ymd(c.createdAt), note: c.markNo ? `Mark ${c.markNo}` : null });
+    rows.push({ group: 'CUT', key: `CUT:${c.id}`, section: c.sectionLabel ?? secLabel.get(c.sectionKey) ?? c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, kg: Math.round(kgOf(c.sectionKey, c.lengthMm, c.pcs)), onOrder: c.fromOrderId ? (orderLabel.get(c.fromOrderId) ?? null) : null, factoryOrder: c.fromOrderId ? worksOrderNo(c.fromOrderId) : null, location: c.location, verified: !!counted, pendingOut: pending.has(`cut_piece_stock:${c.id}`), lastCount: counted, since: ymd(c.createdAt), note: c.markNo ? `Mark ${c.markNo}` : null });
   }
 
   // At parties: galvanisers' black due (lots / challans) + outside job workers OUT − IN.
@@ -101,7 +102,7 @@ export const stockCheckView = cache(async (): Promise<{ rows: StockCheckRow[]; s
   const [sum, yard] = await Promise.all([steelStock().catch(() => null), scrapYard().catch(() => null)]);
   for (const r of sum?.rows ?? []) {
     if (!['CUT_ASSIGNED', 'READY', 'FOR_MODIFICATION'].includes(r.group) || !(r.kg > 0)) continue;
-    rows.push({ group: 'FAB', key: `FAB:${r.key}`, section: r.section, lengthMm: r.lengthMm, pcs: r.pcs, kg: Math.round(r.kg), onOrder: r.poNumber ? `PO ${r.poNumber}${r.party ? ` · ${r.party}` : ''}` : null, location: null, verified: false, pendingOut: false, lastCount: null, since: null, note: [r.markNo && `Mark ${r.markNo}`, r.stage].filter(Boolean).join(' · ') || null });
+    rows.push({ group: 'FAB', key: `FAB:${r.key}`, section: r.section, lengthMm: r.lengthMm, pcs: r.pcs, kg: Math.round(r.kg), onOrder: r.poNumber ? `PO ${r.poNumber}${r.party ? ` · ${r.party}` : ''}` : null, factoryOrder: r.orderId ? worksOrderNo(r.orderId) : null, location: null, verified: false, pendingOut: false, lastCount: null, since: null, note: [r.markNo && `Mark ${r.markNo}`, r.stage].filter(Boolean).join(' · ') || null });
   }
   if (yard && yard.yardKg >= 1) rows.push({ group: 'SCRAP', key: 'SCRAP:YARD', section: 'Process scrap', lengthMm: null, pcs: 0, kg: Math.round(yard.yardKg), onOrder: null, location: 'Scrap yard', verified: false, pendingOut: false, lastCount: null, since: null, note: `Booked ${Math.round(yard.bookedKg)} kg − sold ${Math.round(yard.soldKg)} kg` });
   const t = today();
@@ -128,7 +129,7 @@ export async function recordStockCount(key: string, foundQty: number, user: Auth
     const data = { physicalVerificationPending: missing > 0, manualReason: missing > 0 ? `SHORT ${missing} pcs (found ${foundQty} of ${row.pcs} on ${today()} by ${user.name}) – Head Office to decide` : null, updatedByName: user.name, updatedAt: new Date() };
     await prisma.stockLotGrade.upsert({ where: { lotType_lotId: { lotType: 'RECEIPT_LOT', lotId: id } }, create: { lotType: 'RECEIPT_LOT', lotId: id, ...data }, update: data });
     await prisma.editLog.create({ data: { tableName: 'rm_receipt_lots', recordId: id, fieldName: 'physical count', oldValue: `book ${row.pcs} (uncut)`, newValue: `found ${foundQty}`, ...auditUser(user) } });
-    return missing ? `${row.section}: ${foundQty} of ${row.pcs} found – ${missing} pcs short, kept in the gap for Head Office (${row.onOrder ?? 'order'}).` : `${row.section}: ${foundQty} pcs found – verified.`;
+    return missing ? `${row.section}: ${foundQty} of ${row.pcs} found – ${missing} pcs short, kept in the gap for Head Office (${row.factoryOrder ?? 'order'}).` : `${row.section}: ${foundQty} pcs found – verified.`;
   }
   if (kind === 'CUT') {
     await prisma.cutPieceStock.update({ where: { id }, data: { physicalVerificationPending: false, updatedAt: new Date() } });

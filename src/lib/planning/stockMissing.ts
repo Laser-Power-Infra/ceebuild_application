@@ -1,6 +1,7 @@
 // "Stock missing" box of the Daily Plan (user 04-12-2026): one row per section + order lot with indent / PO status,
 // ordered-to or proposed vendor, filters, default sort and totals. Pure and client-safe.
 import { familyOf } from '@/lib/costing/calc';
+import { parseWorksOrderNo } from '@/lib/orders/worksOrder';
 
 export type PlanTab = 'PLAN' | 'AWAITING' | 'MISSING';
 
@@ -136,6 +137,8 @@ export const SM_NO_FILTERS: SmFilters = { orders: [], client: '', types: [], sta
 
 export function smFilter(rows: SmRow[], f: SmFilters): SmRow[] {
   const q = f.q.trim().toUpperCase().replace(/\s+/g, '');
+  // Rule 241 (Puja 11-12-2026): the factory types the works order no. ("WO-29" = order 29); a typed PO still matches.
+  const wo = parseWorksOrderNo(f.q);
   return rows.filter(
     (r) =>
       (!f.orders.length || f.orders.includes(r.orderId)) &&
@@ -143,7 +146,7 @@ export function smFilter(rows: SmRow[], f: SmFilters): SmRow[] {
       (!f.types.length || f.types.includes(r.type)) &&
       (!f.statuses.length || f.statuses.includes(r.status)) &&
       (!f.vendors.length || f.vendors.includes(vendorOf(r))) &&
-      (!q || `${r.section}${r.sectionKey}${r.poNumber}`.toUpperCase().replace(/\s+/g, '').includes(q)),
+      (!q || (wo ? r.orderId === wo : `${r.section}${r.sectionKey}${r.poNumber}`.toUpperCase().replace(/\s+/g, '').includes(q))),
   );
 }
 

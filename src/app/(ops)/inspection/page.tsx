@@ -12,6 +12,7 @@ import { Msg } from '@/modules/stores/ui/kit';
 import { EntryLog } from '@/components/hub/EntryLog';
 import { inspectionLog } from '@/modules/registers/server/entryLogs';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
+import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'Inspection · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -56,7 +57,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const dmy = (s: string | null) => (s ? s.slice(0, 10).split('-').reverse().join('-') : '–');
   const soon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
   const calDue = instruments.filter((i) => !i.dueDate || ymd(i.dueDate)! <= soon);
-  const calls = rows.flatMap((r) => r.calls.map((c) => ({ ...c, orderId: r.orderId, poNumber: r.poNumber, client: r.client })));
+  const calls = rows.flatMap((r) => r.calls.map((c) => ({ ...c, orderId: r.orderId, poNumber: r.poNumber, client: r.client }))); // party-ok: inspection-stage views (offer / TC / report) keep the party
   const ready = rows.filter((r) => r.availablePcs > 0);
   const counts: Record<View, number> = {
     offer: ready.length,
@@ -88,8 +89,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
           <Tbl
             head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Client', 'क्लाइंट'), tr(lang, 'Pcs ready', 'तैयार पीस'), 'kg', tr(lang, 'Marks', 'मार्क'), tr(lang, 'Blocks the offer', 'रुकावट'), tr(lang, 'Open calls', 'खुली कॉल'), '']}
             rows={rows.map((r) => [
-              <span key="o"><b>{r.poNumber}</b> <BomChip orderId={r.orderId} /></span>,
-              r.client ?? '–',
+              <span key="o" /* party-ok: inspection stage */><b>{r.poNumber}</b> <BomChip orderId={r.orderId} /></span>,
+              r.client ?? '–', // party-ok: inspection stage
               <b key="p">{r.availablePcs}</b>,
               r.availableKg ? r.availableKg.toLocaleString('en-IN') : '–',
               r.marks,
@@ -115,8 +116,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
           <Tbl
             head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Client', 'क्लाइंट'), tr(lang, 'Pcs ready', 'तैयार पीस'), tr(lang, 'Open items', 'बाकी'), '']}
             rows={rows.map((r) => [
-              <span key="o"><b>{r.poNumber}</b> <BomChip orderId={r.orderId} /></span>,
-              r.client ?? '–',
+              <span key="o" /* party-ok: inspection stage */><b>{r.poNumber}</b> <BomChip orderId={r.orderId} /></span>,
+              r.client ?? '–', // party-ok: inspection stage
               r.availablePcs,
               r.blockers.length ? <span key="b" style={{ color: 'var(--bad)' }}>{r.blockers.join(' · ')}</span> : '–',
               <span key="a" className="flex flex-wrap gap-3">
@@ -138,7 +139,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
             rows={qaps.map((q) => [
               <b key="n">{q.qapNo}</b>,
               q.rev,
-              <span key="po">{q.order.poNumber} <BomChip orderId={q.orderId} /></span>,
+              <span key="po" /* party-ok: QAP = client document */>{q.order.poNumber} <BomChip orderId={q.orderId} /></span>,
               `${q.template.templateId} v${q.template.version}`,
               <Chip key="s" s={q.status === 'APPROVED' ? 'green' : q.status === 'COMMENTS_RECEIVED' ? 'red' : 'amber'}>{q.status.replace(/_/g, ' ')}</Chip>,
               isAdminRole(user?.role) ? (
@@ -162,7 +163,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
           <Tbl
             head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Call', 'कॉल'), tr(lang, 'Call date', 'तारीख'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Inspector', 'इंस्पेक्टर'), tr(lang, 'Inspected', 'जाँच हुई'), 'MICC', '']}
             rows={calls.map((c) => [
-              <span key="o"><b>{c.poNumber}</b> <BomChip orderId={c.orderId} /></span>,
+              <span key="o" /* party-ok: inspection stage */><b>{c.poNumber}</b> <BomChip orderId={c.orderId} /></span>,
               c.callNo ?? `#${c.id}`,
               dmy(c.callDate),
               <Chip key="s" s={DONE.includes(c.status) ? 'green' : 'amber'}>{c.status}</Chip>,
@@ -183,7 +184,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
         // User 05-12-2026: weekly production lots per order + section; tabs Open lots | Mark-wise pending | Test results | Failed / NCR.
         const kind = view === 'chem' ? 'CHEM' : 'MECH';
         const t = sp.t === 'marks' || sp.t === 'results' || sp.t === 'failed' || sp.t === 'nabl' ? sp.t : 'open';
-        const f = { order: sp.order ?? '', section: sp.section ?? '', week: sp.week ?? '', status: sp.status ?? '', source: sp.source ?? '' };
+        // Rule 241 (Puja 11-12-2026): the lab tests are QC (factory) work – orders by their works order no. (WO-<id>),
+        // never the client PO (filter ?order=29 or ?order=WO-29). The inspection-stage views above keep the party.
+        const f = { order: String(parseWorksOrderNo(sp.order) ?? sp.order ?? ''), section: sp.section ?? '', week: sp.week ?? '', status: sp.status ?? '', source: sp.source ?? '' };
         const srcOf = (l: LotView) => (l.samples.some((x) => x.source === 'LAB') ? 'LAB' : l.samples.some((x) => x.source === 'MILL') ? 'MILL' : 'NONE');
         const flt = (l: LotView) => (!f.order || String(l.orderId) === f.order) && (!f.section || l.sectionKey === f.section) && (!f.week || `${l.year}-W${String(l.week).padStart(2, '0')}` === f.week) && (!f.status || l.status === f.status) && (!f.source || srcOf(l) === f.source);
         const all = tests.lots.filter(flt);
@@ -193,7 +196,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
         const opts = (xs: [string, string][]) => [...new Map(xs).entries()].sort((a, b) => a[1].localeCompare(b[1]));
         const lotHead = (l: LotView) => (
           <span>
-            <b>{l.lotNo}</b> · {l.poNumber} · {l.sectionLabel} · {l.current ? <Chip s="amber">{tr(lang, `Current lot – as on ${dmy(tests.today)}`, 'चालू लॉट')}</Chip> : `${dmy(l.from)} – ${dmy(l.to)}`} · {l.pcs} pcs{l.kg !== null ? ` · ${l.kg.toLocaleString('en-IN')} kg` : ''}
+            <b>{l.lotNo}</b> · {worksOrderNo(l.orderId)} · {l.sectionLabel} · {l.current ? <Chip s="amber">{tr(lang, `Current lot – as on ${dmy(tests.today)}`, 'चालू लॉट')}</Chip> : `${dmy(l.from)} – ${dmy(l.to)}`} · {l.pcs} pcs{l.kg !== null ? ` · ${l.kg.toLocaleString('en-IN')} kg` : ''}
             <div className="small muted">{l.marks.map((m) => `${m.markNo} – ${m.pcs} pcs`).join(' · ')} = {l.pcs} pcs{l.heats.length ? ` · heat ${l.heats.join(', ')}` : ' · heat not recorded'}</div>
           </span>
         );
@@ -216,7 +219,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
             <form action="/inspection" className="flex flex-wrap items-end gap-2" style={{ marginBottom: 10 }}>
               <input type="hidden" name="view" value={view} />
               <input type="hidden" name="t" value={t} />
-              <select name="order" defaultValue={f.order} className="h-9 rounded border px-2 text-sm"><option value="">{tr(lang, 'All orders', 'सभी ऑर्डर')}</option>{opts(tests.lots.map((l) => [String(l.orderId), l.poNumber])).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+              <select name="order" defaultValue={f.order} className="h-9 rounded border px-2 text-sm"><option value="">{tr(lang, 'All orders', 'सभी ऑर्डर')}</option>{opts(tests.lots.map((l) => [String(l.orderId), worksOrderNo(l.orderId)])).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
               <select name="section" defaultValue={f.section} className="h-9 rounded border px-2 text-sm"><option value="">{tr(lang, 'All sections', 'सभी सेक्शन')}</option>{opts(tests.lots.map((l) => [l.sectionKey, l.sectionLabel])).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
               <select name="week" defaultValue={f.week} className="h-9 rounded border px-2 text-sm"><option value="">{tr(lang, 'All weeks', 'सभी सप्ताह')}</option>{opts(tests.lots.map((l) => { const w = `${l.year}-W${String(l.week).padStart(2, '0')}`; return [w, w]; })).map(([v]) => <option key={v} value={v}>{v}</option>)}</select>
               <select name="status" defaultValue={f.status} className="h-9 rounded border px-2 text-sm"><option value="">{tr(lang, 'Any status', 'कोई भी')}</option><option value="OPEN">Open</option><option value="PASS">Pass</option><option value="FAIL">Fail</option></select>
@@ -259,7 +262,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
             {t === 'marks' && (
               <Tbl
                 head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Lot', 'लॉट'), tr(lang, 'Pcs', 'पीस'), 'kg', tr(lang, 'Lot status', 'स्थिति')]}
-                rows={all.filter((l) => l.status !== 'PASS').flatMap((l) => l.marks.map((m) => [l.poNumber, m.markNo, l.sectionLabel, l.lotNo, m.pcs, m.kg !== null ? m.kg.toLocaleString('en-IN') : '–', <Chip key="s" s={l.status === 'FAIL' ? 'red' : 'amber'}>{l.status === 'FAIL' ? 'Fail' : 'Test pending'}</Chip>]))}
+                rows={all.filter((l) => l.status !== 'PASS').flatMap((l) => l.marks.map((m) => [worksOrderNo(l.orderId), m.markNo, l.sectionLabel, l.lotNo, m.pcs, m.kg !== null ? m.kg.toLocaleString('en-IN') : '–', <Chip key="s" s={l.status === 'FAIL' ? 'red' : 'amber'}>{l.status === 'FAIL' ? 'Fail' : 'Test pending'}</Chip>]))}
                 empty={tr(lang, 'Nothing pending.', 'कुछ बाकी नहीं।')}
               />
             )}
@@ -268,7 +271,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
               <Tbl
                 head={[tr(lang, 'Lot', 'लॉट'), tr(lang, 'Sample', 'सैंपल'), tr(lang, 'Heat', 'हीट'), tr(lang, 'Values', 'वैल्यू'), tr(lang, 'Source', 'स्रोत'), tr(lang, 'Result', 'रिज़ल्ट'), tr(lang, 'By / when', 'किसने / कब')]}
                 rows={all.flatMap((l) => l.samples.filter((x) => x.values.length).map((x) => [
-                  <span key="l"><b>{l.lotNo}</b><div className="small muted">{l.poNumber} · {l.sectionLabel}</div></span>,
+                  <span key="l"><b>{l.lotNo}</b><div className="small muted">{worksOrderNo(l.orderId)} · {l.sectionLabel}</div></span>,
                   x.sampleNo,
                   x.heatNo ?? '–',
                   <span key="v">{x.values.map((v) => <div key={v.param}>{v.param} {v.value} – <span style={{ color: v.result === 'FAIL' ? 'var(--bad)' : undefined }}>{v.label}</span></div>)}</span>,
@@ -293,7 +296,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
                 head={[tr(lang, 'Lot', 'लॉट'), tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Failed sample', 'फेल सैंपल'), 'NCR', '']}
                 rows={failed.map((l) => [
                   lotHead(l),
-                  l.poNumber,
+                  worksOrderNo(l.orderId),
                   l.samples.filter((x) => x.status === 'FAIL').map((x) => `${x.sampleNo}${x.heatNo ? ` (heat ${x.heatNo})` : ''}: ${x.values.filter((v) => v.result === 'FAIL').map((v) => `${v.param} ${v.value}`).join(', ')}`).join('; '),
                   l.samples.find((x) => x.ncrId)?.ncrId ? `#${l.samples.find((x) => x.ncrId)!.ncrId}` : '–',
                   <Lnk key="n" href="/production/ncr">{tr(lang, 'Open NCR', 'NCR खोलें')}</Lnk>,

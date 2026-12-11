@@ -3,6 +3,7 @@ import type { GalvReadyLine } from '@/modules/factory/server/stageFlow';
 import { releaseFabLotForm } from '@/app/actions/stores';
 import { sortRows } from '@/lib/factory/stageSort';
 import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 /**
  * Stage entry › Ready for galvanising (4.1) (backlog 3.4, Puja 08-12-2026): order · mark line items done at the last
@@ -42,7 +43,7 @@ export function GalvReadyTable({ rows, atGalvaniser, isAdmin, today, back }: { r
             {shown.map((r) => (
               <tr key={`${r.orderId}|${r.markNo}`} style={r.waiting ? { background: '#fffbeb' } : undefined}>
                 <td style={cell}>
-                  <PriorityBadge p={r.markPriority} /> {r.poNumber} · <b>{r.markNo}</b>
+                  <PriorityBadge p={r.markPriority} /> {worksOrderNo(r.orderId)} · <b>{r.markNo}</b>
                   {r.with ? <div className="small muted">earlier OUT to {r.with}</div> : null}
                 </td>
                 <td style={cell}>{r.section ?? '–'}</td>

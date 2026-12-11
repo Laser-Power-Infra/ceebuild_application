@@ -11,6 +11,7 @@ import { fmtKg, fmtMt, toneOf, type TColumn, type TileDef, type Tone } from '@/l
 import { requestReassignAction, requestStockScrapAction, runInspectionTriggersAction, setVehicleLoadAction } from '@/app/actions/satya';
 import type { StockGroup, TreeNode } from '@/lib/satya/stock';
 import type { SectionListRow, SummaryData } from '../types';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 const dt = (s: string) => new Date(s).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -62,10 +63,13 @@ const LOG_COLS: TColumn[] = [
   { key: 'message', label: 'Message', filter: false },
 ];
 
+/**
+ * Factory summary (SAT-01). Rule 241 (Puja 11-12-2026): orders by their works order no. (WO-<id>) only – the stock tree
+ * goes group → orders (no client / party level), no PO / party in the lists.
+ */
 export function SummaryPage({ data, startNow, approvalsHref = null }: { data: SummaryData; startNow?: { mt: number; orders: number; kg: number } | null; approvalsHref?: string | null }) {
   const router = useRouter();
   const [group, setGroup] = useState<StockGroup | null>(null);
-  const [party, setParty] = useState<string | null>(null);
   const [mode, setMode] = useState<'ALL' | 'DIVERTIBLE' | 'LOCKED'>('ALL');
   const [reassign, setReassign] = useState<SectionListRow | null>(null);
   const [scrap, setScrap] = useState<SectionListRow | null>(null);
@@ -73,7 +77,8 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const g = data.tree.groups.find((x) => x.key === group) ?? null;
-  const p = g?.parties.find((x) => x.party === party) ?? null;
+  // Level 2 = the orders of the group (the tree's party level is not shown on the factory screen).
+  const groupOrders = g ? g.parties.flatMap((x) => x.orders).sort((a, b) => a.orderId - b.orderId) : [];
   // User 04-12-2026: no account figures on factory screens, whoever opens them.
   const money = false as boolean;
   void data.money;
@@ -83,13 +88,12 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
     () =>
       data.rows.filter((r) => {
         if (group && r.group !== group) return false;
-        if (party && r.party !== party) return false;
         if (mode === 'DIVERTIBLE' && r.divertibleKg <= 0) return false;
         if (mode === 'LOCKED' && r.lockedKg <= 0) return false;
         if (agedOnly && !r.aged) return false;
         return true;
       }),
-    [data.rows, group, party, mode, agedOnly],
+    [data.rows, group, mode, agedOnly],
   );
   const cards = useMemo(() => {
     const a = rows.filter((r) => r.orderId !== null);
@@ -102,15 +106,17 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
   }, [rows]);
 
   const openOrder = (orderId: number) => router.push(`/factory/production?order=${orderId}`);
-  const back = () => (party ? setParty(null) : setGroup(null));
-  const trail: Crumb[] = [{ label: 'Total stock', onClick: () => { setGroup(null); setParty(null); } }];
-  if (g) trail.push({ label: g.label, onClick: () => setParty(null) });
-  if (p) trail.push({ label: p.party });
+  const back = () => setGroup(null);
+  const trail: Crumb[] = [{ label: 'Total stock', onClick: () => setGroup(null) }];
+  if (g) trail.push({ label: g.label });
+  // Order cell text: the works order no.; a store row kept for an indent without an order shows that indent no.
+  const orderText = (r: SectionListRow) => (r.orderId ? worksOrderNo(r.orderId) : r.poNumber ?? 'Free'); // party-ok: no order id = the reserved indent no., never a client PO
+  const goTo = (r: SectionListRow) => r.canGoTo.map((t) => `${worksOrderNo(t.orderId)} ${t.markNo} (${t.openPcs})`).join(', ');
 
   const sectionRows: TemplateRow[] = rows.map((r) => ({
     id: r.key,
     values: {
-      order: r.poNumber ?? 'Free',
+      order: orderText(r),
       partCode: r.partCode ?? '',
       section: `${r.section}${r.lengthMm ? ` · ${r.lengthMm} mm` : ''}`,
       pcs: r.pcs || null,
@@ -118,16 +124,15 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
       stage: r.stage,
       age: r.ageDays ?? null,
       marking: markingDone(r.marking),
-      canGoTo: r.canGoTo.map((t) => `${t.poNumber} ${t.markNo} (${t.openPcs})`).join(', '),
+      canGoTo: goTo(r),
       status: r.status,
       mark: r.markNo ?? '',
-      party: r.party ?? '',
     },
     cells: {
       order: r.orderId ? (
         <span>
           <button type="button" className="font-semibold text-blue-700 hover:underline" onClick={() => openOrder(r.orderId!)}>
-            {r.poNumber}
+            {worksOrderNo(r.orderId)}
           </button>
           {r.markNo && <span className="block text-[11px] text-slate-500">{r.markNo}</span>}
           <BomChip orderId={r.orderId} />
@@ -145,7 +150,7 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
       kg: Math.round(r.kg).toLocaleString('en-IN'),
       age: r.ageDays === null || r.ageDays === undefined ? '–' : <span className={r.aged ? 'font-bold text-amber-800' : ''} title={r.aged ? `Over ${data.cutFlagDays} days in "Cut – not assigned" – decide reuse or scrap` : undefined}>{r.ageDays}</span>,
       marking: r.marking === '–' ? '–' : <StatusPill status={r.marking} tone={r.marking.startsWith('Marked') ? 'ok' : 'due'} />,
-      canGoTo: <span className="text-xs">{r.canGoTo.length ? r.canGoTo.map((t) => `${t.poNumber} ${t.markNo} (${t.openPcs})`).join(', ') : '–'}</span>,
+      canGoTo: <span className="text-xs">{r.canGoTo.length ? goTo(r) : '–'}</span>,
       status: <StatusPill status={r.status} tone={statusTone(r.status)} />,
     },
     action: (
@@ -172,14 +177,13 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
   const progressRows: TemplateRow[] = data.progress.map((o) => ({
     id: o.orderId,
     tone: o.readyNotOfferedMt >= o.vehicleMt && o.readyNotOfferedMt > 0 ? 'due' : undefined,
-    values: { order: o.poNumber, party: o.party, due: o.deliveryDue ?? '', pct: o.progressPct, total: o.totalMt, fab: o.fabricatedMt, galv: o.galvanisedMt, disp: o.dispatchedMt, rno: o.readyNotOfferedMt, vehicle: o.vehicleMt },
+    values: { order: worksOrderNo(o.orderId), due: o.deliveryDue ?? '', pct: o.progressPct, total: o.totalMt, fab: o.fabricatedMt, galv: o.galvanisedMt, disp: o.dispatchedMt, rno: o.readyNotOfferedMt, vehicle: o.vehicleMt },
     cells: {
       order: (
         <span>
           <button type="button" className="font-semibold text-blue-700 hover:underline" onClick={() => openOrder(o.orderId)}>
-            {o.poNumber}
+            {worksOrderNo(o.orderId)}
           </button>
-          <span className="block text-[11px] text-slate-500">{o.party}</span>
           <BomChip orderId={o.orderId} />
         </span>
       ),
@@ -204,7 +208,7 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
             if (v === (o.vehicleOwn ? String(o.vehicleMt) : '')) return;
             const r = await setVehicleLoadAction(o.orderId, v);
             if (!r.success) setError(r.error);
-            else setMsg(`${o.poNumber}: vehicle load ${v || 'default'} saved.`);
+            else setMsg(`${worksOrderNo(o.orderId)}: vehicle load ${v || 'default'} saved.`);
           }}
         />
       ) : (
@@ -217,7 +221,7 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
     id: l.id,
     values: {
       when: l.createdAt.slice(0, 16).replace('T', ' '),
-      order: l.poNumber ?? `#${l.orderId}`,
+      order: worksOrderNo(l.orderId),
       kind: l.kind.replace('_', ' ').toLowerCase(),
       load: l.loadNo,
       to: l.recipient ?? '',
@@ -246,7 +250,7 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
         </p>
       )}
       {data.cutAged.rows > 0 && (
-        <button type="button" onClick={() => { setGroup('CUT_NOT_ASSIGNED'); setParty(null); setAgedOnly(true); }} className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-left text-sm font-semibold text-amber-900 hover:bg-amber-100">
+        <button type="button" onClick={() => { setGroup('CUT_NOT_ASSIGNED'); setAgedOnly(true); }} className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-left text-sm font-semibold text-amber-900 hover:bg-amber-100">
           Decide: reuse or scrap – {data.cutAged.rows} row{data.cutAged.rows === 1 ? '' : 's'} ({data.cutAged.pcs} pcs, {Math.round(data.cutAged.kg).toLocaleString('en-IN')} kg) in &quot;Cut – not assigned&quot; for more than {data.cutFlagDays} days
           <span className="text-xs font-normal text-amber-800">(show them →)</span>
         </button>
@@ -263,11 +267,11 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
         </a>
       )}
 
-      {/* ---- tile tree: level 0 total, level 1 groups, level 2 parties, level 3 orders */}
+      {/* ---- tile tree: level 0 total, level 1 groups, level 2 orders (works order no.; rule 241 – no party level) */}
       <Card title="Stock">
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-2">
-            <TemplateTile tile={tileOf('TOTAL', 'Total stock', data.tree.total, data.rows.length, money)} money={money} active={!group} onClick={() => { setGroup(null); setParty(null); }} />
+            <TemplateTile tile={tileOf('TOTAL', 'Total stock', data.tree.total, data.rows.length, money)} money={money} active={!group} onClick={() => setGroup(null)} />
           </div>
           <div className="flex flex-wrap gap-2">
             {data.tree.groups.map((x) => (
@@ -276,32 +280,15 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
                 tile={tileOf(x.key, x.label, x, count((r) => r.group === x.key), money, GROUP_TONE[x.key])}
                 money={money}
                 active={group === x.key}
-                onClick={() => {
-                  setGroup(group === x.key ? null : x.key);
-                  setParty(null);
-                }}
+                onClick={() => setGroup(group === x.key ? null : x.key)}
               />
             ))}
           </div>
           {g && g.perOrder && (
             <div className="flex flex-wrap gap-2 border-l-4 border-blue-200 pl-3">
-              {g.parties.length === 0 && <span className="text-xs text-slate-500">Nothing in this group.</span>}
-              {g.parties.map((x) => (
-                <TemplateTile
-                  key={x.party}
-                  small
-                  tile={tileOf(x.party, x.party, x, count((r) => r.group === g.key && r.party === x.party), money)}
-                  money={money}
-                  active={party === x.party}
-                  onClick={() => (x.orders.length === 1 ? openOrder(x.orders[0].orderId) : setParty(party === x.party ? null : x.party))}
-                />
-              ))}
-            </div>
-          )}
-          {g && p && (
-            <div className="flex flex-wrap gap-2 border-l-4 border-emerald-200 pl-6">
-              {p.orders.map((o) => (
-                <TemplateTile key={o.orderId} small tile={tileOf(String(o.orderId), o.poNumber, o, count((r) => r.group === g.key && r.orderId === o.orderId), money)} money={money} onClick={() => openOrder(o.orderId)} />
+              {groupOrders.length === 0 && <span className="text-xs text-slate-500">Nothing in this group.</span>}
+              {groupOrders.map((o) => (
+                <TemplateTile key={o.orderId} small tile={tileOf(String(o.orderId), worksOrderNo(o.orderId), o, count((r) => r.group === g.key && r.orderId === o.orderId), money)} money={money} onClick={() => openOrder(o.orderId)} />
               ))}
             </div>
           )}
@@ -311,7 +298,7 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
       </Card>
 
       {/* ---- section list */}
-      <Card title={`Section list${g ? ` – ${g.label}` : ''}${party ? ` – ${party}` : ''}`}>
+      <Card title={`Section list${g ? ` – ${g.label}` : ''}`}>
         <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4">
           {(
             [
@@ -369,7 +356,7 @@ export function SummaryPage({ data, startNow, approvalsHref = null }: { data: Su
           ) : null
         }
       >
-        <TemplateTable columns={PROGRESS_COLS} rows={progressRows} money={money} exportName="Order progress" searchPlaceholder="Search order / party" empty="No open order with a validated BOM." />
+        <TemplateTable columns={PROGRESS_COLS} rows={progressRows} money={money} exportName="Order progress" searchPlaceholder="Search order (WO no.)" empty="No open order with a validated BOM." />
       </Card>
 
       {/* ---- inspection trigger list / execution plan log */}
@@ -410,7 +397,7 @@ function ReassignModal({ row, onClose, onDone }: { row: SectionListRow; onClose:
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   return (
-    <Modal title={`Request reassign ${row.markNo} (${row.partCode}) from ${row.poNumber} – needs Puja's approval`} onClose={onClose}>
+    <Modal title={`Request reassign ${row.markNo} (${row.partCode}) from ${worksOrderNo(row.orderId)} – needs Puja's approval`} onClose={onClose}>
       <form
         className="flex flex-col gap-3"
         onSubmit={async (e) => {
@@ -420,7 +407,7 @@ function ReassignModal({ row, onClose, onDone }: { row: SectionListRow; onClose:
           const r = await requestReassignAction({ fromOrderId: row.orderId, markNo: row.markNo, toOrderId: Number(toOrderId), toMarkNo, pcs: Number(pcs), reason });
           setBusy(false);
           if (!r.success) return setError(r.error);
-          onDone(`Reassign request #${r.data.id} sent to Puja. The material stays with ${row.poNumber} until approved.`);
+          onDone(`Reassign request #${r.data.id} sent to Puja. The material stays with ${worksOrderNo(row.orderId)} until approved.`);
         }}
       >
         <div>
@@ -428,7 +415,7 @@ function ReassignModal({ row, onClose, onDone }: { row: SectionListRow; onClose:
           <select className={fieldCls} value={target} onChange={(e) => setTarget(e.target.value)}>
             {row.canGoTo.map((t) => (
               <option key={`${t.orderId}|${t.markNo}`} value={`${t.orderId}|${t.markNo}`}>
-                {t.poNumber} – {t.markNo} (needs {t.openPcs})
+                {worksOrderNo(t.orderId)} – {t.markNo} (needs {t.openPcs})
               </option>
             ))}
           </select>

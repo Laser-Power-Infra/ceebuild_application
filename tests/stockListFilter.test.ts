@@ -43,6 +43,21 @@ test('options and the filter line', () => {
   assert.equal(stockListFilterText(parseStockListQuery({ sec: 'Flat 50x6', lmin: '1000', ord: 'FREE', q: 'FH' })), 'Flat 50x6 · 1000–… mm · free · "FH"');
 });
 
+test('order filter by works order no. (rule 241): WO-26 picks the order, choices are WO nos., the PO is never echoed', () => {
+  const wo = [
+    { group: 'UNCUT_ASSIGNED', section: 'Flat 50x6', lengthMm: 6000, orderId: 26, poNumber: 'N926Y-00023', markNo: 'FH-1', partCode: null, note: null, hold: null },
+    { group: 'CUT_ASSIGNED', section: 'Flat 50x6', lengthMm: 1445, orderId: 9, poNumber: 'OZ26826-003', markNo: 'G-1', partCode: null, note: null, hold: null },
+    { group: 'UNCUT_FREE', section: 'Flat 40x5', lengthMm: 6000, orderId: null, poNumber: null, markNo: null, partCode: null, note: null, hold: null },
+  ];
+  const f = (sp: Record<string, string>) => filterStockList(wo, parseStockListQuery(sp)).map((r) => r.markNo);
+  assert.deepEqual(f({ ord: 'WO-26' }), ['FH-1']);
+  assert.deepEqual(f({ ord: 'N926Y-00023' }), ['FH-1']); // old link
+  assert.deepEqual(f({ q: 'wo-9' }), ['G-1']);
+  assert.deepEqual(stockListOptions(wo).orders, [['WO-9', 1], ['WO-26', 1]]);
+  assert.equal(stockListFilterText(parseStockListQuery({ ord: 'WO-26' })), 'WO-26');
+  assert.equal(stockListFilterText(parseStockListQuery({ ord: 'N926Y-00023' })), 'one order');
+});
+
 // ---- Date filters (Puja 11-12-2026): in stock since (sf / st) and production entry (pf / pt).
 const dated = [
   { group: 'CUT_ASSIGNED', section: 'Flat 50x6', lengthMm: 1445, poNumber: 'N926Y-00023', markNo: 'FH-1', partCode: null, note: null, inStockSince: '2026-11-03', lastEntryDate: '2026-11-20' },

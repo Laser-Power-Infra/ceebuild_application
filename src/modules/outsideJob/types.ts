@@ -132,5 +132,5 @@ export interface ChallanView {
   vehicleNo: string | null;
   remarks: string | null;
   createdBy: string | null;
-  lines: { cardNo: string | null; poNumber: string | null; markNo: string | null; description: string; qty: number; kg: number | null }[];
+  lines: { cardNo: string | null; /** Rule 241: printed as WO-<orderId>. */ orderId: number | null; poNumber: string | null; markNo: string | null; description: string; qty: number; kg: number | null }[];
 }

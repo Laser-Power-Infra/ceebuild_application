@@ -11,6 +11,7 @@ import { deleteEntryAction, listEntriesAction, listEntriesFacetAction } from '@/
 import { entryColumns, type EntriesMeta, type EntryRow } from '../columns';
 import { EntryForm } from './EntryForm';
 import { AutoEntryForm } from './AutoEntryForm';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 
 /** Daily production entries, for one order (orderId) or across all orders. */
 export function EntriesTable({ orderId, role, onChanged }: { orderId?: number; role: string; onChanged?: () => void }) {
@@ -28,13 +29,13 @@ export function EntriesTable({ orderId, role, onChanged }: { orderId?: number; r
   const columns = useMemo(() => {
     const cols: DataColumn<EntryRow>[] = entryColumns(!orderId).map((c) =>
       c.key === 'poNumber'
-        ? { ...c, render: (r: EntryRow) => <a className="font-semibold text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a> }
+        ? { ...c, render: (r: EntryRow) => <a className="font-semibold text-blue-700 hover:underline" href={factoryOrderHref(r.orderId)}>{worksOrderNo(r.orderId)}</a> }
         : c.key === 'autoMapped'
           ? {
               ...c,
               render: (r: EntryRow) =>
                 r.autoMapped === 'Auto-mapped' ? (
-                  <span title={`Mapped from production entry #${r.logId} (machine + section + cut length); PO, client, mark and weight are read-only – changes are in the audit log`} className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-800">
+                  <span title={`Mapped from production entry #${r.logId} (machine + section + cut length); order, mark and weight are read-only – changes are in the audit log`} className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-800">
                     Auto-mapped
                   </span>
                 ) : (
@@ -86,7 +87,7 @@ export function EntriesTable({ orderId, role, onChanged }: { orderId?: number; r
         reloadToken={reload}
         fetchPage={listEntriesAction}
         fetchFacet={listEntriesFacetAction}
-        searchPlaceholder="Search mark, machine, operator"
+        searchPlaceholder="Search mark, machine, operator, WO no."
         header={({ meta, total }) => (
           <div className="flex flex-wrap gap-3">
             <Kpi label="Entries" value={fmtNum(total, 0)} />

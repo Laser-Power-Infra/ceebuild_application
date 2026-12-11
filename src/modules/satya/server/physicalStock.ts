@@ -8,7 +8,7 @@ import { allRates } from '@/modules/costing/server/master';
 import { saveStoreStock } from '@/modules/rm/server/storeStock';
 import { requestStockScrap } from './scrap';
 import { requestAllocation } from './openStock';
-import { clientLabel } from '@/lib/orders/clientRef';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { foundRowProblems, foundStageOf, isRmStage } from '@/lib/stores/foundStock';
 import { addFoundWip } from '@/modules/stores/server/wip';
 import { indentLabel, indentLabeller } from '@/modules/orders/server/indentLabel';
@@ -104,8 +104,7 @@ export async function addFoundStock(input: Record<string, unknown>, user: AuthUs
     const bad = foundRowProblems({ section: String(input.section ?? '').trim(), lengthMm: Number.isFinite(lengthMm) ? lengthMm : null, pcs: Number.isFinite(pcs) ? pcs : null, stage, stageRaw: String(input.stage ?? '') });
     if (bad.length) throw new UserError(bad.join('; '));
     const orderId = Number(input.proposeOrderId) || 0;
-    const po = orderId ? (await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } }))?.poNumber : null;
-    return addFoundWip({ section: String(input.section), lengthMm, pcs, stage, location: String(input.location ?? '').trim() || null, markNo: String(input.markNo ?? '').trim() || null, note: String(input.note ?? '').trim() || null, proposal: po ? `proposed for PO ${po} (Puja approves)` : null }, user);
+    return addFoundWip({ section: String(input.section), lengthMm, pcs, stage, location: String(input.location ?? '').trim() || null, markNo: String(input.markNo ?? '').trim() || null, note: String(input.note ?? '').trim() || null, proposal: orderId ? `proposed for ${worksOrderNo(orderId)} (Puja approves)` : null }, user);
   }
   const kind = stage === 'UNCUT' ? 'FULL' : 'OFFCUT';
   const note = `Found in premises (${user.name})${String(input.note ?? '').trim() ? ` – ${String(input.note).trim()}` : ''}`.slice(0, 300);
@@ -154,8 +153,9 @@ export async function stockValueByOrder(): Promise<{ rows: { orderId: number | n
  * the cut-off date, plus the past open orders as they stand (Tally); any gap with Tally is settled by Accounts.
  */
 export async function hoOrderList(): Promise<{ id: number; poNumber: string; label: string }[]> {
-  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }] });
-  return orders.map((o) => ({ id: o.id, poNumber: o.poNumber, label: `${o.poNumber}${o.client ? ` · ${clientLabel(o)}` : ''} – ${o.createdAt > openingCutoff ? 'placed by HO' : 'past open order (Tally)'}` }));
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }] });
+  // Rule 241 (Puja 11-12-2026): the factory picks the order by its works order no. – no PO / party in the list.
+  return orders.map((o) => ({ id: o.id, poNumber: o.poNumber, label: `${worksOrderNo(o.id)} – ${o.createdAt > openingCutoff ? 'placed by HO' : 'past open order (Tally)'}` }));
 }
 
 // ---------------------------------------------------------------- bars / offcuts used by entries (user 04-12-2026)

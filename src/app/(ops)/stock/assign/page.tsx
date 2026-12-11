@@ -7,6 +7,7 @@ import { isAdminRole } from '@/lib/auth/session';
 import { autoAssignStockForm, stockAssignForm } from '@/app/actions/stores';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card, Tbl, Chip } from '@/components/hub/ui';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'Assign stock · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -15,7 +16,8 @@ export const dynamic = 'force-dynamic';
  * Assign a free / unassigned stock row to an order (user 04-12-2026): orders that can use it, pieces per bar, scrap %;
  * Puja approves. Rule 235 (Puja 11-12-2026): live orders only, OPEN = BOM − dispatched − ready − in process − allocated
  * − pending − on indent (hover = the breakdown); an order with no open need is not offered; earmarked stock only to its
- * orders; "Replace indent" offers stock against pieces of an issued indent not yet received.
+ * orders; "Replace indent" offers stock against pieces of an issued indent not yet received. Rule 241 (Puja 11-12-2026):
+ * a factory stock screen – orders by works order no. (WO-<id>) only, no PO / party.
  */
 export default async function Page({ searchParams }: { searchParams: Promise<{ id?: string; msg?: string; auto?: string; ri?: string }> }) {
   const sp = await searchParams;
@@ -45,7 +47,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ i
           <Tbl
             head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Open pcs', 'बाकी पीस'), tr(lang, 'Lengths needed', 'लंबाई'), tr(lang, 'Pcs per bar', 'पीस प्रति बार'), tr(lang, 'Scrap %', 'स्क्रैप %'), '']}
             rows={data.candidates.map((c) => [
-              <span key="o"><b>{c.poNumber}</b>{c.client ? <div className="small muted">{c.client}</div> : null}</span>,
+              <b key="o">{worksOrderNo(c.orderId)}</b>,
               <span key="n" title={c.needText} style={{ cursor: 'help', borderBottom: '1px dotted currentColor' }}>
                 {c.openPcs}
                 {c.need.onIndent > 0 ? <div className="small muted">{c.need.onIndent} {replaceIndent ? tr(lang, 'on indent (offered)', 'इंडेंट पर (दिखाए)') : tr(lang, 'on indent', 'इंडेंट पर')}</div> : null}
@@ -70,7 +72,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ i
               <summary className="small">{tr(lang, 'Not offered', 'नहीं दिखाए')} · {data.notOffered.length} {tr(lang, 'order(s) with this section', 'ऑर्डर')}</summary>
               <Tbl
                 head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Why', 'क्यों'), tr(lang, 'BOM / dispatched / ready / in process / allocated / pending / on indent / OPEN', 'BOM / भेजा / तैयार / काम में / दिया / बाकी मंज़ूरी / इंडेंट / बाकी')]}
-                rows={data.notOffered.map((o) => [<b key="p">{o.poNumber}</b>, o.why, <span key="t" className="small muted">{o.needText ?? '–'}</span>])}
+                rows={data.notOffered.map((o) => [<b key="p">{worksOrderNo(o.orderId)}</b>, o.why.replace(/ by PO .*$/, ' by a later order').replace(/ to PO .*$/, ' to another order'), <span key="t" className="small muted">{o.needText ?? '–'}</span>])}
               />
             </details>
           ) : null}
@@ -100,7 +102,7 @@ async function AutoAssign({ lang, admin, msg, user }: { lang: Parameters<typeof 
               x.section,
               `${x.lengthMm} mm`,
               x.bars || '–',
-              x.poNumber ?? '–',
+              x.orderId ? worksOrderNo(x.orderId) : '–',
               x.piecesPerBar ?? '–',
               x.scrapPct == null ? '–' : <Chip key={`s${n}`} s={x.scrapPct <= 5 ? 'green' : x.scrapPct <= 15 ? 'amber' : 'red'}>{x.scrapPct} %</Chip>,
               <span key={`n${n}`} className="small muted">{x.note}</span>,

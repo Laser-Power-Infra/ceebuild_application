@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { ENTRY_RIGHTS, isEntryRight, type EntryRight } from '@/lib/factory/entryRights';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Factory "who does what" (user 04-12-2026): Satya keeps the people list (people master; a new person waits for Puja's
 // approval) and ticks per person the entry types that person is RESPONSIBLE for. Nobody is blocked from making an
@@ -128,7 +129,8 @@ export async function missingEntries(people: FactoryPerson[]): Promise<MissingEn
       'INDENT_APPROVAL',
       d.reduce((t, x) => t + Math.max(0, x.lines - x.done), 0),
       `${d.length} draft indent(s): part-list lines not approved`,
-      d.filter((x) => x.lines > x.done).map((x) => ({ label: x.poNumber, href: `/orders/${x.orderId}?tab=indent#validate-lines` })),
+      // Rule 241: the factory names the order by its works order no.
+      d.filter((x) => x.lines > x.done).map((x) => ({ label: worksOrderNo(x.orderId), href: `/orders/${x.orderId}?tab=indent#validate-lines` })),
     );
   } catch {}
   // TC: receipts saved with "TC not received".

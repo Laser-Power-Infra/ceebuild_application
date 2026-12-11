@@ -5,6 +5,7 @@ import { autoMapEntriesAction, mapManualEntryAction, unmappedEntriesAction } fro
 import { can } from '@/lib/auth/permissions';
 import type { UnmappedEntry } from '../dailyPlanTypes';
 import { KantaRecordCell } from '@/modules/factory/ui/KantaSlips';
+import { maskOrderRefs, worksOrderNo } from '@/lib/orders/worksOrder';
 
 // "Other / Manual – to be mapped" (Puja 30-11 msg 3, interim rule): entries typed with order + mark +
 // length before the order's BOM / card was in the app. Each is assigned to a released card line (booked
@@ -61,7 +62,7 @@ export function MapEntriesPage({ role, showOldEntries = true }: { role: string; 
             <b>#{e.id}</b>
             <span>{e.date} shift {e.shift ?? '–'}</span>
             <span>{e.machineCode} · {e.operation}</span>
-            <span className="font-semibold">{e.poNumber ?? 'no order'}</span>
+            <span className="font-semibold">{e.orderId ? worksOrderNo(e.orderId) : 'no order'}</span>
             <span>mark <b>{e.manualMarkNo ?? '–'}</b> · {e.lengthMm ?? '–'} mm · {e.sectionKey ?? ''}</span>
             <span><b>{e.qty}</b> pcs</span>
             <span className="text-slate-500">{e.operatorName ? `operator ${e.operatorName} · ` : ''}by {e.enteredBy}</span>
@@ -69,16 +70,16 @@ export function MapEntriesPage({ role, showOldEntries = true }: { role: string; 
             {/* Rule 218: the entry's kanta slips next to its photo (+ attach later). */}
             <KantaRecordCell stage="PRODUCTION" refKind="PRODUCTION_ENTRY" refId={e.id} canEdit={can(role, 'productionEntry.edit')} title={`Kanta slips – entry #${e.id}`} />
           </div>
-          {e.remark && <div className="text-xs text-slate-600">{e.remark}</div>}
+          {e.remark && <div className="text-xs text-slate-600">{maskOrderRefs(e.remark, { poNumber: e.poNumber }, e.orderId) /* party-ok: a typed PO is shown as the WO no. */}</div>}
           {e.suggestion && <div className="text-xs text-blue-800">BOM: {e.suggestion}</div>}
-          {e.orderId && !e.bomLoaded && <div className="text-xs font-semibold text-amber-700">BOM of {e.poNumber} not loaded yet – load it, then map.</div>}
+          {e.orderId && !e.bomLoaded && <div className="text-xs font-semibold text-amber-700">BOM of {worksOrderNo(e.orderId)} not loaded yet – load it, then map.</div>}
           {canEdit && (e.cardLines.length > 0 || e.bomLines.length > 0) && (
             <div className="mt-2 flex flex-wrap gap-2">
               <select className="h-10 min-w-0 flex-1 rounded border px-2" value={pick[e.id] ?? ''} onChange={(x) => setPick((p) => ({ ...p, [e.id]: x.target.value }))}>
                 <option value="">{e.cardLines[0] ? 'Best match: card line below' : 'Choose'}</option>
                 {e.cardLines.length > 0 && (
                   <optgroup label="Card line (released) – booked on the card">
-                    {e.cardLines.map((c) => <option key={c.cardLineId} value={`C${c.cardLineId}`}>{c.cardNo} · {c.poNumber} · {c.markNo} · {c.sectionLabel} {c.cutLengthMm} mm · planned {c.planned} ({c.why})</option>)}
+                    {e.cardLines.map((c) => <option key={c.cardLineId} value={`C${c.cardLineId}`}>{c.cardNo} · {worksOrderNo(c.orderId)} · {c.markNo} · {c.sectionLabel} {c.cutLengthMm} mm · planned {c.planned} ({c.why})</option>)}
                   </optgroup>
                 )}
                 {e.bomLines.length > 0 && (

@@ -5,6 +5,7 @@ import { setProposedVendorAction } from '@/app/actions/dailyPlan';
 import type { DraftBomInfo } from '../dailyPlanTypes';
 import { BomIssueTable, ValidateBom } from './ReceiptPlan';
 import { ProvisionalTag } from '@/modules/orders/ui/ProvisionalTag';
+import { factoryOrderHref, parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 import {
   SECTION_TYPES, SM_NO_FILTERS, SM_STATUS_LABEL, scrapTone, smFilter, smTotals, vendorOf,
   type PlanTab, type SectionType, type SmFilters, type SmRow,
@@ -13,6 +14,7 @@ import {
 // Daily Plan board (user 04-12-2026): ONE filter bar for the page and ONE table with 4 tabs – Plan now / Ordered –
 // awaiting / Missing – raise indent / BOM not validated. Default sort: order due date, then open kg (largest);
 // clicking a header re-sorts (third click = default again).
+// Rule 241 (Puja 11-12-2026): orders by works order no. WO-<id> only – no client PO, client filter or client column.
 
 export type BoardTab = PlanTab | 'BOM';
 export type DraftBomRow = DraftBomInfo;
@@ -24,14 +26,16 @@ const dmy = (s: string | null) => (s ? s.split('-').reverse().join('-') : '–')
 const TAB_LABEL: Record<BoardTab, string> = { PLAN: 'Plan now', AWAITING: 'Ordered – awaiting', MISSING: 'Missing – raise indent', BOM: 'BOM not validated' };
 const TAB_CLS: Record<BoardTab, string> = { PLAN: 'border-emerald-600 text-emerald-800', AWAITING: 'border-blue-600 text-blue-800', MISSING: 'border-rose-600 text-rose-800', BOM: 'border-slate-500 text-slate-700' };
 
-/** Rows after the page filter bar (draft-BOM rows: order, client and search only). */
+/** Rows after the page filter bar (draft-BOM rows: order and search only). */
 export function filterRows(rows: SmRow[], f: BoardFilters): SmRow[] {
   return smFilter(rows, { ...SM_NO_FILTERS, ...f });
 }
 export function filterDrafts(rows: DraftBomRow[], f: BoardFilters): DraftBomRow[] {
   const q = f.q.trim().toUpperCase().replace(/\s+/g, '');
+  const wo = parseWorksOrderNo(f.q);
   if (f.types.length || f.vendors.length) return [];
-  return rows.filter((r) => (!f.orders.length || f.orders.includes(r.orderId)) && (!f.client || r.client === f.client) && (!q || r.poNumber.toUpperCase().replace(/\s+/g, '').includes(q)));
+  // A typed works order no. (WO-29) = that order; other text still matches the order's PO (never shown).
+  return rows.filter((r) => (!f.orders.length || f.orders.includes(r.orderId)) && (!q || (wo ? r.orderId === wo : r.poNumber.toUpperCase().replace(/\s+/g, '').includes(q)))); // party-ok: search match only, not rendered
 }
 const byDue = (a: { deliveryDue: string | null }, b: { deliveryDue: string | null }) => (a.deliveryDue ?? '9999').localeCompare(b.deliveryDue ?? '9999');
 export const boardDefaultSort = (a: SmRow, b: SmRow) => byDue(a, b) || (b.openKg ?? 0) - (a.openKg ?? 0) || a.section.localeCompare(b.section);
@@ -55,20 +59,16 @@ function Multi<T extends string | number>({ label, options, value, onChange }: {
 
 /** The page's one filter bar. */
 export function PlanFilterBar({ rows, drafts, f, setF, shown, total }: { rows: SmRow[]; drafts: DraftBomRow[]; f: BoardFilters; setF: (f: BoardFilters) => void; shown: number; total: number }) {
-  const orders = useMemo(() => [...new Map([...rows, ...drafts].map((r) => [r.orderId, r.poNumber])).entries()].sort((a, b) => a[1].localeCompare(b[1])), [rows, drafts]);
-  const clients = useMemo(() => [...new Set([...rows, ...drafts].map((r) => r.client).filter((c): c is string => !!c))].sort(), [rows, drafts]);
+  const orders = useMemo(() => [...new Set([...rows, ...drafts].map((r) => r.orderId))].sort((a, b) => a - b).map((id) => [id, worksOrderNo(id)] as const), [rows, drafts]);
   const vendors = useMemo(() => [...new Set(rows.filter((r) => r.tab !== 'PLAN').map(vendorOf))].sort(), [rows]);
   const filtered = JSON.stringify(f) !== JSON.stringify(NO_FILTERS);
   return (
     <div className="flex flex-wrap items-center gap-2 rounded border bg-white p-2">
       <Multi label="Order" options={orders.map(([v, l]) => ({ v, l }))} value={f.orders} onChange={(orders) => setF({ ...f, orders })} />
-      <select className="h-9 rounded border border-slate-300 bg-white px-1 text-xs" value={f.client} onChange={(e) => setF({ ...f, client: e.target.value })}>
-        <option value="">Client: all</option>
-        {clients.map((c) => <option key={c} value={c}>{c}</option>)}
-      </select>
+
       <Multi<SectionType> label="Section type" options={SECTION_TYPES.map((t) => ({ v: t, l: t }))} value={f.types} onChange={(types) => setF({ ...f, types })} />
       <Multi label="Ordered to / proposed" options={vendors.map((v) => ({ v, l: v }))} value={f.vendors} onChange={(vendors) => setF({ ...f, vendors })} />
-      <input className="h-9 w-52 rounded border border-slate-300 bg-white px-2 text-xs" placeholder="Search section or order no." value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
+      <input className="h-9 w-52 rounded border border-slate-300 bg-white px-2 text-xs" placeholder="Search section or WO no. (WO-29)" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
       <span className="text-xs text-slate-700"><b>{shown}</b> of {total} rows</span>
       {filtered && <button className="text-xs text-blue-700 underline" onClick={() => setF(NO_FILTERS)}>Clear filters</button>}
     </div>
@@ -110,7 +110,7 @@ export function PlanTabs({ rows, drafts, tab, setTab, admin, vendorChoices, onAd
 
   const base: Col[] = [
     { key: 'section', label: 'Section', sort: (a, b) => a.section.localeCompare(b.section), cell: (r) => <><b>{r.section}</b><div className="text-slate-500">{r.type}</div></> },
-    { key: 'order', label: 'Order', sort: (a, b) => a.poNumber.localeCompare(b.poNumber), cell: (r) => <><a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a><ProvisionalTag po={r.poNumber} />{r.client && <div className="max-w-[12rem] truncate text-slate-500">{r.client}</div>}</> },
+    { key: 'order', label: 'Works order', sort: (a, b) => a.orderId - b.orderId, cell: (r) => <><a className="text-blue-700 underline" href={factoryOrderHref(r.orderId)}>{worksOrderNo(r.orderId)}</a><ProvisionalTag /* party-ok: provisional check only, the PO is not shown */ po={r.poNumber} /></> },
     { key: 'due', label: 'Due', sort: byDue, cell: (r) => dmy(r.deliveryDue) },
     { key: 'pcs', label: 'Open pcs', sort: (a, b) => a.openPieces - b.openPieces, cell: (r) => r.openPieces },
     { key: 'kg', label: 'Open kg', sort: (a, b) => (a.openKg ?? 0) - (b.openKg ?? 0), cell: (r) => kg(r.openKg) },
@@ -186,25 +186,24 @@ export function PlanTabs({ rows, drafts, tab, setTab, admin, vendorChoices, onAd
       <div className="overflow-x-auto">
         {tab === 'BOM' ? (
           <table className="w-full text-xs">
-            <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">Order</th><th className="p-1">Client</th><th className="p-1">Due</th><th className="p-1">BOM kg</th><th className="p-1">Why not validated</th><th className="p-1">Action</th></tr></thead>
+            <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">Works order</th><th className="p-1">Due</th><th className="p-1">BOM kg</th><th className="p-1">Why not validated</th><th className="p-1">Action</th></tr></thead>
             <tbody>
               {drafted.map((d) => (
                 <Fragment key={d.orderId}>
                   <tr className="border-t align-top">
-                    <td className="p-1 font-semibold">{d.poNumber}</td>
-                    <td className="p-1">{d.client ?? '–'}</td>
+                    <td className="p-1 font-semibold">{worksOrderNo(d.orderId)}</td>
                     <td className="p-1">{dmy(d.deliveryDue)}</td>
                     <td className="p-1">{kg(d.kg)}</td>
                     <td className="p-1">
                       {d.flaggedRows ? <span className="font-semibold text-rose-700">Draft – {d.flaggedRows} row(s) with issues</span> : <span>Draft – no issue, ready to validate</span>}
                       {d.flaggedRows > 0 && <button className="ml-1 text-blue-700 underline" onClick={() => setOpenBom((x) => ({ ...x, [d.orderId]: !x[d.orderId] }))}>{openBom[d.orderId] ? 'hide rows' : 'show rows'}</button>}
                     </td>
-                    <td className="p-1"><ValidateBom orderId={d.orderId} uploadId={d.uploadId} flaggedRows={d.flaggedRows} admin={admin} onDone={(ok, t) => onBomValidated?.(`${d.poNumber}: ${t}`, ok)} /></td>
+                    <td className="p-1"><ValidateBom orderId={d.orderId} uploadId={d.uploadId} flaggedRows={d.flaggedRows} admin={admin} onDone={(ok, t) => onBomValidated?.(`${worksOrderNo(d.orderId)}: ${t}`, ok)} /></td>
                   </tr>
-                  {openBom[d.orderId] && <tr><td colSpan={6} className="p-1"><BomIssueTable rows={d.issues} more={d.flaggedRows - d.issues.length} /></td></tr>}
+                  {openBom[d.orderId] && <tr><td colSpan={5} className="p-1"><BomIssueTable rows={d.issues} more={d.flaggedRows - d.issues.length} /></td></tr>}
                 </Fragment>
               ))}
-              {!drafted.length && <tr><td colSpan={6} className="p-2 text-slate-500">No order with a draft BOM.</td></tr>}
+              {!drafted.length && <tr><td colSpan={5} className="p-2 text-slate-500">No order with a draft BOM.</td></tr>}
             </tbody>
           </table>
         ) : (

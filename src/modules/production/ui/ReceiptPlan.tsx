@@ -10,6 +10,7 @@ import { patternText } from '@/lib/planning/dailyPlan';
 import type { BomIssueRow, LotDecisionRow, ReceiptPlanPreview } from '../dailyPlanTypes';
 import { McTag } from '@/modules/orders/ui/McTag';
 import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 import { NO_CUT_FILTER, cutFilterOn, cutMatch, cutMatchAny, sectionOnly, shownOf, type CutFilter, type CutRow } from '@/lib/factory/cutFilter';
 
 // Plan from received material (Puja 06-12-2026): vendor + receipt dates -> one combined plan, order-wise cards for
@@ -176,7 +177,7 @@ export function ReceiptPlanPanel({
             <tbody>
               {shownLots.map((l) => (
                 <tr key={l.lotId} className={`border-t ${l.cls === 'WAITING' ? 'bg-amber-50' : l.cls === 'REJECTED' ? 'bg-rose-50 text-slate-500' : ''}`}>
-                  <td className="p-1">{l.receiptNo}</td><td>{dmy(l.receiptDate)}</td><td>{l.poNumber}</td><td>{l.section}</td><td>{l.orderedLengthMm} / {l.measuredLengthMm}</td><td>{l.nos}</td><td>{l.lengthStatus}</td>
+                  <td className="p-1">{l.receiptNo}</td><td>{dmy(l.receiptDate)}</td><td>{worksOrderNo(l.orderId)}</td><td>{l.section}</td><td>{l.orderedLengthMm} / {l.measuredLengthMm}</td><td>{l.nos}</td><td>{l.lengthStatus}</td>
                   <td>{l.cls === 'WAITING' ? <span className="font-semibold text-amber-800">{l.decision} – decide in Flags to Puja</span> : l.decision}</td><td>{l.shares}</td>
                 </tr>
               ))}
@@ -192,7 +193,7 @@ export function ReceiptPlanPanel({
             {pv.orders.map((o) => (
               <Fragment key={o.orderId}>
                 <tr className="border-t align-top">
-                  <td className="p-1"><a className="font-semibold text-blue-700 underline" href={`/orders/${o.orderId}`}>{o.poNumber}</a><BomChip orderId={o.orderId} className="ml-1" /><div className="text-slate-500">{o.client ?? ''}{o.deliveryDue ? ` · due ${dmy(o.deliveryDue)}` : ''}</div><McTag mc={mc.get(o.orderId)} orderId={o.orderId} /></td>
+                  <td className="p-1"><a className="font-semibold text-blue-700 underline" href={factoryOrderHref(o.orderId)}>{worksOrderNo(o.orderId)}</a><BomChip orderId={o.orderId} className="ml-1" /><div className="text-slate-500">{o.deliveryDue ? `due ${dmy(o.deliveryDue)}` : ''}</div><McTag mc={mc.get(o.orderId)} orderId={o.orderId} /></td>
                   <td>{o.priority}</td>
                   <td>{o.role === 'RECEIPT' ? 'Material came for it' : o.role === 'OFFCUT' ? 'Offcut use (MC received, no indent yet)' : 'Approved by Puja'}</td>
                   <td>
@@ -200,7 +201,7 @@ export function ReceiptPlanPanel({
                       <>
                         <span className="rounded bg-amber-100 px-1 font-semibold text-amber-900">Provisional – {o.bomStatus === 'NONE' ? 'no BOM' : o.flaggedRows ? `Draft, ${o.flaggedRows} row(s) with issues` : 'Draft'}</span>
                         {o.flaggedRows > 0 && <button className="ml-1 text-blue-700 underline" onClick={() => setOpen((x) => ({ ...x, [o.orderId]: !x[o.orderId] }))}>{open[o.orderId] ? 'hide issues' : 'show issues'}</button>}
-                        <div className="mt-1"><ValidateBom orderId={o.orderId} uploadId={o.uploadId} flaggedRows={o.flaggedRows} admin={admin} onDone={(ok, t) => (msg(ok ? 'green' : 'red', `${o.poNumber}: ${t}`), ok && (refreshBomStatus(o.orderId), load()))} /></div>
+                        <div className="mt-1"><ValidateBom orderId={o.orderId} uploadId={o.uploadId} flaggedRows={o.flaggedRows} admin={admin} onDone={(ok, t) => (msg(ok ? 'green' : 'red', `${worksOrderNo(o.orderId)}: ${t}`), ok && (refreshBomStatus(o.orderId), load()))} /></div>
                         <div className="text-amber-800">Validate BOM to make cards</div>
                       </>
                     ) : <span className="text-green-700">✓ Correct</span>}
@@ -227,7 +228,7 @@ export function ReceiptPlanPanel({
           {shownGroups.map((g) => (
             <div key={g.key} className={`rounded border p-2 ${g.provisional ? 'border-amber-300 bg-amber-50' : 'border-slate-200'}`}>
               <div className="text-xs">
-                <b>{g.poNumber}</b> · {g.sectionLabel} · bar {g.barLengthMm} mm · {g.bars} bar(s) · {g.pieces} pcs · {kg(g.kg)} kg · scrap {g.scrapPct}%
+                <b>{worksOrderNo(g.orderId)}</b> · {g.sectionLabel} · bar {g.barLengthMm} mm · {g.bars} bar(s) · {g.pieces} pcs · {kg(g.kg)} kg · scrap {g.scrapPct}%
                 {g.provisional && <b className="ml-2 text-amber-800">Provisional – no card until the BOM is validated</b>}
               </div>
               <div className="text-xs text-slate-700">{g.patterns.map((p, k) => <span key={k} className="mr-3">{p.bars} bar(s) [{patternText(p.cuts)}] scrap {p.scrapPct}%</span>)}</div>
@@ -235,7 +236,7 @@ export function ReceiptPlanPanel({
                 <tbody>
                   {g.lines.map((l, k) => (
                     <tr key={k} className="border-t">
-                      <td className="p-1">{l.poNumber}</td><td className="font-semibold">{l.markNo}</td><td>{l.lengthMm} mm</td><td>{l.pcs} pcs</td><td>{kg(l.kg)} kg</td>
+                      <td className="p-1">{worksOrderNo(l.orderId)}</td><td className="font-semibold">{l.markNo}</td><td>{l.lengthMm} mm</td><td>{l.pcs} pcs</td><td>{kg(l.kg)} kg</td>
                       <td className="text-violet-800">{l.tag ?? ''}</td>
                     </tr>
                   ))}
@@ -257,7 +258,7 @@ export function ReceiptPlanPanel({
             <tbody>
               {shownNeeds.map((n, k) => (
                 <tr key={k} className="border-t align-top">
-                  <td className="p-1">{n.poNumber}</td><td>{n.sectionLabel} · {n.barLengthMm} mm</td><td>{n.bars}</td>
+                  <td className="p-1">{worksOrderNo(n.orderId)}</td><td>{n.sectionLabel} · {n.barLengthMm} mm</td><td>{n.bars}</td>
                   <td>{n.marks.map((m) => `${m.markNo} × ${m.pcs}`).join(', ')}</td><td>{n.pcs}</td><td>{kg(n.kg)}</td>
                 </tr>
               ))}
@@ -297,13 +298,13 @@ export function LotDecisions({ rows, admin, onDone }: { rows: LotDecisionRow[]; 
             {rows.map((r) => (
               <tr key={r.lotId} className="border-t align-top">
                 <td className="p-1">{r.receiptNo}<div className="text-slate-500">{dmy(r.receiptDate)} · {r.supplier ?? '–'}</div></td>
-                <td><a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a> <BomChip orderId={r.orderId} /></td>
+                <td><a className="text-blue-700 underline" href={factoryOrderHref(r.orderId)}>{worksOrderNo(r.orderId)}</a> <BomChip orderId={r.orderId} /></td>
                 <td>{r.section}</td>
                 <td>{r.orderedLengthMm} / <b>{r.measuredLengthMm}</b></td>
                 <td>{r.nos}</td>
                 <td>{kg(r.wtKg)}</td>
                 <td className={r.lengthStatus === 'OK' ? '' : 'font-semibold text-amber-800'}>{r.lengthStatus} · {r.decision}{r.reason && <div className="font-normal text-slate-500">{r.reason}</div>}</td>
-                <td>{r.fits.length ? r.fits.map((f) => `${f.poNumber} ${f.markNo} ${f.lengthMm} mm × ${f.perBar}/bar (${f.wastePct}% waste)`).join('; ') : '–'}</td>
+                <td>{r.fits.length ? r.fits.map((f) => `${worksOrderNo(f.orderId)} ${f.markNo} ${f.lengthMm} mm × ${f.perBar}/bar (${f.wastePct}% waste)`).join('; ') : '–'}</td>
                 <td className="whitespace-nowrap">
                   {admin ? (
                     <>

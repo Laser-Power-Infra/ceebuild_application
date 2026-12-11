@@ -10,18 +10,22 @@ import { SectionReleaseShell } from './SectionReleaseShell';
 import { prisma } from '@/lib/prisma';
 import { orderMcMap } from '@/modules/orders/server/mfgClearance';
 import { McTag } from '@/modules/orders/ui/McTag';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 
-/** Manufacturing clearance (Puja 10-12-2026): the picked order's MC, else every live order with a BOM (MC pending first). */
+/**
+ * Manufacturing clearance (Puja 10-12-2026): the picked order's MC, else every live order with a BOM (MC pending first).
+ * Orders by works order no. WO-<id> (rule 241, Puja 11-12-2026).
+ */
 async function McBlock({ orderId }: { orderId: number | null }) {
   const orders = await prisma.order
-    .findMany({ where: orderId ? { id: orderId } : { cancelStatus: null, bomUploads: { some: {} } }, select: { id: true, poNumber: true }, orderBy: { id: 'desc' } })
-    .catch(() => [] as { id: number; poNumber: string }[]);
+    .findMany({ where: orderId ? { id: orderId } : { cancelStatus: null, bomUploads: { some: {} } }, select: { id: true }, orderBy: { id: 'desc' } })
+    .catch(() => [] as { id: number }[]);
   if (!orders.length) return null;
   const mc = await orderMcMap(orders.map((o) => o.id));
   if (orderId)
     return (
       <p className="mb-2 text-xs">
-        Manufacturing clearance – {orders[0].poNumber}: <McTag mc={mc.get(orderId)} orderId={orderId} />
+        Manufacturing clearance – {worksOrderNo(orders[0].id)}: <McTag mc={mc.get(orderId)} orderId={orderId} />
       </p>
     );
   const rank = (id: number) => (mc.get(id)?.state === 'PENDING' ? 0 : mc.get(id)?.state === 'TO_CONFIRM' ? 1 : 2);
@@ -35,7 +39,7 @@ async function McBlock({ orderId }: { orderId: number | null }) {
       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
         {sorted.map((o) => (
           <span key={o.id} className="whitespace-nowrap">
-            <a className="text-blue-700 underline" href={`/orders/${o.id}`}>{o.poNumber}</a> <McTag mc={mc.get(o.id)} orderId={o.id} />
+            <a className="text-blue-700 underline" href={factoryOrderHref(o.id)}>{worksOrderNo(o.id)}</a> <McTag mc={mc.get(o.id)} orderId={o.id} />
           </span>
         ))}
       </div>

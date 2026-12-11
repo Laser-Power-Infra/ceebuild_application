@@ -871,6 +871,8 @@ const LOT_SPEC: TableSpec = {
   fields: {
     id: { text: sql`l.id::text`, raw: sql`l.id`, kind: 'number', searchable: false },
     orderId: { text: sql`r.order_id::text`, raw: sql`r.order_id`, kind: 'number', searchable: false },
+    // Works order no. (rule 241): the factory screen searches "WO-29"; the column shows it from orderId.
+    wo: txt(sql`('WO-' || r.order_id::text)`),
     poNumber: txt(sql`o.po_number`),
     client: txt(CLIENT_LABEL_SQL),
     receiptNo: txt(sql`r.receipt_no`),

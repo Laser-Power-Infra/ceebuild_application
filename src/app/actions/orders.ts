@@ -5,7 +5,8 @@ import { prisma } from '@/lib/prisma';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { ADMIN_ROLES } from '@/lib/auth/server';
 import { currentRole, moneySafeOrder, withoutMoney } from '@/lib/useCanEdit';
-import { ordersScopeFor } from '@/lib/auth/permissions';
+import { isFactoryLogin, ordersScopeFor } from '@/lib/auth/permissions';
+import { factoryOrderView } from '@/lib/orders/worksOrder';
 import { orderSectionCounts } from '@/modules/orders/server/sectionCounts';
 import { getOrder, listOrders, listOrdersFacet, searchDockets } from '@/modules/orders/server/query';
 import { createOrder, changeOrderDocket, deleteOrder, updateOrderTerms, cancelOrder, reopenOrder, setCancelledMt } from '@/modules/orders/server/mutations';
@@ -28,7 +29,11 @@ export async function orderSectionCountsAction(id: unknown) {
 }
 
 export async function getOrderAction(id: unknown) {
-  return read(async () => moneySafeOrder(await getOrder(toId(id, 'order'))));
+  // Rule 241: a Factory / QC login gets the order as its works order no. (no party fields), as on the order page.
+  return read(async () => {
+    const o = await moneySafeOrder(await getOrder(toId(id, 'order')));
+    return o && isFactoryLogin(await currentRole()) ? factoryOrderView(o) : o;
+  });
 }
 
 export async function searchDocketsAction(q: unknown) {

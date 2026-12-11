@@ -7,6 +7,8 @@
  * "cut – free" stock and can be mapped later from the same button. Pure.
  */
 
+import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
+
 export const AUTO_RULE_NOTE = 'Auto – within Puja rules';
 
 export interface FlagPieces {
@@ -56,11 +58,13 @@ export function suggest(f: FlagPieces, lines: CandidateLine[]): (CandidateLine &
     .sort((a, b) => a.rank - b.rank || b.balance - a.balance || a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
 }
 
-/** Search by order no., client or state (e.g. "Assam"). Empty query = everything. */
-export function matchesQuery(l: Pick<CandidateLine, 'poNumber' | 'client' | 'state' | 'markNo'>, q: string): boolean {
+/** Search by works order no. (WO-29, rule 241), PO no., client or state (e.g. "Assam") – the factory dialog shows only the WO no. Empty query = everything. */
+export function matchesQuery(l: Pick<CandidateLine, 'poNumber' | 'client' | 'state' | 'markNo'> & { orderId?: number | null }, q: string): boolean {
   const t = q.trim().toLowerCase();
   if (!t) return true;
-  return [l.poNumber, l.client, l.state, l.markNo].some((x) => String(x ?? '').toLowerCase().includes(t));
+  const wo = parseWorksOrderNo(q);
+  if (wo) return l.orderId === wo;
+  return [l.orderId ? worksOrderNo(l.orderId) : null, l.poNumber, l.client, l.state, l.markNo].some((x) => String(x ?? '').toLowerCase().includes(t));
 }
 
 /** Auto within Puja's rules, else the reason it waits for Admin. */

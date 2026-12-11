@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { lotIdsInText } from '@/lib/registers/galvRmTrail';
 import { markKey, parseTrailQuery, stageColumns, trailScope, TRAIL_BASIS_LABEL, type ScopeLine, type ScopeLot, type TrailBasis } from '@/lib/stores/materialTrail';
 import { num, ymd } from './common';
+import { parseWorksOrderNo } from '@/lib/orders/worksOrder';
 
 /**
  * Material trail (backlog 3.2, Puja 08/09-12-2026): heat no. / RM lot / mark / PO -> RM receipt lot -> bars to orders
@@ -36,8 +37,10 @@ export async function materialTrail(q: string | null | undefined) {
   const like = { contains: query.text, mode: 'insensitive' as const };
   const notes: string[] = [];
 
-  // 1. Orders by PO no., their allocated lots, then the lots (heat no. / lot id / receipt / invoice / order).
-  const poOrders = await prisma.order.findMany({ where: { poNumber: like }, select: { id: true }, take: 10 });
+  // 1. Orders by PO no. or works order no. (WO-29, rule 241), their allocated lots, then the lots (heat no. / lot id /
+  // receipt / invoice / order).
+  const woId = parseWorksOrderNo(query.text);
+  const poOrders = await prisma.order.findMany({ where: { OR: [{ poNumber: like }, ...(woId ? [{ id: woId }] : [])] }, select: { id: true }, take: 10 });
   const poOrderIds = poOrders.map((o) => o.id);
   const allocLotsOfPo = poOrderIds.length
     ? await prisma.$queryRaw<{ lot_id: number }[]>(sql`SELECT DISTINCT lot_id FROM rm_lot_allocations WHERE active AND order_id IN (${Prisma.join(poOrderIds)})`).catch(() => [])

@@ -9,6 +9,7 @@ import { binBalance, cardState, checkOrderMarkStage, checkReceive, checkSend, co
 import { getPlanSettings } from '@/modules/settings/server';
 import { audit, type Tx } from '@/modules/rm/server/common';
 import type { BinMoveView, ChallanView, KeywayBin, MarkOutsideRow, OutsideCardView, PartyBalance, ProcessRow } from '../types';
+import { maskOrderRefs, parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Outside job-work card (Puja 01-12-2026): threading is not done at Ceebuild. Threaded marks go to the
 // G.M. Dalui unit (Wasim) on a card after cutting: order + mark, part drawing, thread size / pitch /
@@ -363,7 +364,9 @@ export async function listCards(f: { status?: string; orderId?: number | null; q
   if (f.id) where.id = f.id;
   if (f.status === 'OPEN') where.status = 'OPEN';
   if (f.orderId) where.orderId = f.orderId;
-  if (f.q?.trim()) where.OR = [{ cardNo: { contains: f.q.trim(), mode: 'insensitive' } }, { markNo: { contains: f.q.trim(), mode: 'insensitive' } }, { poNumber: { contains: f.q.trim(), mode: 'insensitive' } }];
+  // Rule 241: the works order no. (WO-29) finds the order's cards too.
+  const wo = parseWorksOrderNo(f.q);
+  if (f.q?.trim()) where.OR = [{ cardNo: { contains: f.q.trim(), mode: 'insensitive' } }, { markNo: { contains: f.q.trim(), mode: 'insensitive' } }, { poNumber: { contains: f.q.trim(), mode: 'insensitive' } }, ...(wo ? [{ orderId: wo }] : [])];
   const [rows, procs] = await Promise.all([
     prisma.outsideJobCard.findMany({ where, orderBy: { id: 'desc' }, take: 500, include: { challanLines: { include: { challan: true }, orderBy: { id: 'asc' } } } }),
     prisma.outsideProcess.findMany(),
@@ -520,6 +523,7 @@ function challanView(c: Prisma.OutsideChallanGetPayload<{ include: { lines: { in
     createdBy: c.createdByName,
     lines: c.lines.map((l) => ({
       cardNo: l.card?.cardNo ?? null,
+      orderId: l.card?.orderId ?? null,
       poNumber: l.card?.poNumber ?? null,
       markNo: l.card?.markNo ?? null,
       description: l.card
@@ -577,6 +581,9 @@ export async function keywayBin(): Promise<KeywayBin> {
   const [moves, proc] = await Promise.all([prisma.keywayBinMove.findMany({ orderBy: { id: 'desc' }, include: { challan: { select: { challanNo: true } } } }), processOf(prisma, KEYWAY_BIN).catch(() => null)]);
   const bal = binBalance(moves.map((m) => ({ direction: m.direction, sectionKey: m.sectionKey, pieces: m.pieces, weightKg: num(m.weightKg) })));
   const labels = new Map(moves.map((m) => [m.sectionKey, m.sectionLabel ?? m.sectionKey]));
+  // Rule 241: refs saved before 11-12-2026 ("Card X / <PO> mark") shown with the works order no.
+  const pos = moves.some((m) => m.ref) ? await prisma.order.findMany({ select: { id: true, poNumber: true } }).catch(() => []) : [];
+  const woRef = (s: string | null) => (s ? pos.reduce((t, o) => (o.poNumber && t.includes(o.poNumber) ? maskOrderRefs(t, { poNumber: o.poNumber }, o.id) : t), s) : s);
   const rows = [...bal.entries()].filter(([, b]) => b.pieces !== 0 || b.kg !== 0).map(([k, b]) => ({ sectionKey: k, sectionLabel: labels.get(k) ?? k, pieces: b.pieces, kg: b.kg })).sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel));
   return {
     label: proc?.label ?? 'Square bar – keyway (G.M. Dalui)',
@@ -584,7 +591,7 @@ export async function keywayBin(): Promise<KeywayBin> {
     rows,
     totalPieces: rows.reduce((a, r) => a + r.pieces, 0),
     totalKg: r3(rows.reduce((a, r) => a + r.kg, 0)),
-    moves: moves.slice(0, 300).map((m): BinMoveView => ({ id: m.id, at: m.createdAt.toISOString(), direction: m.direction, sectionKey: m.sectionKey, sectionLabel: m.sectionLabel, lengthMm: m.lengthMm, pieces: m.pieces, kg: num(m.weightKg), source: m.source, ref: m.ref, challanNo: m.challan?.challanNo ?? null, by: m.createdByName })),
+    moves: moves.slice(0, 300).map((m): BinMoveView => ({ id: m.id, at: m.createdAt.toISOString(), direction: m.direction, sectionKey: m.sectionKey, sectionLabel: m.sectionLabel, lengthMm: m.lengthMm, pieces: m.pieces, kg: num(m.weightKg), source: m.source, ref: woRef(m.ref), challanNo: m.challan?.challanNo ?? null, by: m.createdByName })),
   };
 }
 
@@ -634,7 +641,7 @@ export async function recordCardOffcut(i: Record<string, unknown>, user: AuthUse
     const l = await tx.planCardLine.findUnique({ where: { id: cardLineId }, include: { card: { select: { cardNo: true, sectionKey: true, sectionLabel: true, barLengthMm: true } } } });
     if (!l) throw new UserError('Card line not found.');
     if (lengthMm >= l.card.barLengthMm) throw new UserError('The offcut cannot be as long as the bar.');
-    const ref = `Card ${l.card.cardNo} / ${l.poNumber} ${l.markNo}`;
+    const ref = `Card ${l.card.cardNo} / ${worksOrderNo(l.orderId)} ${l.markNo}`; // rule 241: the keyway bin is a factory record
     if (await isSquareSection(tx, l.card.sectionKey)) {
       const r = await addToBin(tx, { sectionKey: l.card.sectionKey, lengthMm, pieces, source: 'PRODUCTION_CARD', ref }, user);
       return { to: 'KEYWAY_BIN' as const, text: `${pieces} square bar piece(s) to the keyway bin (G.M. Dalui) – not scrap.`, kg: r.kg };

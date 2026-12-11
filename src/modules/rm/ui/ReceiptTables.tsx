@@ -9,6 +9,7 @@ import { Badge, type Tone } from './parts';
 import { FilterTable, type FtCol, type FtToggle } from './FilterTable';
 import { DECISION_TONE } from './LotMappingPanel';
 import { AllocatedTo, ReallocateButton } from './LotAllocation';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { EntryDeleteCell, useEntryDeleteStates } from '@/modules/stores/ui/EntryDelete';
 
 const LEN_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'red', OVER_TOL: 'amber' };
@@ -26,6 +27,7 @@ export function ReceiptLotsTable({
   onEdit,
   orderLabel,
   canRealloc = false,
+  factory = false,
   onChanged,
 }: {
   receipts: ReceiptView[];
@@ -34,6 +36,8 @@ export function ReceiptLotsTable({
   onEdit: (l: ReceiptLotView) => void;
   orderLabel: string;
   canRealloc?: boolean;
+  /** Rule 241: Factory / QC login – other orders by works order no. (WO-29), never the PO. */
+  factory?: boolean;
   onChanged?: () => void;
 }) {
   const rows: LotRow[] = receipts.flatMap((r) => r.lots.map((l) => ({ ...l, receipt: r })));
@@ -103,11 +107,11 @@ export function ReceiptLotsTable({
     {
       key: 'allocated',
       label: 'Allocated to',
-      value: (l) => (l.allocations ?? []).map((a) => `${a.orderId ? a.poNumber : 'Free stock'}: ${a.bars} bars (${a.basis})`).join('; ') || null,
+      value: (l) => (l.allocations ?? []).map((a) => `${a.orderId ? (factory ? worksOrderNo(a.orderId) : a.poNumber) : 'Free stock'}: ${a.bars} bars (${a.basis})`).join('; ') || null, // party-ok: office order page only (factory = WO no.)
       render: (l) => (
         <span className="flex flex-col gap-1">
-          <AllocatedTo allocations={l.allocations} />
-          {canRealloc && l.decision !== 'REJECTED' && l.decision !== 'DELETED' && <ReallocateButton lotId={l.id} label={`${l.receipt.receiptNo} · ${l.sectionLabel ?? l.sectionKey} ${l.measuredLengthMm} mm × ${l.nos}`} onDone={() => onChanged?.()} />}
+          <AllocatedTo allocations={l.allocations} factory={factory} />
+          {canRealloc && l.decision !== 'REJECTED' && l.decision !== 'DELETED' && <ReallocateButton lotId={l.id} label={`${l.receipt.receiptNo} · ${l.sectionLabel ?? l.sectionKey} ${l.measuredLengthMm} mm × ${l.nos}`} onDone={() => onChanged?.()} factory={factory} />}
         </span>
       ),
     },

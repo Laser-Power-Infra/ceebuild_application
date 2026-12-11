@@ -5,6 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import { getObject, s3Configured } from '@/lib/s3';
 import { getChallan, listCards } from './service';
 import { generatedPartPagePdf } from '@/modules/drawingValidation/server/service';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Outside job-work card PDF (part drawing appended) and the job-work / keyway challan PDF.
 // Documents go outside (G.M. Dalui): order / mark no. only, never our client's name, no money.
@@ -35,7 +36,8 @@ export async function outsideCardPdf(id: number): Promise<{ bytes: Uint8Array; f
     t(v, 190, y, 10);
     y -= 16;
   };
-  row('Order (PO) no.', c.poNumber);
+  // Rule 241 (Puja 11-12-2026): the card names the order by its works order no. – never the client PO.
+  row('Works order no.', worksOrderNo(c.orderId));
   row('Mark no.', c.markNo);
   if (c.prodCardNo) row('Production card', c.prodCardNo);
   row('Section / cut length', `${c.sectionLabel ?? '-'} / ${c.cutLengthMm ?? '-'} mm`);
@@ -113,10 +115,10 @@ export async function outsideChallanPdf(q: { id?: number | null; challanNo?: str
   t(`${c.direction === 'OUT' ? 'To' : 'From'}: ${c.partyName}${c.partyRef ? `   (party challan ${c.partyRef})` : ''}${c.vehicleNo ? `   Vehicle ${c.vehicleNo}` : ''}`, 30, y, 10);
   y -= 24;
   const cols = [30, 60, 150, 220, 470, 520];
-  ['#', 'Card', 'Order (PO)', 'Description', 'Qty', 'Kg'].forEach((h, k) => t(h, cols[k], y, 9, bold));
+  ['#', 'Card', 'Works order', 'Description', 'Qty', 'Kg'].forEach((h, k) => t(h, cols[k], y, 9, bold));
   c.lines.forEach((l, k) => {
     y -= 14;
-    [String(k + 1), l.cardNo ?? '-', (l.poNumber ?? '-').slice(0, 14), l.description.slice(0, 50), String(l.qty), l.kg === null ? '-' : String(l.kg)].forEach((v, j) => t(v, cols[j], y, 8));
+    [String(k + 1), l.cardNo ?? '-', l.orderId ? worksOrderNo(l.orderId) : '-', l.description.slice(0, 50), String(l.qty), l.kg === null ? '-' : String(l.kg)].forEach((v, j) => t(v, cols[j], y, 8));
   });
   y -= 18;
   t(`Total: ${c.lines.reduce((a, l) => a + l.qty, 0)} nos${c.lines.every((l) => l.kg !== null) ? `, ${Math.round(c.lines.reduce((a, l) => a + (l.kg ?? 0), 0) * 1000) / 1000} kg` : ''}`, 30, y, 10, bold);

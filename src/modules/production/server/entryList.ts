@@ -10,6 +10,7 @@ import { OPERATION_LABELS, type Operation } from '@/lib/planning/machines';
 import { bomLines, listDaily } from './dailyEntry';
 import { orderMarkStages } from './dailyPlan';
 import type { EntryList, EntryListRow, UnmappedEntry } from '../dailyPlanTypes';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Production entry list (Puja build guide 01-12-2026 msg 3, outputs): entries of a date range from the
 // card-based production_entry table, plus the earlier order-first daily entries (daily_production_entries)
@@ -163,7 +164,7 @@ export async function unmappedEntries(orderId: number | null): Promise<UnmappedE
       photoKey: e.photoKey,
       bomLoaded: e.orderId ? (boms.get(e.orderId)?.lines.length ?? 0) > 0 : false,
       suggestion: match?.note ?? null,
-      cardLines: ranked.map((c) => ({ cardLineId: c.cardLineId, cardNo: c.cardNo, poNumber: c.poNumber, markNo: c.markNo, cutLengthMm: c.cutLengthMm, sectionLabel: c.sectionLabel, planned: c.balance, why: c.why })),
+      cardLines: ranked.map((c) => ({ cardLineId: c.cardLineId, cardNo: c.cardNo, orderId: c.orderId, poNumber: c.poNumber, markNo: c.markNo, cutLengthMm: c.cutLengthMm, sectionLabel: c.sectionLabel, planned: c.balance, why: c.why })),
       bomLines: bomCands.map((b) => ({ bomLineId: b.id, markNo: b.markNo, section: b.section ?? b.sectionKey, lengthMm: b.lengthMm, qty: b.qty, suggested: b.id === match?.line?.id })),
     };
   });
@@ -216,7 +217,8 @@ export async function productionEntryLog(operations: string[] | null, limit = 50
   const L = new Map(lines.map((l) => [l.id, l]));
   const K = new Map(kgRows.map((k) => [k.id, k.kg]));
   const S = new Map(sm.map((x) => [x.sectionKey, x]));
-  const O = new Map(orders.map((o) => [o.id, o.poNumber]));
+  // Rule 241 (Puja 11-12-2026): the Stage entry log is a factory screen – orders by their works order no. only.
+  const O = new Map(orders.map((o) => [o.id, worksOrderNo(o.id)]));
   // Open indent line of each entry (user 05-12-2026: production auto-mapped to the open indents) – same order +
   // section, the bar length of the card, else the nearest indented length at or above the cut length.
   const indentLines = await prisma.rmIndentLine.findMany({
@@ -233,7 +235,9 @@ export async function productionEntryLog(operations: string[] | null, limit = 50
   // Rule 218: kanta slips attached to a production entry (Production Entry "+ kanta slip").
   const { kantaTextsByRef } = await import('@/modules/factory/server/kantaSlips');
   const KS = await kantaTextsByRef('PRODUCTION_ENTRY', es.map((e) => e.id));
-  const C = new Map(manual.map((m) => [m.id, [...m.cardLines.map((c) => ({ value: `C${c.cardLineId}`, label: `${c.poNumber} · ${c.markNo} · ${c.sectionLabel} × ${c.cutLengthMm} (${c.cardNo}) – ${c.why}` })), ...m.bomLines.map((b) => ({ value: `B${b.bomLineId}`, label: `BOM ${b.markNo} · ${b.section ?? ''} × ${b.lengthMm ?? '–'}${b.suggested ? ' (suggested)' : ''}` }))]]));
+  const candLines = manual.length ? await prisma.planCardLine.findMany({ where: { id: { in: manual.flatMap((m) => m.cardLines.map((c) => c.cardLineId)) } }, select: { id: true, orderId: true } }).catch(() => []) : [];
+  const candWo = new Map(candLines.map((c) => [c.id, worksOrderNo(c.orderId)]));
+  const C = new Map(manual.map((m) => [m.id, [...m.cardLines.map((c) => ({ value: `C${c.cardLineId}`, label: `${candWo.get(c.cardLineId) ?? '–'} · ${c.markNo} · ${c.sectionLabel} × ${c.cutLengthMm} (${c.cardNo}) – ${c.why}` })), ...m.bomLines.map((b) => ({ value: `B${b.bomLineId}`, label: `BOM ${b.markNo} · ${b.section ?? ''} × ${b.lengthMm ?? '–'}${b.suggested ? ' (suggested)' : ''}` }))]]));
   return es.map((e) => {
     const l = e.cardLineId ? L.get(e.cardLineId) : undefined;
     const secKey = l?.card.sectionKey ?? e.sectionKey;
@@ -242,7 +246,7 @@ export async function productionEntryLog(operations: string[] | null, limit = 50
     const unit = l?.unitWtKg ? Number(l.unitWtKg) : secKey && len && S.get(secKey) ? (len * Number(S.get(secKey)!.kgPerM)) / 1000 : null;
     const kg = K.get(e.id) ?? (unit !== null ? Math.round(e.qtyMade * unit * 1000) / 1000 : null);
     const status: import('@/lib/ui/entryLog').EntryStatus = l || e.mapStatus === 'MAPPED' ? 'MAPPED' : 'TO_BE_MAPPED';
-    const orderNo = l?.poNumber ?? (e.orderId ? (O.get(e.orderId) ?? null) : null);
+    const orderNo = l ? worksOrderNo(l.orderId) : e.orderId ? (O.get(e.orderId) ?? null) : null;
     return {
       id: `PE-${e.id}`,
       entryId: e.id,
@@ -260,7 +264,7 @@ export async function productionEntryLog(operations: string[] | null, limit = 50
       cardNo: l?.cardNo ?? null,
       mappedTo: (() => {
         const ind = indentOf(l?.orderId ?? e.orderId ?? null, secKey ?? null, l?.card.barLengthMm ?? null, len);
-        const base = l ? `${l.poNumber} · ${l.partCode ? `part ${l.partCode} · ` : ''}mark ${l.markNo}` : e.mapStatus === 'MAPPED' ? `${orderNo ?? ''} ${e.mapNote ?? ''}`.trim() : null;
+        const base = l ? `${worksOrderNo(l.orderId)} · ${l.partCode ? `part ${l.partCode} · ` : ''}mark ${l.markNo}` : e.mapStatus === 'MAPPED' ? `${orderNo ?? ''} ${e.mapNote ?? ''}`.trim() : null;
         return base ? `${base}${ind ? ` · ${ind}` : ' · no open indent line'}` : null;
       })(),
       remark: e.remark,

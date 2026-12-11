@@ -7,6 +7,7 @@ import { istClock } from '@/lib/factory/hourly';
 import { checkResult, samplePlan, samplePositions, sampleOk, type Reading, type SamplingRow } from '@/lib/factory/sampling';
 import { instrumentUsable } from '@/lib/qa/forms';
 import { d10, isoDate, logEdit, obj, optInt, reqNum, str } from '@/modules/registers/server/parse';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Random dimension checks (spec 7B): sample size per IS 2500 Pt 1 level II from the pieces processed (table in
 // `sampling_plan_rows`), the QAP quantum overrides; one marker dot per sampled piece, sample no. only here.
@@ -103,18 +104,14 @@ export async function listDimensionChecks(filter: { from?: string; to?: string; 
     orderBy: [{ checkDate: 'desc' }, { id: 'desc' }],
     take: 200,
   });
-  const orderIds = [...new Set(rows.map((r) => r.orderId).filter((x): x is number => !!x))];
   const machineIds = [...new Set(rows.map((r) => r.machineId).filter((x): x is number => !!x))];
-  const [orders, machines] = await Promise.all([
-    orderIds.length ? prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }) : [],
-    machineIds.length ? prisma.machine.findMany({ where: { id: { in: machineIds } }, select: { id: true, code: true } }) : [],
-  ]);
-  const po = new Map(orders.map((o) => [o.id, o.poNumber]));
+  const machines = machineIds.length ? await prisma.machine.findMany({ where: { id: { in: machineIds } }, select: { id: true, code: true } }) : [];
   const mc = new Map(machines.map((m) => [m.id, m.code]));
   return rows.map((r) => ({
     id: r.id,
     checkDate: d10(r.checkDate)!,
-    order: r.orderId ? (po.get(r.orderId) ?? `#${r.orderId}`) : null,
+    // Rule 241 (Puja 11-12-2026): a factory screen – the works order no. only, never the client PO.
+    order: r.orderId ? worksOrderNo(r.orderId) : null,
     machine: r.machineId ? (mc.get(r.machineId) ?? `#${r.machineId}`) : null,
     stage: r.stage,
     markNo: r.markNo,
@@ -142,10 +139,13 @@ export async function deleteDimensionCheck(id: number, reasonRaw: unknown, user:
   return { id };
 }
 
-/** Options for the form: live orders and active machines. */
+/** Options for the form: live orders (works order no. only, rule 241) and active machines. */
 export async function dimensionFormOptions() {
   const [orders, machines] = await Promise.all([
-    prisma.order.findMany({ orderBy: { id: 'desc' }, take: 300, select: { id: true, poNumber: true } }).catch(() => [] as { id: number; poNumber: string }[]),
+    prisma.order
+      .findMany({ orderBy: { id: 'desc' }, take: 300, select: { id: true } })
+      .then((l) => l.map((o) => ({ id: o.id, label: worksOrderNo(o.id) })))
+      .catch(() => [] as { id: number; label: string }[]),
     prisma.machine.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true } }),
   ]);
   return { orders, machines };

@@ -1,5 +1,7 @@
 import { notFound } from 'next/navigation';
-import { can } from '@/lib/auth/permissions';
+import { can, isFactoryLogin } from '@/lib/auth/permissions';
+import { factoryOrderView } from '@/lib/orders/worksOrder';
+import { isPoAwaitedNo } from '@/lib/orders/poAwaited';
 import { currentRole, moneySafeOrder } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
 import { getOrder } from '@/modules/orders/server/query';
@@ -25,6 +27,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const [order, role, user] = await Promise.all([getOrder(n), currentRole(), getSessionUser().catch(() => null)]);
   if (!order) notFound();
   const money = can(role, 'money.view');
+  // Rule 241 (Puja 11-12-2026): a Factory / QC login sees the order as its works order no. (WO-<id>) – no party, PO,
+  // docket or project; only the Client inspection and Dispatch tabs keep the party. Office / Admin / Management unchanged.
+  const factory = isFactoryLogin(role);
   // Journey card (App Preview): forecast from the cockpit, money from the finance module; each one optional.
   const [lang, profit, completion, executed] = await Promise.all([
     hubLang(user),
@@ -54,16 +59,16 @@ export default async function Page({ params, searchParams }: { params: Promise<{
             collected: profit?.collected.value ?? null,
           }}
         />
-        {role !== 'Production' && <PoChecksBox orderId={n} canDecide={can(role, 'orders.cancel')} back={`/orders/${n}`} ok={sp.pocheck} err={sp.pocheckErr} />}
+        {role !== 'Production' && !factory && <PoChecksBox orderId={n} canDecide={can(role, 'orders.cancel')} back={`/orders/${n}`} ok={sp.pocheck} err={sp.pocheckErr} />}
         {/* PO awaited (backlog 3.10): provisional lines, what runs now / waits for the PO, with reasons. */}
-        <PoAwaitedBox orderId={n} money={money} />
-        {role !== 'Production' && <AwaitedRevisionBox orderId={n} canDecide={can(role, 'orders.cancel')} money={money} ok={sp.revok} err={sp.reverr} />}
+        <PoAwaitedBox orderId={n} money={money} factory={factory} />
+        {role !== 'Production' && !factory && <AwaitedRevisionBox orderId={n} canDecide={can(role, 'orders.cancel')} money={money} ok={sp.revok} err={sp.reverr} />}
         {/* Manufacturing clearance register (Puja 10-12-2026): every MC of the order; MC to confirm = Puja. */}
-        <McRegisterBox orderId={n} canEdit={can(role, 'orders.edit')} canDecide={can(role, 'orders.cancel')} ok={sp.mcok} err={sp.mcerr} />
+        {!factory && <McRegisterBox orderId={n} canEdit={can(role, 'orders.edit')} canDecide={can(role, 'orders.cancel')} ok={sp.mcok} err={sp.mcerr} />}
         {/* Mark priority (backlog 3.9): Admin sets P1 … per mark / stage, or P1 for an inspection call's marks. */}
         <MarkPriorityBox orderId={n} canEdit={role === 'Admin'} ok={sp.mpok} err={sp.mperr} />
       </div>
-      <OrderPage initial={await moneySafeOrder(order)} role={role} />
+      <OrderPage initial={factory ? factoryOrderView(await moneySafeOrder(order)) : await moneySafeOrder(order)} role={role} factory={factory} poAwaited={isPoAwaitedNo(order.poNumber)} />
     </>
   );
 }

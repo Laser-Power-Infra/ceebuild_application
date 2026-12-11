@@ -38,7 +38,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
         <Link href="/factory/galvanising/challans" className="text-blue-700 underline">challans (full screen)</Link>
       </div>
       <form action="/factory/galvanising/receive" className="flex gap-2">
-        <input name="q" defaultValue={sp.q ?? ''} placeholder="Challan / galvaniser / PO" className="h-11 flex-1 rounded border border-slate-300 px-3 text-base" />
+        <input name="q" defaultValue={sp.q ?? ''} placeholder="Challan / galvaniser / WO no." className="h-11 flex-1 rounded border border-slate-300 px-3 text-base" />
         <button className="h-11 rounded border border-slate-300 bg-white px-4 font-semibold">Search</button>
       </form>
       {!lots.length && <p className="rounded bg-slate-50 p-3 text-sm text-slate-600">No open lot – every piece sent has come back.</p>}
@@ -48,7 +48,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
             <div className="flex flex-wrap items-baseline gap-2">
               <span className="rounded bg-blue-50 px-2 py-0.5 text-base font-bold text-blue-900">{l.lotNo ?? 'No lot no.'}</span>
               <span className="font-semibold">{l.challanNo}</span>
-              <span className="text-sm text-slate-500">{l.date} · {l.galvaniser ?? '–'} · {l.poNumber}</span>
+              <span className="text-sm text-slate-500">{l.date} · {l.galvaniser ?? '–'} · {l.order}</span>
             </div>
             <div className="mt-1 text-sm">
               <b>{l.balancePcs}</b> of {l.sentPcs} pcs still at the galvaniser

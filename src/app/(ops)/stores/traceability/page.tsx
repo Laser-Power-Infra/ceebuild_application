@@ -8,6 +8,7 @@ import { materialTrail } from '@/modules/stores/server/materialTrail';
 import { ymd } from '@/modules/stores/server/common';
 import { addPurchaseRefForm, autoMatchRefsForm, closeTakeForm, confirmRefForm, countTakeForm, setGradeForm, startTakeForm } from '@/app/actions/stores';
 import { Back, btn, btnGrey, field, Msg, Page, Table, Tabs, td, Tile } from '@/modules/stores/ui/kit';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'Stock traceability · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -44,7 +45,8 @@ const TRAIL_TONE: Record<string, string> = { LOT_ON_ENTRY: 'bg-green-100 text-gr
 async function Trail({ q }: { q: string }) {
   const t = q ? await materialTrail(q).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })) : null;
   const h3 = 'mt-2 text-sm font-semibold text-slate-800';
-  const orderLink = (id: number | null, po: string | null) => (id ? <Link className="text-blue-700 underline" href={`/orders/${id}`}>{po ?? `#${id}`}</Link> : '–');
+  // Rule 241 (Puja 11-12-2026): the factory names an order by its works order no.; the link opens the order's factory side.
+  const orderLink = (id: number | null) => (id ? <Link className="text-blue-700 underline" href={factoryOrderHref(id)}>{worksOrderNo(id)}</Link> : '–');
   return (
     <>
       <form method="get" action="/stores/traceability" className="flex flex-wrap items-end gap-2">
@@ -69,7 +71,7 @@ async function Trail({ q }: { q: string }) {
                     <td className={td}>lot #{l.id}</td>
                     <td className={td}>{l.receiptNo}<div className="text-xs text-slate-500">{l.receiptDate ?? '–'}</div></td>
                     <td className={td}>{l.supplier ?? '–'}<div className="text-xs text-slate-500">{l.invoiceNo ?? ''}</div></td>
-                    <td className={td}>{orderLink(l.orderId, l.poNumber)}</td>
+                    <td className={td}>{orderLink(l.orderId)}</td>
                     <td className={td}>{l.sectionLabel ?? l.sectionKey}</td>
                     <td className={td}>{l.heatNo ?? <span className="text-amber-800">not entered</span>}</td>
                     <td className={td}>{l.bars} × {l.lengthMm} mm</td>
@@ -85,7 +87,7 @@ async function Trail({ q }: { q: string }) {
                   {t.allocations.map((a, i) => (
                     <tr key={i}>
                       <td className={td}>lot #{a.lotId}</td>
-                      <td className={td}>{a.orderId ? orderLink(a.orderId, a.poNumber) : 'Free stock'}</td>
+                      <td className={td}>{a.orderId ? orderLink(a.orderId) : 'Free stock'}</td>
                       <td className={td}>{a.bars}</td>
                       <td className={td}>{Math.round(a.kg * 10) / 10}</td>
                       <td className={td}>{a.basis}</td>
@@ -102,7 +104,7 @@ async function Trail({ q }: { q: string }) {
               <Table head={['Order', 'Mark', 'Section · cut length', 'Card(s)', ...t.stages.map((s) => s.label), 'Entries', 'How found']} min={1100}>
                 {t.marks.map((m) => (
                   <tr key={`${m.orderId}|${m.mark}`}>
-                    <td className={td}>{orderLink(m.orderId, m.poNumber)}</td>
+                    <td className={td}>{orderLink(m.orderId)}</td>
                     <td className={td}>{m.mark}</td>
                     <td className={td}>{m.section ?? '–'}{m.cutLengthMm ? ` · ${m.cutLengthMm} mm` : ''}</td>
                     <td className={td}>{m.cards.join(', ') || '–'}</td>
@@ -118,7 +120,7 @@ async function Trail({ q }: { q: string }) {
                 <Table head={['Order', 'Mark', 'Challan', 'Out / in', 'Date', 'Galvaniser', 'Pieces', 'Challan black kg', 'Challan galv kg']} min={1000}>
                   {t.galv.map((g, i) => (
                     <tr key={i}>
-                      <td className={td}>{orderLink(g.orderId, g.poNumber)}</td>
+                      <td className={td}>{orderLink(g.orderId)}</td>
                       <td className={td}>{g.mark}</td>
                       <td className={td}>{g.challanNo}</td>
                       <td className={td}>{g.direction}</td>
@@ -137,7 +139,7 @@ async function Trail({ q }: { q: string }) {
                 <Table head={['Order', 'Mark', 'Call no.', 'Date', 'Status', 'Offered', 'Accepted', 'MICC']} min={900}>
                   {t.inspection.map((c, i) => (
                     <tr key={i}>
-                      <td className={td}>{orderLink(c.orderId, c.poNumber)}</td>
+                      <td className={td}>{orderLink(c.orderId)}</td>
                       <td className={td}>{c.mark}</td>
                       <td className={td}>{c.callNo ?? 'draft'}</td>
                       <td className={td}>{c.date ?? '–'}</td>
@@ -155,7 +157,7 @@ async function Trail({ q }: { q: string }) {
                 <Table head={['Order', 'Mark', 'Date', 'Invoice', 'Vehicle', 'Packing list', 'Pieces', 'Kg']} min={900}>
                   {t.dispatch.map((d, i) => (
                     <tr key={i}>
-                      <td className={td}>{orderLink(d.orderId, d.poNumber)}</td>
+                      <td className={td}>{orderLink(d.orderId)}</td>
                       <td className={td}>{d.mark}</td>
                       <td className={td}>{d.date ?? '–'}</td>
                       <td className={td}>{d.invoiceNo ?? '–'}</td>

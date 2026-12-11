@@ -14,6 +14,7 @@ import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 import { KantaRecordCell, KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
 import { kantaFill } from '@/lib/factory/kantaSlip';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Production Entry (factory phone, Puja build guide 01-12-2026 step 6): choose the machine (or type /
 // scan the card no.), type the quantity made against a card line; it saves by itself when you leave
@@ -297,7 +298,7 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
                   {ls.map((l) => (
                     <div key={l.cardLineId} className="grid grid-cols-[1fr_6rem] items-center gap-2 text-sm">
                       <span>
-                        <b><PartMark markNo={l.markNo} partNo={l.partNo} /></b> · {l.poNumber} · bal {l.balance}{l.prevOp ? ` · ready ${l.ready}` : ''}
+                        <b><PartMark markNo={l.markNo} partNo={l.partNo} /></b> · {worksOrderNo(l.orderId)} · bal {l.balance}{l.prevOp ? ` · ready ${l.ready}` : ''}
                       </span>
                       <input className={field} inputMode="numeric" value={sp.pcs[l.cardLineId] ?? ''} onChange={(e) => setSplit((s) => ({ ...s, [gk]: { ...sp, pcs: { ...sp.pcs, [l.cardLineId]: e.target.value.replace(/\D/g, '') } } }))} />
                     </div>
@@ -322,7 +323,7 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
               <span className="text-xs text-slate-500">{l.cardNo}</span>
             </div>
             <div className="text-sm text-slate-700">
-              {l.sectionLabel} · cut <b>{l.cutLengthMm} mm</b> · {l.opLabel}{(qr?.line || !machineId) && l.machineCode ? ` @ ${l.machineCode}` : ''} · {l.poNumber}
+              {l.sectionLabel} · cut <b>{l.cutLengthMm} mm</b> · {l.opLabel}{(qr?.line || !machineId) && l.machineCode ? ` @ ${l.machineCode}` : ''} · {worksOrderNo(l.orderId)}
               {/* Puja 10-12-2026: BOM status + link on every entry line. */}
               {l.orderId ? <> <BomChip orderId={l.orderId} /></> : null}
               {l.priority && l.priority !== 'NORMAL' && <span className={`ml-1 rounded px-1 text-xs font-semibold ${l.priority === 'HIGH' ? 'bg-red-100 text-red-800' : 'bg-slate-100 text-slate-600'}`}>{l.priority === 'HIGH' ? 'High' : 'Low'}</span>}
@@ -403,7 +404,7 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
               <div className="text-xs text-slate-600">Order not on a card yet (BOM / cutting plan not loaded): choose the order and type the mark no. + cut length – mapped later to the card line / BOM mark. Without an order a remark is required.</div>
               <select className={field} value={other.orderId} onChange={(e) => setOther((o) => ({ ...o, orderId: e.target.value }))}>
                 <option value="">Against order: ___ (optional – else flagged to map later)</option>
-                {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber} – {o.client}</option>)}
+                {orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
               </select>
               {other.orderId && <input className={field} placeholder="Mark no. (as on the drawing / BOM)" value={other.manualMarkNo} onChange={(e) => setOther((o) => ({ ...o, manualMarkNo: e.target.value.toUpperCase() }))} />}
               <select className={field} value={other.operation} onChange={(e) => setOther((o) => ({ ...o, operation: e.target.value }))}>

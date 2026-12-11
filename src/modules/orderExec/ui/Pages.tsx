@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { FormError } from '@/components/Modal';
 import { McTag } from '@/modules/orders/ui/McTag';
 import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 import {
   addChecklistItemAction,
   addPurchaseFollowupAction,
@@ -152,7 +153,8 @@ const SETUP_TILES: { key: string; label: string; tone: TemplateTone; test: (r: {
 // ------------------------------------------------------------------ /planning/master-plan
 export function MasterPlanPage({ role, initial, settingsHref = null }: { role: string; initial?: Awaited<ReturnType<typeof masterPlanAction>>; settingsHref?: string | null }) {
   const { data, error, setError, reload } = useLoad(() => masterPlanAction(), [], initial);
-  // Manufacturing clearance per order (Puja 10-12-2026): MC no. + date or "MC pending", shown under the PO.
+  // Manufacturing clearance per order (Puja 10-12-2026): MC no. + date or "MC pending", shown under the order.
+  // Factory screen (rule 241, Puja 11-12-2026): orders by works order no. WO-<id> only – no client PO / client column.
   const mc = useOrderMc((data?.rows ?? []).map((r) => r.orderId));
   const admin = can(role, 'setup.approve');
   const money = can(role, 'money.view');
@@ -170,7 +172,7 @@ export function MasterPlanPage({ role, initial, settingsHref = null }: { role: s
           <table className="min-w-full">
             <thead>
               <tr>
-                {['Rank', 'Priority', 'PO', 'Client', 'Stage', 'Due', 'Forecast', 'Ordered', 'Balance', 'Process mix'].map((h) => (
+                {['Rank', 'Priority', 'Works order', 'Stage', 'Due', 'Forecast', 'Ordered', 'Balance', 'Process mix'].map((h) => (
                   <th key={h} className={th}>{h}</th>
                 ))}
               </tr>
@@ -179,11 +181,11 @@ export function MasterPlanPage({ role, initial, settingsHref = null }: { role: s
               {data.rows.map((r) => (
                 <tr key={r.orderId} className={`border-t border-slate-100 ${r.risk === 'red' ? 'bg-rose-50/60' : r.risk === 'amber' ? 'bg-amber-50/60' : ''}`}>
                   <td className={td}>
-                    {admin ? <input key={r.rank ?? ''} className={`${inputCls} w-14`} defaultValue={r.rank ?? ''} onBlur={(e) => e.target.value !== String(r.rank ?? '') && set(r.orderId, { rank: e.target.value })} aria-label={`Rank ${r.po}`} /> : (r.rank ?? '–')}
+                    {admin ? <input key={r.rank ?? ''} className={`${inputCls} w-14`} defaultValue={r.rank ?? ''} onBlur={(e) => e.target.value !== String(r.rank ?? '') && set(r.orderId, { rank: e.target.value })} aria-label={`Rank ${worksOrderNo(r.orderId)}`} /> : (r.rank ?? '–')}
                   </td>
                   <td className={td}>
                     {admin ? (
-                      <select className={inputCls} value={r.priority ?? ''} onChange={(e) => set(r.orderId, { priority: e.target.value })} aria-label={`Priority ${r.po}`}>
+                      <select className={inputCls} value={r.priority ?? ''} onChange={(e) => set(r.orderId, { priority: e.target.value })} aria-label={`Priority ${worksOrderNo(r.orderId)}`}>
                         <option value="">auto</option>
                         <option value="HIGH">High</option>
                         <option value="NORMAL">Normal</option>
@@ -194,11 +196,10 @@ export function MasterPlanPage({ role, initial, settingsHref = null }: { role: s
                     )}
                   </td>
                   <td className={td}>
-                    <a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.po}</a>
+                    <a className="text-blue-700 underline" href={factoryOrderHref(r.orderId)}>{worksOrderNo(r.orderId)}</a>
                     <div><McTag mc={mc.get(r.orderId)} orderId={r.orderId} /></div>
                     <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
                   </td>
-                  <td className={td}>{r.client}</td>
                   <td className={`${td} text-xs`}>{r.status}</td>
                   <td className={td}>{dmy(r.due)}</td>
                   <td className={td}>

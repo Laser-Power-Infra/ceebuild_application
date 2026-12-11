@@ -54,7 +54,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   // User 04-12-2026: no account figures on factory screens, whoever opens them (money stays on the office / accounts pages).
   const money = false as boolean;
   const back = '/factory/scrap';
-  const [y, l, t, chk] = await Promise.all([scrapYard(), scrapLists(), scrapTotals(), barSplitCheck().catch(() => null)]);
+  const [y, l, t, chk] = await Promise.all([scrapYard(), scrapLists(), scrapTotals(), barSplitCheck({ wo: true }).catch(() => null)]);
   const saleKanta = await kantaTextsByRef('SCRAP_SALE', l.sales.map((s) => s.id));
   const auto =t.rows.filter((e) => AUTO.has(e.source));
   const by = (['stage', 'section', 'order', 'machine', 'date'] as const).includes(sp.by as never) ? (sp.by as 'stage') : 'stage';

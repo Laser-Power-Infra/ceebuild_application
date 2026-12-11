@@ -8,6 +8,7 @@ import * as drive from '@/modules/orderExec/server/drive';
 import * as logistics from '@/modules/orderExec/server/logistics';
 import * as credit from '@/modules/orderExec/server/credit';
 import * as plan from '@/modules/orderExec/server/plan';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import * as purchase from '@/modules/orderExec/server/purchase';
 import * as views from '@/modules/orderExec/server/orderViews';
 
@@ -101,7 +102,10 @@ export async function orderInspectionPlanAction(orderId: unknown) {
 // ---- master production plan
 export async function masterPlanAction() {
   return read(async () => {
-    const p = await plan.masterPlan();
+    const all = await plan.masterPlan();
+    // Factory screen (Production plan & machines › Master plan, rule 241 – Puja 11-12-2026): every order is its works
+    // order no. WO-<id>; no client PO / party is sent to the page.
+    const p = { ...all, rows: all.rows.map((r) => ({ ...r, po: worksOrderNo(r.orderId), client: null })) };
     if (can(await currentRole(), 'money.view')) return p;
     return { ...p, bottlenecks: p.bottlenecks.map((b) => ({ ...b, options: b.options.map((o) => ({ ...o, costRs: 0 })) })) };
   });

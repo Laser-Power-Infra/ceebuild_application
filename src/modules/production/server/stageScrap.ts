@@ -10,6 +10,7 @@ import { holeSlugKg, holesBookedHere, notchKg, pieceKg, rejectedKg, scrapAllowed
 import { getPlanSettings } from '@/modules/settings/server';
 import { REBOOK_TAG } from '@/lib/factory/stageFlow';
 import { audit } from '@/modules/stores/server/common';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Scrap auto from stage entries (backlog 3.5 + 3.4(d), Puja 08/09-12-2026): every stage entry booked on a card line writes
 // one scrap_entries row (source STAGE_AUTO) right after the entry – cutting = bar kg in − pieces kg out (offcuts back to
@@ -300,15 +301,15 @@ export async function scrapStageRows(): Promise<{ rows: ScrapStageRow[]; columns
     const r = await prisma.scrapEntry.findMany({ where: { deletedAt: null }, orderBy: [{ entryDate: 'desc' }, { id: 'desc' }] });
     return { columns: false, rows: r.map((e) => ({ id: e.id, date: e.entryDate.toISOString().slice(0, 10), source: e.source, stage: e.source === 'CUT_AUTO' ? 'CUTTING' : null, section: e.sectionLabel ?? e.sectionKey, order: null, machine: null, kg: Number(e.kg), inputKg: null, ref: e.ref, mark: null, doneBy: null, outputKg: null, offcutKg: null, rejectedPcs: null, reason: null, basis: e.remarks, sizeMissing: false })) };
   }
-  const r = await prisma.$queryRaw<{ id: number; d: string; source: string; stage: string | null; section: string | null; po: string | null; machine: string | null; kg: number; input_kg: number | null; output_kg: number | null; offcut_kg: number | null; ref: string | null; mark_no: string | null; done_by: string | null; rejected_pcs: number | null; reason: string | null; basis: string | null; remarks: string | null; size_missing: boolean }[]>(sql`
+  const r = await prisma.$queryRaw<{ id: number; d: string; source: string; stage: string | null; section: string | null; order_id: number | null; machine: string | null; kg: number; input_kg: number | null; output_kg: number | null; offcut_kg: number | null; ref: string | null; mark_no: string | null; done_by: string | null; rejected_pcs: number | null; reason: string | null; basis: string | null; remarks: string | null; size_missing: boolean }[]>(sql`
     SELECT s.id, to_char(s.entry_date, 'YYYY-MM-DD') AS d, s.source, coalesce(s.stage, CASE WHEN s.source = 'CUT_AUTO' THEN 'CUTTING' END) AS stage,
-      coalesce(s.section_label, s.section_key) AS section, o.po_number AS po, m.code AS machine, s.kg::float AS kg, s.input_kg::float AS input_kg,
+      coalesce(s.section_label, s.section_key) AS section, s.order_id, m.code AS machine, s.kg::float AS kg, s.input_kg::float AS input_kg,
       s.output_kg::float AS output_kg, s.offcut_kg::float AS offcut_kg, s.ref, s.mark_no, s.done_by, s.rejected_pcs, s.reason, s.basis, s.remarks, s.size_missing
-    FROM scrap_entries s LEFT JOIN orders o ON o.id = s.order_id LEFT JOIN machines m ON m.id = s.machine_id
+    FROM scrap_entries s LEFT JOIN machines m ON m.id = s.machine_id
     WHERE s.deleted_at IS NULL ORDER BY s.entry_date DESC, s.id DESC`);
   return {
     columns: true,
-    rows: r.map((x) => ({ id: x.id, date: x.d, source: x.source, stage: x.stage, section: x.section, order: x.po, machine: x.machine, kg: x.kg, inputKg: x.input_kg, ref: x.ref, mark: x.mark_no, doneBy: x.done_by, outputKg: x.output_kg, offcutKg: x.offcut_kg, rejectedPcs: x.rejected_pcs, reason: x.reason, basis: x.basis ?? x.remarks, sizeMissing: x.size_missing })),
+    rows: r.map((x) => ({ id: x.id, date: x.d, source: x.source, stage: x.stage, section: x.section, order: x.order_id ? worksOrderNo(x.order_id) : null, machine: x.machine, kg: x.kg, inputKg: x.input_kg, ref: x.ref, mark: x.mark_no, doneBy: x.done_by, outputKg: x.output_kg, offcutKg: x.offcut_kg, rejectedPcs: x.rejected_pcs, reason: x.reason, basis: x.basis ?? x.remarks, sizeMissing: x.size_missing })),
   };
 }
 
@@ -377,7 +378,7 @@ export interface SplitCheckRow {
  * (bars entered for the save; input kg = bars × bar length × kg/m; pieces kg out = pcs × length × kg/m of the entries).
  * Flags: MISMATCH (sum ≠ card), NOT BOOKED (cutting entry without a scrap row), OVER CARD (bars booked > the card's bars).
  */
-export async function barSplitCheck(opts: { from?: string | null } = {}): Promise<{ rows: SplitCheckRow[]; summary: Record<string, number>; columns: boolean }> {
+export async function barSplitCheck(opts: { from?: string | null; /** Rule 241: orders by works order no. (Factory › Scrap); the Maintenance report keeps the PO. */ wo?: boolean } = {}): Promise<{ rows: SplitCheckRow[]; summary: Record<string, number>; columns: boolean }> {
   const columns = await stageScrapColumns();
   const from = opts.from && /^\d{4}-\d{2}-\d{2}$/.test(opts.from) ? new Date(`${opts.from}T00:00:00Z`) : null;
   const allEntries = await prisma.cardEntry.findMany({
@@ -398,7 +399,7 @@ export async function barSplitCheck(opts: { from?: string | null } = {}): Promis
   const byEntry = new Map(scrap.filter((s) => s.pe).map((s) => [s.pe!, s]));
   const cards = new Map<number, CardInfo>();
   for (const id of new Set(allEntries.map((e) => e.cardId!))) cards.set(id, await cardInfo(id).catch(() => null as never));
-  const orderNos = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set(scrap.map((s) => s.order_id ?? 0))] } }, select: { id: true, poNumber: true } })).map((o) => [o.id, o.poNumber]));
+  const orderNos = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set(scrap.map((s) => s.order_id ?? 0))] } }, select: { id: true, poNumber: true } })).map((o) => [o.id, opts.wo ? worksOrderNo(o.id) : o.poNumber]));
   // One save = the scrap group (inline "+ Entry"), else the entry alone.
   const saves = new Map<string, { cardId: number; cardNo: string; date: string; entries: typeof entries; scrap: S[] }>();
   for (const e of entries) {

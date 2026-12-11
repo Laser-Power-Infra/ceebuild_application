@@ -8,6 +8,7 @@ import {
   capGroups, defaultWindow, fillOffcuts, groupReceiptBars, lotClass, nextWorkingDay, offcutTag, receiptMarker, shortBarFits, tagsOf, waLink, type BarGroup, type LotClass,
 } from '@/lib/planning/receiptPlan';
 import { PRIORITY_LABEL } from '@/lib/planning/prodStages';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { getPlanSettings } from '@/modules/settings/server';
 import { lotShares } from '@/modules/rm/server/lotAllocationRead';
 import { audit } from '@/modules/rm/server/common';
@@ -204,7 +205,7 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
           alloc.set(k, (alloc.get(k) ?? 0) + n);
           taken.set(k, (taken.get(k) ?? 0) + n);
           const d = lineByKey.get(k)!;
-          tags.set(k, offcutTag(d.poNumber, d.markNo));
+          tags.set(k, offcutTag(worksOrderNo(d.orderId), d.markNo)); // card note: works order no. (rule 241)
           if (!roleOf.has(d.orderId)) roleOf.set(d.orderId, 'OFFCUT');
         }
       }
@@ -347,7 +348,7 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
       };
     })
     .sort((a, b) => (a.role === b.role ? 0 : a.role === 'RECEIPT' ? -1 : b.role === 'RECEIPT' ? 1 : a.role.localeCompare(b.role)) || rank(a.orderId) - rank(b.orderId) || a.poNumber.localeCompare(b.poNumber));
-  for (const id of receiptOrders) if (!bomStatus.has(id)) warnings.push(`${ordersMeta.find((x) => x.id === id)?.poNumber ?? `Order #${id}`}: no BOM – nothing can be planned.`);
+  for (const id of receiptOrders) if (!bomStatus.has(id)) warnings.push(`${worksOrderNo(id)}: no BOM – nothing can be planned.`);
 
   const po = new Map(ordersMeta.map((x) => [x.id, x.poNumber]));
   const viewGroups: ReceiptPlanGroup[] = groups.map((g) => {
@@ -379,6 +380,7 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
     receiptNo: r.receiptNo,
     receiptDate: day(r.receiptDate),
     supplier: r.supplier,
+    orderId: r.orderId,
     poNumber: r.order.poNumber,
     sectionKey: l.sectionKey,
     section: l.sectionLabel ?? lbl(l.sectionKey),
@@ -388,7 +390,7 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
     lengthStatus: l.lengthStatus,
     decision: l.decision,
     cls,
-    shares: (shares.get(l.id) ?? []).map((sh) => `${sh.orderId ? (po.get(sh.orderId) ?? `#${sh.orderId}`) : 'Free'} ${sh.bars}`).join(' · ') || (cls === 'WAITING' ? 'decision needed' : cls === 'REJECTED' ? 'rejected' : '–'),
+    shares: (shares.get(l.id) ?? []).map((sh) => `${sh.orderId ? worksOrderNo(sh.orderId) : 'Free'} ${sh.bars}`).join(' · ') || (cls === 'WAITING' ? 'decision needed' : cls === 'REJECTED' ? 'rejected' : '–'),
   }));
   const waiting = lots.filter((l) => l.cls === 'WAITING');
   if (waiting.length) warnings.push(`${waiting.length} lot(s) wait for a decision (Use / Debit note / Reject in Flags to Puja) – not planned until decided.`);
@@ -428,7 +430,7 @@ export async function generateReceiptPlan(i: ReceiptPlanParams & { planId?: numb
   if (!existing) existing = await findReceiptPlan(planDate, p);
   const c = await compute(p, { forCards: true, excludePlanId: existing?.id ?? null, planDate, extra: opts.extra });
   const cardGroups = c.groups.filter((g) => c.bomStatus.get(g.ownerId) === 'CORRECT');
-  const provisional = c.preview.orders.filter((o) => o.provisional && o.role === 'RECEIPT' && o.pieces > 0).map((o) => o.poNumber);
+  const provisional = c.preview.orders.filter((o) => o.provisional && o.role === 'RECEIPT' && o.pieces > 0).map((o) => worksOrderNo(o.orderId));
   const note = `From received material: ${c.preview.vendorName ?? 'all vendors'}, receipts ${p.from.split('-').reverse().join('-')} to ${p.to.split('-').reverse().join('-')} ${receiptMarker(p)}`;
   const res = await prisma.$transaction(
     async (tx) => {
@@ -450,7 +452,8 @@ export async function generateReceiptPlan(i: ReceiptPlanParams & { planId?: numb
       for (const g of cardGroups) {
         const lab = c.labels.get(g.sectionKey);
         const lines = [...g.lines.values()];
-        const owner = lines.find((d) => d.orderId === g.ownerId)?.poNumber ?? `#${g.ownerId}`;
+        // Plan line item = the owner's works order no. (factory plan, rule 241).
+        const owner = worksOrderNo(g.ownerId);
         const pl = await tx.dailyPlanLine.create({
           data: {
             planId: plan.id,
@@ -543,6 +546,6 @@ export async function lotsAwaitingDecision(): Promise<LotDecisionRow[]> {
     decision: l.decision,
     reason: l.decisionReason,
     // Short / over bars: orders / marks whose length fits the measured bar (least waste first).
-    fits: l.lengthStatus === 'OK' ? [] : shortBarFits(l.measuredLengthMm, dem.filter((d) => d.sectionKey === l.sectionKey), s).map(({ orderId: _o, ...f }) => f),
+    fits: l.lengthStatus === 'OK' ? [] : shortBarFits(l.measuredLengthMm, dem.filter((d) => d.sectionKey === l.sectionKey), s),
   }));
 }

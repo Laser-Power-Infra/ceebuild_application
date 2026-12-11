@@ -342,6 +342,26 @@ export function splitNavSections<T extends { key: string }>(role: string | null 
   const inView = (g: T) => v.sections!.includes(g.key);
   return { main: groups.filter(inView), more: v.strict ? [] : groups.filter((g) => !inView(g)) };
 }
+/**
+ * Factory / QC login (Puja 11-12-2026, rule 241: "the factory view will not show anything related to the party except at
+ * the inspection stage"): every role of the login is Production (Factory) or QC. Such a login sees an order by its works
+ * order no. (WO-<id>, src/lib/orders/worksOrder.ts) – no party, client PO, docket or project – except on the Client
+ * inspection and Dispatch tabs. Admin / Management / Office (also combined with Factory) see the order as before.
+ */
+export function isFactoryLogin(role: string | null | undefined): boolean {
+  const parts = roleParts(role);
+  return parts.length > 0 && parts.every((r) => r === 'Production' || r === 'QC');
+}
+/**
+ * Order-page sections a factory / QC login does not open (rule 241): client mail threads, the document folders and Drive
+ * (client PO copy, client letters) – besides those its capabilities already hide (PO details, quotation, billing, money).
+ * The Client inspection (Inspection plan / Inspection / MC) and Dispatch (DI / Dispatch / Logistics) tabs stay, with the party.
+ */
+export const FACTORY_HIDDEN_ORDER_TABS: readonly string[] = ['mails', 'repository', 'drive', 'po', 'quotation', 'setup', 'billing', 'financial', 'ldcredit'];
+/** Order-page tabs that keep the party for a factory / QC login (inspection stage and dispatch). */
+export const FACTORY_PARTY_ORDER_TABS: readonly string[] = ['inspplan', 'inspection', 'di', 'dispatch', 'logistics'];
+/** An order-page tab for `role`: its capability, and for a factory / QC login not one of FACTORY_HIDDEN_ORDER_TABS. */
+export const canOpenOrderTab = (role: string | null | undefined, tab: string) => canViewOrderTab(role, tab) && !(isFactoryLogin(role) && FACTORY_HIDDEN_ORDER_TABS.includes(tab));
 /** Orders list scope: Production sees only orders with production activity or an open plan ("his orders"). */
 export const ordersScopeFor = (role: string | null | undefined): 'production' | 'all' => (roleParts(role).every((r) => r === 'Production' || r === 'QC') && roleParts(role).length ? 'production' : 'all');
 /** Pages outside a strict role view (Production): the Home cockpit and the Control Tower. */

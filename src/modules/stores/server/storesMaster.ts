@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { balanceOf, categoryOf, checkIssue, complaintAge, itemKey, minStockState, reorderList, STORE_CATEGORIES } from '@/lib/stores/storesMaster';
-import { audit, num, optInt, optNum, reqDate, reqNum, reqStr, str, todayIst, ymd } from './common';
+import { audit, factoryItemNamer, num, optInt, optNum, reqDate, reqNum, reqStr, str, todayIst, ymd } from './common';
 
 /** Items with balance, monthly use (last 90 days of issues / 3) and min stock state. */
 export async function storeItems(filter: { q?: string; category?: string } = {}) {
@@ -14,11 +14,13 @@ export async function storeItems(filter: { q?: string; category?: string } = {})
   });
   const moves = await prisma.storeMove.findMany({ where: { deletedAt: null, itemId: { in: items.map((i) => i.id) } }, select: { itemId: true, direction: true, qty: true, moveDate: true } });
   const since = new Date(Date.now() - 90 * 86400000);
+  // Rule 241: old WIP / FG names "(PO …)" show the works order no. (stores are factory screens).
+  const name = await factoryItemNamer(items.map((i) => i.name));
   return items.map((i) => {
     const mine = moves.filter((m) => m.itemId === i.id);
     const balance = balanceOf(mine.map((m) => ({ direction: m.direction, qty: Number(m.qty) })));
     const used = mine.filter((m) => m.direction === 'OUT' && m.moveDate >= since).reduce((t, m) => t + Number(m.qty), 0);
-    return { ...i, balance, monthlyUse: Math.round((used / 3) * 1000) / 1000, min: minStockState({ minStock: num(i.minStock), proposedMin: num(i.proposedMin), proposalStatus: i.proposalStatus }) };
+    return { ...i, name: name(i.name), balance, monthlyUse: Math.round((used / 3) * 1000) / 1000, min: minStockState({ minStock: num(i.minStock), proposedMin: num(i.proposedMin), proposalStatus: i.proposalStatus }) };
   });
 }
 
@@ -115,7 +117,8 @@ export async function recentMoves(kind?: string) {
   // The 100 last ENTERED (a back-dated / imported entry still shows right after saving), listed newest date first.
   const rows = await prisma.storeMove.findMany({ where: { deletedAt: null, ...(kind ? { kind } : {}) }, orderBy: { id: 'desc' }, take: 100, include: { item: { select: { name: true, uom: true } } } });
   rows.sort((a, b) => b.moveDate.getTime() - a.moveDate.getTime() || b.id - a.id);
-  return rows.map((r) => ({ ...r, qty: Number(r.qty), rate: num(r.rate), date: ymd(r.moveDate) }));
+  const name = await factoryItemNamer(rows.map((r) => r.item.name)); // rule 241: "(PO …)" -> "(WO-29)"
+  return rows.map((r) => ({ ...r, item: { ...r.item, name: name(r.item.name) }, qty: Number(r.qty), rate: num(r.rate), date: ymd(r.moveDate) }));
 }
 
 /** Open stage cards for the issue form's Card picker (UI template FAC-03: issue against machine / card). */

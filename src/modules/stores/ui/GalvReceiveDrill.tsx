@@ -72,7 +72,7 @@ export function GalvReceiveDrill({ data, canEdit }: { data: DrillData; canEdit: 
       <div className="rounded-lg border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-baseline gap-2">
           <span className="rounded bg-blue-50 px-2 py-0.5 text-lg font-bold text-blue-900">{data.lot.lotNo ?? data.lot.challanNo}</span>
-          <span className="text-sm text-slate-600">OUT {data.lot.challanNo} · {data.lot.date} · {data.lot.galvaniser ?? '–'} · {data.lot.poNumber}</span>
+          <span className="text-sm text-slate-600">OUT {data.lot.challanNo} · {data.lot.date} · {data.lot.galvaniser ?? '–'} · {data.lot.order}</span>
         </div>
         <div className="text-sm text-slate-600">IN challan <b>{data.inn.challanNo}</b> · {data.inn.date}{data.inn.galvKg !== null ? ` · ${kg(data.inn.galvKg)} on challan` : ''}{data.linked ? ' · already linked to this lot' : ''}</div>
         <div className="mt-2 flex gap-1 text-xs font-semibold">

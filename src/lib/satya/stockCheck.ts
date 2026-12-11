@@ -33,8 +33,10 @@ export interface StockCheckRow {
   lengthMm: number | null;
   pcs: number;
   kg: number;
-  /** PO no. + party when the steel is on an order. */
+  /** PO no. + party when the steel is on an order (office screens). */
   onOrder: string | null;
+  /** Works order no. (WO-<id>) when the steel is on an order – the factory screens show this, never `onOrder` (rule 241, Puja 11-12-2026). */
+  factoryOrder?: string | null;
   location: string | null;
   verified: boolean;
   /** Short count waiting for Head Office (stays in the gap). */

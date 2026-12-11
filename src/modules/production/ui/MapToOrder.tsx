@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { decideFlagMappingAction, flagMapDataAction, freeCutStockAction, mapFlagAction } from '@/app/actions/dailyPlan';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 type Data = Extract<Awaited<ReturnType<typeof flagMapDataAction>>, { success: true }>['data'];
 type Free = Extract<Awaited<ReturnType<typeof freeCutStockAction>>, { success: true }>['data'];
@@ -10,7 +11,7 @@ const fld = 'h-8 rounded border border-slate-300 px-2 text-xs';
 
 /**
  * "Map to order" (Puja 05-12-2026): pieces cut outside / beyond a card are short supply of an order. Pick the order
- * (search by order no., client or state – suggested lines first: same section + cut length with a pending balance,
+ * (search by works order no. WO-29, mark or state; a client / PO typed still finds it, rule 241 – suggested lines first: same section + cut length with a pending balance,
  * short-supply orders on top), split the pcs over several lines, save. Within Puja's rules it is booked at once
  * ("Auto – within Puja rules"); a mismatch waits for Admin; the rest stays "cut – free".
  */
@@ -75,19 +76,18 @@ function MapDialog({ exceptionId, onClose, onDone }: { exceptionId: number; onCl
             {!d.setUp && <p className="mb-2 text-rose-700">Not set up on the server yet (migration 20261207170000_flag_allocations).</p>}
             <p className="mb-2 text-xs text-slate-600">
               {d.flag.machineCode} · {d.flag.operation} · <b>{d.flag.sectionKey ?? '–'} {d.flag.lengthMm ? `${d.flag.lengthMm} mm` : ''}</b> · {d.flag.pieces} pcs cut · <b>{d.free} free</b>
-              {d.allocations.length > 0 && <> · mapped: {d.allocations.map((a) => `${a.poNumber ?? a.orderId} ${a.markNo} ×${a.pieces} (${a.status === 'AUTO' ? 'auto' : a.status === 'PENDING_ADMIN' ? 'waits for Admin' : a.status.toLowerCase()})`).join(', ')}</>}
+              {d.allocations.length > 0 && <> · mapped: {d.allocations.map((a) => `${worksOrderNo(a.orderId)} ${a.markNo} ×${a.pieces} (${a.status === 'AUTO' ? 'auto' : a.status === 'PENDING_ADMIN' ? 'waits for Admin' : a.status.toLowerCase()})`).join(', ')}</>}
             </p>
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search order no., client or state (e.g. Assam)" className={`${fld} mb-2 w-80`} />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search WO no. (WO-29), mark or state" className={`${fld} mb-2 w-80`} />
             <div className="max-h-[50vh] overflow-auto rounded border">
               <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-slate-50 text-left">
-                  <tr>{['Order', 'Client / state', 'Mark', 'Section', 'Cut length', 'BOM qty', 'Cut', 'Pending', 'Match', 'Pcs to map'].map((h) => <th key={h} className="p-1">{h}</th>)}</tr>
+                  <tr>{['Order', 'Mark', 'Section', 'Cut length', 'BOM qty', 'Cut', 'Pending', 'Match', 'Pcs to map'].map((h) => <th key={h} className="p-1">{h}</th>)}</tr>
                 </thead>
                 <tbody>
                   {d.lines.map((l) => (
                     <tr key={l.bomPieceId} className={`border-t ${l.rank <= 1 ? 'bg-green-50' : ''}`}>
-                      <td className="p-1"><b>{l.poNumber}</b>{l.shortSupply && <span className="ml-1 rounded bg-amber-100 px-1 text-amber-800">short supply</span>}</td>
-                      <td className="max-w-[14rem] p-1">{l.client ?? '–'}{l.state ? ` · ${l.state}` : ''}</td>
+                      <td className="p-1"><b>{worksOrderNo(l.orderId)}</b>{l.shortSupply && <span className="ml-1 rounded bg-amber-100 px-1 text-amber-800">short supply</span>}</td>
                       <td className="p-1">{l.markNo}</td>
                       <td className="p-1">{l.sectionKey ?? '–'}</td>
                       <td className="p-1">{l.lengthMm ?? '–'}</td>
@@ -96,11 +96,11 @@ function MapDialog({ exceptionId, onClose, onDone }: { exceptionId: number; onCl
                       <td className="p-1 font-semibold">{l.balance}</td>
                       <td className="p-1 text-slate-500">{RANK[l.rank]}</td>
                       <td className="p-1">
-                        <input type="number" min={0} className={`${fld} w-20`} value={pcs[l.bomPieceId] ?? ''} onChange={(e) => setPcs({ ...pcs, [l.bomPieceId]: e.target.value })} aria-label={`Pieces for ${l.poNumber} ${l.markNo}`} />
+                        <input type="number" min={0} className={`${fld} w-20`} value={pcs[l.bomPieceId] ?? ''} onChange={(e) => setPcs({ ...pcs, [l.bomPieceId]: e.target.value })} aria-label={`Pieces for ${worksOrderNo(l.orderId)} ${l.markNo}`} />
                       </td>
                     </tr>
                   ))}
-                  {!d.lines.length && <tr><td colSpan={10} className="p-2 text-slate-500">No matching order line – search by order no., client or state.</td></tr>}
+                  {!d.lines.length && <tr><td colSpan={9} className="p-2 text-slate-500">No matching order line – search by WO no., mark or state.</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -142,7 +142,7 @@ export function FreeCutPanel({ admin, onDone }: { admin: boolean; onDone: (msg: 
               {d.pending.map((a) => (
                 <tr key={a.id} className="border-t">
                   <td className="p-1">flag #{a.exceptionId}</td>
-                  <td>{a.poNumber ?? a.orderId} · {a.markNo} × {a.pieces}</td>
+                  <td>{worksOrderNo(a.orderId)} · {a.markNo} × {a.pieces}</td>
                   <td className="text-amber-700">{a.ruleNote}</td>
                   <td>{a.createdByName}</td>
                   <td>

@@ -5,6 +5,7 @@ import type { AuthUser } from '@/lib/auth/server';
 import { checkReceipt, ownVehicleTrips, sampleResult, sampleSize, sentTree, thicknessOf, weighbridgeDiff, zincNormFor, zincNormKg, type ChallanItem, type SampleReading, type ZincNorm } from '@/lib/stores/galv';
 import { assertOutItemsReleased, assertOwnTripAllowed } from '@/modules/tmpl/server/galv';
 import { audit, getStoresSettings, num, optInt, optNum, reqDate, reqNum, reqStr, str, ymd } from './common';
+import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 export async function zincNorms(): Promise<(ZincNorm & { id: number; note: string | null })[]> {
   return (await prisma.galvZincNorm.findMany({ orderBy: [{ thkFromMm: 'asc' }, { effectiveFrom: 'desc' }] })).map((n) => ({ id: n.id, thkFromMm: Number(n.thkFromMm), thkToMm: num(n.thkToMm), zincPct: Number(n.zincPct), minDftUm: num(n.minDftUm), effectiveFrom: ymd(n.effectiveFrom)!, note: n.note }));
@@ -30,14 +31,14 @@ export async function addZincNorm(input: Record<string, unknown>, user: AuthUser
 export async function galvChallanList(q = '') {
   const s = q.trim();
   const chs = await prisma.galvChallan.findMany({
-    where: s ? { OR: [{ challanNo: { contains: s, mode: 'insensitive' } }, { jobWorker: { contains: s, mode: 'insensitive' } }, { order: { poNumber: { contains: s, mode: 'insensitive' } } }, { lines: { some: { markNo: { contains: s, mode: 'insensitive' } } } }] } : {},
+    // Rule 241 (Puja 11-12-2026): WO-29 finds the order's challans; the list shows the works order no., never the PO.
+    where: s ? { OR: [{ challanNo: { contains: s, mode: 'insensitive' } }, { jobWorker: { contains: s, mode: 'insensitive' } }, { order: { poNumber: { contains: s, mode: 'insensitive' } } }, { lines: { some: { markNo: { contains: s, mode: 'insensitive' } } } }, ...(parseWorksOrderNo(s) ? [{ orderId: parseWorksOrderNo(s)! }] : [])] } : {},
     orderBy: [{ challanDate: 'desc' }, { id: 'desc' }],
     take: 80,
-    include: { order: { select: { poNumber: true } } },
   });
   const ext = await prisma.galvChallanExt.findMany({ where: { challanId: { in: chs.map((c) => c.id) } } });
   const em = new Map(ext.map((e) => [e.challanId, e]));
-  return chs.map((c) => ({ id: c.id, challanNo: c.challanNo, direction: c.direction, date: ymd(c.challanDate), jobWorker: c.jobWorker, poNumber: c.order.poNumber, blackKg: num(c.blackWtKg), galvKg: num(c.galvWtKg), ext: em.get(c.id) ?? null }));
+  return chs.map((c) => ({ id: c.id, challanNo: c.challanNo, direction: c.direction, date: ymd(c.challanDate), jobWorker: c.jobWorker, orderId: c.orderId, order: worksOrderNo(c.orderId), blackKg: num(c.blackWtKg), galvKg: num(c.galvWtKg), ext: em.get(c.id) ?? null }));
 }
 
 const itemOf = (i: { id: number; sectionType: string; size: string; lengthMm: number | null; markNo: string | null; pieces: number; weightKg: unknown; outItemId: number | null }): ChallanItem & { id: number } => ({
@@ -53,15 +54,15 @@ const itemOf = (i: { id: number; sectionType: string; size: string; lengthMm: nu
 
 /** OUT items still at the same galvaniser (any order – mixed entry) for an IN challan. */
 async function openOutItems(galv: { vendorId: number | null; jobWorker: string | null }) {
-  const outs = await prisma.galvChallan.findMany({ where: { direction: 'OUT', ...(galv.vendorId ? { vendorId: galv.vendorId } : { jobWorker: galv.jobWorker ?? undefined }) }, select: { id: true, challanNo: true, order: { select: { poNumber: true } } } });
+  const outs = await prisma.galvChallan.findMany({ where: { direction: 'OUT', ...(galv.vendorId ? { vendorId: galv.vendorId } : { jobWorker: galv.jobWorker ?? undefined }) }, select: { id: true, challanNo: true, orderId: true } });
   const items = await prisma.galvChallanItem.findMany({ where: { challanId: { in: outs.map((o) => o.id) }, direction: 'OUT' } });
   const back = await prisma.galvChallanItem.findMany({ where: { outItemId: { in: items.map((i) => i.id) }, direction: 'IN' } });
   const om = new Map(outs.map((o) => [o.id, o]));
-  return { outs: items.map((i) => ({ ...itemOf(i), challanNo: om.get(i.challanId)?.challanNo ?? '', poNumber: om.get(i.challanId)?.order.poNumber ?? '' })), back: back.map(itemOf) };
+  return { outs: items.map((i) => ({ ...itemOf(i), challanNo: om.get(i.challanId)?.challanNo ?? '', order: worksOrderNo(om.get(i.challanId)?.orderId) })), back: back.map(itemOf) };
 }
 
 export async function galvChallanDetail(id: number, markQ = '') {
-  const c = await prisma.galvChallan.findUnique({ where: { id }, include: { order: { select: { id: true, poNumber: true } }, lines: true } });
+  const c = await prisma.galvChallan.findUnique({ where: { id }, include: { lines: true } });
   if (!c) throw new UserError('Challan not found.');
   const [ext, items, s, norms, sample] = await Promise.all([
     prisma.galvChallanExt.findUnique({ where: { challanId: id } }),
@@ -89,7 +90,7 @@ export async function galvChallanDetail(id: number, markQ = '') {
   const thk = its.map((i) => thicknessOf(i.size)).filter((x): x is number => x !== null);
   const minDft = thk.length ? (zincNormFor(Math.min(...thk), norms, date)?.minDftUm ?? null) : null;
   return {
-    challan: { id: c.id, challanNo: c.challanNo, direction: c.direction, date, jobWorker: c.jobWorker, vendorId: c.vendorId, orderId: c.orderId, poNumber: c.order.poNumber, blackKg: num(c.blackWtKg), galvKg: num(c.galvWtKg), marks: c.lines.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) },
+    challan: { id: c.id, challanNo: c.challanNo, direction: c.direction, date, jobWorker: c.jobWorker, vendorId: c.vendorId, orderId: c.orderId, order: worksOrderNo(c.orderId), blackKg: num(c.blackWtKg), galvKg: num(c.galvWtKg), marks: c.lines.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) },
     ext,
     items: its,
     zinc,

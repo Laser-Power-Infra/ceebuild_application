@@ -7,6 +7,7 @@ import { OPERATION_LABELS } from '@/lib/planning/machines';
 import { addEntryAction, entryOptionsAction, searchProductionOrdersAction } from '@/app/actions/production';
 import { SHIFTS, type EntryOptions } from '../columns';
 import { EMPTY_LABOUR, LabourPicker, labourMissing } from './LabourPicker';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 const today = () => {
   const d = new Date();
@@ -67,17 +68,17 @@ export function EntryForm({ orderId: fixedOrderId, onClose, onSaved }: { orderId
             <label className={labelCls} htmlFor="pe-order">Order</label>
             {orderId ? (
               <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-                <span>PO {picked?.poNumber ?? orderId} · {picked?.client ?? ''}</span>
+                <span>{worksOrderNo(picked?.id ?? orderId)}</span>
                 <button type="button" className="text-xs font-semibold text-blue-700" onClick={() => { setOrderId(null); setPicked(null); setV((s) => ({ ...s, markNo: '' })); }}>Change</button>
               </div>
             ) : (
               <>
-                <input id="pe-order" className={fieldCls} placeholder="Search PO, client or docket" value={orderQuery} onChange={(e) => setOrderQuery(e.target.value)} />
+                <input id="pe-order" className={fieldCls} placeholder="Search WO no. (WO-29)" value={orderQuery} onChange={(e) => setOrderQuery(e.target.value)} />
                 <div className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-slate-200">
                   {hits.length === 0 && <div className="px-3 py-2 text-xs text-slate-500">No orders with a BOM match.</div>}
                   {hits.map((h) => (
                     <button key={h.id} type="button" onClick={() => { setPicked(h); setOrderId(h.id); }} className="block w-full border-b border-slate-100 px-3 py-2 text-left text-sm last:border-0 hover:bg-slate-50">
-                      <span className="font-semibold">PO {h.poNumber}</span> <span className="text-slate-500">· {h.client ?? '–'} · {h.docketNo ?? ''}</span>
+                      <span className="font-semibold">{worksOrderNo(h.id)}</span>
                     </button>
                   ))}
                 </div>

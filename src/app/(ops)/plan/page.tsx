@@ -16,6 +16,7 @@ import { dayDate, mt } from '@/lib/ui/format';
 import { SectionIcon } from '@/components/hub/Icon';
 import { cutFilterOn, cutFilterOptions, cutMatch, readCutFilter, resolveCutFilter, shownOf, withCutFilter } from '@/lib/factory/cutFilter';
 import { CutFilterBar } from '@/modules/factory/ui/CutFilterBar';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { btn, field } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Primary, Card, Chip, Tbl, Lnk, PBar, ProgressRing, Empty, RuleTag, TodoRow, Mod } from '@/components/hub/ui';
 
@@ -32,7 +33,7 @@ function CardBlock({ c, lang }: { c: StageCardView; lang: Lang }) {
   return (
     <div className="card" id="pc-card">
       <div className="card-head">
-        <h3><Lnk href={`/factory/production?card=${c.id}`}>{c.cardNo}</Lnk> · {c.lines.map((l) => `${l.poNumber} ${l.markNo}`).slice(0, 3).join(', ')}{c.lines.length > 3 ? ' …' : ''} <BomChips orders={c.lines.map((l) => ({ orderId: l.orderId, poNumber: l.poNumber }))} /></h3>
+        <h3><Lnk href={`/factory/production?card=${c.id}`}>{c.cardNo}</Lnk> · {c.lines.map((l) => `${worksOrderNo(l.orderId)} ${l.markNo}`).slice(0, 3).join(', ')}{c.lines.length > 3 ? ' …' : ''} <BomChips orders={c.lines.map((l) => ({ orderId: l.orderId }))} /></h3>
         <Chip s={pct >= 100 ? 'green' : c.status === 'OPEN' ? 'amber' : 'green'}>{pct >= 100 ? tr(lang, 'Done', 'पूरा') : tr(lang, 'In progress', 'चालू')}</Chip>
       </div>
       {l0 && (
@@ -178,7 +179,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Indent', 'इंडेंट'), tr(lang, 'Validated', 'जाँचा गया'), '']}
         rows={vq.map((v) => [
           // user 04-12-2026: factory screens do not open the order (office) page – only its BOM (Puja 10-12-2026, chip).
-          <span key="o">{v.poNumber} <BomChip orderId={v.orderId} /></span>,
+          // Rule 241 (Puja 11-12-2026): works order no. only on the factory screen.
+          <span key="o">{worksOrderNo(v.orderId)} <BomChip orderId={v.orderId} /></span>,
           v.state === 'NONE' ? <Chip key="i" s="grey">{tr(lang, 'Not made yet', 'अभी नहीं बना')}</Chip> : <span key="i">{v.indentNo} <Chip s={v.state === 'ISSUED' ? 'green' : 'amber'}>{v.state === 'ISSUED' ? tr(lang, 'Issued', 'जारी') : tr(lang, 'Draft', 'ड्राफ्ट')}</Chip></span>,
           v.state === 'DRAFT' && v.lines ? <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={(100 * v.done) / v.lines} /><span className="small muted num">{v.done} / {v.lines}</span></span> : v.state === 'ISSUED' ? '✓' : '–',
           // Puja 11-12-2026 (rule 230): a draft's lines are approved on its order's RM Indent tab, not on Indent lines to approve.
@@ -250,7 +252,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
             rows={shownCards.slice(0, 15).map((c) => {
               const pl = c.lines.reduce((a, l) => a + l.planned, 0);
               const dn = c.lines.reduce((a, l) => a + l.done, 0);
-              return [<span key="m" className="mono">{c.machineCode ?? c.operatorName}</span>, <Lnk key="c" href={`/factory/production?card=${c.id}`}>{c.cardNo} {c.lines[0] ? `· ${c.lines[0].poNumber} ${c.lines[0].markNo}` : ''}</Lnk>, c.lines[0]?.section ?? '–', <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={pl ? (100 * dn) / pl : 0} /><span className="small muted num">{dn} / {pl}</span></span>];
+              return [<span key="m" className="mono">{c.machineCode ?? c.operatorName}</span>, <Lnk key="c" href={`/factory/production?card=${c.id}`}>{c.cardNo} {c.lines[0] ? `· ${worksOrderNo(c.lines[0].orderId)} ${c.lines[0].markNo}` : ''}</Lnk>, c.lines[0]?.section ?? '–', <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={pl ? (100 * dn) / pl : 0} /><span className="small muted num">{dn} / {pl}</span></span>];
             })}
             empty={cutOn ? 'No released card of this section / cut length.' : 'No cards released. Release cards from the Daily Plan.'}
           />

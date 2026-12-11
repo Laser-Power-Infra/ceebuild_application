@@ -4,6 +4,7 @@ import { markChoices, wipStock, listCounts, employeeIssues } from '@/modules/sto
 import { storeItems } from '@/modules/stores/server/storesMaster';
 import { orderChoices } from '@/modules/rework/server/items';
 import { todayIst } from '@/modules/stores/server/common';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { decideCountForm, enterCountForm, receiveWipForm, syncIndentItemsForm } from '@/app/actions/stores';
 
 // Stores additions (Puja 05-12-2026): semi-finished / finished product receipt with the stage completed and the work
@@ -33,7 +34,7 @@ export async function WipTab({ edit, back, orderId }: { edit: boolean; back: str
               1. Order
               <select name="order" defaultValue={orderId ?? ''} className={`${field} block w-64`}>
                 <option value="">Choose order</option>
-                {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+                {orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
               </select>
             </label>
             <button className={btnGrey}>Show marks</button>
@@ -92,7 +93,7 @@ export async function WipTab({ edit, back, orderId }: { edit: boolean; back: str
         <Table head={['Order', 'Mark', 'Part no.', 'Type', 'Pcs in store', 'kg', 'Stage completed', 'Work left', 'Last receipt']}>
           {rows.map((r) => (
             <tr key={r.itemId}>
-              <td className={td}>{r.poNumber ?? '–'}</td>
+              <td className={td}>{r.orderId ? worksOrderNo(r.orderId) : '–'}</td>
               <td className={td}><b>{r.markNo ?? r.name}</b></td>
               <td className={td}>{r.partNo ?? '–'}</td>
               <td className={td}>{r.kind === 'FINISHED' ? 'Finished' : 'Semi-finished'}</td>
@@ -164,7 +165,7 @@ export async function EmployeeIssues() {
   const rows = await employeeIssues();
   if (!rows?.length) return null;
   return (
-    <Card title="Issues by employee code → client orders">
+    <Card title="Issues by employee code → orders (WO no.)">
       <Table head={['Date', 'Item', 'Qty', 'Employee', 'Orders worked on that day']}>
         {rows.map((r) => (
           <tr key={r.moveId}>

@@ -7,6 +7,7 @@ import { Card } from '@/modules/rm/ui/parts';
 import { entryLinesAction, entryMachinesAction, saveEntryAction } from '@/app/actions/dailyPlan';
 import { OPERATIONS } from '@/lib/planning/machines';
 import type { EntryLine, EntryMachine } from '@/modules/production/dailyPlanTypes';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 /**
  * Production cards – entry per step, in one flow (Puja 07-12-2026: "mere har card k against entry option do, alag se
@@ -40,7 +41,7 @@ export function CardStepEntry({ canEdit }: { canEdit: boolean }) {
     const t = q.trim().toUpperCase();
     const m = new Map<string, Map<number, EntryLine[]>>();
     for (const l of lines ?? []) {
-      if (t && ![l.cardNo, l.poNumber, l.markNo, l.partCode ?? '', l.sectionLabel ?? ''].some((s) => s.toUpperCase().includes(t))) continue;
+      if (t && ![l.cardNo, worksOrderNo(l.orderId), l.markNo, l.partCode ?? '', l.sectionLabel ?? ''].some((s) => s.toUpperCase().includes(t))) continue;
       const c = m.get(l.cardNo) ?? new Map<number, EntryLine[]>();
       c.set(l.cardLineId, [...(c.get(l.cardLineId) ?? []), l]);
       m.set(l.cardNo, c);
@@ -90,7 +91,7 @@ export function CardStepEntry({ canEdit }: { canEdit: boolean }) {
             <option value="CONTRACTOR">Contractor</option>
           </select>
         </label>
-        <input className={`${fieldCls} ml-auto w-56 py-1`} placeholder="Search card / PO / mark / section" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className={`${fieldCls} ml-auto w-56 py-1`} placeholder="Search card / WO no. / mark / section" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {msg && <p className="mb-2 rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800">{msg}</p>}
       <FormError error={error} />
@@ -110,7 +111,7 @@ export function CardStepEntry({ canEdit }: { canEdit: boolean }) {
                   {[...byLine.entries()].map(([lineId, steps]) => (
                     <tr key={lineId} className="border-t align-top">
                       <td className="w-56 p-1">
-                        <b>{steps[0].partNo ? `${steps[0].partNo} · ` : ''}{steps[0].markNo}</b> <span className="text-slate-500">{steps[0].poNumber}</span>
+                        <b>{steps[0].partNo ? `${steps[0].partNo} · ` : ''}{steps[0].markNo}</b> <span className="text-slate-500">{worksOrderNo(steps[0].orderId)}</span>
                         <div className="text-slate-500">
                           {steps[0].cutLengthMm} mm · {steps[0].plannedPcs} pcs{steps[0].partCode ? ` · part ${steps[0].partCode}` : ''}
                         </div>

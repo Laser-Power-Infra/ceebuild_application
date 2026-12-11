@@ -99,7 +99,8 @@ export async function shopMachinePlan(): Promise<ShopPlan> {
     if (!marks) continue;
     const p = computeMachinePlan(marks, machines, workDaysPerWeek);
     const remaining = p.operations.reduce((max, op) => Math.max(max, op.pieces), 0);
-    orders.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, remainingPieces: remaining, bottleneck: p.bottleneck?.operation ?? null, days: p.totalDays });
+    // Factory screen only (Production plan › Next 5 days): no client sent / shown – the UI shows the works order no. (rule 241).
+    orders.push({ orderId: o.id, poNumber: o.poNumber, client: null, remainingPieces: remaining, bottleneck: p.bottleneck?.operation ?? null, days: p.totalDays });
     // Each mark carries its PO (the breakdown groups marks by PO, with project ref. and state).
     all.push(...marks.map((m) => ({ ...m, po: po.get(o.id) })));
   }

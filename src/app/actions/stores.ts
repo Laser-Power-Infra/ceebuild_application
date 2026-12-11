@@ -741,7 +741,11 @@ export async function orderCloseRequestForm(fd: FormData) {
     const admin = isAdminRole(u.role);
     const note = String(i.note ?? '').trim();
     const reason = note.length >= 5 ? note : admin ? `Admin decision${note ? ` – ${note}` : ''}` : note;
-    const r = await createApprovalRequest({ type: 'ORDER_CLOSE', orderId: id(i.orderId), reason, payload: { action: i.action, poNumber: i.poNumber, note: i.note } }, u);
+    // Rule 241 (Puja 11-12-2026): the factory form carries only the order id (works order no.) – the PO no. for the
+    // approval is read here.
+    const { prisma } = await import('@/lib/prisma');
+    const po = i.poNumber || (await prisma.order.findUnique({ where: { id: id(i.orderId) }, select: { poNumber: true } }))?.poNumber || null;
+    const r = await createApprovalRequest({ type: 'ORDER_CLOSE', orderId: id(i.orderId), reason, payload: { action: i.action, poNumber: po, note: i.note } }, u);
     if (!admin) return 'Sent to management for approval.';
     const d = await decideApprovalRequest(r.id, true, 'Direct – Admin', u);
     return d.result ?? 'Done.';
