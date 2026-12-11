@@ -27,6 +27,13 @@ function OrderCard({ r, showTitle }: { r: OrderNeedsRow; showTitle: boolean }) {
       <p className="text-[11px] text-slate-500">
         Mails checked {fmt(r.checkedAt)} ({r.threads} thread{r.threads === 1 ? '' : 's'}){r.latest ? ` · ${r.latest}` : ''}
       </p>
+      {/* Rule 232: the n8n mail jobs not run in time – shown on the order page (on the list once, in the header). */}
+      {!showTitle && r.mailAlert && <p className="mt-0.5 rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">{r.mailAlert}</p>}
+      {r.revisionAlerts.map((a, i) => (
+        <p key={i} className={`mt-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ${a.startsWith('Drawing revision – BOM differs') ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`}>
+          {a}
+        </p>
+      ))}
       {r.have.length > 0 && (
         <p className="mt-1 flex flex-wrap gap-1 text-[11px]">
           {r.have.map((h) => (
@@ -90,7 +97,8 @@ export function OrderNeeds({ orderId, canEdit }: { orderId?: number; canEdit: bo
           </Button>
         )}
       </div>
-      <p className="mt-0.5 text-[11px] text-slate-600">From the PO, the dashboard and the order&apos;s mail threads (n8n reads them every hour and attaches MC, drawings, BOM and dispatch instructions to the order).</p>
+      <p className="mt-0.5 text-[11px] text-slate-600">From the PO, the dashboard and the order&apos;s mail threads (new threads are mapped to the order every 30 min – unclear ones wait in Orders › Mails to confirm; their PO, MC, drawings, GTP and BOM files are filed on the order&apos;s documents; n8n reads the threads for the checklist).</p>
+      {!orderId && rows[0]?.mailAlert && <p className="mt-1 rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">{rows[0].mailAlert}</p>}
       {msg && <p className="mt-1 text-[11px] font-semibold text-amber-900">{msg}</p>}
       {open && (
         <div className="mt-2 flex flex-col gap-2">

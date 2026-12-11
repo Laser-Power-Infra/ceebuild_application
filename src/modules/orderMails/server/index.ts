@@ -13,7 +13,6 @@ import {
   gmailThreadLink,
   isClientDomain,
   isThreadCategory,
-  matchThread,
   threadFlag,
   type AwaitingFlag,
   type MatchReason,
@@ -39,10 +38,13 @@ export interface ArchiveThreadInput {
   msgCount?: number | null;
   /** Body / attachment names (for PO and docket no.); not stored. */
   text?: string | null;
+  /** Attachment names (place / item words of a file name count like the subject's – rule 232); not stored. */
+  fileNames?: string[] | null;
 }
 
 const DOMAIN_WINDOW_DAYS = 180;
-const STRONG = new Set(['PO', 'DOCKET', 'MANUAL', 'SEED']);
+// MC / ALIAS (order ref) / CONFIRMED (Mails to confirm) are as sure as a PO no. (rule 232, Puja 11-12-2026).
+const STRONG = new Set(['PO', 'DOCKET', 'MC', 'ALIAS', 'CONFIRMED', 'MANUAL', 'SEED']);
 const toDate = (v: unknown) => {
   if (!v) return null;
   const d = v instanceof Date ? v : new Date(String(v));
@@ -155,35 +157,42 @@ export interface MapSummary {
   byOrder: Record<number, number>;
 }
 
+/** Insert or refresh one order's thread (rule 232 routing in sync.ts, the "Mails to confirm" list). */
+export const upsertThreadRow = upsertOne;
+
 /**
  * Map archive threads to orders and save them. With `orderId` every thread goes to that order (n8n
- * already knows the order); otherwise the matcher decides (open orders only).
+ * already knows the order); otherwise the threads are scored against the open orders (rule 232, sync.ts): one clear
+ * order with its PO / MC / docket no. = linked, several orders or words only = "Mails to confirm".
  */
-export async function mapThreads(inputs: ArchiveThreadInput[], opts: { source?: string; orderId?: number; keys?: OrderKeys[]; by?: string | null } = {}): Promise<MapSummary> {
+export async function mapThreads(inputs: ArchiveThreadInput[], opts: { source?: string; orderId?: number; by?: string | null } = {}): Promise<MapSummary> {
   const source = opts.source ?? 'AUTO';
-  const keys = opts.orderId ? null : (opts.keys ?? (await openOrderKeys()));
-  if (opts.orderId && !(await prisma.order.findUnique({ where: { id: opts.orderId }, select: { id: true } }))) throw new UserError('Order not found.');
+  if (!opts.orderId) {
+    const { routeThreads } = await import('./sync');
+    return routeThreads(inputs, { source, by: opts.by ?? source });
+  }
+  if (!(await prisma.order.findUnique({ where: { id: opts.orderId }, select: { id: true } }))) throw new UserError('Order not found.');
   const sum: MapSummary = { threads: 0, matched: 0, inserted: 0, updated: 0, keptRemoved: 0, byOrder: {} };
+  const added: string[] = [];
   for (const t of inputs) {
     const threadId = gmailThreadIdFrom(String(t?.threadId ?? ''));
     if (!threadId) continue;
     sum.threads++;
-    const th = { ...t, threadId };
-    const matches = opts.orderId
-      ? [{ orderId: opts.orderId, reasons: ['N8N'] as string[] }]
-      : matchThread(
-          { threadId, subject: t.subject ?? null, text: String(t.text ?? ''), participants: addressesOf(t.sender, t.to, t.cc), lastDate: toDate(t.date) },
-          keys as OrderKeys[],
-        ).map((m) => ({ orderId: m.orderId, reasons: m.reasons as string[] }));
-    if (matches.length) sum.matched++;
-    for (const m of matches) {
-      const r = await upsertOne(m.orderId, th, m.reasons, source, opts.by ?? null);
-      if (r === 'removed') sum.keptRemoved++;
-      else {
-        sum[r]++;
-        sum.byOrder[m.orderId] = (sum.byOrder[m.orderId] ?? 0) + 1;
-      }
+    sum.matched++;
+    const r = await upsertOne(opts.orderId, { ...t, threadId }, ['N8N'], source, opts.by ?? null);
+    if (r === 'removed') sum.keptRemoved++;
+    else {
+      sum[r]++;
+      sum.byOrder[opts.orderId] = (sum.byOrder[opts.orderId] ?? 0) + 1;
+      added.push(threadId);
     }
+  }
+  // Rule 232: the attachments of the order's threads are filed on its documents (background, never blocks n8n).
+  if (added.length) {
+    const orderId = opts.orderId;
+    void import('./files')
+      .then(({ fileThreadAttachments }) => fileThreadAttachments(orderId, added))
+      .catch((e) => console.warn(`[order mails] files of order ${orderId}: ${(e as Error).message}`));
   }
   return sum;
 }

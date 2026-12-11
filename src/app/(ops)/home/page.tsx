@@ -18,6 +18,7 @@ import { dayDate, inrShort, mtOf, relDays } from '@/lib/ui/format';
 import { Icon } from '@/components/hub/Icon';
 import { DrillTile } from '@/components/hub/Drill';
 import { exceptionsToClear } from '@/modules/exceptions/server/list';
+import { mailCandidateCount, orderMailJobAlert } from '@/modules/orderMails/server/sync';
 import { drillHref } from '@/lib/ui/drill';
 import { Screen, PageHead, Primary, Card, TileBox, Ring, TodoRow, Chip, SegBar, Mod, Empty, RuleTag, asOfInfo, type Status } from '@/components/hub/ui';
 import { BomChip } from '@/components/BomChip';
@@ -128,6 +129,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   ]);
   // Exceptions to clear (management 11-12-2026, HO / Admin): blocks with a resolution path, one list.
   const exc = admin || hubRole === 'management' ? await exceptionsToClear(role).catch(() => null) : null;
+  // Mails to confirm (rule 232, Puja 11-12-2026): threads not clearly one order's; "–" until the migration is applied.
+  const mailTile = can(role, 'orders.edit') && (admin || office || hubRole === 'management') ? await Promise.all([mailCandidateCount().catch(() => null), orderMailJobAlert().catch(() => null)]) : null;
   const health = await dataHealth(staleDays, stock?.lastCount ?? null).catch(() => []);
 
   const pend = kpi(data.kpis, 'pendingMt');
@@ -332,6 +335,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
             info={<>Blocks that need HO / Admin: {exc.rows.length}. {exc.warnings.length ? `Not loaded: ${exc.warnings.join(', ')}.` : ''} Each opens its resolve form; every resolution is logged.</>}
           >
             {exc.rows.some((x) => x.requestId) && <span className="delta">{exc.rows.filter((x) => x.requestId).length} request(s) to decide</span>}
+          </DrillTile>
+        )}
+        {mailTile && (
+          <DrillTile
+            {...t}
+            label="Mails to confirm"
+            value={mailTile[0] === null ? '–' : String(mailTile[0])}
+            drill="/orders/mails-to-confirm?from=/home"
+            asOf={today}
+            src="Order mail threads not clearly one order (several orders fit / words only)"
+            info={<>Mail threads that may belong to an order but name no PO / MC / docket no. of one order alone: Confirm, Choose order or Not an order mail. Threads naming one order are linked by themselves. {mailTile[0] === null ? 'Not loaded – migration 20261219100000_order_mail_sync not applied.' : ''}</>}
+          >
+            {mailTile[1] && <Chip s="red">Mail job late</Chip>}
           </DrillTile>
         )}
         {money && (
