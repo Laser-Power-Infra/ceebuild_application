@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Received lot → order: Maintenance job LOT_REMAP_1112 (rule 231, 11-12-2026, Puja)
+- "Map the 84 bars Angle 75 to OZ26D08-001": a received lot is found by receipt / invoice no. + section + measured length (+ nos) – exactly one lot, else nothing moves (never guessed). Dry run: the lot, its decision (accepted / vendor hold / over length – not changed by the job), where its bars are now, the target order and its BOM need of the section, the new shares. Apply: the same function as Re-allocate on the RM Receipt tab (MANUAL rows with the reason, edit_logs, plan re-run). Undo: the run's rows deleted, the lot's earlier rows active again.
+- Code: src/lib/rm/lotRemap.ts, src/modules/maintenance/server/jobLotRemap1112.ts. Tests: tests/lotRemap.test.ts.
+- How to test: Admin › Maintenance › LOT_REMAP_1112 dry run with `receipt=RCV-261205-191833; section=Angle 75x75x6; length=5000; nos=84; order=OZ26D08-001; reason=R-PO-138 was ordered for the 33 sets (Puja 11-12-2026)`.
+
 ### RM Indent – every indent line, from stock / to buy (rule 230, 11-12-2026, Puja)
 - Request: "RM Indent (/planning/indent) must show every indent line of every order, including lines met fully or partly from stock."
 - /planning/indent now lists every line of each live order's current indent (issued primary, else the latest draft – "Draft – not issued") + supplementary indents: drafts, received lines, store-stock / received-bar / approved-allocation lines and hold lines included (before: only issued, open, to-buy lines).
