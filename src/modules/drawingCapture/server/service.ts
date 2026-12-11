@@ -4,9 +4,12 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { archiveFile, getObject } from '@/lib/s3';
-import { geminiConfigured, geminiJson, geminiMimeOf } from '@/lib/gemini';
+import { geminiConfigured, geminiJson, geminiMimeOf, N8N_MAX_INLINE_BYTES } from '@/lib/gemini';
+import { claudeConfigured, claudeJson, claudeRunSettings, CLAUDE_MAX_FILE_BYTES, CLAUDE_MAX_PAGES } from '@/lib/ai/claudeRead';
+import { RunBudget } from '@/lib/ai/runBudget';
+import { splitPdf } from '@/lib/ai/pdfSplit';
 import { sectionKey } from '@/lib/bom/parse';
-import { blankCapture, CAPTURE_PROMPT, CAPTURE_SCHEMA, isDtrFencing, normaliseCapture, takeoffBom } from '@/lib/drawingCapture/capture';
+import { blankCapture, CAPTURE_PROMPT, CAPTURE_SCHEMA, isDtrFencing, mergeCaptures, normaliseCapture, takeoffBom } from '@/lib/drawingCapture/capture';
 import { DTR_PARAMS, dtrFencingBom, dtrParamsFromCapture, dtrSectionsFromGtp, MissingParamError, type DtrParams } from '@/lib/drawingCapture/dtrFencing';
 import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured, type CaptureResult, type DraftBom } from '@/lib/drawingCapture/types';
 import { assemblyDrawingNo, buildAssemblyModel, buildPartModels, partDrawingNo, renderGeneratedDrawingPdf, type AssemblyDrawingModel, type DrawingContext, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
@@ -33,7 +36,8 @@ import { stageInfoFor, withStageInfo } from '@/modules/production/server/markRou
 /** The order (after PO) or the docket item (offer stage) a capture belongs to. */
 export type CaptureTarget = { orderId: number; itemId?: undefined } | { itemId: number; orderId?: undefined };
 
-const MAX_BYTES = 14 * 1024 * 1024;
+/** Upload limit = server action body limit (25 MB); large PDFs are read in page parts. */
+const MAX_BYTES = 24 * 1024 * 1024;
 const COMPANY = 'Ceebuild Company Pvt. Ltd.';
 type Row = NonNullable<Awaited<ReturnType<typeof prisma.drawingCapture.findUnique>>>;
 
@@ -74,7 +78,7 @@ export async function listCaptures(target: CaptureTarget): Promise<CaptureList> 
   const dw = rows.length ? await prisma.generatedDrawing.findMany({ where: { captureId: { in: rows.map((r) => r.id) } }, orderBy: [{ kind: 'asc' }, { id: 'asc' }] }) : [];
   return {
     orderSets: null,
-    aiConfigured: geminiConfigured(),
+    aiConfigured: claudeConfigured() || geminiConfigured(),
     captures: rows.map((r) =>
       view(
         r,
@@ -93,8 +97,50 @@ async function load(id: number) {
 /** Readable reason when Gemini cannot read the drawing; the dimensions are then entered by hand. */
 export function aiFailureMessage(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
-  const cap = /spend|quota|RESOURCE_EXHAUSTED|billing|exceeded|cap\b|429/i.test(msg);
-  return `${cap ? 'AI reading is not available now: the Gemini monthly spending cap has been reached' : `AI reading failed: ${msg}`}. Enter / confirm the drawing details and dimensions below – the parametric BOM works without AI.`;
+  const runCap = /per-run limit|per-run cost limit/i.test(msg);
+  const cap = !runCap && /spend|quota|RESOURCE_EXHAUSTED|billing|exceeded|cap\b|429/i.test(msg);
+  return `${runCap ? msg.replace(/\.$/, '') : cap ? 'AI reading is not available now: the monthly AI spending cap has been reached' : `AI reading failed: ${msg}`}. Enter / confirm the drawing details and dimensions below – the parametric BOM works without AI.`;
+}
+
+/**
+ * Read the drawing / GTP: Claude when CLAUDE_API_KEY is set (user 11-12-2026), else Gemini. A large PDF is
+ * read in page parts (never refused for size) and the parts are merged. The whole run (all parts) stays
+ * under the per-run cap (AI guard setting ai_run_max_usd, default USD 1) – see src/lib/ai/runBudget.ts.
+ */
+async function readDrawing(r: Row, bytes: Buffer, mime: string, user: AuthUser): Promise<{ capture: CaptureResult; model: string; note: string | null }> {
+  if (claudeConfigured()) {
+    const st = await claudeRunSettings();
+    const budget = new RunBudget(st.capUsd);
+    const chunks = mime === 'application/pdf' ? await splitPdf(bytes, CLAUDE_MAX_FILE_BYTES, CLAUDE_MAX_PAGES) : [{ data: bytes, firstPage: 1, pages: 1 }];
+    const parts: { capture: CaptureResult; firstPage: number }[] = [];
+    let model = st.model;
+    for (const c of chunks) {
+      const res = await claudeJson<unknown>({
+        files: [{ mimeType: mime, data: c.data, name: r.fileName }],
+        system: 'You read approved steel-structure drawings and GTPs for a fabrication shop (Ceebuild). Answer with ONE JSON object only, no other text. Never invent a value that is not on the drawing.',
+        prompt: `${CAPTURE_PROMPT}${chunks.length > 1 ? `\n\nThis is pages ${c.firstPage}-${c.firstPage + c.pages - 1} of a ${chunks.at(-1)!.firstPage + chunks.at(-1)!.pages - 1}-page document: give page numbers counted within THIS part (1 = page ${c.firstPage}).` : ''}\n\nAnswer with one JSON object following this schema (OpenAPI style; "nullable" fields may be null):\n${JSON.stringify(CAPTURE_SCHEMA)}`,
+        budget,
+        model: st.model,
+        purpose: 'drawing_capture',
+        refTable: 'drawing_captures',
+        refId: r.id,
+        userName: user.name,
+      });
+      model = res.model;
+      parts.push({ capture: normaliseCapture(res.data), firstPage: c.firstPage });
+    }
+    return { capture: mergeCaptures(parts), model: `${model}${chunks.length > 1 ? ` (${chunks.length} parts)` : ''}`, note: budget.summary() };
+  }
+  // Gemini (no Claude key): parts small enough for the Gemini / n8n inline limit.
+  const chunks = mime === 'application/pdf' ? await splitPdf(bytes, N8N_MAX_INLINE_BYTES, 100) : [{ data: bytes, firstPage: 1, pages: 1 }];
+  const parts: { capture: CaptureResult; firstPage: number }[] = [];
+  let model = 'gemini';
+  for (const c of chunks) {
+    const res = await geminiJson<unknown>({ files: [{ mimeType: mime, data: c.data, name: r.fileName }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000, thinkingBudget: 2048, purpose: 'drawing_capture' });
+    model = res.model;
+    parts.push({ capture: normaliseCapture(res.data), firstPage: c.firstPage });
+  }
+  return { capture: mergeCaptures(parts), model, note: null };
 }
 
 async function runAi(r: Row, bytes: Buffer, user: AuthUser) {
@@ -109,9 +155,10 @@ async function runAi(r: Row, bytes: Buffer, user: AuthUser) {
       capture = hit.capture;
       model = `${hit.model ?? 'AI'} (cached)`;
     } else {
-      const res = await geminiJson<unknown>({ files: [{ mimeType: mime, data: bytes, name: r.fileName }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000, thinkingBudget: 2048, purpose: 'drawing_capture' });
-      capture = normaliseCapture(res.data);
+      const res = await readDrawing(r, bytes, mime, user);
+      capture = res.capture;
       model = res.model;
+      if (res.note) await audit(prisma, user, 'drawing_captures', r.id, 'AI_RUN_COST', null, res.note);
       await storeReading(hash, { name: r.fileName, mimeType: mime, s3Key: r.s3Key }, model, capture, user.name);
     }
     await prisma.drawingCapture.update({ where: { id: r.id }, data: { fileSha256: hash } });
@@ -127,6 +174,35 @@ async function runAi(r: Row, bytes: Buffer, user: AuthUser) {
 }
 
 /**
+ * User 11-12-2026 ("when any drawing is uploaded why is the BOM not created"): right after the reading,
+ * the DRAFT BOM and the part + assembly drawings are made without a click. They stay DRAFT until
+ * production (Satya) validates. No. of sets: the capture's value, else the PO when it has exactly one
+ * line in sets / nos; otherwise it is never guessed – the panel says what to enter.
+ */
+async function autoBuild(id: number, user: AuthUser): Promise<void> {
+  const r = await load(id);
+  if (r.status !== 'CAPTURED') return;
+  const note = async (msg: string) => {
+    await prisma.drawingCapture.update({ where: { id }, data: { aiError: msg } });
+    await audit(prisma, user, 'drawing_captures', id, 'AUTO_BOM_NOT_MADE', null, msg);
+  };
+  if (!r.sets && r.orderId) {
+    const lines = await prisma.orderPoLine.findMany({ where: { orderId: r.orderId }, select: { unit: true, qty: true } });
+    const one = lines.length === 1 && /^(SETS?|NOS?|NO\.?|EACH|EA|PCS?|STRUCTURES?)$/i.test((lines[0].unit ?? '').trim()) && Number(lines[0].qty) > 0 ? Math.round(Number(lines[0].qty)) : null;
+    if (!one) return note('Drawing read. No. of sets is not clear from the PO (more than one PO line or not in sets / nos): enter the no. of sets below, then Generate BOM – the part and assembly drawings follow.');
+    await prisma.drawingCapture.update({ where: { id }, data: { sets: one } });
+    await audit(prisma, user, 'drawing_captures', id, 'sets', null, { sets: one, source: 'PO (one line in sets / nos)' });
+  }
+  try {
+    await generateBom(id, user);
+    await generateDrawings(id, user);
+    await audit(prisma, user, 'drawing_captures', id, 'AUTO_BOM_AND_DRAWINGS', null, 'BOM + part / assembly drawings made automatically after upload (DRAFT – to validate)');
+  } catch (e) {
+    await note(`Drawing read, but the BOM / drawings were not made automatically: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
  * Upload an approved drawing / GTP against the order (PO documents) or, at the offer stage, against a
  * docket item (the drawing / GTP attached to the enquiry), and try the AI reading (one call per file).
  */
@@ -138,7 +214,7 @@ export async function uploadDrawing(target: CaptureTarget, file: { name: string;
   const mime = geminiMimeOf(file.name);
   if (!mime) throw new UserError('Upload the drawing / GTP as a PDF or an image (PNG / JPG).');
   if (file.buffer.length === 0) throw new UserError('The file is empty.');
-  if (file.buffer.length > MAX_BYTES) throw new UserError(`The file is ${(file.buffer.length / 1048576).toFixed(1)} MB; the limit is 14 MB (scan at 150-200 dpi).`);
+  if (file.buffer.length > MAX_BYTES) throw new UserError(`The file is ${(file.buffer.length / 1048576).toFixed(1)} MB; the limit is 24 MB (scan at 150-200 dpi).`);
   const s3Key = await archiveFile(`drawings/order-${orderId}`, file.name, file.buffer, mime);
   const prev = await prisma.drawingCapture.findFirst({ where: { orderId }, orderBy: { rev: 'desc' }, select: { rev: true } });
   const r = await prisma.$transaction(async (tx) => {
@@ -151,6 +227,7 @@ export async function uploadDrawing(target: CaptureTarget, file: { name: string;
     return c;
   });
   await runAi(r, file.buffer, user);
+  await autoBuild(r.id, user);
   return { id: r.id };
 }
 
@@ -158,7 +235,7 @@ function checkFile(file: { name: string; buffer: Buffer }) {
   const mime = geminiMimeOf(file.name);
   if (!mime) throw new UserError('Upload the drawing / GTP as a PDF or an image (PNG / JPG).');
   if (file.buffer.length === 0) throw new UserError('The file is empty.');
-  if (file.buffer.length > MAX_BYTES) throw new UserError(`The file is ${(file.buffer.length / 1048576).toFixed(1)} MB; the limit is 14 MB (scan at 150-200 dpi).`);
+  if (file.buffer.length > MAX_BYTES) throw new UserError(`The file is ${(file.buffer.length / 1048576).toFixed(1)} MB; the limit is 24 MB (scan at 150-200 dpi).`);
   return mime;
 }
 
@@ -179,6 +256,7 @@ async function uploadItemDrawing(itemId: number, file: { name: string; type: str
     return c;
   });
   await runAi(r, file.buffer, user);
+  await autoBuild(r.id, user);
   requestBomCheck({ itemId }, 'DRAWING_UPLOADED', `enquiry drawing ${file.name} uploaded (capture #${r.id})`, user);
   return { id: r.id };
 }
@@ -233,6 +311,7 @@ export async function rerunCapture(id: number, user: AuthUser) {
   const obj = await getObject(r.s3Key);
   if (!obj) throw new UserError('Stored file not found: upload it again.');
   await runAi(r, Buffer.from(obj.body), user);
+  await autoBuild(id, user);
   if (r.itemId) requestBomCheck({ itemId: r.itemId }, 'DRAWING_READ_AGAIN', `drawing capture #${id} read again`, user);
   return { id };
 }
@@ -432,7 +511,7 @@ export async function generateDrawings(id: number, user: AuthUser) {
   const stageInfo = await stageInfoFor(orderId);
   for (const p of parts) withStageInfo(p, stageInfo, p.mark);
   const dims = Object.fromEntries(Object.entries((r.params as unknown as DtrParams) ?? {}).map(([k, v]) => [k, v?.value ?? null]));
-  const assy: AssemblyDrawingModel = buildAssemblyModel(bom, base, { drawingNo: assemblyDrawingNo(base), rev, status }, ctx, { title: cap.header.title.value || (r.template === 'DTR_FENCING' ? 'DTR fencing – 1 set' : 'Item'), dims });
+  const assy: AssemblyDrawingModel = buildAssemblyModel(bom, base, { drawingNo: assemblyDrawingNo(base), rev, status }, ctx, { title: cap.header.title.value || (r.template === 'DTR_FENCING' ? 'DTR fencing – 1 set' : 'Item'), dims, assemblies: cap.assemblies ?? null });
   await prisma.$transaction(async (tx) => {
     const keep = new Set(frozen.values());
     const live = prev.filter((p) => p.status !== 'SUPERSEDED' && !keep.has(p.id)).map((p) => p.id);
@@ -453,7 +532,7 @@ async function generateItemAssembly(r: Row, bom: DraftBom, cap: CaptureResult, c
   const prev = await prisma.generatedDrawing.findMany({ where: { itemId }, select: { id: true, rev: true, status: true } });
   const rev = prev.length ? Math.max(...prev.map((p) => p.rev)) + 1 : 0;
   const dims = Object.fromEntries(Object.entries((r.params as unknown as DtrParams) ?? {}).map(([k, v]) => [k, v?.value ?? null]));
-  const assy = buildAssemblyModel(bom, base, { drawingNo: assemblyDrawingNo(base), rev, status: 'DRAFT' }, ctx, { title: cap.header.title.value || (r.template === 'DTR_FENCING' ? 'DTR fencing – 1 set' : 'Item'), dims });
+  const assy = buildAssemblyModel(bom, base, { drawingNo: assemblyDrawingNo(base), rev, status: 'DRAFT' }, ctx, { title: cap.header.title.value || (r.template === 'DTR_FENCING' ? 'DTR fencing – 1 set' : 'Item'), dims, assemblies: cap.assemblies ?? null });
   await prisma.$transaction(async (tx) => {
     const live = prev.filter((p) => p.status !== 'SUPERSEDED').map((p) => p.id);
     if (live.length) await tx.generatedDrawing.updateMany({ where: { id: { in: live } }, data: { status: 'SUPERSEDED', supersededAt: new Date() } });

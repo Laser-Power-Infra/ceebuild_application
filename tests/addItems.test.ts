@@ -91,3 +91,26 @@ test('payloads: blank rows dropped, name required, no price field', () => {
   assert.equal(toItemPayloads([emptyItemRow()]).error, 'Add at least one item.');
   assert.equal(toItemPayloads([{ itemNameParty: 'x', finish: 'BOGUS' as never }]).items[0].finish, null);
 });
+
+test('enquiry sheet without a header: Sl No, Description, Unit, Qty, Rate map by their values', () => {
+  const text = '1\tGI Flat 25x3\tKg\t120\t85.5\n2\tDanger plate 11KV\tNos\t40\t120\n';
+  const rows = parsePastedRows(text, NAMES);
+  assert.deepEqual(rows.map((r) => [r.itemNameParty, r.qty, r.uom, r.size]), [['GI Flat 25x3', '120', 'Kg', ''], ['Danger plate 11KV', '40', 'Nos', '']]);
+});
+
+test('qty and unit in one cell are split', () => {
+  const rows = parsePastedRows('MS Channel 100x50\t10 Nos\nGI Pipe 50NB\t2.5 MT\n', NAMES);
+  assert.deepEqual(rows.map((r) => [r.qty, r.uom]), [['10', 'Nos'], ['2.5', 'MT']]);
+});
+
+test('a description with a line break in its cell stays one row', () => {
+  const text = '"Lattice tower\nType A, 33 kV"\t4\tSet\nStub\t8\tNos\n';
+  const rows = parsePastedRows(text, NAMES);
+  assert.equal(rows.length, 2);
+  assert.deepEqual([rows[0].itemNameParty, rows[0].qty, rows[0].uom], ['Lattice tower Type A, 33 kV', '4', 'Set']);
+});
+
+test('header names like Sl No / Qty (Nos) / Unit are read', () => {
+  const [row] = parsePastedRows('Sl No\tDescription of Material\tUnit\tQty (Nos)\n1\tGI Bolt M16\tNos\t500\n', NAMES);
+  assert.deepEqual([row.itemNameParty, row.qty, row.uom], ['GI Bolt M16', '500', 'Nos']);
+});
