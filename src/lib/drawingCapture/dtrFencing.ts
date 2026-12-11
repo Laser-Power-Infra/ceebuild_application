@@ -79,7 +79,7 @@ export const DTR_KG_PER_M: Record<string, number> = {
   'SQ bar 12': 1.13,
   'Round 16': 1.58,
   'Flat 50x6': 2.355,
-  'Pipe 20 NB (B)': 1.56,
+  'Pipe 20 NB (B)': 1.58, // IS 1239 Pt 1 medium 20 NB – Puja 11-12-2026 (BOM CPL0000108 had 1.56)
 };
 
 const r3 = (v: number) => Math.round(v * 1000 + 1e-6) / 1000;

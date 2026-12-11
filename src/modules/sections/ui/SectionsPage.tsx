@@ -2,12 +2,13 @@
 
 import { isAdminRole } from '@/lib/auth/session';
 import { useMemo, useState } from 'react';
-import { Plus, Trash2, Upload } from 'lucide-react';
+import { Lock, Plus, Trash2, Upload } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import type { DataColumn } from '@/components/data-table/types';
 import {
+  changeLockedSectionKgAction,
   deleteSectionAction,
   importSectionsAction,
   listSectionsAction,
@@ -24,9 +25,44 @@ export function SectionsPage({ role }: { role: string }) {
   const [form, setForm] = useState({ label: '', kgPerM: '', grade: 'IS 2062 E250A', source: '' });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  // Puja 11-12-2026: a locked standard kg/m is changed only here (Admin, reason + standard reference).
+  const [locked, setLocked] = useState<SectionRow | null>(null);
+  const [lockForm, setLockForm] = useState({ kgPerM: '', standardRef: '', reason: '' });
+  const [lockError, setLockError] = useState('');
+  const [lockBusy, setLockBusy] = useState(false);
 
   const columns = useMemo(() => {
-    const cols: DataColumn<SectionRow>[] = SECTION_COLUMNS.map((c) => (c.edit ? { ...c, canEdit: () => isAdmin } : c));
+    const cols: DataColumn<SectionRow>[] = SECTION_COLUMNS.map((c) => {
+      if (c.key === 'kgPerM') return { ...c, canEdit: (r: SectionRow) => isAdmin && r.kgLocked !== 'Yes' };
+      if (c.key === 'kgLocked')
+        return {
+          ...c,
+          render: (r: SectionRow) =>
+            r.kgLocked !== 'Yes' ? (
+              <span className="text-slate-400">No</span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5 text-slate-500" aria-hidden />
+                <span>Locked</span>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLockError('');
+                      setLockForm({ kgPerM: String(r.kgPerM), standardRef: r.stdBasis ?? '', reason: '' });
+                      setLocked(r);
+                    }}
+                  >
+                    Change locked standard
+                  </button>
+                )}
+              </span>
+            ),
+        };
+      return c.edit ? { ...c, canEdit: () => isAdmin } : c;
+    });
     if (isAdmin) {
       cols.push({
         key: '_delete',
@@ -77,7 +113,7 @@ export function SectionsPage({ role }: { role: string }) {
           checked against this list; any change re-checks every draft BOM.
         </p>
       </div>
-      {message && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">{message}</div>}
+      {message && <div className="whitespace-pre-line rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">{message}</div>}
       <FormError error={error} />
       <ServerTable<SectionRow>
         tableId="sections"
@@ -157,10 +193,54 @@ export function SectionsPage({ role }: { role: string }) {
                 <input id="s-source" placeholder="SBPDCL letter 2333 dt 28-07-2025" className={fieldCls} value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })} />
               </div>
             </div>
-            <p className="text-[11px] text-slate-500">An existing section with the same match key is updated.</p>
+            <p className="text-[11px] text-slate-500">An existing section with the same match key is updated. A locked standard kg/m is changed only with &quot;Change locked standard&quot; on its row.</p>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setAdding(false)}>Cancel</Button>
               <Button type="submit">Save</Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {locked && (
+        <Modal title={`Change locked standard – ${locked.label}`} onClose={() => (lockBusy ? undefined : setLocked(null))}>
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setLockBusy(true);
+              setLockError('');
+              const r = await changeLockedSectionKgAction(locked.id, lockForm);
+              setLockBusy(false);
+              if (!r.success) return setLockError(r.error);
+              setLocked(null);
+              setError('');
+              setMessage(r.data.message);
+              setReload((n) => n + 1);
+            }}
+          >
+            <p className="text-xs text-slate-600">
+              Now <b>{locked.kgPerM} kg/m</b> ({locked.sectionKey}{locked.stdBasis ? ` · ${locked.stdBasis}` : ''}). The new value applies from today as a dated version – the old
+              value stays for history and for costing &quot;as on&quot; an earlier date – and the row stays locked. Draft BOM lines that carry the old standard are re-weighed;
+              lines of a validated (✓ Correct) BOM are listed, never changed.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className={labelCls} htmlFor="lk-kgm">New standard kg/m</label>
+                <input id="lk-kgm" required inputMode="decimal" className={fieldCls} value={lockForm.kgPerM} onChange={(e) => setLockForm({ ...lockForm, kgPerM: e.target.value })} />
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="lk-ref">Standard reference</label>
+                <input id="lk-ref" required placeholder="IS 1239 Pt 1 medium 20 NB" className={fieldCls} value={lockForm.standardRef} onChange={(e) => setLockForm({ ...lockForm, standardRef: e.target.value })} />
+              </div>
+              <div className="col-span-2">
+                <label className={labelCls} htmlFor="lk-reason">Reason</label>
+                <input id="lk-reason" required placeholder="Puja confirmed 1.58 kg/m on 11-12-2026" className={fieldCls} value={lockForm.reason} onChange={(e) => setLockForm({ ...lockForm, reason: e.target.value })} />
+              </div>
+            </div>
+            <FormError error={lockError} />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" disabled={lockBusy} onClick={() => setLocked(null)}>Cancel</Button>
+              <Button type="submit" disabled={lockBusy}>{lockBusy ? 'Saving…' : 'Change standard'}</Button>
             </div>
           </form>
         </Modal>
