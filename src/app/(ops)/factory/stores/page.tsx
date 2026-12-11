@@ -487,7 +487,7 @@ async function Settings({ back }: { back: string }) {
           <label>Weighbridge difference flagged above (%)<input name="weighbridgeTolPct" type="number" step="0.01" defaultValue={Number(s.weighbridgeTolPct)} className={`${field} w-full`} /></label>
           <label>Zinc % fallback (no thickness band)<input name="galvZincFallbackPct" type="number" step="0.001" defaultValue={s.galvZincFallbackPct === null ? '' : Number(s.galvZincFallbackPct)} className={`${field} w-full`} /></label>
           <label>Default steel grade for TCs<input name="tcDefaultGrade" defaultValue={s.tcDefaultGrade} className={`${field} w-full`} /></label>
-          <label className="col-span-2"><input type="checkbox" name="tcAiEnabled" defaultChecked={s.tcAiEnabled} /> Read heat nos from mill TCs with AI (Gemini, paid – cached per file)</label>
+          <p className="col-span-2 text-xs text-slate-600">Mill TCs are read automatically as soon as they are uploaded – every value on the TC, one AI read per file (no switch, Puja 11-12-2026).</p>
           <div><button className={btn}>Save settings</button></div>
         </form>
       </Card>

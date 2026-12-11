@@ -11,6 +11,7 @@ import { DISPATCH_CHECKPOINT, GALV_RELEASE_CHECKPOINT } from '@/lib/qap/rules';
 import { evaluateRecord } from '@/lib/qa/limits';
 import { getFabReleases, listNcrs, loadCheckLines, phase2Flags, raiseAutoNcrs, raiseEventNcr, voidNcrsOfRecord } from './phase2';
 import { addInspectionEvent, getOrderParams, paramFlags } from '@/modules/qap/server/params';
+import { readTcOnUpload } from '@/modules/stores/server/tcReadHook';
 import { BACKFILL_NO_PREFIX, backfillNoSql } from '@/lib/inspection/inspectionBackfill';
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -254,7 +255,7 @@ export async function addQaRecord(orderId: number, input: Record<string, unknown
     if (!overrideNote || overrideNote.length < 5) throw new UserError(`Instrument not in calibration (F-09): ${instProblems.join('; ')}. Give an override remark (5+ characters) to save anyway.`);
   }
 
-  return prisma.$transaction(async (tx) => {
+  const saved = await prisma.$transaction(async (tx) => {
     const lots = await orderLots(tx, orderId);
     let lotId: number | null = null;
     let lotLabel = 'Whole order';
@@ -296,6 +297,10 @@ export async function addQaRecord(orderId: number, input: Record<string, unknown
       : [];
     return { id: row.id, result, ncrNos };
   });
+  // Puja 11-12-2026 (always on, read on upload): a mill TC uploaded as a QA record on an RM lot becomes a TC record of
+  // the lot's receipt and is read at once – in the background, after the save (Mill TCs shows the values).
+  if (form.key === 'MILL_TC' && lotType === 'RM_LOT' && key) readTcOnUpload({ qaRecordIds: [saved.id] }, user);
+  return saved;
 }
 
 /** Records are never deleted: a wrong record is voided with a reason (audited); its flag reopens. */

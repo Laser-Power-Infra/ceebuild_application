@@ -12,8 +12,9 @@ const fieldCls = 'h-8 rounded-lg border border-slate-300 px-2 text-sm';
  * Attach a mill TC to one receipt (Puja 10-12-2026: "When the factory person adds the TC, it is not added").
  * Type what you have (TC no., heat nos …), then "Take photo" / "Photo / PDF from phone" saves at once – one file per
  * request, PDF or photo up to 20 MB, checked here first; "Save without file" keeps the typed values only. The file
- * becomes the receipt's mill TC and closes "TC not received"; the AI read waits at most 20 s and never stops the save
- * ("Saved – could not read automatically, enter the values"). Every error shows in red in this box.
+ * becomes the receipt's mill TC and closes "TC not received"; Puja 11-12-2026: the file is read at once in the
+ * background (always on, every value on the TC) – the box never waits; a file that cannot be read says so ("Saved –
+ * could not read automatically, enter the values"). Every error shows in red in this box.
  * `compact` (RM inward "TC pending" rows): TC no. + heat nos only, and no page refresh (the row keeps the ✓ message).
  */
 export function TcUploadBox({ receiptId, receiptNo, supersedes = [], compact = false }: { receiptId: number; receiptNo: string; supersedes?: { id: number; label: string }[]; compact?: boolean }) {
@@ -46,7 +47,7 @@ export function TcUploadBox({ receiptId, receiptNo, supersedes = [], compact = f
     }
   };
 
-  const notRead = msg.includes(SAVED_NOT_READ) || /not read automatically|AI reading of TCs is off/.test(msg);
+  const notRead = msg.includes(SAVED_NOT_READ) || /not read automatically/.test(msg);
   return (
     <div className={`rounded-lg border border-slate-200 bg-white ${compact ? 'p-1.5' : 'p-2'} text-sm`}>
       <div className="flex flex-wrap items-end gap-2">
@@ -75,7 +76,7 @@ export function TcUploadBox({ receiptId, receiptNo, supersedes = [], compact = f
         <button type="button" disabled={!!busy} onClick={() => void save(null)} className={`inline-flex ${compact ? 'h-7 px-2 text-[11px]' : 'h-8 px-3 text-xs'} items-center rounded-lg border border-slate-400 bg-white font-semibold text-slate-700 disabled:opacity-60`}>
           Save without file
         </button>
-        {!compact && <span className="text-[11px] text-slate-500">PDF or photo up to {UPLOAD_MAX_MB} MB – saved as soon as it is picked; the heat nos are read from it when possible, else type them.</span>}
+        {!compact && <span className="text-[11px] text-slate-500">PDF or photo up to {UPLOAD_MAX_MB} MB – saved as soon as it is picked; every value on it is read automatically within a minute (else type the heat nos).</span>}
       </div>
       {err && <p role="alert" className="mt-1 rounded bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-800">{err}</p>}
       {msg && <p role="status" className={`mt-1 rounded px-2 py-1 text-xs font-semibold ${notRead ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-800'}`}>✓ {msg}{compact && <> · <a className="underline" href={`/quality/tc?q=${encodeURIComponent(receiptNo)}`}>check / type heats on Mill TCs</a></>}</p>}

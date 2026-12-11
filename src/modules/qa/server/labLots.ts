@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { thicknessOf } from '@/lib/stores/galv';
+import { TC_EXTRACT_VERSION } from '@/lib/stores/tcExtract';
 import { sectionType } from '@/lib/planning/stockMissing';
 import { PARAMS, RESULT_LABEL, judge, limitRemark, lotNo, lotSamples, overall, weeklyLots, type ParamLimit, type ParamResult, type ProdEntry, type TestKind, type WeekLot } from '@/lib/qa/labLots';
 
@@ -287,46 +288,58 @@ export async function readAllTcs(user: AuthUser, limit = 40): Promise<{ read: nu
 /** A TC file whose AI read failed this many times is not tried again by the background job (Admin can still press Read). */
 export const TC_READ_MAX_FAILS = 3;
 
+/** A TC uploaded this recently is being read on upload (tcReadHook) – the catch-up leaves it to that read. */
+export const TC_READ_UPLOAD_GRACE_MIN = 3;
+
 /**
  * Background TC reading (Puja 06-12-2026: "the batch should run in the background, not on admin request"):
- * scheduler job `tc-read` (hourly) – (1) a mill TC attached on a receipt (rm_receipts.mill_tc_key) without a TC record
- * gets one, so it is read too; (2) every active TC file not read yet is read once (one cached AI call per file hash, the
- * same file is never read twice), `limit` per run; results wait for Admin confirmation on Mill TCs. A file that failed
- * TC_READ_MAX_FAILS times is skipped (logged in edit_logs); AI reading off in Stores settings = nothing is read.
+ * scheduler job `tc-read` (hourly) – catch-up since Puja 11-12-2026: files are read on upload (always on, no switch);
+ * this job takes what that read missed or failed. (1) a mill TC attached on a receipt (rm_receipts.mill_tc_key) without
+ * a TC record gets one, so it is read too; (2) every active TC file not read yet – or read with an older extract version
+ * (before "ALL data from the TC", read again ONCE) – is read (one cached AI call per file hash, the same file is never
+ * read twice), `limit` per run; results wait for Admin confirmation on Mill TCs. A file that failed TC_READ_MAX_FAILS
+ * times is skipped (logged in edit_logs).
  */
 export async function readPendingTcs(user: AuthUser, limit = 40): Promise<{ read: number; failed: string[]; left: number; added: number; skipped: number; linked: number; closed: number }> {
   // (0) Puja 10-12-2026 ("TC not added"): TC files uploaded on Mill TCs / purchase entry go on their receipt and close
   // its "TC not received" flag (uploads before the fix made only the TC record).
   const { linkStoredTcs } = await import('@/modules/stores/server/inward');
   const { linked, closed } = await linkStoredTcs(user).catch((e) => (console.error('[tc-read] link stored TCs', (e as Error)?.message), { linked: 0, closed: 0 }));
+  // Uploads of the last few minutes are being read on upload (tcReadHook) – left to that read.
+  const cutoff = new Date(Date.now() - TC_READ_UPLOAD_GRACE_MIN * 60_000);
   // (1) receipt-level mill TCs without a TC record
   const loose = await prisma.$queryRaw<{ id: number; key: string; name: string | null; make: string | null }[]>(Prisma.sql`
     SELECT r.id, r.mill_tc_key AS key, r.mill_tc_name AS name, r.mill_tc_make AS make FROM rm_receipts r
-    WHERE r.mill_tc_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM rm_tc_docs d WHERE d.receipt_id = r.id AND d.file_key = r.mill_tc_key)`);
+    WHERE r.mill_tc_key IS NOT NULL AND r.created_at < ${cutoff} AND NOT EXISTS (SELECT 1 FROM rm_tc_docs d WHERE d.receipt_id = r.id AND d.file_key = r.mill_tc_key)`);
   let added = 0;
+  const addedIds = new Set<number>();
   for (const r of loose) {
     const doc = await prisma.rmTcDoc.create({ data: { receiptId: r.id, fileKey: r.key, fileName: r.name ?? r.key.split('/').pop() ?? 'mill-tc', mill: r.make, header: { source: 'receipt mill TC' }, createdByName: user.name } });
     await prisma.editLog.create({ data: { tableName: 'rm_tc_docs', recordId: doc.id, fieldName: 'ALL_FIELDS', oldValue: null, newValue: `TC record for the mill TC attached on receipt #${r.id} (background TC reading)`, ...auditUser(user) } });
+    addedIds.add(doc.id);
     added++;
   }
-  // (2) read every active TC not read yet, skipping files that failed too often
+  // (2) read every active TC not read yet (or read with an older extract version), skipping files that failed too
+  // often and files uploaded in the last few minutes (their read on upload is running; records made in (1) are read now)
   const fails = await prisma.editLog.groupBy({ by: ['recordId'], where: { tableName: 'rm_tc_docs', fieldName: 'ai_read_failed' }, _count: { _all: true } });
   const tooMany = new Set(fails.filter((f) => f._count._all >= TC_READ_MAX_FAILS).map((f) => f.recordId));
-  const all = await prisma.rmTcDoc.findMany({ where: { active: true, fileKey: { not: null }, aiExtract: { equals: Prisma.DbNull } }, select: { id: true, fileName: true }, orderBy: { id: 'asc' } });
+  const pending = await prisma.$queryRaw<{ id: number; fileName: string | null; createdAt: Date }[]>(Prisma.sql`
+    SELECT id, file_name AS "fileName", created_at AS "createdAt" FROM rm_tc_docs
+    WHERE active AND file_key IS NOT NULL
+      AND (ai_extract IS NULL OR coalesce(ai_extract->>'v', '') <> ${String(TC_EXTRACT_VERSION)})
+    ORDER BY id`);
+  const all = pending.filter((d) => new Date(d.createdAt) < cutoff || addedIds.has(d.id));
   const docs = all.filter((d) => !tooMany.has(d.id));
-  const { readTcWithAi } = await import('@/modules/stores/server/inward');
+  const { readTcLogged } = await import('@/modules/stores/server/inward');
   let read = 0;
   const failed: string[] = [];
   for (const d of docs.slice(0, limit)) {
-    try {
-      await readTcWithAi(d.id, user);
-      read++;
-    } catch (e) {
-      const msg = (e as Error).message;
-      failed.push(`${d.fileName ?? `#${d.id}`}: ${msg}`);
-      // AI off / not set up is not the file's fault – stop, nothing counted against the files
-      if (/AI reading of TCs is off|AI is not set up/i.test(msg)) break;
-      await prisma.editLog.create({ data: { tableName: 'rm_tc_docs', recordId: d.id, fieldName: 'ai_read_failed', oldValue: null, newValue: msg.slice(0, 500), ...auditUser(user) } });
+    const r = await readTcLogged(d.id, user);
+    if (r.ok) read++;
+    else {
+      failed.push(`${d.fileName ?? `#${d.id}`}: ${r.error}`);
+      // AI not set up is not the file's fault – stop, nothing counted against the files (readTcLogged logs the rest)
+      if (r.notSetUp) break;
     }
   }
   return { read, failed, left: Math.max(0, docs.length - limit), added, skipped: all.length - docs.length, linked, closed };

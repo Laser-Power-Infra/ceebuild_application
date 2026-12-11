@@ -10,13 +10,16 @@ import { fixHref } from '@/lib/ui/fixHref';
 import { NABL_PARAMS, storeLotsNabl } from '@/modules/exceptions/server/nablStore';
 import { storeLotNablForm } from '@/app/actions/exceptions';
 import Link from 'next/link';
+import { isCurrentExtract, NOT_READABLE, tcExtractView } from '@/lib/stores/tcExtract';
 
 export const metadata = { title: 'Mill TCs · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
-// Mill TCs at RM inward (Puja 01-12-2026): heat nos from the TC (typed, or AI – optional, cached per file);
+// Mill TCs at RM inward (Puja 01-12-2026): heat nos from the TC (typed, or read by AI – cached per file);
 // heat flags are INTERNAL only; the client internal TC (ITC) only when every heat of the order is clear;
 // a corrected mill TC auto-approves when only clerical fields changed.
+// Puja 11-12-2026: no switch – every TC is read as soon as it is uploaded, ALL values printed on it (header, every heat /
+// size line with full chemistry and mechanical values, footer) shown read-only under "All data read from the TC".
 
 const STATUS_TONE: Record<string, string> = { APPROVED: 'text-green-700', AUTO_APPROVED_CLERICAL: 'text-green-700', PENDING_REVIEW: 'text-amber-700', REJECTED: 'text-red-700', SUPERSEDED: 'text-slate-400 line-through' };
 type Flag = { param: string; value: number | null; limit: string; kind: string };
@@ -66,8 +69,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
           />
         )}
         {itc && !itc.allowed && <BlockNote inline text="Open market / no TC" href={fixHref(role, `/orders/${orderId}?tab=qa`)} label="NABL report on QA records" who="QC" />}
-        <span className="text-xs text-slate-500">AI reading of TCs: {settings.tcAiEnabled ? 'ON (cached per file)' : 'OFF (Stores settings)'} · default grade {settings.tcDefaultGrade}</span>
-        {!settings.tcAiEnabled && <BlockNote inline text="Read heats (AI) is off" clears="Admin switches TC AI on – heats can still be typed" href={fixHref(role, '/factory/stores?tab=settings')} label="Stores settings" who="Admin" />}
+        <span className="text-xs text-slate-500">Every TC is read on upload (all values, one AI read per file) · default grade {settings.tcDefaultGrade}</span>
       </div>
       {rows.map((r) => (
         <Card key={r.id} title={`${r.receiptNo} · ${r.supplier ?? ''} · ${r.order.poNumber} · ${ymd(r.receiptDate)}`}>
@@ -79,11 +81,11 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
                 <span className={`font-semibold ${STATUS_TONE[t.status] ?? ''}`}>{t.status.replace(/_/g, ' ')}</span>
                 {t.fileKey && <a className="text-blue-700 underline" href={`/api/attachments/${encodeURIComponent(t.fileKey)}`} target="_blank" rel="noreferrer">{t.fileName}</a>}
                 {t.diff && <span className="text-xs text-slate-600">changes: {JSON.stringify(t.diff)}</span>}
-                {t.active && edit && t.fileKey && settings.tcAiEnabled && (
+                {t.active && edit && t.fileKey && (
                   <form action={readTcAiForm}>
                     <Back to={back} />
                     <input type="hidden" name="tcId" value={t.id} />
-                    <button className={btnGrey}>Read heats (AI){t.aiAt ? ' again – cached' : ''}</button>
+                    <button className={btnGrey}>Read TC (AI){t.aiAt ? ' again – cached' : ''}</button>
                   </form>
                 )}
                 {t.active && reviewer && t.status === 'PENDING_REVIEW' && (
@@ -130,6 +132,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
                   })}
                 </Table>
               )}
+              <TcReadView t={t} />
             </div>
           ))}
           {/* Puja 10-12-2026 ("TC not added"): one TC box – photo / PDF up to 20 MB saved when picked, error shown here. */}
@@ -143,6 +146,61 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       ))}
       {!rows.length && <p className="text-sm text-slate-600">No receipts found.</p>}
     </Page>
+  );
+}
+
+/**
+ * Everything read from the TC file (Puja 11-12-2026 "ALL data will be extracted from the TC"), read-only, with the file
+ * link: header, each heat / size line (all elements, mechanical, bend, impact, hardness, remarks), footer. A value that
+ * is printed but could not be read shows "not readable" – never guessed. Corrections are made on the heat rows above.
+ */
+function TcReadView({ t }: { t: { aiExtract: unknown; aiAt: Date | null; fileKey: string | null; fileName: string | null; active: boolean } }) {
+  if (!t.fileKey) return null;
+  if (!t.aiExtract) return t.active ? <p className="mt-1 text-xs text-amber-700">Not read yet – the TC is read as soon as it is uploaded; a file that could not be read is tried again every hour. Heat values can still be typed above.</p> : null;
+  const v = tcExtractView(t.aiExtract);
+  const nr = (s: string) => (s === NOT_READABLE ? <i className="text-amber-700">{s}</i> : s);
+  return (
+    <details className="mt-2 rounded border border-slate-100 bg-slate-50 p-2 text-xs">
+      <summary className="cursor-pointer font-semibold text-slate-700">
+        All data read from the TC – {v.lines.length} line(s){t.aiAt ? ` · read ${ymd(t.aiAt)}` : ''} · read-only, check against the{' '}
+        <a className="text-blue-700 underline" href={`/api/attachments/${encodeURIComponent(t.fileKey)}`} target="_blank" rel="noreferrer">{t.fileName ?? 'TC file'}</a>
+      </summary>
+      {!isCurrentExtract(t.aiExtract) && <p className="mt-1 text-amber-700">Read before 11-12-2026 (heat no. and 9 values only) – the full read of this file follows by itself (hourly TC reading); values on the heats above are kept.</p>}
+      {v.header.length > 0 && (
+        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-0.5 md:grid-cols-4">
+          {v.header.map((h) => (
+            <div key={h.label} className="flex gap-1">
+              <dt className="text-slate-500">{h.label}:</dt>
+              <dd className="font-medium">{nr(h.value)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {v.lines.length > 0 && (
+        <Table head={['Heat', 'Section / size', 'Length', 'Pcs', 'Bundles', 'Weight', 'Grade', 'Chemistry (%)', 'Mechanical', 'Remarks', 'Not readable']} min={1400}>
+          {v.lines.map((l, n) => (
+            <tr key={`${l.heat}-${n}`}>
+              <td className={td}><b>{l.heat}</b></td>
+              <td className={td}>{nr(l.size)}</td>
+              <td className={td}>{nr(l.length)}</td>
+              <td className={td}>{nr(l.pcs)}</td>
+              <td className={td}>{nr(l.bundles)}</td>
+              <td className={td}>{nr(l.weight)}</td>
+              <td className={td}>{nr(l.grade)}</td>
+              <td className={td}>{l.chem}</td>
+              <td className={td}>{l.mech}</td>
+              <td className={td}>{l.remarks}</td>
+              <td className={`${td} text-amber-700`}>{l.notReadable}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {v.footer.length > 0 && (
+        <ul className="mt-1 list-disc pl-5 text-slate-700">
+          {v.footer.map((f) => <li key={f}>{f}</li>)}
+        </ul>
+      )}
+    </details>
   );
 }
 

@@ -5,7 +5,7 @@ import type { AuthUser } from '@/lib/auth/server';
 import { logEdit } from '@/modules/registers/server/parse';
 import { cronValid, nextRun, schedulerAllowed, slotKey } from '@/lib/scheduler/cron';
 import { isDeliverable, recipientList } from '@/lib/scheduler/delivery';
-import { JOB_RUNNERS } from './jobs';
+import { JOB_DESCRIPTIONS, JOB_RUNNERS } from './jobs';
 import { runJob, schedulerRunning } from './runner';
 
 /** /admin/scheduler (Admin): jobs, enable / disable, schedule, run now, last runs. */
@@ -24,7 +24,7 @@ export async function schedulerView() {
       kind: j.kind,
       schedule: j.schedule,
       enabled: j.enabled,
-      description: j.description,
+      description: JOB_DESCRIPTIONS[j.jobKey] ?? j.description,
       delivery: j.delivery,
       hasRunner: !!JOB_RUNNERS[j.jobKey],
       deliverable: isDeliverable(j.jobKey),
