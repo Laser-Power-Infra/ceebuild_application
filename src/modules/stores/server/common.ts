@@ -65,7 +65,7 @@ export async function updateStoresSettings(input: Record<string, unknown>, user:
   const bool = (k: string) => input[k] === 'on' || input[k] === true || input[k] === 'true';
   data.receiptNoteAutoSend = bool('receiptNoteAutoSend');
   data.scrapVoiceAutoSend = bool('scrapVoiceAutoSend');
-  data.tcAiEnabled = bool('tcAiEnabled');
+  // Puja 11-12-2026: no switch for reading mill TCs – always on, read on upload (stores_settings.tc_ai_enabled unused).
   data.scrapReadyThresholdKg = reqNum(input.scrapReadyThresholdKg, 'Scrap threshold (kg)', 1, 1e7);
   data.scrapVoiceWeekday = optInt(input.scrapVoiceWeekday, 'Voice note weekday', 0, 6) ?? 6;
   data.ownVehicleCapacityKg = reqNum(input.ownVehicleCapacityKg, 'Own vehicle capacity (kg)', 1, 1e6);

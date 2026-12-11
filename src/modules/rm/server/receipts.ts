@@ -28,6 +28,7 @@ import {
 } from '../columns';
 import { ORDERED_TO_KINDS, matchReceipts, orderedToLabel, type OrderedTo, type OrderedToKind } from '@/lib/planning/indentView';
 import { assertItemsVerified, audit, loadPlanningInput, lockOrder, type PlanningInput, type Tx } from './common';
+import { readTcOnUpload } from '@/modules/stores/server/tcReadHook';
 import { saveIndent } from './indents';
 import { requireVendor } from '@/modules/vendor/server/master';
 import { nablOpenLots } from '@/modules/qa/server/service';
@@ -388,6 +389,9 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser, opts
     if (over.length) notes.push(`${over.length} lot(s) longer than ordered + ${settings.tolPlusMm} mm: accepted, check the supplier's invoice weight.`);
     return { id: receipt.id, warning: notes.length ? notes.join(' ') : null };
   });
+  // Puja 11-12-2026 (always on, read on upload): the mill TC attached on the receipt gets its TC record and is read at
+  // once – in the background, after the save (never waits, never fails the receipt).
+  if (/^rm-receipts\//.test(String(i.millTcKey ?? ''))) readTcOnUpload({ receiptIds: [saved.id] }, user);
   // Lots -> orders (Puja 06-12-2026): indent line's order first, then other orders by priority, the rest Free stock. The
   // receipt's own order is reserved by the caller.
   const lotIds = (await prisma.rmReceiptLot.findMany({ where: { receiptId: saved.id }, select: { id: true } })).map((l) => l.id);

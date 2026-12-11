@@ -4764,6 +4764,7 @@ model StoresSettings {
   ownVehicleCapacityKg  Decimal  @default(1500) @map("own_vehicle_capacity_kg") @db.Decimal(12, 3)
   galvZincFallbackPct   Decimal? @map("galv_zinc_fallback_pct") @db.Decimal(6, 3)
   weighbridgeTolPct     Decimal  @default(1) @map("weighbridge_tol_pct") @db.Decimal(6, 3)
+  /// Unused since 11-12-2026 (Puja: mill TCs always read on upload – no switch); column kept, no migration.
   tcAiEnabled           Boolean  @default(false) @map("tc_ai_enabled")
   tcDefaultGrade        String   @default("E250") @map("tc_default_grade")
   updatedByName         String?  @map("updated_by_name")

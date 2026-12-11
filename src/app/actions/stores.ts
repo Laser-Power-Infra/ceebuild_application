@@ -423,7 +423,8 @@ export async function uploadTcForm(fd: FormData) {
  * TC box (Mill TCs, RM inward "TC pending" – Puja 10-12-2026 "when the factory person adds the TC, it is not added"):
  * one file (PDF / photo, 20 MB) + the typed TC fields. The Factory login (Production) holds receipt.edit; the gate is
  * passed explicitly (write() without roles = Admin / User / Execution only). The file is stored, becomes the receipt's
- * mill TC and closes "TC not received"; the AI read waits at most 20 s and never stops the save.
+ * mill TC and closes "TC not received"; the file is read in the background right after the save (Puja 11-12-2026:
+ * always on, read on upload – the box never waits, a failed read never stops the save).
  */
 export async function uploadTcAction(fd: FormData) {
   return write(

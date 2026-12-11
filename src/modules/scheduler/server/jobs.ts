@@ -40,6 +40,7 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // Puja 06-12-2026 ("backend pr configure kro ki wo auto search krk update kr ske"): no laptop connection – the server
   // finds missing PO copies in the mailbox and re-runs the job-work bill legacy match by itself.
   // Puja 06-12-2026: mill TC OCR runs by itself (not on an Admin press) – new and old uploads, once per file.
+  // Puja 11-12-2026: catch-up – files are read on upload (tcReadHook); this takes what that read missed / failed.
   'tc-read': async () => {
     const { N8N_USER } = await import('@/lib/n8n');
     const u = { ...N8N_USER, username: 'scheduler', name: BY };
@@ -167,3 +168,13 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
 };
 
 export const jobKeys = () => Object.keys(JOB_RUNNERS);
+
+/**
+ * Descriptions owned by the code (shown on /admin/scheduler instead of the seeded text) when a job's role changed after
+ * its seed migration – no data migration for a text.
+ */
+export const JOB_DESCRIPTIONS: Record<string, string> = {
+  // Puja 11-12-2026: mill TCs are read on upload (always on, no switch); this job only catches up.
+  'tc-read':
+    'Catch-up – files are read on upload. Reads every mill TC the upload read missed or could not read (all values on the TC: header, every heat / size line with full chemistry and mechanical values, footer), incl. TCs attached on a receipt and TCs read before 11-12-2026 (read again once for all values); one cached AI call per file, 40 files per run; a file that failed 3 times is skipped. Values wait for Admin confirmation on Mill TCs.',
+};
