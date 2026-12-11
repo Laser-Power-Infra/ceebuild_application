@@ -70,6 +70,27 @@ export function geminiUsage(text: string, model?: string | null): AiUsage | null
  * while AI is paused (budget) the guard refuses with a UserError.
  */
 export async function geminiJson<T>(opts: GeminiOpts): Promise<{ data: T; model: string }> {
+  // User 11-12-2026 ("12.6 MB; the limit for reading is 11 MB – fix this"): files over the Gemini / n8n
+  // inline limit are read by Claude (up to ~22 MB per request), inside the USD per-run cap.
+  const total = opts.files.reduce((s, f) => s + f.data.length, 0);
+  const viaNow = geminiVia();
+  const limitNow = viaNow === 'key' ? GEMINI_MAX_INLINE_BYTES : N8N_MAX_INLINE_BYTES;
+  const { claudeConfigured, claudeJson, claudeRunSettings, CLAUDE_MAX_FILE_BYTES } = await import('@/lib/ai/claudeRead');
+  if ((total > limitNow || !viaNow) && claudeConfigured() && total <= CLAUDE_MAX_FILE_BYTES) {
+    const { RunBudget } = await import('@/lib/ai/runBudget');
+    const st = await claudeRunSettings();
+    const r = await claudeJson<T>({
+      files: opts.files,
+      system: 'You extract data from documents for a steel fabrication company. Answer with ONE JSON object only, no other text.',
+      prompt: `${opts.prompt}\n\nAnswer with one JSON object that follows this schema (OpenAPI style; "nullable" fields may be null):\n${JSON.stringify(opts.schema)}`,
+      budget: new RunBudget(st.capUsd),
+      model: st.model,
+      purpose: opts.purpose ?? 'gemini_other',
+      refTable: opts.refTable ?? null,
+      refId: opts.refId ?? null,
+    });
+    return { data: r.data, model: r.model };
+  }
   const via = geminiVia();
   if (!via) throw new UserError('PO reading is not set up: set GEMINI_API_KEY, or N8N_WEBHOOK_URL + N8N_WEBHOOK_KEY (Gemini through n8n).');
   const model = opts.model || getGeminiModel();

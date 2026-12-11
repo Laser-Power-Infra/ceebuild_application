@@ -2,7 +2,7 @@
 // the AI take-off BOM for drawings without a parametric template. Pure (no I/O).
 
 import { DTR_PARAMS } from './dtrFencing';
-import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured, type CaptureHeader, type CaptureResult, type DraftBom, type DraftBomLine } from './types';
+import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured, type CapturedHole, type CapturedMember, type CaptureHeader, type CaptureResult, type DraftBom, type DraftBomLine } from './types';
 
 const DIM_KEYS = [...DTR_PARAMS.map((d) => d.key), 'MESH_SIZE', 'OTHER'];
 
@@ -44,8 +44,35 @@ export const CAPTURE_SCHEMA = {
           governingDims: { type: 'string', nullable: true },
           confidence: { type: 'number' },
           note: { type: 'string', nullable: true },
+          holes: {
+            type: 'array',
+            nullable: true,
+            items: {
+              type: 'object',
+              properties: { diaMm: { type: 'number' }, nos: { type: 'integer' }, positionMm: { type: 'number', nullable: true }, gaugeMm: { type: 'number', nullable: true }, face: { type: 'string', nullable: true }, purpose: { type: 'string', nullable: true } },
+              required: ['diaMm', 'nos'],
+            },
+          },
+          ops: { type: 'array', nullable: true, items: { type: 'string' } },
+          assembly: { type: 'string', nullable: true },
         },
         required: ['name', 'confidence'],
+      },
+    },
+    assemblies: {
+      type: 'array',
+      nullable: true,
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          qtyPerSet: { type: 'number', nullable: true },
+          marks: { type: 'array', items: { type: 'object', properties: { mark: { type: 'string' }, qty: { type: 'number', nullable: true } }, required: ['mark'] } },
+          joints: { type: 'array', items: { type: 'string' } },
+          notes: { type: 'array', items: { type: 'string' } },
+          page: { type: 'integer', nullable: true },
+        },
+        required: ['name', 'marks'],
       },
     },
     drawingWeightKg: { type: 'object', nullable: true, properties: { value: { type: 'number', nullable: true }, page: { type: 'integer', nullable: true }, confidence: { type: 'number' } }, required: ['value', 'confidence'] },
@@ -71,9 +98,16 @@ Capture:
    FENCE_HEIGHT (height of the mesh / gate panel above the top of the brick wall – add the stacked elevation dimensions, e.g. 1200 + 300 = 1500, and say so in note),
    WALL_ABOVE_GL (brick wall above ground level), EMBED_BELOW_GL (post / wall below ground level), BAR_PITCH (gate infill bar spacing c/c),
    POST_SPACING (only when the plan shows intermediate posts), MESH_SIZE, OTHER (anything else that governs a member, explain in label).
-5. members: every steel member with its mark / part no. as printed (null if none), section, governing dimensions, and, only if the drawing gives them, cut length and qty per set.
-6. remarks: notes and handwritten corrections.
-7. drawingWeightKg: the total steel weight per set if the drawing / GTP prints it (kg), else value null.
+5. members: every steel member / part with its mark / part no. exactly as printed (e.g. "4P-5", "LA-1", "BO-3"; null if none), section, governing dimensions, and, only if the drawing gives them, cut length and qty per set.
+   For each member also give, when the drawing shows them (never invent):
+   - holes: one row per hole group: diaMm, nos, positionMm (from end A along the member), gaugeMm (across the face), face (WEB / FLANGE / LEG A / LEG B), purpose (bolt size e.g. "M16 bolt", "earthing").
+     A bolt size without a hole dia: hole dia = bolt + 2 mm (M20->22, M16->18, M12->14). Holes not shown = holes null.
+   - ops: shop operations shown for the part: notch / cope (size), bend (angle, position), weld (type, size, to which mark), slot, cleat, stamping, drilling.
+   - assembly: the structure / assembly the member belongs to (as titled on the drawing).
+   Bought-out items (bolts, nuts, washers, junction boxes, insulators) are members too, with mark, size and qty.
+6. assemblies: every structure / assembly on the drawing: name, qty per set, the marks in it with their qty, the joints (bolted / welded with size) and fit-up notes.
+7. remarks: notes and handwritten corrections.
+8. drawingWeightKg: the total steel weight per set if the drawing / GTP prints it (kg), else value null.
 For every gtp row and member give page = the 1-based page number of the document where you read it.
 Confidence: 1 = printed and clearly legible; 0.7-0.9 = legible but partly obscured; below 0.7 = unclear (the app will highlight it).`;
 
@@ -93,6 +127,58 @@ const capS = (v: unknown): Captured => {
   return { value, confidence: value ? conf(o.confidence) : 0, source: 'AI' };
 };
 
+/** Hole rows: a hole without a positive dia is dropped; nos defaults to 1. */
+export function normaliseHoles(v: unknown[]): CapturedHole[] {
+  return (v as Record<string, unknown>[])
+    .filter((h) => h && typeof h === 'object')
+    .map((h) => {
+      const nos = num(h.nos);
+      return { diaMm: num(h.diaMm) ?? 0, nos: nos && nos > 0 ? Math.round(nos) : 1, positionMm: num(h.positionMm), gaugeMm: num(h.gaugeMm), face: s(h.face, 30) || null, purpose: s(h.purpose, 80) || null };
+    })
+    .filter((h) => h.diaMm > 0 && h.diaMm < 200)
+    .slice(0, 60);
+}
+
+/**
+ * One capture from the readings of several page chunks of the same file (large PDFs are read in parts).
+ * Header values: highest confidence wins; lists are joined with the page numbers moved by the chunk start.
+ */
+export function mergeCaptures(parts: { capture: CaptureResult; firstPage: number }[]): CaptureResult {
+  if (parts.length === 1) return parts[0].capture;
+  const out = blankCapture();
+  const pg = (p: number | null | undefined, first: number) => (p ? p + first - 1 : p ?? null);
+  for (const { capture: c, firstPage } of parts) {
+    for (const f of HEADER_FIELDS) if (c.header[f.key].value && c.header[f.key].confidence > (out.header[f.key].value ? out.header[f.key].confidence : -1)) out.header[f.key] = c.header[f.key];
+    if (c.productType.value && c.productType.confidence > (out.productType.value ? out.productType.confidence : -1)) out.productType = c.productType;
+    out.gtp.push(...c.gtp.map((g) => ({ ...g, page: pg(g.page, firstPage) })));
+    out.dimensions.push(...c.dimensions);
+    out.members.push(...c.members.map((m) => ({ ...m, page: pg(m.page, firstPage) })));
+    out.remarks.push(...c.remarks);
+    if (c.assemblies?.length) (out.assemblies ??= []).push(...c.assemblies.map((a) => ({ ...a, page: pg(a.page, firstPage) })));
+    if (c.drawingWeightKg && !out.drawingWeightKg) out.drawingWeightKg = { ...c.drawingWeightKg, page: pg(c.drawingWeightKg.page, firstPage) };
+    if (out.rotationApplied === null) out.rotationApplied = c.rotationApplied;
+  }
+  // The same mark read on two chunks (e.g. GA + part sheet): keep the most complete reading.
+  const byMark = new Map<string, CapturedMember>();
+  const noMark: CapturedMember[] = [];
+  const score = (m: CapturedMember) => (m.section ? 1 : 0) + (m.lengthMm !== null ? 1 : 0) + (m.qtyPerSet !== null ? 1 : 0) + (m.holes?.length ? 1 : 0) + m.confidence;
+  for (const m of out.members) {
+    if (!m.mark) {
+      noMark.push(m);
+      continue;
+    }
+    const k = m.mark.toUpperCase().replace(/\s+/g, '');
+    const old = byMark.get(k);
+    if (!old) byMark.set(k, m);
+    else {
+      const [a, b] = score(m) >= score(old) ? [m, old] : [old, m];
+      byMark.set(k, { ...a, section: a.section ?? b.section, lengthMm: a.lengthMm ?? b.lengthMm, qtyPerSet: a.qtyPerSet ?? b.qtyPerSet, holes: a.holes?.length ? a.holes : b.holes, ops: a.ops?.length ? a.ops : b.ops, assembly: a.assembly ?? b.assembly });
+    }
+  }
+  out.members = [...byMark.values(), ...noMark];
+  return out;
+}
+
 /** Clean the AI answer (anything malformed is dropped or set to confidence 0). */
 export function normaliseCapture(raw: unknown): CaptureResult {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -109,8 +195,32 @@ export function normaliseCapture(raw: unknown): CaptureResult {
       .map((d) => (d.valueMm !== null && d.valueMm <= 0 ? { ...d, valueMm: null, confidence: 0 } : d)),
     members: arr(r.members)
       .slice(0, 200)
-      .map((m) => ({ mark: s(m.mark, 40) || null, page: num(m.page), name: s(m.name, 120), section: s(m.section, 60) || null, lengthMm: num(m.lengthMm), qtyPerSet: num(m.qtyPerSet), governingDims: s(m.governingDims, 300) || null, confidence: conf(m.confidence), note: s(m.note, 300) || null }))
+      .map((m) => ({
+        mark: s(m.mark, 40) || null,
+        page: num(m.page),
+        name: s(m.name, 120),
+        section: s(m.section, 60) || null,
+        lengthMm: num(m.lengthMm),
+        qtyPerSet: num(m.qtyPerSet),
+        governingDims: s(m.governingDims, 300) || null,
+        confidence: conf(m.confidence),
+        note: s(m.note, 300) || null,
+        holes: Array.isArray(m.holes) ? normaliseHoles(m.holes) : null,
+        ops: Array.isArray(m.ops) ? (m.ops as unknown[]).map((o) => s(o, 200)).filter(Boolean).slice(0, 20) : null,
+        assembly: s(m.assembly, 120) || null,
+      }))
       .filter((m) => m.name),
+    assemblies: arr(r.assemblies)
+      .slice(0, 60)
+      .map((a) => ({
+        name: s(a.name, 160),
+        qtyPerSet: num(a.qtyPerSet),
+        marks: arr(a.marks).map((x) => ({ mark: s(x.mark, 40), qty: num(x.qty) })).filter((x) => x.mark).slice(0, 300),
+        joints: (Array.isArray(a.joints) ? a.joints : []).map((x: unknown) => s(x, 300)).filter(Boolean).slice(0, 30),
+        notes: (Array.isArray(a.notes) ? a.notes : []).map((x: unknown) => s(x, 300)).filter(Boolean).slice(0, 30),
+        page: num(a.page),
+      }))
+      .filter((a) => a.name),
     remarks: arr(r.remarks)
       .slice(0, 50)
       .map((x) => ({ text: s(x.text, 500), kind: x.kind === 'HANDWRITTEN_CORRECTION' ? ('HANDWRITTEN_CORRECTION' as const) : ('NOTE' as const), confidence: conf(x.confidence) }))
@@ -148,6 +258,10 @@ export function markPrefix(name: string, section: string | null): string {
   return 'M';
 }
 
+/** Bolts, nuts, washers, junction boxes … are bought out, not fabricated (no part drawing, no kg/m). */
+export const isBoughtOut = (m: { mark?: string | null; name: string; section: string | null }) =>
+  /^BO-?\d|^JB-?\d/i.test(m.mark ?? '') || /\b(BOLT|NUTS?|WASHER|JUNCTION BOX|INSULATOR|CLAMP SET|HARDWARE|FASTENER|ANCHOR BOLT|FOUNDATION BOLT)\b/i.test(`${m.name} ${m.section ?? ''}`);
+
 /** Marks P1, P2, F1 ... in drawing order. */
 export function autoMarks(members: { name: string; section: string | null }[]): string[] {
   const n = new Map<string, number>();
@@ -164,15 +278,24 @@ export function autoMarks(members: { name: string; section: string | null }[]): 
  * is flagged – it is never filled in by guessing.
  */
 export function takeoffBom(capture: CaptureResult, sets: number, kgPerM: (section: string) => number | null): DraftBom {
-  const marks = autoMarks(capture.members);
+  // The mark printed on the drawing is kept (4P-5, LA-1, BO-3); an auto mark only when none is printed.
+  const auto = autoMarks(capture.members);
+  const used = new Set<string>();
+  const marks = capture.members.map((m, i) => {
+    let mk = (m.mark ?? '').trim() || auto[i];
+    while (used.has(mk.toUpperCase())) mk = `${mk}*`;
+    used.add(mk.toUpperCase());
+    return mk;
+  });
   const lines: DraftBomLine[] = capture.members.map((m, i) => {
-    const k = m.section ? kgPerM(m.section) : null;
+    const bo = isBoughtOut(m);
+    const k = m.section && !bo ? kgPerM(m.section) : null;
     const flags: string[] = [];
     if (m.confidence < LOW_CONFIDENCE) flags.push(`Read with low confidence (${Math.round(m.confidence * 100)}%) – confirm against the drawing`);
     if (!m.section) flags.push('Section not read – enter it');
-    if (m.lengthMm === null) flags.push('Cut length not on the drawing – derive and enter it');
+    if (m.lengthMm === null && !bo) flags.push('Cut length not on the drawing – derive and enter it');
     if (m.qtyPerSet === null) flags.push('Qty per set not on the drawing – enter it');
-    if (m.section && k === null) flags.push(`kg/m of ${m.section} not in the GTP Sections master`);
+    if (m.section && k === null && !bo) flags.push(`kg/m of ${m.section} not in the GTP Sections master`);
     const qty = m.qtyPerSet ?? 0;
     const uw = k !== null && m.lengthMm !== null ? (k * m.lengthMm) / 1000 : null;
     const r3 = (v: number) => Math.round(v * 1000 + 1e-6) / 1000;
@@ -188,11 +311,13 @@ export function takeoffBom(capture: CaptureResult, sets: number, kgPerM: (sectio
       wtPerSetKg: uw === null ? null : r3(uw * qty),
       totalQty: qty * sets,
       totalWtKg: uw === null ? null : r3(uw * qty * sets),
-      category: 'STRUCTURE',
-      basis: m.governingDims ? `AI take-off: ${m.governingDims}` : 'AI take-off',
+      category: bo ? 'BOUGHT_OUT' : 'STRUCTURE',
+      basis: [m.governingDims ? `AI take-off: ${m.governingDims}` : 'AI take-off', m.page ? `page ${m.page}` : null].filter(Boolean).join(' · '),
       confidence: m.confidence,
       flags,
-      group: markPrefix(m.name, m.section),
+      group: m.assembly || markPrefix(m.name, m.section),
+      holes: m.holes ?? null,
+      ops: m.ops ?? null,
     };
   });
   const wt = Math.round(lines.reduce((a, l) => a + (l.wtPerSetKg ?? 0), 0) * 1000) / 1000;

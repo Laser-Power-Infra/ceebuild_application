@@ -62,6 +62,36 @@ export interface CapturedMember {
   governingDims: string | null;
   confidence: number;
   note: string | null;
+  /** Holes of the part as dimensioned on the drawing (user 11-12-2026: part drawings like LCC R2). null = not shown. */
+  holes?: CapturedHole[] | null;
+  /** Shop operations shown for the part: notch / cope, bend, weld (with size), cleat, slot, stamping … */
+  ops?: string[] | null;
+  /** Assembly / structure the member belongs to (e.g. "Four-pole structure"). */
+  assembly?: string | null;
+}
+
+export interface CapturedHole {
+  diaMm: number;
+  /** Nos. of holes at this position (e.g. 2 across the web). */
+  nos: number;
+  /** From end A along the member, mm (null when the drawing does not give it). */
+  positionMm: number | null;
+  /** Gauge / edge distance across the face, mm. */
+  gaugeMm: number | null;
+  /** WEB / FLANGE / LEG A / LEG B / FACE. */
+  face: string | null;
+  /** What the hole is for (bolt M16, earthing, cleat …). */
+  purpose: string | null;
+}
+
+/** An assembly / structure on the drawing with the marks in it (item-wise assembly drawing). */
+export interface CapturedAssembly {
+  name: string;
+  qtyPerSet: number | null;
+  marks: { mark: string; qty: number | null }[];
+  joints: string[];
+  notes: string[];
+  page: number | null;
 }
 
 export interface CaptureRemark {
@@ -82,6 +112,8 @@ export interface CaptureResult {
   rotationApplied: number | null;
   /** Total steel weight per set printed on the drawing / GTP, if given (kg), with its page. */
   drawingWeightKg?: { value: number | null; page: number | null; confidence: number } | null;
+  /** Assemblies / structures with their marks (Claude reading); optional, older captures have none. */
+  assemblies?: CapturedAssembly[] | null;
 }
 
 /** One line of a draft BOM made from the drawing. */
@@ -108,6 +140,9 @@ export interface DraftBomLine {
   flags: string[];
   /** Group in the assembly (posts, belting, mesh strips, gate, latch, hardware). */
   group: string;
+  /** Holes / operations read from the drawing for the part drawing (AI take-off); optional. */
+  holes?: CapturedHole[] | null;
+  ops?: string[] | null;
 }
 
 export interface DraftBom {

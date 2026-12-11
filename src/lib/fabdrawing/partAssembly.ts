@@ -6,7 +6,7 @@
 // Pure: models from the BOM, PDF bytes from a model.
 
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
-import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
+import type { CapturedAssembly, DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { A3_LANDSCAPE, GREY, LIGHT, MM, RED, Sheet } from './primitives';
 import { sectionGeom } from './standards';
 import { FEATURE_MISSING, partStages, type PartStageRow } from './stageTable';
@@ -137,7 +137,17 @@ export function buildPartModels(bom: DraftBom, base: string, ref: (mark: string)
     .filter((l) => l.category === 'STRUCTURE')
     .map((l) => {
       const { ops, toConfirm } = partOps(l);
+      // AI take-off (user 11-12-2026): holes / operations read from the approved drawing go on the part sheet.
+      let holes: PartHole[] | null | undefined;
+      if (l.holes) {
+        holes = l.holes.filter((h) => h.positionMm !== null).map((h) => ({ diaMm: h.diaMm, positionMm: h.positionMm!, gaugeMm: h.gaugeMm, face: h.face, source: 'DRAWING', note: [h.nos > 1 ? `${h.nos} nos` : null, h.purpose].filter(Boolean).join(' · ') || null }));
+        const noPos = l.holes.filter((h) => h.positionMm === null);
+        if (noPos.length) toConfirm.push(`Hole position not dimensioned on the drawing: ${noPos.map((h) => `${h.nos} x ${h.diaMm} dia${h.purpose ? ` (${h.purpose})` : ''}`).join(', ')} – mark from the approved drawing`);
+        if (l.holes.length) ops.push(`Punch / drill holes: ${l.holes.map((h) => `${h.nos} x ${h.diaMm} dia${h.face ? ` ${h.face}` : ''}`).join(', ')}`);
+      }
+      for (const o of l.ops ?? []) ops.push(o);
       return {
+        ...(holes !== undefined ? { holes, holesNeverAssumed: true } : {}),
         kind: 'PART' as const,
         ref: ref(l.mark),
         ctx,
@@ -150,15 +160,15 @@ export function buildPartModels(bom: DraftBom, base: string, ref: (mark: string)
         sets: bom.sets,
         totalQty: l.totalQty,
         unitWtKg: l.unitWtKg,
-        operations: ops,
+        operations: [...new Set(ops)],
         basis: l.basis,
-        toConfirm,
+        toConfirm: [...new Set(toConfirm)],
         assemblyDrawingNo: assemblyDrawingNo(base),
       };
     });
 }
 
-export function buildAssemblyModel(bom: DraftBom, base: string, ref: DrawingRef, ctx: DrawingContext, opts: { title: string; dims: Partial<Record<string, number | null>> }): AssemblyDrawingModel {
+export function buildAssemblyModel(bom: DraftBom, base: string, ref: DrawingRef, ctx: DrawingContext, opts: { title: string; dims: Partial<Record<string, number | null>>; assemblies?: CapturedAssembly[] | null }): AssemblyDrawingModel {
   const d = opts.dims;
   const dtr = bom.template === 'DTR_FENCING';
   const joints = dtr
@@ -169,12 +179,16 @@ export function buildAssemblyModel(bom: DraftBom, base: string, ref: DrawingRef,
         'Chain-link mesh (MW) fixed to the posts with clamp strips M1 / M2 (bolted – holes to confirm) and tack-welded to the belting.',
         'Posts grouted in 230 x 230 PCC 1:2:4, 600 below GL (civil, by others).',
       ]
-    : ['Joints as per the approved drawing (welded / bolted) – to confirm per mark.'];
+    : opts.assemblies?.some((a) => a.joints.length)
+      ? opts.assemblies.flatMap((a) => a.joints.map((j) => `${a.name}: ${j}`)).slice(0, 40)
+      : ['Joints as per the approved drawing (welded / bolted) – to confirm per mark.'];
   const fasteners = bom.lines.filter((l) => l.category === 'BOUGHT_OUT' || l.group === 'Latch' || l.group === 'Hardware').map((l) => ({ item: `${l.mark} – ${l.item}`, qtyPerSet: l.qtyPerSet }));
   if (dtr) fasteners.push({ item: 'Bolts / nuts for M1 / M2 clamp strips – size and qty TO CONFIRM', qtyPerSet: 0 });
   const fitUp = dtr
     ? ['Cut and drill all parts (production drawings).', 'Fabricate gate G1: frame G-1 + KIT-2, then infill bars KIT-3 @ pitch; weld.', 'Weld latch kit L1 to the gate; latch pipe A2 KIT to post A2.', 'Paint: steel primer + two coats synthetic enamel (GTP).', 'Site: erect posts A1 / A2 / A3 in PCC, weld belting B1 / B2 / B3, fix mesh MW with M1 / M2, hang the gate.']
-    : ['Fit-up as per the approved drawing – sequence to confirm.'];
+    : opts.assemblies?.length
+      ? opts.assemblies.map((a) => `${a.name}${a.qtyPerSet ? ` (${a.qtyPerSet} / set)` : ''}: ${a.marks.map((m) => `${m.mark}${m.qty ? ` x${m.qty}` : ''}`).join(', ')}${a.notes.length ? ` – ${a.notes.join('; ')}` : ''}`).slice(0, 40)
+      : ['Fit-up as per the approved drawing – sequence to confirm.'];
   return {
     kind: 'ASSEMBLY',
     ref,
