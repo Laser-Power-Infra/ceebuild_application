@@ -5,7 +5,7 @@ import { indentRegisterAction } from '@/app/actions/rm';
 import { REGISTER_EXCEL_HEAD, REGISTER_STATUSES, registerExcelRow, registerTotals, statusCounts, type RegisterRow, type RegisterStatus } from '@/lib/rm/indentRegister';
 import { Badge, type Tone } from './parts';
 
-const TONE: Record<RegisterStatus, Tone> = { 'To buy': 'red', Ordered: 'blue', Received: 'green', 'Met from stock': 'slate', 'Part from stock': 'amber', Hold: 'amber' };
+const TONE: Record<RegisterStatus, Tone> = { 'To buy': 'red', Ordered: 'blue', Received: 'green', 'Met from stock': 'slate', 'Part from stock': 'amber', 'Already cut': 'green', Hold: 'amber' };
 const th = 'whitespace-nowrap px-2 py-1.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500';
 const td = 'px-2 py-1.5 text-sm text-slate-800 align-top';
 const fmt = (n: number | null | undefined, d = 0) => (n == null ? '–' : n.toLocaleString('en-IN', { maximumFractionDigits: d, minimumFractionDigits: d }));
@@ -16,8 +16,8 @@ const TABS: Tab[] = ['All', ...REGISTER_STATUSES];
 
 /**
  * RM indent register (Puja 11-12-2026): every line of every order's current indent (+ supplementary), drafts, lines met
- * fully / partly from stock and hold lines included. Tabs switch one table (All · To buy · Ordered · Received · Met from
- * stock · Part from stock · Hold). `orderId` = one order (Order › RM indent): the order column is left out.
+ * fully / partly from stock, pieces already cut for the order and hold lines included. Tabs switch one table (All · To
+ * buy · Ordered · Received · Met from stock · Part from stock · Already cut · Hold). `orderId` = one order (Order › RM indent): the order column is left out.
  */
 export function IndentRegisterTable({ orderId, title, text, reloadKey }: { orderId?: number; title?: string; text?: string; reloadKey?: number }) {
   const [rows, setRows] = useState<RegisterRow[] | null>(null);
@@ -87,7 +87,7 @@ export function IndentRegisterTable({ orderId, title, text, reloadKey }: { order
         </button>
       </div>
       <p className="text-xs text-slate-500">
-        {shown.length} lines · required <strong>{mt(tot.requiredKg)} MT</strong> = from stock <strong>{mt(tot.fromStockKg)} MT</strong> + to buy <strong>{mt(tot.toBuyKg)} MT</strong>
+        {shown.length} lines · required <strong>{mt(tot.requiredKg)} MT</strong> = from stock <strong>{mt(tot.fromStockKg)} MT</strong> + already cut <strong>{mt(tot.alreadyCutKg)} MT</strong> + to buy <strong>{mt(tot.toBuyKg)} MT</strong>
       </p>
       {error ? (
         <p className="text-sm text-rose-700">{error}</p>
@@ -107,6 +107,7 @@ export function IndentRegisterTable({ orderId, title, text, reloadKey }: { order
                 <th className={th}>Marks</th>
                 <th className={`${th} text-right`}>Required</th>
                 <th className={`${th} text-right`}>From stock</th>
+                <th className={`${th} text-right`}>Already cut</th>
                 <th className={`${th} text-right`}>To buy</th>
                 <th className={th}>Status</th>
                 <th className={th}>Ordered to</th>
@@ -152,6 +153,16 @@ export function IndentRegisterTable({ orderId, title, text, reloadKey }: { order
                           {fmt(r.qtyFromStock)} {r.qtyUnit}
                         </div>
                         <div className="text-[11px] text-slate-500">{mt(r.fromStockKg)} MT</div>
+                      </>
+                    ) : (
+                      '–'
+                    )}
+                  </td>
+                  <td className={`${td} text-right tabular-nums`}>
+                    {r.alreadyCutKg > 0 ? (
+                      <>
+                        <div className="whitespace-nowrap">{fmt(r.qtyAlreadyCut)} pcs</div>
+                        <div className="text-[11px] text-slate-500">{mt(r.alreadyCutKg)} MT</div>
                       </>
                     ) : (
                       '–'

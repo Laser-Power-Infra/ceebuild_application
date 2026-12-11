@@ -7,7 +7,9 @@
 //  - Required / from stock / to buy come from the order's indent summary (summariseIndent – one calculation, the order's
 //    "Summary – MT required, from stock, to buy"): bar lines one row per indent line (section + bar length + type + mark,
 //    the parts of a line split by an approved stock assign put back together), a part set From stock = from stock;
-//    store bars, received bars given to the order and approved stock allocations = "Met from stock" rows with the lots.
+//    store bars, received bars given to the order and approved stock allocations = "Met from stock" rows with the lots;
+//    pieces already cut for the order (Puja 11-12-2026, src/lib/rm/alreadyCut.ts) = "Already cut" rows (pieces) –
+//    required = from stock + already cut + to buy.
 //  - Status: Hold (order BOM / drawing on hold, purchase close request / alternate size waiting) > Met from stock > Part
 //    from stock > Received > Ordered (PO no. on the line, or "Ordered to" set by a person – a routing rule alone is still
 //    "To buy") > To buy. Hold lines are never hidden.
@@ -18,7 +20,7 @@
 import type { LineType } from '@/lib/planning/cutting';
 import { LENGTH_TYPE_LABEL, lengthTypeOf, lineStockKg, orderedToLabel, splitLineRef, type LengthRow, type OrderStatus, type OrderedTo, type StockRef } from '@/lib/planning/indentView';
 
-export const REGISTER_STATUSES = ['To buy', 'Ordered', 'Received', 'Met from stock', 'Part from stock', 'Hold'] as const;
+export const REGISTER_STATUSES = ['To buy', 'Ordered', 'Received', 'Met from stock', 'Part from stock', 'Already cut', 'Hold'] as const;
 export type RegisterStatus = (typeof REGISTER_STATUSES)[number];
 export type SupplyStatus = Exclude<RegisterStatus, 'Hold'>;
 
@@ -143,9 +145,13 @@ export interface RegisterRow {
   qty: number;
   qtyUnit: 'bars' | 'pcs';
   qtyFromStock: number;
+  /** Pieces already cut for the order (Puja 11-12-2026) – only on "Already cut" rows. */
+  qtyAlreadyCut: number;
   qtyToBuy: number;
+  /** required = from stock + already cut + to buy */
   requiredKg: number;
   fromStockKg: number;
+  alreadyCutKg: number;
   toBuyKg: number;
   receivedKg: number;
   supplyStatus: SupplyStatus;
@@ -241,9 +247,11 @@ export function registerRows(ind: RegisterIndentIn, auditOf?: AuditOf): Register
       qty: barsOf(ls),
       qtyUnit: 'bars',
       qtyFromStock: barsOf(stock),
+      qtyAlreadyCut: 0,
       qtyToBuy: barsOf(buy),
       requiredKg,
       fromStockKg,
+      alreadyCutKg: 0,
       toBuyKg: r3(requiredKg - fromStockKg),
       receivedKg: r3(buy.reduce((a, l) => a + (l.receivedKg || 0), 0)),
       supplyStatus: supply,
@@ -256,11 +264,14 @@ export function registerRows(ind: RegisterIndentIn, auditOf?: AuditOf): Register
       lineIds: ls.map((l) => l.id),
     });
   }
-  // From-stock rows of the summary: store bars, received bars given to the order, approved allocations (pieces).
+  // From-stock rows of the summary: store bars, received bars given to the order, approved allocations (pieces); and the
+  // pieces already cut for the order (Puja 11-12-2026) – "Already cut" rows (pieces, piece weight).
   for (const r of ind.summaryRows) {
-    if (r.source !== 'STOCK' || r.lineIds.length) continue;
-    const pcsOnly = r.bars <= 0;
+    if (r.source === 'NEW' || r.lineIds.length) continue;
+    const cut = r.source === 'CUT';
+    const pcsOnly = cut || r.bars <= 0;
     const qty = pcsOnly ? r.pcs : r.bars;
+    const supply: SupplyStatus = cut ? 'Already cut' : 'Met from stock';
     rows.push({
       key: `${ind.indentId}|${r.key}`,
       ...head,
@@ -271,14 +282,16 @@ export function registerRows(ind: RegisterIndentIn, auditOf?: AuditOf): Register
       marks: uniq(r.marks.map((m) => m.markNo)),
       qty,
       qtyUnit: pcsOnly ? 'pcs' : 'bars',
-      qtyFromStock: qty,
+      qtyFromStock: cut ? 0 : qty,
+      qtyAlreadyCut: cut ? qty : 0,
       qtyToBuy: 0,
       requiredKg: r.kg,
       fromStockKg: r.stockKg,
+      alreadyCutKg: r.cutKg,
       toBuyKg: r.buyKg,
       receivedKg: 0,
-      supplyStatus: 'Met from stock',
-      status: ind.orderHold ? 'Hold' : 'Met from stock',
+      supplyStatus: supply,
+      status: ind.orderHold ? 'Hold' : supply,
       orderedTo: r.orderedTo.join('; '),
       poRef: null,
       deliveryDate: null,
@@ -303,11 +316,12 @@ export function statusCounts(rows: Pick<RegisterRow, 'status'>[]): Record<Regist
   return c;
 }
 
-/** Totals of a set of rows (kg). */
-export function registerTotals(rows: Pick<RegisterRow, 'requiredKg' | 'fromStockKg' | 'toBuyKg'>[]) {
+/** Totals of a set of rows (kg): required = from stock + already cut + to buy. */
+export function registerTotals(rows: (Pick<RegisterRow, 'requiredKg' | 'fromStockKg' | 'toBuyKg'> & { alreadyCutKg?: number })[]) {
   return {
     requiredKg: r3(rows.reduce((a, r) => a + r.requiredKg, 0)),
     fromStockKg: r3(rows.reduce((a, r) => a + r.fromStockKg, 0)),
+    alreadyCutKg: r3(rows.reduce((a, r) => a + (r.alreadyCutKg ?? 0), 0)),
     toBuyKg: r3(rows.reduce((a, r) => a + r.toBuyKg, 0)),
   };
 }
@@ -410,6 +424,7 @@ export const REGISTER_EXCEL_HEAD = [
   'Unit',
   'Required (kg)',
   'From stock (kg)',
+  'Already cut (kg)',
   'To buy (kg)',
   'Status',
   'Supply status',
@@ -443,6 +458,7 @@ export function registerExcelRow(r: RegisterRow): (string | number)[] {
     r.qtyUnit,
     r.requiredKg,
     r.fromStockKg,
+    r.alreadyCutKg,
     r.toBuyKg,
     r.status,
     r.supplyStatus,

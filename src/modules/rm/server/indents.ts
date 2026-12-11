@@ -23,7 +23,9 @@ import {
   type OrderedTo,
   type SupplierRule,
 } from '@/lib/planning/indentView';
-import { assertItemsVerified, audit, loadPlanningInput, lockOrder, nextIndentNo, type Tx } from './common';
+import { assertItemsVerified, audit, loadPlanningInput, lockOrder, nextIndentNo, type PlanningInput, type Tx } from './common';
+import { alreadyCutByMark, alreadyCutWarning, netAlreadyCut, type AlreadyCutLine } from '@/lib/rm/alreadyCut';
+import { cutPiecesByMark } from '@/modules/production/server/cutSoFar';
 import { routeWithSplit, sectionTotals, type RoutingConfig, type SplitConfig } from '@/lib/planning/supplierRouting';
 import { netFromStock } from '@/lib/satya/openStock';
 import { ALL_FROM_STOCK, fromStockText, lotsLessTaken, pendingStockBlock, type PendingAlloc } from '@/lib/rm/stockFirst';
@@ -52,6 +54,8 @@ interface StoredPlan {
   fromStock?: FromStockLine[];
   /** Received bars given to the order by the lot allocation and the pieces nested on them (Puja 11-12-2026); pinned on issue. */
   received?: ReceivedUse[];
+  /** Pieces already cut for the order, netted off before planning (Puja 11-12-2026, src/lib/rm/alreadyCut.ts). */
+  alreadyCut?: AlreadyCutLine[];
 }
 
 export interface FromStockLine {
@@ -67,7 +71,7 @@ export async function saveIndent(
   tx: Tx,
   orderId: number,
   plan: IndentPlan,
-  opts: { kind: 'PRIMARY' | 'SUPPLEMENTARY'; settings: IndentSettingsSnapshot; comparison: PlanComparison | null; bomUploadId: number | null; remarks?: string | null; fromStock?: FromStockLine[]; received?: ReceivedUse[] },
+  opts: { kind: 'PRIMARY' | 'SUPPLEMENTARY'; settings: IndentSettingsSnapshot; comparison: PlanComparison | null; bomUploadId: number | null; remarks?: string | null; fromStock?: FromStockLine[]; received?: ReceivedUse[]; alreadyCut?: AlreadyCutLine[] },
   user: AuthUser,
 ) {
   const indentNo = await nextIndentNo(tx, orderId);
@@ -109,6 +113,7 @@ export async function saveIndent(
     ...(plan.stock ? { stock: plan.stock } : {}),
     ...(opts.fromStock?.length ? { fromStock: opts.fromStock } : {}),
     ...(opts.received?.some((u) => u.bars > 0) ? { received: opts.received.filter((u) => u.bars > 0) } : {}),
+    ...(opts.alreadyCut?.some((c) => c.pcs > 0) ? { alreadyCut: opts.alreadyCut.filter((c) => c.pcs > 0) } : {}),
   };
   const indent = await tx.rmIndent.create({
     data: {
@@ -187,40 +192,8 @@ export async function planOrderIndent(
   strategy: Strategy,
   opts: { excludeStockIds?: number[]; extraLots?: StockLot[]; proposedFromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string; source: string }[]; lessStockBars?: Map<number, number> } = {},
 ) {
-  const input = await loadPlanningInput(tx, orderId);
-  // Open stock allocated to the order and approved by Puja (spec 7D): "From stock", netted off the indent.
-  const approved = [...(await fromStockForOrder(tx, orderId)), ...(opts.proposedFromStock ?? [])];
-  const fromStock = netFromStock(input.pieces, approved);
-  // Source of each netted mark + length (business words) for the warning and the Excel OFFCUT USED sheet.
-  const srcOf = new Map<string, { sectionKey: string; sources: Set<string> }>();
-  for (const a of approved) {
-    const k = `${markKey(a.markNo)}|${a.lengthMm}`;
-    const e = srcOf.get(k) ?? { sectionKey: a.sectionKey, sources: new Set<string>() };
-    e.sources.add(a.source);
-    srcOf.set(k, e);
-  }
-  const fromStockLines: FromStockLine[] = fromStock.netted.map((n) => {
-    const e = srcOf.get(`${markKey(n.markNo)}|${n.lengthMm}`);
-    return { markNo: n.markNo, lengthMm: n.lengthMm, pcs: n.pcs, sectionKey: e?.sectionKey ?? null, source: e ? [...e.sources].join('; ') : null };
-  });
-  if (fromStock.netted.length) {
-    input.pieces = fromStock.pieces;
-    input.warnings.push(`From stock: ${fromStockText(fromStockLines)} – netted off this indent (approved open-stock allocation).`);
-    if (!input.pieces.length) throw new UserError(ALL_FROM_STOCK);
-  }
-  // Received bars given to this order by the lot allocation (Puja 11-12-2026: bars received on another order's indent /
-  // by priority / re-allocated by hand; never its own indent's lots): its pieces are nested on them first (measured
-  // length, whatever the yield) and come off the indent. Pinned to the order when the indent is issued.
-  const receivedBars = await receivedBarsForOrder(tx, orderId);
-  let received: ReceivedUse[] = [];
-  if (receivedBars.length) {
-    const nest = nestReceivedBars(input.pieces, receivedBars, input.settings);
-    received = nest.uses;
-    input.pieces = nest.pieces;
-    const w = receivedWarning(received);
-    if (w) input.warnings.push(w);
-    if (!input.pieces.length) throw new UserError(ALL_FROM_STOCK);
-  }
+  const { input, fromStock: fromStockLines, received, alreadyCut } = await netOrderPieces(tx, orderId, opts);
+  if (!input.pieces.length) throw new UserError(ALL_FROM_STOCK);
   await assertItemsVerified(tx, input.pieces);
   const ps = await getPlanSettings();
   const rule: SupplierRule = { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm };
@@ -240,7 +213,68 @@ export async function planOrderIndent(
   // full-length member above the max bar stays one piece (flagged), every other bar <= max bar.
   const ruled = applySupplierRule(result.plan, rule, input.sections);
   const plan = { ...ruled, warnings: [...input.warnings, ...ruled.warnings] };
-  return { input, plan, comparison: result.comparison, fromStock: fromStockLines, received };
+  return { input, plan, comparison: result.comparison, fromStock: fromStockLines, received, alreadyCut };
+}
+
+/**
+ * The order's BOM pieces less what is covered before the planner (nothing saved, nothing thrown when all is covered):
+ * approved stock allocations ("From stock"), received bars given to the order, then the pieces already cut for the
+ * order (Puja 11-12-2026, src/lib/rm/alreadyCut.ts – the daily plan's cut count less the pieces netted the other two
+ * ways, counted once). `input.pieces` = what is left to plan on store stock / new bars.
+ */
+export async function netOrderPieces(
+  tx: Tx,
+  orderId: number,
+  opts: { proposedFromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string; source: string }[] } = {},
+): Promise<{ input: PlanningInput; fromStock: FromStockLine[]; received: ReceivedUse[]; alreadyCut: AlreadyCutLine[] }> {
+  const input = await loadPlanningInput(tx, orderId);
+  // Open stock allocated to the order and approved by Puja (spec 7D): "From stock", netted off the indent.
+  const approved = [...(await fromStockForOrder(tx, orderId)), ...(opts.proposedFromStock ?? [])];
+  const fromStock = netFromStock(input.pieces, approved);
+  // Source of each netted mark + length (business words) for the warning and the Excel OFFCUT USED sheet.
+  const srcOf = new Map<string, { sectionKey: string; sources: Set<string> }>();
+  for (const a of approved) {
+    const k = `${markKey(a.markNo)}|${a.lengthMm}`;
+    const e = srcOf.get(k) ?? { sectionKey: a.sectionKey, sources: new Set<string>() };
+    e.sources.add(a.source);
+    srcOf.set(k, e);
+  }
+  const fromStockLines: FromStockLine[] = fromStock.netted.map((n) => {
+    const e = srcOf.get(`${markKey(n.markNo)}|${n.lengthMm}`);
+    return { markNo: n.markNo, lengthMm: n.lengthMm, pcs: n.pcs, sectionKey: e?.sectionKey ?? null, source: e ? [...e.sources].join('; ') : null };
+  });
+  if (fromStock.netted.length) {
+    input.pieces = fromStock.pieces;
+    input.warnings.push(`From stock: ${fromStockText(fromStockLines)} – netted off this indent (approved open-stock allocation).`);
+  }
+  // Received bars given to this order by the lot allocation (Puja 11-12-2026: bars received on another order's indent /
+  // by priority / re-allocated by hand; never its own indent's lots): its pieces are nested on them first (measured
+  // length, whatever the yield) and come off the indent. Pinned to the order when the indent is issued.
+  const receivedBars = input.pieces.length ? await receivedBarsForOrder(tx, orderId) : [];
+  let received: ReceivedUse[] = [];
+  if (receivedBars.length) {
+    const nest = nestReceivedBars(input.pieces, receivedBars, input.settings);
+    received = nest.uses;
+    input.pieces = nest.pieces;
+    const w = receivedWarning(received);
+    if (w) input.warnings.push(w);
+  }
+  // Already cut (Puja 11-12-2026, OZ26D08-001 "net of stock already cut"): pieces booked at cutting to the order + mark
+  // (the daily plan's count) less the pieces netted above as from stock / received bars (an approved cut piece is also a
+  // "From stock" cutting entry – counted once), never below 0, per mark in BOM order.
+  let alreadyCut: AlreadyCutLine[] = [];
+  if (input.pieces.length) {
+    const cutRows = await cutPiecesByMark(tx, [orderId]);
+    if (cutRows.some((c) => c.pieces > 0)) {
+      const netted = [...fromStock.netted, ...receivedPiecesByMark(received)];
+      const ac = netAlreadyCut(input.pieces, new Map(cutRows.map((c) => [c.mark, c.pieces])), netted, (sk) => input.sections[sk]?.kgPerM ?? 0, (sk) => input.sections[sk]?.label ?? null);
+      alreadyCut = ac.cut;
+      input.pieces = ac.pieces;
+      const w = alreadyCutWarning(alreadyCut);
+      if (w) input.warnings.push(w);
+    }
+  }
+  return { input, fromStock: fromStockLines, received, alreadyCut };
 }
 
 export const strategyOf = (strategyIn: unknown): Strategy => (strategyIn === 'STANDARD' ? 'STANDARD' : strategyIn === 'MIXED' ? 'MIXED' : (() => { throw new UserError('Choose Mixed or 6 m only.'); })());
@@ -261,7 +295,7 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
     await lockOrder(tx, orderId);
     const block = pendingStockBlock(await pendingStockOf(tx, orderId), isAdminRole(user.role));
     if (block) throw new UserError(block);
-    const { input, plan, comparison, fromStock, received } = await planOrderIndent(tx, orderId, strategy);
+    const { input, plan, comparison, fromStock, received, alreadyCut } = await planOrderIndent(tx, orderId, strategy);
     return saveIndent(
       tx,
       orderId,
@@ -274,6 +308,7 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
         remarks: String(remarks ?? '').trim().slice(0, 1000) || null,
         fromStock,
         received,
+        alreadyCut,
       },
       user,
     );
@@ -310,9 +345,11 @@ export async function indentCheckFor(indentId: number): Promise<{ misses: Indent
   const bom = pieces.filter((p) => p.markNo?.trim()).map((p) => ({ markNo: p.markNo!.trim(), sectionKey: p.sectionKey, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: n(p.sets), totalQty: n(p.totalQty), boughtOut: isNotFabricated((p.raw ?? null) as Record<string, unknown> | null) }));
   const capLines = caps.flatMap((c) => (((c.bom as { lines?: { mark?: string; category?: string }[] } | null)?.lines ?? []).filter((l) => l.category !== 'BOUGHT_OUT').map((l) => String(l.mark ?? '').trim()).filter(Boolean)));
   const fromStock = new Map<string, number>();
-  // Approved stock allocations + pieces nested on received bars given to the order (stored on the plan, Puja 11-12-2026).
-  const received = receivedPiecesByMark((ind.plan as { received?: ReceivedUse[] } | null)?.received);
-  for (const s of [...stock, ...received]) fromStock.set(s.markNo.toUpperCase().replace(/\s+/g, ''), (fromStock.get(s.markNo.toUpperCase().replace(/\s+/g, '')) ?? 0) + s.pcs);
+  // Approved stock allocations + pieces nested on received bars given to the order + pieces already cut for the order
+  // (stored on the plan, Puja 11-12-2026) – the indent need only make the rest, so they are no false misses.
+  const stored = ind.plan as Pick<StoredPlan, 'received' | 'alreadyCut'> | null;
+  const received = [...receivedPiecesByMark(stored?.received), ...alreadyCutByMark(stored?.alreadyCut)];
+  for (const s of [...stock, ...received])fromStock.set(s.markNo.toUpperCase().replace(/\s+/g, ''), (fromStock.get(s.markNo.toUpperCase().replace(/\s+/g, '')) ?? 0) + s.pcs);
   const patterns = ((ind.plan as { patterns?: BarPattern[] } | null)?.patterns ?? []) as BarPattern[];
   const r = checkIndent(bom, cutsFromPatterns(patterns), capLines.length ? [...new Set(capLines)] : null, fromStock);
   return { ...r, indentNo: ind.indentNo, orderId: ind.orderId };
@@ -434,7 +471,7 @@ export async function indentDetailsByOrder(orderIds: number[], money = true, opt
     ...new Set(
       allRows
         .flatMap((r) => r.lines.map((l) => l.sectionKey))
-        .concat(allPlans.flatMap((p) => [...(p.stock ?? []).map((s) => s.sectionKey), ...(p.received ?? []).map((u) => u.sectionKey), ...(p.fromStock ?? []).flatMap((f) => (f.sectionKey ? [f.sectionKey] : []))])),
+        .concat(allPlans.flatMap((p) => [...(p.stock ?? []).map((s) => s.sectionKey), ...(p.received ?? []).map((u) => u.sectionKey), ...(p.fromStock ?? []).flatMap((f) => (f.sectionKey ? [f.sectionKey] : [])), ...(p.alreadyCut ?? []).map((c) => c.sectionKey)])),
     ),
   ];
   const [stockRows, masters] = await Promise.all([
@@ -539,6 +576,8 @@ function orderIndentDetails(
       // Puja 11-12-2026: approved allocations and received bars netted off this indent are "from stock" too.
       fromStock: stored.fromStock ?? [],
       received: stored.received ?? [],
+      // Puja 11-12-2026: pieces already cut for the order (required = from stock + already cut + to buy).
+      alreadyCut: stored.alreadyCut ?? [],
     });
     if (!money) {
       for (const sec of summary.sections) {

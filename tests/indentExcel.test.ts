@@ -55,7 +55,7 @@ test('Lanarsy SBPDCL Rev 3 workbook: 4,267 bars, 101.40 MT, every line as in the
 
   // Read the written file back.
   const wb = XLSX.read(writeIndentXlsx(book, 'buffer'));
-  assert.deepEqual(wb.SheetNames, ['INDENT', 'SECTION SUMMARY', 'CHANGES-HOLD', 'OFFCUT USED', 'NOTES']);
+  assert.deepEqual(wb.SheetNames, ['INDENT', 'SECTION SUMMARY', 'CHANGES-HOLD', 'OFFCUT USED', 'LINE BALANCE', 'NOTES']);
   const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets.INDENT, { header: 1, defval: null });
   const total = rows.find((r) => r[1] === 'TOTAL')!;
   assert.equal(total[8], 4267);

@@ -23,10 +23,12 @@ import {
   type StockFirstResult,
 } from '@/lib/rm/stockFirst';
 import { receivedBarRows, type ReceivedUse } from '@/lib/rm/receivedBars';
+import { pieceBalance, type AlreadyCutLine, type BalanceRow } from '@/lib/rm/alreadyCut';
+import type { BarPattern, SectionInfo } from '@/lib/planning/cutting';
 import { getPlanSettings } from '@/modules/settings/server';
 import type { Tx } from './common';
 import { receivedBarsForOrder } from './receivedBars';
-import { generateIndent, pendingStockOf, planOrderIndent, strategyOf } from './indents';
+import { generateIndent, netOrderPieces, pendingStockOf, planOrderIndent, strategyOf, type FromStockLine } from './indents';
 
 // Stock first at indent creation (Puja 11-12-2026): before the RM indent is generated, the free stock (store bars,
 // offcuts, unassigned cut pieces, finished parts) that the global open-stock match gives to this order is assigned –
@@ -57,15 +59,33 @@ async function orderMatch(orderId: number): Promise<{ mine: Matched[]; dropped: 
 const asProposed = (mine: Matched[]) =>
   mine.map((a) => ({ markNo: a.markNo, lengthMm: a.cutLengthMm, pcs: a.pcs, sectionKey: a.sectionKey, source: `${sourceWords(a.sourceKind, a.sourceLabel, { sectionKey: a.sectionKey, lengthMm: a.sourceLengthMm, sourceId: a.sourceId })} – if approved` }));
 
+/** Line-wise balance (section + cut length): required = from stock + already cut + to buy (Puja 11-12-2026). */
+function balanceOf(patterns: BarPattern[], fromStock: FromStockLine[], received: ReceivedUse[], alreadyCut: AlreadyCutLine[], sections: Record<string, SectionInfo>): BalanceRow[] {
+  return pieceBalance({
+    patterns,
+    fromStock,
+    received: received.filter((u) => u.barsUsed > 0),
+    alreadyCut,
+    kgPerM: Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v.kgPerM])),
+    labels: Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v.label])),
+  });
+}
+
 /** The indent as it would be after the stock (planner run, nothing saved). planNote = why it cannot be planned. */
 async function planAfterStock(orderId: number, strategy: 'MIXED' | 'STANDARD', mine: Matched[]) {
+  const proposedFromStock = asProposed(mine);
   try {
-    const r = await planOrderIndent(prisma as unknown as Tx, orderId, strategy, { proposedFromStock: asProposed(mine), lessStockBars: storeBarsTaken(mine) });
-    return { plan: r.plan, received: r.received as ReceivedUse[] | null, note: null as string | null, allFromStock: false };
+    const r = await planOrderIndent(prisma as unknown as Tx, orderId, strategy, { proposedFromStock, lessStockBars: storeBarsTaken(mine) });
+    const balance = balanceOf(r.plan.patterns, r.fromStock, r.received, r.alreadyCut, r.input.sections);
+    return { plan: r.plan, received: r.received as ReceivedUse[] | null, balance: balance as BalanceRow[] | null, note: null as string | null, allFromStock: false };
   } catch (e) {
     if (!(e instanceof UserError)) throw e;
-    if (e.message === ALL_FROM_STOCK) return { plan: null, received: null, note: 'Every piece is covered from stock – no indent needed.', allFromStock: true };
-    return { plan: null, received: null, note: `The indent cannot be planned yet: ${e.message}`, allFromStock: false };
+    if (e.message === ALL_FROM_STOCK) {
+      // Everything covered: the balance still shows what came from stock / was already cut.
+      const n = await netOrderPieces(prisma as unknown as Tx, orderId, { proposedFromStock }).catch(() => null);
+      return { plan: null, received: n?.received ?? null, balance: n ? balanceOf([], n.fromStock, n.received, n.alreadyCut, n.input.sections) : null, note: 'Every piece is covered from stock or already cut – no indent needed.', allFromStock: true };
+    }
+    return { plan: null, received: null, balance: null, note: `The indent cannot be planned yet: ${e.message}`, allFromStock: false };
   }
 }
 
@@ -110,6 +130,7 @@ export async function stockFirstPreview(orderId: number, strategyIn: unknown, us
     storeBars: after.plan ? storeBarRows(after.plan.stock ?? []) : [],
     receivedBars,
     indentAfter: after.plan ? { bars: after.plan.totals.bars + after.plan.totals.bufferBars, mt: r3(after.plan.totals.wtKg / 1000) } : null,
+    balance: after.balance,
     planNote: after.note,
     issuedIndent: issued?.indentNo ?? null,
     minYieldPct: ps.stockMinYieldPct,
@@ -153,7 +174,7 @@ export async function generateIndentStockFirst(orderId: number, strategyIn: unkn
     const ind = await generateIndent(orderId, strategy, remarks, user);
     return { indent: ind, requestId: req.requestId, message: `${head}. Draft indent ${ind.indentNo} generated for the rest.`, tone: 'green' };
   } catch (e) {
-    if (e instanceof UserError && e.message === ALL_FROM_STOCK) return { indent: null, requestId: req.requestId, message: `${head}. Every piece is covered from stock – no indent needed.`, tone: 'green' };
+    if (e instanceof UserError && e.message === ALL_FROM_STOCK) return { indent: null, requestId: req.requestId, message: `${head}. Every piece is covered from stock or already cut – no indent needed.`, tone: 'green' };
     if (e instanceof UserError) throw new UserError(`${head}. The indent was not generated: ${e.message}`);
     throw e;
   }

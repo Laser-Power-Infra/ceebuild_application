@@ -9,7 +9,7 @@ export default function Page() {
   return (
     <IndentRegisterTable
       title="RM Indent"
-      text="Every RM indent line of every order (current indent + supplementary, drafts too): required split into from stock and to buy, status (To buy / Ordered / Received / Met from stock / Part from stock / Hold), who it is ordered to and the stock lots used with who assigned them and when. Generate and issue indents from each order's RM Indent tab."
+      text="Every RM indent line of every order (current indent + supplementary, drafts too): required split into from stock, already cut and to buy, status (To buy / Ordered / Received / Met from stock / Part from stock / Already cut / Hold), who it is ordered to and the stock lots used with who assigned them and when. Generate and issue indents from each order's RM Indent tab."
     />
   );
 }

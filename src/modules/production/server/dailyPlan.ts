@@ -47,6 +47,7 @@ import { USABLE_DECISIONS } from '@/modules/rm/columns';
 import { parseReceiptMarker, tagsOf } from '@/lib/planning/receiptPlan';
 import { readyAfterPendingDeletes } from '@/lib/stores/entryDelete';
 import type { StageScrapIn } from './stageScrap';
+import { cutPiecesByMark } from './cutSoFar';
 import type { BarStock, BomIssueRow, CardLineView, CardView, DayReport, DraftBomInfo, EntryLine, EntryMachine, ExceptionRow, MarkStageRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
 
 // Daily Plan -> production card -> entry per machine (Puja's build guide 01-12-2026).
@@ -113,8 +114,8 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
     orderBy: { rowNo: 'asc' },
   });
   const [cut, onCards, planDates, codes, jobs, stock, masters] = await Promise.all([
-    db.$queryRaw<{ orderId: number; mark: string; pieces: number }[]>(sql`SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pieces
-      FROM production_entries WHERE operation IN ('CROPPING', 'SHEARING') AND order_id IN (${Prisma.join(ids)}) GROUP BY 1, 2`),
+    // Cut so far per order + mark: the one count shared with the open-stock match and the RM indent ("already cut").
+    cutPiecesByMark(db, ids),
     // Still to cut on open cards (planned less made at the cutting operation of the line).
     db.$queryRaw<{ bomLineId: number; pending: number }[]>(sql`SELECT l.bom_line_id AS "bomLineId",
         coalesce(sum(greatest(l.planned_pcs - coalesce((SELECT sum(e.qty_made) FROM production_entry e WHERE e.card_line_id = l.card_line_id AND e.operation IN ('CROPPING', 'SHEARING')), 0), 0)), 0)::int AS pending

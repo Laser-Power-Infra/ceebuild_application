@@ -3,6 +3,7 @@
 // length rule (Aanchal: 100 mm steps, max 7 m bars). Pure functions: no I/O, lengths in mm.
 
 import type { BarPattern, IndentLine, IndentPlan, LineType, SectionInfo, StockUse } from './cutting';
+import { pieceBalance, type AlreadyCutLine, type BalanceRow } from '@/lib/rm/alreadyCut';
 
 /** Bars longer than this are "full length" (Aanchal's lorry limit: 7 m). */
 export const FULL_LENGTH_MM = 7000;
@@ -85,7 +86,7 @@ export function supplierOf(o: OrderedTo): string {
   return o.name?.trim() || 'Supplier not named';
 }
 
-export const ORDER_STATUSES = ['NOT_ORDERED', 'ORDERED', 'PARTLY_RECEIVED', 'RECEIVED', 'FROM_STOCK'] as const;
+export const ORDER_STATUSES = ['NOT_ORDERED', 'ORDERED', 'PARTLY_RECEIVED', 'RECEIVED', 'FROM_STOCK', 'ALREADY_CUT'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
   NOT_ORDERED: 'Not ordered',
@@ -93,6 +94,8 @@ export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
   PARTLY_RECEIVED: 'Partly received',
   RECEIVED: 'Received',
   FROM_STOCK: 'From stock',
+  // Puja 11-12-2026: pieces already cut for the order, netted off the indent (src/lib/rm/alreadyCut.ts).
+  ALREADY_CUT: 'Already cut',
 };
 
 /** Not ordered -> Ordered -> Partly received -> Received (received vs ordered bars). */
@@ -322,7 +325,7 @@ export function applySupplierRule(plan: IndentPlan, rule: SupplierRule, sections
 
 // ------------------------------------------------------------- section-wise / item-wise summary
 
-export const LENGTH_TYPES = ['CUSTOM', 'STANDARD_6M', 'STANDARD_12M', 'STANDARD', 'FULL_LENGTH', 'STORE_STOCK', 'OFFCUT', 'RECEIVED', 'ALLOCATED'] as const;
+export const LENGTH_TYPES = ['CUSTOM', 'STANDARD_6M', 'STANDARD_12M', 'STANDARD', 'FULL_LENGTH', 'STORE_STOCK', 'OFFCUT', 'RECEIVED', 'ALLOCATED', 'ALREADY_CUT'] as const;
 export type LengthType = (typeof LENGTH_TYPES)[number];
 export const LENGTH_TYPE_LABEL: Record<LengthType, string> = {
   CUSTOM: 'Custom cut length',
@@ -335,6 +338,8 @@ export const LENGTH_TYPE_LABEL: Record<LengthType, string> = {
   // Puja 11-12-2026 (every indent line, met from stock too): stock netted off before the planner.
   RECEIVED: 'Received bars (given to the order)',
   ALLOCATED: 'Approved stock allocation (pieces)',
+  // Puja 11-12-2026 (OZ26D08-001): pieces cut for the order already (cutting entries), netted off before the planner.
+  ALREADY_CUT: 'Already cut (pieces)',
 };
 
 export function lengthTypeOf(lineType: LineType, barLengthMm: number, stockKind?: 'FULL' | 'OFFCUT', fullLengthMm = FULL_LENGTH_MM): LengthType {
@@ -398,6 +403,8 @@ export interface SummaryInput {
   /** Puja 11-12-2026: approved stock allocations and received bars netted off the indent count as "from stock" too. */
   fromStock?: SummaryFromStock[];
   received?: SummaryReceived[];
+  /** Pieces already cut for the order, netted off before the planner (stored plan `alreadyCut`, Puja 11-12-2026). */
+  alreadyCut?: AlreadyCutLine[];
 }
 
 /** Kind of stock behind a "from stock" row: store row (bars / offcuts), received lot, approved allocation (pieces). */
@@ -450,12 +457,14 @@ export interface LengthRow {
   sectionLabel: string;
   barLengthMm: number;
   lengthType: LengthType;
-  source: 'NEW' | 'STOCK';
+  /** NEW = bars to buy, STOCK = from stock, CUT = pieces already cut for the order (Puja 11-12-2026). */
+  source: 'NEW' | 'STOCK' | 'CUT';
   pcs: number;
   bars: number;
   kg: number;
-  /** Of kg: met from stock (store / received / allocated rows, lines set From stock) and to buy (Puja 11-12-2026). */
+  /** Of kg: met from stock (store / received / allocated rows, lines set From stock), already cut and to buy (Puja 11-12-2026). */
   stockKg: number;
+  cutKg: number;
   buyKg: number;
   /** Stock lots behind the from-stock part. */
   stockRefs: StockRef[];
@@ -486,6 +495,7 @@ export interface SectionBlock {
   kg: number;
   newKg: number;
   stockKg: number;
+  cutKg: number;
   scrapKg: number;
   orderValue: number;
   notOrderedKg: number;
@@ -498,19 +508,23 @@ export interface ItemRow {
   pcsCustom: number;
   pcsStandard: number;
   pcsStock: number;
+  /** Pieces already cut for the order (Puja 11-12-2026). */
+  pcsCut: number;
   /** Custom pieces per bar seen for this item, e.g. [7]. */
   customPerBar: number[];
   netKg: number;
   stockNetKg: number;
+  cutNetKg: number;
   buyNetKg: number;
 }
 
 export interface SectionTonnage {
   sectionKey: string;
   sectionLabel: string;
-  /** Bars to buy + store bars used. */
+  /** Bars to buy + store bars used + pieces already cut. */
   requiredKg: number;
   stockKg: number;
+  cutKg: number;
   buyKg: number;
   /** Weight of the pieces (BOM). */
   netKg: number;
@@ -543,10 +557,14 @@ export interface IndentSummary {
   stockUsed: StockUsedRow[];
   stockUsedKg: number;
   bySupplier: SupplierValue[];
-  totals: { requiredKg: number; stockKg: number; buyKg: number; netKg: number; orderValue: number };
+  totals: { requiredKg: number; stockKg: number; cutKg: number; buyKg: number; netKg: number; orderValue: number };
+  /** Line-wise piece balance (section + cut length): required = from stock + already cut + to buy (Puja 11-12-2026). */
+  balance: BalanceRow[];
 }
 
 const patternKey = (sectionKey: string, barLengthMm: number, lineType: LineType) => `${sectionKey}|${barLengthMm}|${lineType}`;
+/** Row order inside a section: new purchase, from stock, already cut. */
+const SOURCE_RANK: Record<LengthRow['source'], number> = { NEW: 0, STOCK: 1, CUT: 2 };
 
 export function orderedBarsOf(l: { bars: number; bufferBars: number; ordered: OrderedTo }): number {
   return l.ordered.bars ?? l.bars + l.bufferBars;
@@ -612,6 +630,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       bars,
       kg: r3(kg),
       stockKg: r3(stockKg),
+      cutKg: 0,
       buyKg: r3(kg - stockKg),
       stockRefs: ls.filter((l) => l.ordered.kind === 'STOCK').map((l) => splitLineRef(l)),
       piecesPerBar: perBar.size === 1 ? [...perBar][0] : cutBars > 0 ? r1(pcs / cutBars) : (f.piecesPerBar ?? null),
@@ -661,6 +680,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       bars,
       kg: r3(kg),
       stockKg: r3(kg),
+      cutKg: 0,
       buyKg: 0,
       stockRefs: ss.map((s) => ({
         kind: 'STORE' as const,
@@ -692,7 +712,11 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
   // Received bars given to the order (lot allocation) and approved stock allocations are netted off before the planner,
   // so they are not in the patterns: one "from stock" row per section + length (Puja 11-12-2026: every indent line,
   // met from stock too – the order's summary and the RM indent register show the same split).
-  const label = new Map<string, string>([...input.lines.map((l) => [l.sectionKey, l.sectionLabel] as const), ...input.stock.map((s) => [s.sectionKey, s.sectionLabel] as const)]);
+  const label = new Map<string, string>([
+    ...(input.alreadyCut ?? []).flatMap((c) => (c.sectionLabel ? [[c.sectionKey, c.sectionLabel] as const] : [])),
+    ...input.lines.map((l) => [l.sectionKey, l.sectionLabel] as const),
+    ...input.stock.map((s) => [s.sectionKey, s.sectionLabel] as const),
+  ]);
   const recGroups = new Map<string, SummaryReceived[]>();
   for (const u of input.received ?? []) {
     if (!(u.barsUsed > 0)) continue;
@@ -722,6 +746,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
     sectionLabel: labelOf(r.sectionKey),
     source: 'STOCK',
     stockKg: r.kg,
+    cutKg: 0,
     buyKg: 0,
     scrapKg: 0,
     scrapPct: 0,
@@ -778,17 +803,59 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       }),
     );
   }
+  // Pieces already cut for the order (Puja 11-12-2026, OZ26D08-001): netted off before the planner – one "already cut"
+  // row per section + cut length (piece weight), so required = from stock + already cut + to buy.
+  const cutGroups = new Map<string, AlreadyCutLine[]>();
+  for (const c of input.alreadyCut ?? []) {
+    if (!(c.pcs > 0)) continue;
+    const k = `${c.sectionKey}|${c.lengthMm}`;
+    cutGroups.set(k, [...(cutGroups.get(k) ?? []), c]);
+  }
+  for (const [k, cs] of cutGroups) {
+    const f = cs[0];
+    const k1 = kgm(f.sectionKey);
+    const pcs = cs.reduce((a, c) => a + c.pcs, 0);
+    const kg = r3(kgOf(f.lengthMm, k1) * pcs);
+    rows.push({
+      key: `C|${k}`,
+      sectionKey: f.sectionKey,
+      sectionLabel: labelOf(f.sectionKey),
+      barLengthMm: f.lengthMm,
+      lengthType: 'ALREADY_CUT',
+      source: 'CUT',
+      pcs,
+      bars: 0,
+      kg,
+      stockKg: 0,
+      cutKg: kg,
+      buyKg: 0,
+      stockRefs: [],
+      piecesPerBar: null,
+      scrapKg: 0,
+      scrapPct: 0,
+      orderedTo: ['Already cut (cutting entries of the order)'],
+      suppliers: ['Already cut'],
+      statuses: ['ALREADY_CUT'],
+      orderValue: null,
+      lineIds: [],
+      supplierLengthMm: null,
+      overMax: false,
+      fullLength: false,
+      marks: piecesOf(cs),
+    });
+  }
 
   // Section blocks.
   const sectionMap = new Map<string, SectionBlock>();
   for (const r of rows) {
-    const b = sectionMap.get(r.sectionKey) ?? { sectionKey: r.sectionKey, sectionLabel: r.sectionLabel, rows: [], pcs: 0, bars: 0, kg: 0, newKg: 0, stockKg: 0, scrapKg: 0, orderValue: 0, notOrderedKg: 0 };
+    const b = sectionMap.get(r.sectionKey) ?? { sectionKey: r.sectionKey, sectionLabel: r.sectionLabel, rows: [], pcs: 0, bars: 0, kg: 0, newKg: 0, stockKg: 0, cutKg: 0, scrapKg: 0, orderValue: 0, notOrderedKg: 0 };
     b.rows.push(r);
     b.pcs += r.pcs;
     b.bars += r.bars;
     b.kg += r.kg;
     // Puja 11-12-2026: a line set From stock (split by an approved stock assign) is stock, not to buy.
     b.stockKg += r.stockKg;
+    b.cutKg += r.cutKg;
     b.newKg += r.buyKg;
     b.scrapKg += r.scrapKg;
     b.orderValue += r.orderValue ?? 0;
@@ -804,10 +871,11 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
   const sections = [...sectionMap.values()]
     .map((b) => ({
       ...b,
-      rows: b.rows.sort((a, c) => Number(a.source === 'STOCK') - Number(c.source === 'STOCK') || typeOrder(a.lengthType) - typeOrder(c.lengthType) || c.barLengthMm - a.barLengthMm),
+      rows: b.rows.sort((a, c) => SOURCE_RANK[a.source] - SOURCE_RANK[c.source] || typeOrder(a.lengthType) - typeOrder(c.lengthType) || c.barLengthMm - a.barLengthMm),
       kg: r3(b.kg),
       newKg: r3(b.newKg),
       stockKg: r3(b.stockKg),
+      cutKg: r3(b.cutKg),
       scrapKg: r3(b.scrapKg),
       orderValue: r2(b.orderValue),
       notOrderedKg: r3(b.notOrderedKg),
@@ -821,7 +889,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
     for (const c of p.cuts) {
       const item = itemOfMark(c.markNo);
       const key = `${p.sectionKey}|${item}`;
-      const it = items.get(key) ?? { sectionKey: p.sectionKey, sectionLabel: label.get(p.sectionKey) ?? p.sectionLabel, item, pcsCustom: 0, pcsStandard: 0, pcsStock: 0, customPerBar: [], netKg: 0, stockNetKg: 0, buyNetKg: 0 };
+      const it = items.get(key) ?? { sectionKey: p.sectionKey, sectionLabel: label.get(p.sectionKey) ?? p.sectionLabel, item, pcsCustom: 0, pcsStandard: 0, pcsStock: 0, pcsCut: 0, customPerBar: [], netKg: 0, stockNetKg: 0, cutNetKg: 0, buyNetKg: 0 };
       const kg = kgOf(c.lengthMm, k1) * p.count;
       if (p.lineType === 'STOCK') {
         it.pcsStock += p.count;
@@ -837,27 +905,33 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       items.set(key, it);
     }
   }
-  // Pieces cut from received bars / approved allocations: from stock as well.
-  const stockPiece = (sectionKey: string, markNo: string, lengthMm: number, pcs: number) => {
+  // Pieces cut from received bars / approved allocations: from stock as well; pieces already cut: their own column.
+  const stockPiece = (sectionKey: string, markNo: string, lengthMm: number, pcs: number, cut = false) => {
     const item = itemOfMark(markNo);
     const key = `${sectionKey}|${item}`;
-    const it = items.get(key) ?? { sectionKey, sectionLabel: labelOf(sectionKey), item, pcsCustom: 0, pcsStandard: 0, pcsStock: 0, customPerBar: [], netKg: 0, stockNetKg: 0, buyNetKg: 0 };
+    const it = items.get(key) ?? { sectionKey, sectionLabel: labelOf(sectionKey), item, pcsCustom: 0, pcsStandard: 0, pcsStock: 0, pcsCut: 0, customPerBar: [], netKg: 0, stockNetKg: 0, cutNetKg: 0, buyNetKg: 0 };
     const kg = kgOf(lengthMm, kgm(sectionKey)) * pcs;
-    it.pcsStock += pcs;
-    it.stockNetKg += kg;
+    if (cut) {
+      it.pcsCut += pcs;
+      it.cutNetKg += kg;
+    } else {
+      it.pcsStock += pcs;
+      it.stockNetKg += kg;
+    }
     it.netKg += kg;
     items.set(key, it);
   };
   for (const us of recGroups.values()) for (const u of us) for (const p of u.pieces) stockPiece(u.sectionKey, p.markNo, p.lengthMm, p.pcs);
   for (const as of allocGroups.values()) for (const a of as) stockPiece(a.sectionKey ?? '', a.markNo, a.lengthMm, a.pcs);
+  for (const cs of cutGroups.values()) for (const c of cs) stockPiece(c.sectionKey, c.markNo, c.lengthMm, c.pcs, true);
   const itemRows = [...items.values()]
-    .map((i) => ({ ...i, netKg: r3(i.netKg), stockNetKg: r3(i.stockNetKg), buyNetKg: r3(i.buyNetKg), customPerBar: i.customPerBar.sort((a, b) => b - a) }))
+    .map((i) => ({ ...i, netKg: r3(i.netKg), stockNetKg: r3(i.stockNetKg), cutNetKg: r3(i.cutNetKg), buyNetKg: r3(i.buyNetKg), customPerBar: i.customPerBar.sort((a, b) => b - a) }))
     .sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel) || a.item.localeCompare(b.item));
 
-  // Section tonnage: bars to buy + store bars used; net = pieces.
+  // Section tonnage: bars to buy + store bars used + pieces already cut; net = pieces.
   const tonnage: SectionTonnage[] = sections.map((s) => {
     const net = itemRows.filter((i) => i.sectionKey === s.sectionKey).reduce((a, i) => a + i.netKg, 0);
-    return { sectionKey: s.sectionKey, sectionLabel: s.sectionLabel, requiredKg: r3(s.newKg + s.stockKg), stockKg: s.stockKg, buyKg: s.newKg, netKg: r3(net) };
+    return { sectionKey: s.sectionKey, sectionLabel: s.sectionLabel, requiredKg: r3(s.newKg + s.stockKg + s.cutKg), stockKg: s.stockKg, cutKg: s.cutKg, buyKg: s.newKg, netKg: r3(net) };
   });
 
   const stockUsed: StockUsedRow[] = input.stock
@@ -913,9 +987,18 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
   const bySupplier = [...sup.values()].map((v) => ({ ...v, kg: r3(v.kg), value: v.value === null ? null : r2(v.value), rateMissingKg: r3(v.rateMissingKg) })).sort((a, b) => b.kg - a.kg);
 
   const totals = tonnage.reduce(
-    (a, t) => ({ requiredKg: a.requiredKg + t.requiredKg, stockKg: a.stockKg + t.stockKg, buyKg: a.buyKg + t.buyKg, netKg: a.netKg + t.netKg, orderValue: a.orderValue }),
-    { requiredKg: 0, stockKg: 0, buyKg: 0, netKg: 0, orderValue: r2(sections.reduce((a, s) => a + s.orderValue, 0)) },
+    (a, t) => ({ requiredKg: a.requiredKg + t.requiredKg, stockKg: a.stockKg + t.stockKg, cutKg: a.cutKg + t.cutKg, buyKg: a.buyKg + t.buyKg, netKg: a.netKg + t.netKg, orderValue: a.orderValue }),
+    { requiredKg: 0, stockKg: 0, cutKg: 0, buyKg: 0, netKg: 0, orderValue: r2(sections.reduce((a, s) => a + s.orderValue, 0)) },
   );
+  // Line-wise piece balance (Puja 11-12-2026): section + cut length, required = from stock + already cut + to buy.
+  const balance = pieceBalance({
+    patterns: input.patterns,
+    fromStock: input.fromStock ?? [],
+    received: (input.received ?? []).filter((u) => u.barsUsed > 0),
+    alreadyCut: input.alreadyCut ?? [],
+    kgPerM: Object.fromEntries(Object.entries(input.sections).map(([k, v]) => [k, v.kgPerM])),
+    labels: Object.fromEntries(label),
+  });
   return {
     sections,
     tonnage,
@@ -923,7 +1006,8 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
     stockUsed,
     stockUsedKg: r3(stockUsed.reduce((a, s) => a + s.kg, 0)),
     bySupplier,
-    totals: { requiredKg: r3(totals.requiredKg), stockKg: r3(totals.stockKg), buyKg: r3(totals.buyKg), netKg: r3(totals.netKg), orderValue: totals.orderValue },
+    totals: { requiredKg: r3(totals.requiredKg), stockKg: r3(totals.stockKg), cutKg: r3(totals.cutKg), buyKg: r3(totals.buyKg), netKg: r3(totals.netKg), orderValue: totals.orderValue },
+    balance,
   };
 }
 

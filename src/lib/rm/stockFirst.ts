@@ -10,10 +10,11 @@
 import { markKey } from '@/lib/factory/readyParts';
 import { proposalScrap } from '@/lib/production/stockPlanReduce';
 import type { ReceivedBarRow } from './receivedBars';
+import type { BalanceRow } from './alreadyCut';
 
 export const STOCK_FIRST_REMARK = 'Stock first at indent creation (Puja 11-12-2026)';
-/** Thrown by planOrderIndent when approved stock covers every piece (no indent to make). */
-export const ALL_FROM_STOCK = 'Every piece is covered from stock (approved allocations / received bars given to this order): nothing to indent.';
+/** Thrown by planOrderIndent when approved stock / pieces already cut cover every piece (no indent to make). */
+export const ALL_FROM_STOCK = 'Every piece is covered from stock or already cut (approved allocations / received bars given to this order / cutting entries of the order): nothing to indent.';
 
 export type StockSourceKind = 'FREE_BAR' | 'OFFCUT' | 'CUT_PIECE';
 
@@ -227,6 +228,8 @@ export interface StockFirstPreview {
   receivedBars: ReceivedBarRow[];
   /** The indent after the stock (bars incl. buffer, MT); null when it cannot be planned. */
   indentAfter: { bars: number; mt: number } | null;
+  /** Line-wise (section + cut length): required = from stock + already cut + to buy (Puja 11-12-2026); null = not planned. */
+  balance: BalanceRow[] | null;
   planNote: string | null;
   issuedIndent: string | null;
   minYieldPct: number;
