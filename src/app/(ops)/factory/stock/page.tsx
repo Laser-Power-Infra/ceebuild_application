@@ -22,6 +22,7 @@ import { FilterHead } from '@/components/hub/FilterHead';
 import { Screen, PageHead, Card, Chip, Tbl, Lnk } from '@/components/hub/ui';
 import { fixHref } from '@/lib/ui/fixHref';
 import { STOCK_FILTERS, STOCK_PAGE, rowsOfFilter, stockFilterHref, stockFilterOf, stockTotals } from '@/lib/factory/stockFilter';
+import { filterStockList, hasStockListFilter, parseStockListQuery, stockListFilterText, stockListOptions } from '@/lib/factory/stockListFilter';
 
 export const metadata = { title: 'Stock · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -31,7 +32,7 @@ export const dynamic = 'force-dynamic';
  * (Assigned, Unassigned, Offcuts, Ready, Semi-finished, Offcut stock (store)). The filter is in the URL (?f=), every
  * chip shows its total, the list starts with the filter line (tile rule) and ends with the total line. No money.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ f?: string; msg?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ f?: string; msg?: string } & Record<string, string | string[] | undefined>> }) {
   let readErr: string | null = null;
   // Independent reads together. Steel stock = same rows and figures as the Home "Steel stock" tile (fix list 12, one function).
   const [sp, role, user, sum, pop] = await Promise.all([
@@ -44,9 +45,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   const { lang } = await hubContext(user);
   const sel = stockFilterOf(sp.f);
   const rows = sum?.rows ?? [];
-  const list = rowsOfFilter(rows, sel).slice().sort((a, b) => a.section.localeCompare(b.section) || (b.lengthMm ?? 0) - (a.lengthMm ?? 0));
+  // List filters (Puja 11-12-2026): section, length range, stock type, order / free / on hold, words, "Available only";
+  // on top of the chip, in the URL (src/lib/factory/stockListFilter.ts).
+  const lq = parseStockListQuery(sp);
+  const chipRows = rowsOfFilter(rows, sel);
+  const opts = stockListOptions(chipRows);
+  const list = filterStockList(chipRows, lq).slice().sort((a, b) => a.section.localeCompare(b.section) || (b.lengthMm ?? 0) - (a.lengthMm ?? 0));
   const tot = stockTotals(list);
   const back = `${STOCK_PAGE}${sel ? `?f=${sel.key}` : ''}`;
+  const filterText = stockListFilterText(lq);
 
   // Entry delete with Admin approval (Puja 07-12-2026): store rows get Request delete / Delete (Admin) + their state.
   const storeIds = list.slice(0, 300).filter((r) => r.key.startsWith('STORE|') && r.sourceId).map((r) => r.sourceId!);
@@ -121,9 +128,69 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
             figure={mt(tot.kg)}
             n={list.length}
             noun={['lot', 'lots']}
-            filter={sel ? null : tr(lang, 'no filter', 'कोई फ़िल्टर नहीं')}
+            filter={filterText ?? (sel ? null : tr(lang, 'no filter', 'कोई फ़िल्टर नहीं'))}
             why0={readErr ? `stock could not be read: ${readErr}` : tr(lang, 'no stock row in this filter today', 'आज इस फ़िल्टर में कुछ नहीं')}
           />
+          {/* List filters (Puja 11-12-2026) + "Available only" toggle with Refresh next to it: a plain GET form, so the
+              filtered list is in the URL and Refresh re-reads the stock with the same filters. */}
+          <form method="get" action={`${STOCK_PAGE}#stock-list`} className="flex flex-wrap items-end gap-3" style={{ marginTop: 10, fontSize: 14 }}>
+            {sel ? <input type="hidden" name="f" value={sel.key} /> : null}
+            <label className="flex flex-col">
+              <span className="small muted">{tr(lang, 'Section', 'सेक्शन')}</span>
+              <select name="sec" defaultValue={lq.sec ?? ''}>
+                <option value="">{tr(lang, 'All', 'सब')}</option>
+                {opts.sections.map(([s, n]) => (
+                  <option key={s} value={s}>{`${s} (${n})`}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col">
+              <span className="small muted">{tr(lang, 'Length from (mm)', 'लंबाई से')}</span>
+              <input type="number" name="lmin" min={0} step={1} defaultValue={lq.lmin ?? ''} style={{ width: 100 }} />
+            </label>
+            <label className="flex flex-col">
+              <span className="small muted">{tr(lang, 'to (mm)', 'तक')}</span>
+              <input type="number" name="lmax" min={0} step={1} defaultValue={lq.lmax ?? ''} style={{ width: 100 }} />
+            </label>
+            <label className="flex flex-col">
+              <span className="small muted">{tr(lang, 'Type', 'प्रकार')}</span>
+              <select name="grp" defaultValue={lq.grp ?? ''}>
+                <option value="">{tr(lang, 'All', 'सब')}</option>
+                {opts.groups.map(([k, label, n]) => (
+                  <option key={k} value={k}>{`${label} (${n})`}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col">
+              <span className="small muted">{tr(lang, 'Order', 'ऑर्डर')}</span>
+              <select name="ord" defaultValue={lq.ord ?? ''}>
+                <option value="">{tr(lang, 'All', 'सब')}</option>
+                <option value="FREE">{`${tr(lang, 'Free (no order)', 'फ्री')} (${opts.free})`}</option>
+                <option value="HOLD">{`${tr(lang, 'On hold', 'होल्ड')} (${opts.hold})`}</option>
+                {opts.orders.map(([po, n]) => (
+                  <option key={po} value={po}>{`${po} (${n})`}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col">
+              <span className="small muted">{tr(lang, 'Search', 'खोजें')}</span>
+              <input type="search" name="q" defaultValue={lq.q ?? ''} placeholder={tr(lang, 'mark, part code, note', 'मार्क, पार्ट कोड')} style={{ width: 170 }} />
+            </label>
+            <span className="flex items-center gap-2" style={{ paddingBottom: 2 }}>
+              <label className="flex items-center gap-1" style={{ fontWeight: 600 }}>
+                <input type="checkbox" name="av" value="1" defaultChecked={lq.av} /> {tr(lang, 'Stock available only', 'सिर्फ उपलब्ध स्टॉक')}
+              </label>
+              <button type="submit" className="secondary" title={tr(lang, 'Re-read the stock now with these filters', 'स्टॉक दोबारा पढ़ें')}>
+                ↻ {tr(lang, 'Refresh', 'रीफ्रेश')}
+              </button>
+            </span>
+            <button type="submit">{tr(lang, 'Apply', 'लागू करें')}</button>
+            {hasStockListFilter(lq) ? (
+              <Link className="lnk small" href={`${back}#stock-list`} style={{ paddingBottom: 4 }}>
+                {tr(lang, 'Clear filters', 'फ़िल्टर हटाएं')}
+              </Link>
+            ) : null}
+          </form>
           <div style={{ fontSize: 15, marginTop: 8 }}>
             <Tbl
               head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length mm', 'लंबाई'), tr(lang, 'Pcs', 'पीस'), 'kg', tr(lang, 'Order · mark', 'ऑर्डर · मार्क'), tr(lang, 'Age (days)', 'दिन'), tr(lang, 'Action', 'काम')]}

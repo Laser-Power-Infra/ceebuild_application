@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Factory › Stock: list filters + "Stock available only" with Refresh (11-12-2026, Puja)
+- The stock list (All stock and every chip except the store register) has a filter bar: Section, Length from / to (mm), Type (uncut free / assigned / cut / ready / for modification / cut not assigned), Order (free, on hold or a PO), Search (mark, part code, note), a "Stock available only" toggle (no order, not on hold) with ↻ Refresh next to it (re-reads the stock with the same filters), Apply and Clear filters. Choices show their row counts; the filter line and the totals follow the filtered list; the filters are in the URL.
+- Code: src/lib/factory/stockListFilter.ts, src/app/(ops)/factory/stock/page.tsx. Tests: tests/stockListFilter.test.ts.
+
 ### RM indent net of pieces already cut (rule 233, 11-12-2026, Puja)
 - Request: "Order OZ26D08-001 (Assam Badarpur 33 sets): re-run the indent job for this order. Generate the primary indent net of stock already cut (2.5 MT cut). Show line-wise: section, length, required, from stock, already cut, to buy."
 - Generate / re-generate primary indent: after approved stock allocations and received bars given to the order, the pieces already cut for the order come off – cutting entries booked to the order + mark (the daily plan's count, now one shared function `cutPiecesByMark`) less the pieces of that mark already netted as from stock / received bars (an approved cut piece is also a "From stock" cutting entry – counted once), never below 0. The draft stores `alreadyCut` (mark, length, pcs, kg) and warns "Already cut: …". Issued indents are never changed.
