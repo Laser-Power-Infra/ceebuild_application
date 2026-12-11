@@ -104,6 +104,7 @@ export const STATUS_SQL = sql`(CASE
   WHEN o.cancel_status = 'SUPERSEDED' THEN 'Superseded'
   WHEN o.cancel_status = 'CANCELLED' THEN 'Cancelled'
   WHEN o.cancel_status = 'SHORT_CLOSED' THEN 'Short-closed'
+  WHEN o.cancel_status = 'CLOSED' THEN 'Closed'
   WHEN o.cancel_status = 'SUPPLY_HISTORY' THEN 'Supply history (from Tally)'
   -- Rework order (Puja 30-11): its own status until production / inspection / dispatch data exists,
   -- or once it is typed closed / cancelled.

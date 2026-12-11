@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Ban, Loader2, RotateCcw, Scissors } from 'lucide-react';
+import { Ban, CheckCircle2, Loader2, RotateCcw, Scissors, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls } from '@/components/Modal';
 import { cancelOrderAction, reopenOrderAction, setCancelledMtAction } from '@/app/actions/orders';
@@ -13,10 +13,12 @@ const REASONS: [string, string][] = [
   ['SUPERSEDED', 'Superseded by new PO'],
   ['DUPLICATE', 'Duplicate entry'],
   ['SHORT_CLOSED', 'Short-closed (balance not to be supplied)'],
+  ['CLOSED', 'Closed – order complete'],
 ];
+const CLOSE_KINDS = ['SHORT_CLOSED', 'CLOSED'];
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** Admin: cancel / supersede, partial cancellation (MT) and reopen. Every change is in the audit log. */
+/** Admin: close (complete) / short-close / cancel / supersede, partial cancellation (MT) and reopen. Every change is in the audit log. */
 export function CancelOrder({ order, onChanged }: { order: OrderDetail; onChanged: () => void }) {
   const [mode, setMode] = useState<'cancel' | 'partial' | 'reopen' | null>(null);
   const [reason, setReason] = useState('CLIENT_CANCELLED');
@@ -42,6 +44,14 @@ export function CancelOrder({ order, onChanged }: { order: OrderDetail; onChange
     onChanged();
   };
 
+  const openWith = (r: string) => {
+    setReason(r);
+    setReplacedBy('');
+    setMode('cancel');
+  };
+  const isClose = CLOSE_KINDS.includes(reason);
+  const title = reason === 'CLOSED' ? 'Close order' : reason === 'SHORT_CLOSED' ? 'Short-close order' : 'Cancel order';
+
   const cancel = () =>
     run(() => {
       const fd = new FormData();
@@ -61,17 +71,23 @@ export function CancelOrder({ order, onChanged }: { order: OrderDetail; onChange
         </Button>
       ) : (
         <>
+          <Button variant="outline" className="border-emerald-300 text-emerald-700" onClick={() => openWith('CLOSED')}>
+            <CheckCircle2 /> Close order
+          </Button>
+          <Button variant="outline" className="border-amber-300 text-amber-700" onClick={() => openWith('SHORT_CLOSED')}>
+            <XCircle /> Short-close
+          </Button>
           <Button variant="outline" onClick={() => setMode('partial')}>
             <Scissors /> Reduce qty
           </Button>
-          <Button variant="outline" className="border-red-300 text-red-700" onClick={() => setMode('cancel')}>
+          <Button variant="outline" className="border-red-300 text-red-700" onClick={() => openWith('CLIENT_CANCELLED')}>
             <Ban /> Cancel order
           </Button>
         </>
       )}
 
       {mode === 'cancel' && (
-        <Modal title={`Cancel order PO ${order.poNumber}`} onClose={close}>
+        <Modal title={`${title} – PO ${order.poNumber}`} onClose={close}>
           <div className="grid gap-3">
             <label className="text-xs font-semibold text-slate-700">
               Reason
@@ -83,33 +99,36 @@ export function CancelOrder({ order, onChanged }: { order: OrderDetail; onChange
                 ))}
               </select>
             </label>
+            {!isClose && (
+              <label className="text-xs font-semibold text-slate-700">
+                Replaced by PO {reason === 'SUPERSEDED' ? '(required)' : '(optional)'}
+                <input className={fieldCls} value={replacedBy} onChange={(e) => setReplacedBy(e.target.value)} placeholder="PO no. of the new order" />
+              </label>
+            )}
             <label className="text-xs font-semibold text-slate-700">
-              Replaced by PO {reason === 'SUPERSEDED' ? '(required)' : '(optional)'}
-              <input className={fieldCls} value={replacedBy} onChange={(e) => setReplacedBy(e.target.value)} placeholder="PO no. of the new order" />
-            </label>
-            <label className="text-xs font-semibold text-slate-700">
-              Cancellation date
+              {isClose ? 'Close date' : 'Cancellation date'}
               <input type="date" className={fieldCls} value={date} onChange={(e) => setDate(e.target.value)} />
             </label>
             <label className="text-xs font-semibold text-slate-700">
               {reason === 'SHORT_CLOSED' ? 'Reason for short-close (required)' : 'Note (optional)'}
-              <input className={fieldCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Client mail of dd-mm-yyyy" />
+              <input className={fieldCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder={reason === 'CLOSED' ? 'All supplied and billed' : reason === 'SHORT_CLOSED' ? 'Balance not required – client mail of dd-mm-yyyy' : 'Client mail of dd-mm-yyyy'} />
             </label>
             <label className="text-xs font-semibold text-slate-700">
-              Client cancellation mail / letter (optional)
+              {isClose ? 'Supporting mail / letter (optional)' : 'Client cancellation mail / letter (optional)'}
               <input type="file" className={fieldCls} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
             </label>
             <p className="text-xs text-slate-600">
-              The order leaves open orders, pipeline MT, red flags and the daily alert, and stays visible under &quot;Include closed orders&quot;. Draft indents are voided; issued
-              indents are flagged for transfer to another order.
+              {reason === 'CLOSED' ? 'Order complete: ' : reason === 'SHORT_CLOSED' ? 'The balance will not be supplied: ' : ''}the order leaves open orders, pipeline MT, red flags and the daily alert, and stays visible under
+              &quot;Include closed orders&quot;. Draft indents are voided; issued indents are flagged for transfer to another order. Reopen order undoes it.
             </p>
             <FormError error={error} />
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={close}>
                 Back
               </Button>
-              <Button variant="destructive" disabled={busy} onClick={cancel}>
-                {busy ? <Loader2 className="animate-spin" /> : <Ban />} {reason === 'SHORT_CLOSED' ? 'Short-close order' : reason === 'SUPERSEDED' || replacedBy.trim() ? 'Mark superseded' : 'Cancel order'}
+              <Button variant={isClose ? 'default' : 'destructive'} disabled={busy} onClick={cancel}>
+                {busy ? <Loader2 className="animate-spin" /> : reason === 'CLOSED' ? <CheckCircle2 /> : <Ban />}{' '}
+                {isClose ? title : reason === 'SUPERSEDED' || replacedBy.trim() ? 'Mark superseded' : 'Cancel order'}
               </Button>
             </div>
           </div>

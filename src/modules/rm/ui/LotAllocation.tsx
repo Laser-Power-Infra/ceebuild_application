@@ -12,7 +12,7 @@ import { Badge, type Tone } from './parts';
 
 // "Allocated to" per received lot (Puja 06-12-2026): order (PO no.), bars, kg, basis; Re-allocate = bars per order + Free.
 
-const BASIS_TONE: Record<string, Tone> = { INDENT: 'green', PRIORITY: 'blue', MANUAL: 'amber', FREE: 'slate' };
+const BASIS_TONE: Record<string, Tone> = { INDENT: 'green', PRIORITY: 'blue', MANUAL: 'amber', FREE: 'slate', COUNTED: 'green' };
 
 /** Admin / Factory may re-allocate a lot. */
 export const canReallocate = (role: string | null | undefined) => hasAnyRole(role, ['Admin', 'Production']);

@@ -9,6 +9,8 @@
 //   (c) FREE     – the rest (order null = Free stock).
 // Simple on purpose: by kg and whole bars per section. Longer lots are allocated first, and an order whose shortest open
 // piece is longer than the bar is not served by that lot.
+// Bars counted on an order's ISSUED indent (basis COUNTED, Puja 11-12-2026) are pinned: withPinned takes them off the lot
+// and off that order's demand before this runs; the server keeps their rows.
 
 export type AllocBasis = 'INDENT' | 'PRIORITY' | 'FREE';
 
@@ -112,6 +114,47 @@ export function allocateLots(lots: AllocLot[], demand: AllocDemand[], opts: Allo
     out.push(...shares.values());
   }
   return out;
+}
+
+/** Bars of a lot pinned to an order: counted on its ISSUED indent (Puja 11-12-2026, src/lib/rm/receivedBars.ts). */
+export interface PinnedShare {
+  lotId: number;
+  orderId: number;
+  bars: number;
+}
+
+/**
+ * Pinned bars stay with their order: they come off the lot before the automatic allocation, and their kg off that
+ * order's open demand of the section (they already serve it). Inputs are not changed.
+ */
+export function withPinned(lots: AllocLot[], demand: AllocDemand[], pinned: PinnedShare[]): { lots: AllocLot[]; demand: AllocDemand[] } {
+  if (!pinned.length) return { lots, demand };
+  const byLot = new Map(lots.map((l) => [l.lotId, l]));
+  const barsOf = new Map<number, number>();
+  const kgOf = new Map<string, number>();
+  for (const p of pinned) {
+    const l = byLot.get(p.lotId);
+    if (!l || p.bars <= 0) continue;
+    barsOf.set(p.lotId, (barsOf.get(p.lotId) ?? 0) + p.bars);
+    const k = `${p.orderId}|${l.sectionKey}`;
+    kgOf.set(k, (kgOf.get(k) ?? 0) + p.bars * Math.max(0, l.kgPerBar));
+  }
+  return {
+    lots: lots.map((l) => (barsOf.has(l.lotId) ? { ...l, bars: Math.max(0, l.bars - barsOf.get(l.lotId)!) } : l)),
+    demand: demand.map((d) => {
+      const kg = kgOf.get(`${d.orderId}|${d.sectionKey}`);
+      return kg ? { ...d, openKg: Math.max(0, d.openKg - kg) } : d;
+    }),
+  };
+}
+
+/** Manual re-allocation must leave each pinned order at least its pinned bars; null = OK, else the reason. */
+export function checkPinnedKept(shares: { orderId: number | null; bars: number }[], pinned: (PinnedShare & { what: string })[]): string | null {
+  for (const p of pinned) {
+    const got = shares.filter((s) => s.orderId === p.orderId).reduce((a, s) => a + s.bars, 0);
+    if (got < p.bars) return `${p.bars} bar${p.bars === 1 ? '' : 's'} of this lot are counted on ${p.what} – keep at least ${p.bars} for that order (cancel that indent first to free them).`;
+  }
+  return null;
 }
 
 /** Same shares (order + bars + basis per lot), ignoring row order – used to skip a write when nothing changed. */

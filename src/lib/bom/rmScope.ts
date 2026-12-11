@@ -30,7 +30,7 @@ export const RM_SCOPE_REASON_LABEL: Record<RmScopeReason, string> = {
 };
 
 /** cancel_status values in use (any cancel status takes an order out of scope, as everywhere: cancel_status IS NULL = live). */
-export const NOT_LIVE_CANCEL_STATUSES: readonly string[] = ['CANCELLED', 'SUPERSEDED', 'SHORT_CLOSED', 'SUPPLY_HISTORY'];
+export const NOT_LIVE_CANCEL_STATUSES: readonly string[] = ['CANCELLED', 'SUPERSEDED', 'SHORT_CLOSED', 'CLOSED', 'SUPPLY_HISTORY'];
 
 export interface RmScopeFact {
   orderId: number;
