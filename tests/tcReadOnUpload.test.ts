@@ -273,6 +273,6 @@ test('Mill TCs record view: everything read, "not readable" where printed but no
 
 test('rule book + change note', () => {
   const rules = src('src/lib/ui/rules.ts');
-  assert.match(rules, /\[240, "Mill TC read on upload, all data \(Puja 11-12-2026[^\]]*always on, read on upload/);
+  assert.match(rules, /\[246, "Mill TC read on upload, all data \(Puja 11-12-2026[^\]]*always on, read on upload/);
   assert.match(src('CHANGELOG.md'), /### Mill TCs read on upload, always on, ALL data from the TC/);
 });
