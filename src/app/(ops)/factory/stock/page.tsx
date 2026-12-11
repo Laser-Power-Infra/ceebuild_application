@@ -22,7 +22,8 @@ import { FilterHead } from '@/components/hub/FilterHead';
 import { Screen, PageHead, Card, Chip, Tbl, Lnk } from '@/components/hub/ui';
 import { fixHref } from '@/lib/ui/fixHref';
 import { STOCK_FILTERS, STOCK_PAGE, rowsOfFilter, stockFilterHref, stockFilterOf, stockTotals } from '@/lib/factory/stockFilter';
-import { filterStockList, hasStockListFilter, parseStockListQuery, stockListFilterText, stockListOptions } from '@/lib/factory/stockListFilter';
+import { dayRangeText, filterStockList, hasStockListFilter, parseStockListQuery, stockListFilterText, stockListOptions } from '@/lib/factory/stockListFilter';
+import { ddmmyyyy } from '@/lib/ui/drill';
 
 export const metadata = { title: 'Stock · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -172,6 +173,24 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                 ))}
               </select>
             </label>
+            {/* Date filters (Puja 11-12-2026): since when the material is in stock, and the production entry date; a row
+                without the date is left out while the filter is set (src/lib/factory/stockDates.ts). */}
+            <label className="flex flex-col" title={`${opts.since.n} ${tr(lang, 'rows with this date', 'पंक्तियों में यह तारीख')}${opts.since.n ? ` (${dayRangeText(opts.since.min, opts.since.max)})` : ''}`}>
+              <span className="small muted">{tr(lang, 'In stock from', 'स्टॉक में – से')}</span>
+              <input type="date" name="sf" defaultValue={lq.sf ?? ''} />
+            </label>
+            <label className="flex flex-col">
+              <span className="small muted">{tr(lang, 'to', 'तक')}</span>
+              <input type="date" name="st" defaultValue={lq.st ?? ''} />
+            </label>
+            <label className="flex flex-col" title={`${opts.entry.n} ${tr(lang, 'rows with this date', 'पंक्तियों में यह तारीख')}${opts.entry.n ? ` (${dayRangeText(opts.entry.min, opts.entry.max)})` : ''}`}>
+              <span className="small muted">{tr(lang, 'Production entry from', 'प्रोडक्शन एंट्री – से')}</span>
+              <input type="date" name="pf" defaultValue={lq.pf ?? ''} />
+            </label>
+            <label className="flex flex-col">
+              <span className="small muted">{tr(lang, 'to', 'तक')}</span>
+              <input type="date" name="pt" defaultValue={lq.pt ?? ''} />
+            </label>
             <label className="flex flex-col">
               <span className="small muted">{tr(lang, 'Search', 'खोजें')}</span>
               <input type="search" name="q" defaultValue={lq.q ?? ''} placeholder={tr(lang, 'mark, part code, note', 'मार्क, पार्ट कोड')} style={{ width: 170 }} />
@@ -193,7 +212,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
           </form>
           <div style={{ fontSize: 15, marginTop: 8 }}>
             <Tbl
-              head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length mm', 'लंबाई'), tr(lang, 'Pcs', 'पीस'), 'kg', tr(lang, 'Order · mark', 'ऑर्डर · मार्क'), tr(lang, 'Age (days)', 'दिन'), tr(lang, 'Action', 'काम')]}
+              head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length mm', 'लंबाई'), tr(lang, 'Pcs', 'पीस'), 'kg', tr(lang, 'Order · mark', 'ऑर्डर · मार्क'), tr(lang, 'In stock since', 'स्टॉक में कब से'), tr(lang, 'Production entry', 'प्रोडक्शन एंट्री'), tr(lang, 'Age (days)', 'दिन'), tr(lang, 'Action', 'काम')]}
               rows={list.slice(0, 300).map((r) => [
                 <b key="s">{r.section}</b>,
                 r.lengthMm != null ? r.lengthMm.toLocaleString('en-IN') : '–',
@@ -218,6 +237,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                     <span key={t} className="small muted">{t}</span>
                   ))}
                 </span>,
+                <span key="sd" style={{ whiteSpace: 'nowrap' }}>{ddmmyyyy(r.inStockSince)}</span>,
+                <span key="pd" style={{ whiteSpace: 'nowrap' }}>{ddmmyyyy(r.lastEntryDate)}</span>,
                 r.ageDays != null ? <span key="a" style={r.aged ? { color: 'var(--bad)', fontWeight: 700 } : undefined}>{r.ageDays}{r.aged ? ` – ${tr(lang, 'decide', 'फैसला')}` : ''}</span> : '–',
                 action(r),
               ])}

@@ -10,6 +10,8 @@ import { cutKgOf, loadOrderFacts, type OrderFacts } from './facts';
 import { assignedOrderId, reservationOrderId, uncutLotKg } from '@/lib/stores/stockReservation';
 import { normaliseClientName } from '@/lib/orders/clientRef';
 import { getSatyaSettings, vehicleLoads } from './settings';
+import { istDay, markEntryChunks, markGroupDates, uncutLotsSince, type MarkStockGroup } from '@/lib/factory/stockDates';
+import { loadStockDateFacts } from './stockDates';
 import type { ExecLogRow, ProgressRow, SectionListRow, SummaryData } from '../types';
 
 const sql = Prisma.sql;
@@ -56,6 +58,12 @@ export async function summaryData(role: string): Promise<SummaryData> {
     // KESCo Flat 40x5 × 6000 × 10 assigned bars were in no group at all).
     prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: { not: null } } }),
   ]);
+  // Stock dates (Puja 11-12-2026): in stock since + production entry per row, one grouped read per source, read while
+  // the rest loads (src/lib/factory/stockDates.ts). A failed read leaves the dates "–", never the stock.
+  const datesP = loadStockDateFacts(
+    orders.map((o) => o.orderId),
+    [...freeStock, ...reservedStock],
+  );
   // Pending scrap requests per free stock row (Scrap needs Puja's approval).
   const scrapReqs = await prisma.approvalRequest.findMany({ where: { type: 'STOCK_SCRAP', status: 'PENDING' }, select: { id: true, refTable: true, refId: true } });
   const scrapReq = new Map(scrapReqs.map((r) => [`${r.refTable}:${r.refId}`, r.id]));
@@ -75,6 +83,8 @@ export async function summaryData(role: string): Promise<SummaryData> {
   const targets = targetsByPartCode(orders);
   const loads = await vehicleLoads(orders.map((o) => o.orderId), s.vehicleMt);
   const progress: ProgressRow[] = [];
+  const dates = await datesP;
+  const storeDatesOf = (id: number) => dates.store.get(id) ?? { inStockSince: null, lastEntryDate: null };
 
   for (const o of orders) {
     const orderRate = o.lotsRate;
@@ -98,7 +108,10 @@ export async function summaryData(role: string): Promise<SummaryData> {
     for (const { m, b } of markRows) {
       const uw = m.unitWtKg ?? 0;
       const tg = (m.partCode ? (targets.get(m.partCode) ?? []) : []).filter((t) => t.orderId !== o.orderId);
-      const add = (group: SectionListRow['group'], pcs: number, stage: string) => {
+      const readyPcs = Math.floor(b.ready * readyScale);
+      // Pieces in cutting order: ready (dispatched first), for modification, cut assigned (src/lib/factory/stockDates.ts).
+      const md = markGroupDates(markEntryChunks(dates.entries.get(`${o.orderId}|${m.markNo}`) ?? []), b, readyPcs);
+      const add = (group: MarkStockGroup, pcs: number, stage: string) => {
         if (pcs <= 0) return;
         const markedPcs = Math.min(pcs, group === 'READY' ? pcs : Math.max(0, b.marked - b.ready));
         const c = classifyRow({ pcs, markedPcs, markNo: m.markNo, partCode: m.partCode }, tg);
@@ -125,19 +138,22 @@ export async function summaryData(role: string): Promise<SummaryData> {
           canGoTo: c.canGoTo,
           sourceId: null,
           note: null,
+          ...md[group],
         });
         items.push({ group, orderId: o.orderId, poNumber: o.poNumber, party: o.party, kg, valueRs: stockValue(kg, orderRate ?? secRate(m.sectionKey), true, s) });
       };
       add('CUT_ASSIGNED', b.cutAssigned, stageOf(m, b));
-      add('READY', Math.floor(b.ready * readyScale), 'Ready');
+      add('READY', readyPcs, 'Ready');
       add('FOR_MODIFICATION', b.forModification, 'For modification');
     }
     // ---- uncut assigned (estimate: accepted RM lots − cut kg). Reserved store bars are listed row by row below
     // (measured; bars cut from them leave the row), no longer hidden inside this estimate.
-    const uncut = uncutLotKg(o.lotsKg, cutKgOf(o));
+    const cutKg = cutKgOf(o);
+    const uncut = uncutLotKg(o.lotsKg, cutKg);
     if (uncut > 0) {
       items.push({ group: 'UNCUT_ASSIGNED', orderId: o.orderId, poNumber: o.poNumber, party: o.party, kg: r3(uncut), valueRs: stockValue(uncut, orderRate ?? rates.fallback, false, s) });
-      rows.push({ key: `UNCUT_ASSIGNED|${o.orderId}`, group: 'UNCUT_ASSIGNED', orderId: o.orderId, poNumber: o.poNumber, party: o.party, markNo: null, partCode: null, section: 'All sections (RM lots)', lengthMm: null, pcs: 0, kg: r3(uncut), stage: 'Uncut', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: r3(uncut), status: 'Assigned', canGoTo: [], sourceId: null, note: 'estimate: accepted RM lots − cut kg' });
+      // In stock since = receipt date of the earliest accepted lot not yet cut (lots cut in receipt order).
+      rows.push({ key: `UNCUT_ASSIGNED|${o.orderId}`, group: 'UNCUT_ASSIGNED', orderId: o.orderId, poNumber: o.poNumber, party: o.party, markNo: null, partCode: null, section: 'All sections (RM lots)', lengthMm: null, pcs: 0, kg: r3(uncut), stage: 'Uncut', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: r3(uncut), status: 'Assigned', canGoTo: [], sourceId: null, note: 'estimate: accepted RM lots − cut kg', inStockSince: uncutLotsSince(dates.lots.get(o.orderId) ?? [], cutKg), lastEntryDate: null });
     }
     const p = orderProgress({ totalKg: o.bomKg, fabricatedKg: fabKg, galvanisedKg: galvKg, dispatchedKg: o.dispatchedKg });
     const l = loads.get(o.orderId)!;
@@ -155,7 +171,7 @@ export async function summaryData(role: string): Promise<SummaryData> {
     const cna = group === 'CUT_NOT_ASSIGNED';
     const age = cna ? stockAgeDays(f.createdAt.toISOString(), todayIst) : null;
     const aged = !hold && agedForDecision(age, s.cutUnassignedFlagDays);
-    rows.push({ key: `STORE|${f.id}`, group, hold, orderId: null, poNumber: null, party: null, markNo: null, partCode: null, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, kg, stage: f.kind === 'OFFCUT' ? 'Offcut' : 'Uncut bar', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: hold ?? (aged ? `Free · over ${s.cutUnassignedFlagDays} d – decide reuse or scrap` : 'Free'), canGoTo: [], sourceId: f.id, note: [f.location, f.note].filter(Boolean).join(' · ') || null, ageDays: age, aged, stockSource: cna ? 'STORE_OFFCUT' : null, scrapRequestId: cna ? (scrapReq.get(`rm_store_stock:${f.id}`) ?? null) : null, keyway: isSquareBar(f.sectionKey, m?.sectionType) });
+    rows.push({ key: `STORE|${f.id}`, group, hold, orderId: null, poNumber: null, party: null, markNo: null, partCode: null, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, kg, stage: f.kind === 'OFFCUT' ? 'Offcut' : 'Uncut bar', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: hold ?? (aged ? `Free · over ${s.cutUnassignedFlagDays} d – decide reuse or scrap` : 'Free'), canGoTo: [], sourceId: f.id, note: [f.location, f.note].filter(Boolean).join(' · ') || null, ageDays: age, aged, stockSource: cna ? 'STORE_OFFCUT' : null, scrapRequestId: cna ? (scrapReq.get(`rm_store_stock:${f.id}`) ?? null) : null, keyway: isSquareBar(f.sectionKey, m?.sectionType), ...storeDatesOf(f.id) });
   }
   // ---- store rows reserved to an order: uncut, on that order (every order, BOM validated or not).
   const factsBy = new Map(orders.map((o) => [o.orderId, o]));
@@ -176,7 +192,7 @@ export async function summaryData(role: string): Promise<SummaryData> {
     const hold = stockHoldReason({ notToCut: f.notToCut, assignPending: assignHeld.has(f.id), deletePending: deleteHeld.has(f.id) });
     if (!hold) items.push({ group: 'UNCUT_ASSIGNED', orderId, poNumber, party, kg, valueRs: stockValue(kg, fo?.lotsRate ?? secRate(f.sectionKey), false, s) });
     const how = assignedOrderId(f.reservedIndentNo) ? 'Assigned from store stock (approved)' : `Kept for indent ${f.reservedIndentNo}`;
-    rows.push({ key: `STORE|${f.id}`, group: 'UNCUT_ASSIGNED', hold, orderId, poNumber, party, markNo: null, partCode: null, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, kg, stage: f.kind === 'OFFCUT' ? 'Offcut' : 'Uncut bar', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: kg, status: hold ?? how, canGoTo: [], sourceId: f.id, note: [f.location, f.note].filter(Boolean).join(' · ') || null, keyway: isSquareBar(f.sectionKey, m?.sectionType) });
+    rows.push({ key: `STORE|${f.id}`, group: 'UNCUT_ASSIGNED', hold, orderId, poNumber, party, markNo: null, partCode: null, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, kg, stage: f.kind === 'OFFCUT' ? 'Offcut' : 'Uncut bar', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: kg, status: hold ?? how, canGoTo: [], sourceId: f.id, note: [f.location, f.note].filter(Boolean).join(' · ') || null, keyway: isSquareBar(f.sectionKey, m?.sectionType), ...storeDatesOf(f.id) });
   }
   for (const c of cutPieces) {
     const m = kgpm.get(c.sectionKey);
@@ -189,7 +205,7 @@ export async function summaryData(role: string): Promise<SummaryData> {
     const age = stockAgeDays(c.createdAt.toISOString(), todayIst);
     const aged = !hold && agedForDecision(age, s.cutUnassignedFlagDays);
     const freeTxt = [held > 0 && held < c.pcs ? `${held} pcs allocation pending Puja` : null, c.physicalVerificationPending ? 'Free · physical verification pending' : 'Free'].filter(Boolean).join(' · ');
-    rows.push({ key: `CUTPIECE|${c.id}`, group: 'CUT_NOT_ASSIGNED', hold, orderId: null, poNumber: null, party: null, markNo: c.markNo, partCode: c.partCode, section: c.sectionLabel || m?.label || c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, kg, stage: use === 'SAME_MARK' ? (isGalvanisedPiece(c.note) ? 'Finished part (galvanised)' : 'Finished part') : use === 'HOLD' ? 'Finished part (on hold)' : 'Cut piece', marking: c.markNo ? `Marked ${c.markNo}` : 'Not marked', markedPcs: c.markNo ? c.pcs : 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: hold ?? [freeTxt, aged && `over ${s.cutUnassignedFlagDays} d – decide reuse or scrap`].filter(Boolean).join(' · '), canGoTo: [], sourceId: c.id, note: [c.grade, c.heatNo && `heat ${c.heatNo}`, c.nablOpen && 'NABL to be arranged', c.location, use !== 'ANY' ? c.note : null].filter(Boolean).join(' · ') || null, ageDays: age, aged, stockSource: 'CUT_PIECE', scrapRequestId: scrapReq.get(`cut_piece_stock:${c.id}`) ?? null, keyway: isSquareBar(c.sectionKey, m?.sectionType) });
+    rows.push({ key: `CUTPIECE|${c.id}`, group: 'CUT_NOT_ASSIGNED', hold, orderId: null, poNumber: null, party: null, markNo: c.markNo, partCode: c.partCode, section: c.sectionLabel || m?.label || c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, kg, stage: use === 'SAME_MARK' ? (isGalvanisedPiece(c.note) ? 'Finished part (galvanised)' : 'Finished part') : use === 'HOLD' ? 'Finished part (on hold)' : 'Cut piece', marking: c.markNo ? `Marked ${c.markNo}` : 'Not marked', markedPcs: c.markNo ? c.pcs : 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: hold ?? [freeTxt, aged && `over ${s.cutUnassignedFlagDays} d – decide reuse or scrap`].filter(Boolean).join(' · '), canGoTo: [], sourceId: c.id, note: [c.grade, c.heatNo && `heat ${c.heatNo}`, c.nablOpen && 'NABL to be arranged', c.location, use !== 'ANY' ? c.note : null].filter(Boolean).join(' · ') || null, ageDays: age, aged, stockSource: 'CUT_PIECE', scrapRequestId: scrapReq.get(`cut_piece_stock:${c.id}`) ?? null, keyway: isSquareBar(c.sectionKey, m?.sectionType), inStockSince: istDay(c.createdAt), lastEntryDate: null });
   }
 
   const tree = buildStockTree(items);
