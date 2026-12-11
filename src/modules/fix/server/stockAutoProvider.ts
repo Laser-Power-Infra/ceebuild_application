@@ -20,12 +20,16 @@ async function load(rowKey: string): Promise<FixModel | null> {
   const r = await prisma.approvalRequest.findUnique({ where: { id } });
   if (!r) return null;
   const order = r.orderId ? await prisma.order.findUnique({ where: { id: r.orderId }, select: { id: true, poNumber: true } }) : null;
+  // Rule 237: stock met from stock on issue of the RM indent (STOCK_ALLOCATION approved by the rule) – same review.
+  const mfs = r.type === 'STOCK_ALLOCATION';
   return {
     listKey: STOCK_AUTO_LIST,
     rowKey,
-    title: 'Stock assigned by rule',
+    title: mfs ? 'Stock allocated by rule on indent issue' : 'Stock assigned by rule',
     owner: 'Puja',
-    whatsWrong: `${r.summary ?? 'Stock assign'} was approved by the rule (no confusion, wastage within the limit). If it is not right, mark it "not OK" – the bars go back to free stock.`,
+    whatsWrong: mfs
+      ? `${r.summary ?? 'Stock allocation'} was approved by the rule when the indent was issued (stock still free, pieces open, wastage within the limit, not earmarked). If it is not right, mark it "not OK" – bars / pieces go back to stock, the uncut plan comes back and the draft cards are re-made; an issued indent that counted them is noted short for Purchase.`
+      : `${r.summary ?? 'Stock assign'} was approved by the rule (no confusion, wastage within the limit). If it is not right, mark it "not OK" – the bars go back to free stock.`,
     facts: [
       { label: 'Order', value: order ? `PO ${order.poNumber}` : '–' },
       { label: 'Request', value: r.reason },

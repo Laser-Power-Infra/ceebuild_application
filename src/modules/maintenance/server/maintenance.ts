@@ -60,6 +60,7 @@ import { BOM_SCOPE_INPUT_HELP, BOM_SCOPE_LABEL, runBomScope1112, undoBomScope } 
 import { LOT_REMAP_INPUT_HELP, LOT_REMAP_LABEL, runLotRemap1112, undoLotRemap } from './jobLotRemap1112';
 import { GALV_REUSE_FILES, GALV_REUSE_INPUT_HELP, GALV_REUSE_LABEL, runGalvReuse1112, undoGalvReuse } from './jobGalvReuse1112';
 import { ORDER9_SPLIT_INPUT_HELP, ORDER9_SPLIT_LABEL, runOrder9Split1112, undoOrder9Split } from './jobOrder9Split1112';
+import { MET_FROM_STOCK_LABEL, runMetFromStock1112, undoMetFromStock1112 } from './jobMetFromStock1112';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -231,6 +232,15 @@ export const JOBS = {
   // Rule 236 (Puja 11-12-2026): OZ26826-003 = 100 sets (all marks but M1 / M2 recorded supplied in order_mark_supply – no
   // dispatch), M1 / M2 short supply; OZ26D08-001 BOM = 33 sets. Needs migration 20261219120000_order_mark_supply.
   ORDER9_SPLIT_1112: { label: ORDER9_SPLIT_LABEL, files: [] as string[], run: runOrder9Split1112, tag: 'order9-split-1112', input: ORDER9_SPLIT_INPUT_HELP, backup: ['bom_pieces', 'order_po_lines', 'order_lines', 'orders', 'order_mark_supply'] },
+  // Rule 237 (Puja 11-12-2026): met from stock on ISSUED indents – pending Start-from-stock requests decided by rule,
+  // pieces put on production planning (cutting jobs + cards, released only through the gates).
+  MET_FROM_STOCK_1112: {
+    label: MET_FROM_STOCK_LABEL,
+    files: [] as string[],
+    run: runMetFromStock1112,
+    tag: 'met-from-stock-1112',
+    backup: ['stock_allocations', 'approval_requests', 'rm_store_stock', 'cut_piece_stock', 'production_jobs', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'exec_plan_log'],
+  },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -501,6 +511,8 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
     if (r.job === 'LCC_PLATES_STOCK_0912') done.push(...(await undoLccPlatesStock(r.run_user, user)));
     // Stock first (STOCK_FIRST_1012): plan reductions reversed from edit_logs, pending requests of the run deleted (app code).
     if (r.job === 'STOCK_FIRST_1012') done.push(...(await undoStockFirst(r.run_user, user)));
+    // Met from stock (rule 237): the run's draft met-from-stock plans discarded (allocations: Puja's review per request).
+    if (r.job === 'MET_FROM_STOCK_1112') done.push(...(await undoMetFromStock1112(r.run_user, user)));
     await c.query('BEGIN');
     try {
       const cr = await c.query('DELETE FROM cost_rates WHERE created_by_name = $1', [r.run_user]);

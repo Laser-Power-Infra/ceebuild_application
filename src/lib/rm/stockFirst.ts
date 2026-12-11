@@ -1,11 +1,13 @@
 // Stock first at indent creation (Puja 11-12-2026: "In the indent creation stage can we instead do one thing: first
 // assign the offcuts and stock unassigned and then generate the indent?"). Pure part – tests/stockFirstIndent.test.ts;
-// the data side is src/modules/rm/server/stockFirst.ts (preview + "Assign stock & generate").
+// the data side is src/modules/rm/server/stockFirst.ts (preview + Generate).
 //  - The open-stock match is the global one (src/lib/satya/openStock.ts – all live orders' needs, High > Normal > Low,
 //    then due date, least leftover; never one order first); only the allocations that land on the order being indented
 //    are taken, less those Puja already rejected for this order (never offered again from here).
-//  - Admin (Puja = the approver): the allocation is raised as the Start-from-stock request and approved at once, then the
-//    indent is generated (it nets the approved pieces). Anyone else: the request goes to Puja, no indent until she decides.
+//  - Rule 237 (Puja 11-12-2026: "indents not issued, still in Draft, … not to be offered / proposed against stock"): a
+//    draft only SHOWS what would be met from stock – the order's share is netted off the draft and stored on it as
+//    "proposed – allocated on issue"; nothing is allocated or requested for a draft (Admin or not). On Issue the proposed
+//    lines are allocated by rule and planned for production (src/lib/rm/metFromStock.ts).
 //  - A PENDING stock allocation of the order blocks Generate for everyone (Admin decides it on Approvals first).
 import { markKey } from '@/lib/factory/readyParts';
 import { proposalScrap } from '@/lib/production/stockPlanReduce';
@@ -143,13 +145,15 @@ export function pendingStockBlock(pending: PendingAlloc[], isAdmin: boolean): st
     : `Stock for this order is waiting for Puja (${ref}: ${what} from stock). Generate the indent after she decides.`;
 }
 
-export type StockFirstStep = 'BLOCKED' | 'GENERATE' | 'ASSIGN_AND_GENERATE' | 'REQUEST';
+export type StockFirstStep = 'BLOCKED' | 'GENERATE' | 'GENERATE_STOCK_ON_ISSUE';
 
-/** What the Generate click does: blocked by a pending allocation, plain generate (nothing in stock), Admin assign + generate, or request to Puja. */
-export function stockFirstStep(o: { pending: number; matched: number; isAdmin: boolean }): StockFirstStep {
+/**
+ * What the Generate click does: blocked by a pending allocation, plain generate (nothing in stock), or a draft that nets
+ * the stock the order would get – allocated (by rule) and planned only when the indent is issued (rule 237), for everyone.
+ */
+export function stockFirstStep(o: { pending: number; matched: number; isAdmin?: boolean }): StockFirstStep {
   if (o.pending > 0) return 'BLOCKED';
-  if (o.matched <= 0) return 'GENERATE';
-  return o.isAdmin ? 'ASSIGN_AND_GENERATE' : 'REQUEST';
+  return o.matched > 0 ? 'GENERATE_STOCK_ON_ISSUE' : 'GENERATE';
 }
 
 /** Store bars a proposed allocation takes, per store row (cut pieces are not store rows). */

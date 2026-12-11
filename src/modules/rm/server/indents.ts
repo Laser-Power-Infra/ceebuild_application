@@ -28,7 +28,8 @@ import { alreadyCutByMark, alreadyCutWarning, netAlreadyCut, type AlreadyCutLine
 import { madePiecesByMark } from '@/modules/production/server/openNeed';
 import { routeWithSplit, sectionTotals, type RoutingConfig, type SplitConfig } from '@/lib/planning/supplierRouting';
 import { netFromStock } from '@/lib/satya/openStock';
-import { ALL_FROM_STOCK, fromStockText, lotsLessTaken, pendingStockBlock, type PendingAlloc } from '@/lib/rm/stockFirst';
+import { ALL_FROM_STOCK, fromStockText, lotsLessTaken, pendingStockBlock, storeBarsTaken, type PendingAlloc } from '@/lib/rm/stockFirst';
+import { proposedPieces, type ProposedLine } from '@/lib/rm/metFromStock';
 import { nestReceivedBars, receivedPiecesByMark, receivedWarning, type ReceivedUse } from '@/lib/rm/receivedBars';
 import { countedLotsOf, pinCountedOnIssue, receivedBarsForOrder } from './receivedBars';
 import { markKey } from '@/lib/factory/readyParts';
@@ -56,6 +57,11 @@ interface StoredPlan {
   received?: ReceivedUse[];
   /** Pieces already cut for the order, netted off before planning (Puja 11-12-2026, src/lib/rm/alreadyCut.ts). */
   alreadyCut?: AlreadyCutLine[];
+  /**
+   * Rule 237 (Puja 11-12-2026): stock the order would get (open-stock match), netted off the draft but NOT allocated – a
+   * draft is never offered stock; on Issue these lines are allocated by rule (src/modules/rm/server/metFromStock.ts).
+   */
+  proposed?: ProposedLine[];
 }
 
 export interface FromStockLine {
@@ -71,7 +77,7 @@ export async function saveIndent(
   tx: Tx,
   orderId: number,
   plan: IndentPlan,
-  opts: { kind: 'PRIMARY' | 'SUPPLEMENTARY'; settings: IndentSettingsSnapshot; comparison: PlanComparison | null; bomUploadId: number | null; remarks?: string | null; fromStock?: FromStockLine[]; received?: ReceivedUse[]; alreadyCut?: AlreadyCutLine[] },
+  opts: { kind: 'PRIMARY' | 'SUPPLEMENTARY'; settings: IndentSettingsSnapshot; comparison: PlanComparison | null; bomUploadId: number | null; remarks?: string | null; fromStock?: FromStockLine[]; received?: ReceivedUse[]; alreadyCut?: AlreadyCutLine[]; proposed?: ProposedLine[] },
   user: AuthUser,
 ) {
   const indentNo = await nextIndentNo(tx, orderId);
@@ -114,6 +120,7 @@ export async function saveIndent(
     ...(opts.fromStock?.length ? { fromStock: opts.fromStock } : {}),
     ...(opts.received?.some((u) => u.bars > 0) ? { received: opts.received.filter((u) => u.bars > 0) } : {}),
     ...(opts.alreadyCut?.some((c) => c.pcs > 0) ? { alreadyCut: opts.alreadyCut.filter((c) => c.pcs > 0) } : {}),
+    ...(opts.proposed?.length ? { proposed: opts.proposed } : {}),
   };
   const indent = await tx.rmIndent.create({
     data: {
@@ -245,7 +252,7 @@ export async function netOrderPieces(
   });
   if (fromStock.netted.length) {
     input.pieces = fromStock.pieces;
-    input.warnings.push(`From stock: ${fromStockText(fromStockLines)} – netted off this indent (approved open-stock allocation).`);
+    input.warnings.push(`From stock: ${fromStockText(fromStockLines)} – netted off this indent (${opts.proposedFromStock?.length ? 'approved open-stock allocation; lines "allocated on issue" are only proposed – allocated by rule when the indent is issued' : 'approved open-stock allocation'}).`);
   }
   // Received bars given to this order by the lot allocation (Puja 11-12-2026: bars received on another order's indent /
   // by priority / re-allocated by hand; never its own indent's lots): its pieces are nested on them first (measured
@@ -295,15 +302,29 @@ export async function pendingStockOf(db: Tx | typeof prisma, orderId: number): P
 /**
  * Draft PRIMARY indent from the order's "✓ Correct" BOM. Both strategies are computed for the comparison. Stock first
  * (Puja 11-12-2026): refused while the order has a PENDING stock allocation – for everyone, the indent job too (the
- * Generate button runs generateIndentStockFirst, which assigns / requests the free stock before calling this).
+ * Generate button runs generateIndentStockFirst, which passes the stock the order would get as `proposed`).
+ * Rule 237: `proposed` lines are netted off the draft and stored on it, never allocated here – on Issue they are
+ * allocated by rule. Everything covered by them = a draft without bar lines that still carries them (issue allocates).
  */
-export async function generateIndent(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser) {
+export async function generateIndent(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser, opts: { proposed?: ProposedLine[] } = {}) {
   const strategy = strategyOf(strategyIn);
+  const proposed = opts.proposed?.length ? opts.proposed : null;
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const block = pendingStockBlock(await pendingStockOf(tx, orderId), isAdminRole(user.role));
     if (block) throw new UserError(block);
-    const { input, plan, comparison, fromStock, received, alreadyCut } = await planOrderIndent(tx, orderId, strategy);
+    const planOpts = proposed ? { proposedFromStock: proposedPieces(proposed), lessStockBars: storeBarsTaken(proposed) } : {};
+    let r: Omit<Awaited<ReturnType<typeof planOrderIndent>>, 'comparison'> & { comparison: PlanComparison | null };
+    try {
+      r = await planOrderIndent(tx, orderId, strategy, planOpts);
+    } catch (e) {
+      if (!(proposed && e instanceof UserError && e.message === ALL_FROM_STOCK)) throw e;
+      const n = await netOrderPieces(tx, orderId, planOpts);
+      const totals = { bars: 0, bufferBars: 0, wtKg: 0, barWtKg: 0, netKg: 0, scrapKg: 0, yieldPct: 0 };
+      const plan: IndentPlan = { strategy, lines: [], patterns: [], sections: [], totals, warnings: [...n.input.warnings, 'Nothing to buy: every piece is met from stock (proposed – allocated when this draft is issued) or already cut.'] };
+      r = { input: n.input, plan, comparison: null, fromStock: n.fromStock, received: n.received, alreadyCut: n.alreadyCut };
+    }
+    const { input, plan, comparison, fromStock, received, alreadyCut } = r;
     return saveIndent(
       tx,
       orderId,
@@ -317,6 +338,7 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
         fromStock,
         received,
         alreadyCut,
+        ...(proposed ? { proposed } : {}),
       },
       user,
     );
@@ -363,7 +385,20 @@ export async function indentCheckFor(indentId: number): Promise<{ misses: Indent
   return { ...r, indentNo: ind.indentNo, orderId: ind.orderId };
 }
 
-export async function issueIndent(id: number, user: AuthUser, opts: { override?: string } = {}) {
+export async function issueIndent(id: number, user: AuthUser, opts: { override?: string } = {}): Promise<{ id: number; metFromStock: string | null }> {
+  // Rule 237 (Puja 11-12-2026): the stock the draft would be met from is allocated by rule on Issue (never for a draft) –
+  // after the cheap checks (no stock moves for a draft that cannot be issued), before R96 (which nets approved stock).
+  const pre = await prisma.rmIndent.findUnique({ where: { id }, select: { orderId: true, status: true, kind: true, indentNo: true, bomUploadId: true } });
+  if (!pre) throw new UserError('Indent not found.');
+  if (pre.status !== 'DRAFT') throw new UserError(`Indent ${pre.indentNo} is ${pre.status.toLowerCase()}; only drafts can be issued.`);
+  if (pre.kind === 'PRIMARY') {
+    const other = await prisma.rmIndent.findFirst({ where: { orderId: pre.orderId, kind: 'PRIMARY', status: 'ISSUED' }, select: { indentNo: true } });
+    if (other) throw new UserError(`Indent ${other.indentNo} is already issued for this order. Cancel it first to issue a new one.`);
+    const latest = await prisma.bomUpload.findFirst({ where: { orderId: pre.orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+    if (!latest || latest.id !== pre.bomUploadId || latest.status !== 'CORRECT') throw new UserError('The BOM changed after this draft was made. Generate a new indent from the current BOM.');
+  }
+  const { allocateOnIssue } = await import('./metFromStock');
+  const allocated = await allocateOnIssue(id, user);
   // R96: a miss blocks the issue and goes to Puja's approval list (Approve there issues it with the override logged).
   const chk = await indentCheckFor(id);
   if (chk?.misses.length && !opts.override) {
@@ -394,7 +429,13 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
     return { id };
   }, PLAN_TX);
   autoPartDrawingsOnEvent({ kind: 'INDENT_ISSUED', orderId }); // backlog 1.9: after the commit, in the background
-  return out;
+  // Rule 237: the pieces met from stock (allocated stock, the indent's store bars reserved just now, received bars given
+  // to the order) go on production planning – cutting jobs + cards, released only through the gates. Never fails the issue.
+  const { planMetFromStock, planReportText } = await import('@/modules/production/server/metFromStock');
+  const planned = await planMetFromStock(orderId, user)
+    .then(planReportText)
+    .catch((e: Error) => `Production planning (met from stock) not updated: ${e.message.slice(0, 200)} – run Maintenance MET_FROM_STOCK_1112.`);
+  return { ...out, metFromStock: [allocated, planned].filter(Boolean).join(' ') || null };
 }
 
 export async function cancelIndent(id: number, reason: unknown, user: AuthUser) {

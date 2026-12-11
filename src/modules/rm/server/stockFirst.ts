@@ -6,11 +6,9 @@ import { isAdminRole } from '@/lib/auth/session';
 import type { Allocation } from '@/lib/satya/openStock';
 import {
   ALL_FROM_STOCK,
-  STOCK_FIRST_REMARK,
   kindWord,
   pendingStockBlock,
   pickOrderAllocations,
-  sentToPujaText,
   sourceWords,
   stockFirstRows,
   stockFirstStep,
@@ -22,6 +20,7 @@ import {
   type StockFirstPreview,
   type StockFirstResult,
 } from '@/lib/rm/stockFirst';
+import { MFS_RULE, proposedPieces } from '@/lib/rm/metFromStock';
 import { receivedBarRows, type ReceivedUse } from '@/lib/rm/receivedBars';
 import { pieceBalance, type AlreadyCutLine, type BalanceRow } from '@/lib/rm/alreadyCut';
 import type { BarPattern, SectionInfo } from '@/lib/planning/cutting';
@@ -31,11 +30,11 @@ import { receivedBarsForOrder } from './receivedBars';
 import { generateIndent, netOrderPieces, pendingStockOf, planOrderIndent, strategyOf, type FromStockLine } from './indents';
 
 // Stock first at indent creation (Puja 11-12-2026): before the RM indent is generated, the free stock (store bars,
-// offcuts, unassigned cut pieces, finished parts) that the global open-stock match gives to this order is assigned –
-// Admin: raised as the Start-from-stock request (raiseAllocationRequest) and approved at once through the approval
-// decision (decideApprovalRequest: applyAllocation, edit_logs, execution plan log, plan reduction, part-drawing hook),
-// then the indent is generated and nets the approved pieces; anyone else: the request goes to Puja ("Puja decides") and
-// no indent is made until she decides. Pure rules: src/lib/rm/stockFirst.ts.
+// offcuts, unassigned cut pieces, finished parts) that the global open-stock match gives to this order is shown and
+// netted off the draft. Rule 237 (Puja 11-12-2026: drafts are "not to be offered / proposed against stock"): nothing is
+// allocated or requested for a draft – the matched lines are stored on it as proposed ("allocated on issue"); on Issue
+// they are allocated by rule (src/modules/rm/server/metFromStock.ts) and planned for production. Pure rules:
+// src/lib/rm/stockFirst.ts, src/lib/rm/metFromStock.ts.
 
 type Matched = Allocation & { sourceLabel: string; priorityRank: number };
 
@@ -56,8 +55,8 @@ async function orderMatch(orderId: number): Promise<{ mine: Matched[]; dropped: 
   return pickOrderAllocations(allocations, orderId, rejected);
 }
 
-const asProposed = (mine: Matched[]) =>
-  mine.map((a) => ({ markNo: a.markNo, lengthMm: a.cutLengthMm, pcs: a.pcs, sectionKey: a.sectionKey, source: `${sourceWords(a.sourceKind, a.sourceLabel, { sectionKey: a.sectionKey, lengthMm: a.sourceLengthMm, sourceId: a.sourceId })} – if approved` }));
+/** Proposed pieces netted like approved ones (the draft only shows them: allocated on issue, rule 237). */
+const asProposed = proposedPieces;
 
 /** Line-wise balance (section + cut length): required = from stock + already cut + to buy (Puja 11-12-2026). */
 function balanceOf(patterns: BarPattern[], fromStock: FromStockLine[], received: ReceivedUse[], alreadyCut: AlreadyCutLine[], sections: Record<string, SectionInfo>): BalanceRow[] {
@@ -138,9 +137,9 @@ export async function stockFirstPreview(orderId: number, strategyIn: unknown, us
 }
 
 /**
- * "Assign stock & generate" (Puja 11-12-2026). Pending allocation = refused (everyone). Nothing matched = the indent as
- * today. Admin = the Start-from-stock request raised and approved through the approval decision, then the indent. Not
- * Admin = the request goes to Puja, no indent.
+ * Generate (Puja 11-12-2026, rule 237). Pending allocation = refused (everyone). Nothing matched = the indent as today.
+ * Stock matched = the draft nets it and stores it as proposed ("allocated on issue") – nothing is allocated, requested
+ * or planned for a draft (Admin or not); on Issue the proposed lines are allocated by rule and planned for production.
  */
 export async function generateIndentStockFirst(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser): Promise<StockFirstResult> {
   const strategy = strategyOf(strategyIn);
@@ -153,29 +152,18 @@ export async function generateIndentStockFirst(orderId: number, strategyIn: unkn
     const ind = await generateIndent(orderId, strategy, remarks, user);
     return { indent: ind, requestId: null, message: `Draft indent ${ind.indentNo} generated – nothing in free stock for this order.`, tone: 'green' };
   }
-  // The indent must be plannable with the stock netted before any stock moves (BOM / item master problems first).
-  const after = await planAfterStock(orderId, strategy, mine);
-  if (!after.plan && !after.allFromStock) throw new UserError(`${after.note} No stock was assigned.`);
   const s = stockFirstSummary(mine);
-  const what = `${s.pcs} pcs of ${s.marks} mark${s.marks === 1 ? '' : 's'}`;
-  const { raiseAllocationRequest } = await import('@/modules/satya/server/openStock');
-  const req = await raiseAllocationRequest(orderId, mine, `${STOCK_FIRST_REMARK}: ${what} / ${s.kg} kg from stock before the RM indent`, user, { stockFirst: 'INDENT', ...(isAdmin ? {} : { pujaDecides: true }) });
-  if (!isAdmin) return { indent: null, requestId: req.requestId, message: sentToPujaText(s.pcs, s.marks), tone: 'amber' };
-  const { decideApprovalRequest } = await import('@/modules/approvalRequests/server');
-  let applied: string;
+  const what = `${s.pcs} pcs of ${s.marks} mark${s.marks === 1 ? '' : 's'} (${s.kg} kg)`;
   try {
-    const d = await decideApprovalRequest(req.requestId, true, STOCK_FIRST_REMARK, user);
-    applied = 'result' in d ? String(d.result ?? '') : '';
+    const ind = await generateIndent(orderId, strategy, remarks, user, { proposed: mine });
+    return {
+      indent: ind,
+      requestId: null,
+      message: `Draft indent ${ind.indentNo} generated. ${what} would be met from stock (shown on the draft, netted off what to buy) – nothing is allocated for a draft: the stock is allocated to the order and planned for production when the indent is issued (${MFS_RULE}).`,
+      tone: 'green',
+    };
   } catch (e) {
-    throw new UserError(`Stock request #${req.requestId} was raised but could not be approved (${(e as Error).message}) – it waits on Approvals. The indent was not generated.`);
-  }
-  const head = `Stock assigned (request #${req.requestId} approved): ${what}${applied ? ` – ${applied.slice(0, 300)}` : ''}`;
-  try {
-    const ind = await generateIndent(orderId, strategy, remarks, user);
-    return { indent: ind, requestId: req.requestId, message: `${head}. Draft indent ${ind.indentNo} generated for the rest.`, tone: 'green' };
-  } catch (e) {
-    if (e instanceof UserError && e.message === ALL_FROM_STOCK) return { indent: null, requestId: req.requestId, message: `${head}. Every piece is covered from stock or already cut – no indent needed.`, tone: 'green' };
-    if (e instanceof UserError) throw new UserError(`${head}. The indent was not generated: ${e.message}`);
+    if (e instanceof UserError && e.message === ALL_FROM_STOCK) return { indent: null, requestId: null, message: `Every piece would be covered from stock (${what}) or is already cut – no indent to buy. Nothing was allocated: ask Satya to request the stock on Open stock, or Puja allocates it there.`, tone: 'amber' };
     throw e;
   }
 }

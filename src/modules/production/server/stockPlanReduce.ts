@@ -132,12 +132,16 @@ interface AllocRow {
   req_decided_at: Date | null;
   req_by: string | null;
   req_job: string | null;
+  /** Rule 237: the indent named here already netted these pieces (allocated on issue of that draft). */
+  req_netted: string | null;
+  req_indent: string | null;
   src_label: string | null;
 }
 
 const ALLOC_SELECT = `
   SELECT a.id, a.status, a.order_id, o.po_number, a.source_kind, a.source_id, a.section_key, a.source_length_mm, a.bars, a.mark_no, a.cut_length_mm, a.pcs,
          a.decided_at, a.created_at, r.id AS req_id, r.decided_at AS req_decided_at, r.decided_by_name AS req_by, r.payload->>'job' AS req_job,
+         r.payload->>'indentNetted' AS req_netted, r.payload->>'indentNo' AS req_indent,
          CASE WHEN a.source_kind = 'CUT_PIECE' THEN (SELECT concat_ws(' ', coalesce(c.section_label, c.section_key), c.length_mm || ' mm', c.mark_no) FROM cut_piece_stock c WHERE c.id = a.source_id)
               ELSE (SELECT concat_ws(' ', s.section, s.length_mm || ' mm', CASE WHEN s.kind = 'OFFCUT' THEN '(offcut)' END) FROM rm_store_stock s WHERE s.id = a.source_id) END AS src_label
     FROM stock_allocations a JOIN orders o ON o.id = a.order_id LEFT JOIN approval_requests r ON r.id = a.approval_request_id`;
@@ -160,6 +164,8 @@ function allocCover(a: AllocRow): StockCover {
     requestId: a.req_id ? Number(a.req_id) : null,
     preferredJobs: g?.jobs ?? [],
     absReq,
+    // Rule 237: allocated on issue of a draft that already netted these pieces – its lines are not reduced again.
+    skipIndent: a.req_netted === 'true' ? `indent ${a.req_indent ?? ''} already counted these pieces from stock (allocated on its issue) – not reduced again` : null,
   };
 }
 
