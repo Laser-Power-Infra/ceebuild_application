@@ -231,7 +231,16 @@ export const JOBS = {
   },
   // Rule 236 (Puja 11-12-2026): OZ26826-003 = 100 sets (all marks but M1 / M2 recorded supplied in order_mark_supply – no
   // dispatch), M1 / M2 short supply; OZ26D08-001 BOM = 33 sets. Needs migration 20261219120000_order_mark_supply.
-  ORDER9_SPLIT_1112: { label: ORDER9_SPLIT_LABEL, files: [] as string[], run: runOrder9Split1112, tag: 'order9-split-1112', input: ORDER9_SPLIT_INPUT_HELP, backup: ['bom_pieces', 'order_po_lines', 'order_lines', 'orders', 'order_mark_supply'] },
+  // Step 3 (box step3=release|withdraw): cutting jobs / draft card lines / store rows / lot bars released, pending
+  // allocations withdrawn – every table it touches is copied (Undo restores from the copy).
+  ORDER9_SPLIT_1112: {
+    label: ORDER9_SPLIT_LABEL,
+    files: [] as string[],
+    run: runOrder9Split1112,
+    tag: 'order9-split-1112',
+    input: ORDER9_SPLIT_INPUT_HELP,
+    backup: ['bom_pieces', 'order_po_lines', 'order_lines', 'orders', 'order_mark_supply', 'production_jobs', 'production_job_lines', 'production_card_line', 'production_card', 'card_operation', 'daily_plan_line', 'rm_store_stock', 'rm_lot_allocations', 'stock_allocations', 'approval_requests', 'exec_plan_log'],
+  },
   // Rule 237 (Puja 11-12-2026): met from stock on ISSUED indents – pending Start-from-stock requests decided by rule,
   // pieces put on production planning (cutting jobs + cards, released only through the gates).
   MET_FROM_STOCK_1112: {

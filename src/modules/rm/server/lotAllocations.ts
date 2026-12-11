@@ -247,6 +247,31 @@ export async function allocateLots(lotIdsIn: number[], user: AllocUser, opts: { 
   return { lots: lotIds.length, changed: writes.length, manualKept: manual.size, orders: [...orders], rows, skipped: null };
 }
 
+/**
+ * Rule 236 Step 3 (Puja 11-12-2026, Maintenance ORDER9_SPLIT_1112): bars an order gives up on a lot follow the automatic
+ * rule (allocateLots, src/lib/rm/lotAllocate.ts) – other live orders with open demand of the section by priority (High >
+ * Normal > Low, due date), the rest Free – never the orders in `exclude` (its indent line / BOM would take them back).
+ * Same open demand as allocateLots, less what the other orders already hold on this lot and `givenKg` (order → kg of the
+ * section already placed from other lots in the same run, not written yet). Nothing written.
+ */
+export async function sharesForFreedBars(lotId: number, bars: number, exclude: number[], givenKg: Map<number, number> = new Map()): Promise<AllocShare[]> {
+  const n = Math.max(0, Math.floor(bars));
+  if (!n) return [];
+  const free: AllocShare[] = [{ lotId, orderId: null, indentLineId: null, bars: n, kg: 0, basis: 'FREE' }];
+  if (!(await lotAllocTable())) return free;
+  const [lot] = await loadLots([lotId]);
+  if (!lot) return free;
+  const kgb = kgPerBarOf(lot);
+  const ex = new Set(exclude);
+  const { demand } = await openDemand([lot.section_key], [lotId]);
+  const heldKg = new Map<number, number>();
+  for (const s of (await lotShares([lotId])).get(lotId) ?? []) if (s.orderId !== null && !ex.has(s.orderId)) heldKg.set(s.orderId, (heldKg.get(s.orderId) ?? 0) + s.bars * kgb);
+  const dem = demand.filter((d) => !ex.has(d.orderId)).map((d) => ({ ...d, openKg: Math.max(0, d.openKg - (heldKg.get(d.orderId) ?? 0) - (givenKg.get(d.orderId) ?? 0)) }));
+  // No indent line; the "receipt order" is the order giving the bars up (known, no demand) – so only the priority step and Free.
+  const rid = exclude[0] ?? -1;
+  return allocatePure([{ lotId, sectionKey: lot.section_key, lengthMm: lot.measured_length_mm, bars: n, kgPerBar: kgb, indentLineId: null, indentOrderId: null, receiptOrderId: rid }], dem, { lineOpenBars: {}, knownOrders: new Set([rid]) });
+}
+
 /** Lots received on the order's receipts (not rejected ones too: their AUTO rows are cleared). */
 export async function orderLotIds(orderId: number): Promise<number[]> {
   return (await prisma.rmReceiptLot.findMany({ where: { receipt: { orderId } }, select: { id: true } })).map((l) => l.id);

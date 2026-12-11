@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  OLD_SHORT_TEXT, SHORT_LABEL, SUPPLIED_LABEL, compareFigures, isSetUnit, labelDescription, markBalance, markTotals, multiplierFix, parseSplitInput, step3Proposal, supplyPlan, type BomLine,
+  OLD_SHORT_TEXT, SHORT_LABEL, STEP3_CLOSE, STEP3_KEEP, STEP3_RELEASE, STEP3_WITHDRAW, SUPPLIED_LABEL, compareFigures, isSetUnit, labelDescription, lotBarsToFree, markBalance, markTotals, moveShares, multiplierFix,
+  parseSplitInput, shortFromRecords, step3Action, step3Proposal, supplyPlan, type BomLine, type Step3In,
 } from '../src/lib/orders/order9Split';
 
 // OZ26826-003 BOM CPL0000108 Rev 3 (subset): A1 1/set, A3 3/set, B2 4/set, M1 5/set, M2 2/set, L1 KIT-2 3/set, K1 2/set.
@@ -102,4 +103,86 @@ test('BOM text labels and set units', () => {
   assert.equal(labelDescription(`Mesh clamp strip – ${SHORT_LABEL}`, SHORT_LABEL), `Mesh clamp strip – ${SHORT_LABEL}`);
   assert.equal(labelDescription(null, SHORT_LABEL), SHORT_LABEL);
   assert.ok(isSetUnit('SETS') && isSetUnit('Set') && isSetUnit('sets.') && !isSetUnit('NOS') && !isSetUnit(null));
+});
+
+// ---------------------------------------------------------------- Step 3 apply (Puja 11-12-2026: "release the bars to free stock, withdraw the 4")
+const BOTH = { release: true, withdraw: true };
+const act = (r: Step3In, want = BOTH) => step3Action(r, want);
+
+test('step 3 apply: only "release" / "withdraw" rows; keep for the short supply and close as complete untouched', () => {
+  assert.equal(act({ kind: 'JOB', proposal: STEP3_KEEP }).action, 'SKIP');
+  assert.match(act({ kind: 'LOT_SHARE', proposal: STEP3_KEEP }).why, /short supply – untouched/);
+  assert.equal(act({ kind: 'STORE_ROW', proposal: STEP3_KEEP }).action, 'SKIP');
+  assert.match(act({ kind: 'JOB', proposal: STEP3_CLOSE, pcsRecorded: 40 }).why, /close as complete/);
+  assert.equal(act({ kind: 'STOCK_ASSIGN', proposal: 'Puja decides', status: 'PENDING' }).action, 'SKIP');
+  // release rows
+  assert.equal(act({ kind: 'JOB', proposal: STEP3_RELEASE, pcsRecorded: 0, barsPulled: 0, openJobCards: 0 }).action, 'RELEASE');
+  assert.equal(act({ kind: 'CARD_LINE', proposal: STEP3_RELEASE, pcsRecorded: 0, planStatus: 'DRAFT', cardStatus: 'OPEN', cardEntries: 0 }).action, 'RELEASE');
+  assert.equal(act({ kind: 'STORE_ROW', proposal: STEP3_RELEASE }).action, 'RELEASE');
+  assert.equal(act({ kind: 'LOT_SHARE', proposal: STEP3_RELEASE }).action, 'RELEASE');
+  // withdraw rows (pending only)
+  assert.equal(act({ kind: 'ALLOCATION', proposal: STEP3_WITHDRAW, status: 'PENDING' }).action, 'WITHDRAW');
+  assert.equal(act({ kind: 'STOCK_ASSIGN', proposal: STEP3_WITHDRAW, status: 'PENDING' }).action, 'WITHDRAW');
+  assert.match(act({ kind: 'ALLOCATION', proposal: STEP3_WITHDRAW, status: 'APPROVED' }).why, /now approved/);
+  assert.equal(act({ kind: 'JOB', proposal: STEP3_WITHDRAW }).action, 'SKIP');
+  // only what step3= asks
+  assert.match(act({ kind: 'ALLOCATION', proposal: STEP3_WITHDRAW, status: 'PENDING' }, { release: true, withdraw: false }).why, /withdraw not asked/);
+  assert.match(act({ kind: 'JOB', proposal: STEP3_RELEASE }, { release: false, withdraw: true }).why, /release not asked/);
+});
+
+test('step 3 apply: a row cut / pulled since the report is skipped; started / released / entered never touched', () => {
+  assert.match(act({ kind: 'JOB', proposal: STEP3_RELEASE, pcsRecorded: 5 }).why, /5 pcs recorded \/ 0 bar\(s\) pulled since the report/);
+  assert.match(act({ kind: 'JOB', proposal: STEP3_RELEASE, pcsRecorded: 0, barsPulled: 2 }).why, /2 bar\(s\) pulled/);
+  assert.equal(act({ kind: 'CARD_LINE', proposal: STEP3_RELEASE, pcsRecorded: 3, planStatus: 'DRAFT', cardStatus: 'OPEN' }).action, 'SKIP');
+  assert.match(act({ kind: 'JOB', proposal: STEP3_RELEASE, openJobCards: 1 }).why, /job card\(s\) started/);
+  assert.match(act({ kind: 'JOB', proposal: STEP3_RELEASE, released: true }).why, /already released/);
+  assert.match(act({ kind: 'CARD_LINE', proposal: STEP3_RELEASE, planStatus: 'RELEASED', cardStatus: 'OPEN' }).why, /plan released – a released card is never touched/);
+  assert.match(act({ kind: 'CARD_LINE', proposal: STEP3_RELEASE, planStatus: 'DRAFT', cardStatus: 'IN_PROGRESS' }).why, /card in_progress/);
+  assert.match(act({ kind: 'CARD_LINE', proposal: STEP3_RELEASE, planStatus: 'DRAFT', cardStatus: 'OPEN', cardEntries: 4 }).why, /production entered/);
+  assert.equal(act({ kind: 'ALLOCATION', proposal: STEP3_RELEASE, status: 'APPROVED' }).action, 'SKIP');
+  assert.match(act({ kind: 'STORE_ROW', proposal: STEP3_RELEASE, approvedAlloc: 7 }).why, /approved stock allocation #7/);
+});
+
+test('step 3 apply on the list after run #109: 22 released, 4 withdrawn, 11 kept', () => {
+  const rows: Step3In[] = [
+    ...Array.from({ length: 12 }, (): Step3In => ({ kind: 'JOB', proposal: STEP3_RELEASE, pcsRecorded: 0, barsPulled: 0, openJobCards: 0 })),
+    ...Array.from({ length: 10 }, (): Step3In => ({ kind: 'CARD_LINE', proposal: STEP3_RELEASE, pcsRecorded: 0, planStatus: 'DRAFT', cardStatus: 'OPEN', cardEntries: 0 })),
+    ...Array.from({ length: 4 }, (): Step3In => ({ kind: 'ALLOCATION', proposal: STEP3_WITHDRAW, status: 'PENDING' })),
+    ...Array.from({ length: 11 }, (_, i): Step3In => ({ kind: i % 2 ? 'LOT_SHARE' : 'JOB', proposal: STEP3_KEEP })),
+  ];
+  const n = (a: string) => rows.map((r) => act(r).action).filter((x) => x === a).length;
+  assert.deepEqual([n('RELEASE'), n('WITHDRAW'), n('SKIP')], [22, 4, 11]);
+});
+
+test('lot bars leaving OZ26826-003', () => {
+  const base = { share: 30, pulled: 5, lockedKept: 4, lockedReleased: 10, rowRelease: false, rowKeep: false, sectionNeed: 0 };
+  assert.equal(lotBarsToFree(base).free, 10); // only what the released jobs locked
+  assert.equal(lotBarsToFree({ ...base, rowRelease: true }).free, 21); // lot row released: share − pulled − kept
+  assert.equal(lotBarsToFree({ ...base, share: 8, pulled: 0, lockedKept: 0 }).free, 8); // never more than the order holds
+  assert.deepEqual(lotBarsToFree({ ...base, sectionNeed: 12 }), { free: 0, why: 'short supply open 12 pcs of this section – bars stay with OZ26826-003' });
+  assert.equal(lotBarsToFree({ ...base, rowKeep: true, rowRelease: true }).free, 0);
+  assert.equal(lotBarsToFree({ ...base, lockedReleased: 0 }).free, 0);
+});
+
+test('lot shares after the move (one row per order + Free, total kept)', () => {
+  assert.deepEqual(moveShares([{ orderId: 9, bars: 50 }, { orderId: 29, bars: 34 }], 9, 20, [{ orderId: 29, bars: 12 }, { orderId: null, bars: 8 }]), [{ orderId: 9, bars: 30 }, { orderId: 29, bars: 46 }, { orderId: null, bars: 8 }]);
+  assert.deepEqual(moveShares([{ orderId: 9, bars: 67 }, { orderId: 9, bars: 3 }], 9, 70, [{ orderId: null, bars: 70 }]), [{ orderId: null, bars: 70 }]);
+  assert.equal(moveShares([{ orderId: 9, bars: 5 }], 9, 6, [{ orderId: null, bars: 6 }]), null); // order holds fewer
+  assert.equal(moveShares([{ orderId: 9, bars: 10 }], 9, 6, [{ orderId: null, bars: 5 }]), null); // placement ≠ freed
+});
+
+test('step 3 short marks come from the supply records', () => {
+  const marks = markTotals([line(1, 'A1', 1, 100), line(2, 'M1', 5, 100), line(3, 'K1', 2, 100), line(4, 'X1', 1, 100, 1, { outOfScope: true })], 100);
+  assert.deepEqual(shortFromRecords(marks, new Map([['A1', 100], ['K1', 200]]), new Set(['M1'])), ['M1']);
+  assert.deepEqual(shortFromRecords(marks, new Map([['A1', 100], ['K1', 150]]), new Set()), ['M1', 'K1']);
+});
+
+test('box: step3=release|withdraw', () => {
+  const p = parseSplitInput('step3=release|withdraw; reason=Puja go 11-12-2026');
+  assert.deepEqual([p.step3, p.reason, p.errors], [{ release: true, withdraw: true }, 'Puja go 11-12-2026', []]);
+  assert.deepEqual(parseSplitInput('STEP3=withdraw').step3, { release: false, withdraw: true });
+  assert.equal(parseSplitInput('').step3, null);
+  assert.match(parseSplitInput('step3=release|close').errors.join(), /only release and \/ or withdraw/);
+  assert.match(parseSplitInput('step3=').errors.join(), /names nothing/);
+  assert.match(parseSplitInput('step3=release; short=M1|M2').errors.join(), /Step 3 only/);
 });
