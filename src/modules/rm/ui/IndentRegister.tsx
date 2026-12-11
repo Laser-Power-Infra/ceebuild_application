@@ -1,29 +1,62 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import MultiSelectFilter from '@/components/ui/multi-select-filter';
 import { indentRegisterAction } from '@/app/actions/rm';
-import { REGISTER_EXCEL_HEAD, REGISTER_STATUSES, registerExcelRow, registerTotals, statusCounts, type RegisterRow, type RegisterStatus } from '@/lib/rm/indentRegister';
+import { INDENT_KIND_LABEL, REGISTER_EXCEL_HEAD, registerExcelRow, type RegisterRow, type RegisterStatus } from '@/lib/rm/indentRegister';
+import {
+  NO_REGISTER_FILTER,
+  REGISTER_TABS,
+  clearFacet,
+  clearFilters,
+  hasRegisterFilter,
+  parseRegisterFilter,
+  registerFilterChips,
+  registerFilterText,
+  registerView,
+  withRegisterFilter,
+  type Choice,
+  type RegisterFilter,
+} from '@/lib/rm/indentRegisterFilter';
 import { Badge, type Tone } from './parts';
 
 const TONE: Record<RegisterStatus, Tone> = { 'To buy': 'red', Ordered: 'blue', Received: 'green', 'Met from stock': 'slate', 'Part from stock': 'amber', 'Already cut': 'green', Hold: 'amber' };
 const th = 'whitespace-nowrap px-2 py-1.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500';
 const td = 'px-2 py-1.5 text-sm text-slate-800 align-top';
+const box = 'h-7 rounded border border-slate-300 bg-white px-1.5 text-xs';
+const on = 'border-blue-500 bg-blue-50';
 const fmt = (n: number | null | undefined, d = 0) => (n == null ? '–' : n.toLocaleString('en-IN', { maximumFractionDigits: d, minimumFractionDigits: d }));
 const mt = (kg: number) => fmt(kg / 1000, 3);
 const dmy = (s: string | null) => (s ? s.slice(0, 10).split('-').reverse().join('-') : '–');
-type Tab = 'All' | RegisterStatus;
-const TABS: Tab[] = ['All', ...REGISTER_STATUSES];
 
 /**
- * RM indent register (Puja 11-12-2026): every line of every order's current indent (+ supplementary), drafts, lines met
- * fully / partly from stock, pieces already cut for the order and hold lines included. Tabs switch one table (All · To
- * buy · Ordered · Received · Met from stock · Part from stock · Already cut · Hold). `orderId` = one order (Order › RM indent): the order column is left out.
+ * RM indent register (Puja 11-12-2026): every line of every order's ISSUED indent (+ issued supplementary indents; a
+ * draft never – it stays on the order's own RM Indent tab), lines met fully / partly from stock, pieces already cut for
+ * the order and hold lines included. Tabs switch one table (All · To buy · Ordered · Received · Met from stock · Part
+ * from stock · Already cut · Hold). Filters on top of the tabs (section, length, length type, indent no., indent type,
+ * ordered to, supplier PO, mark, hold, due date, stock lot, MT, search – src/lib/rm/indentRegisterFilter.ts): the tab
+ * counts, the totals and the Excel export follow them, the filter line shows them, the URL keeps them. Tracked by the
+ * indent no. only – no party name / PO no. / docket no. `orderId` = one order (Order › RM indent).
  */
-export function IndentRegisterTable({ orderId, title, text, reloadKey }: { orderId?: number; title?: string; text?: string; reloadKey?: number }) {
+export function IndentRegisterTable({
+  orderId,
+  title,
+  text,
+  reloadKey,
+  initialQuery,
+}: {
+  orderId?: number;
+  title?: string;
+  text?: string;
+  reloadKey?: number;
+  /** The page's search params (no flash of an unfiltered list); without it the URL is read after mount. */
+  initialQuery?: Record<string, string | string[] | undefined>;
+}) {
   const [rows, setRows] = useState<RegisterRow[] | null>(null);
   const [error, setError] = useState('');
-  const [q, setQ] = useState('');
-  const [tab, setTab] = useState<Tab>('All');
+  const [f, setF] = useState<RegisterFilter>(() => (initialQuery ? parseRegisterFilter(initialQuery) : NO_REGISTER_FILTER));
+  const urlRead = useRef(!!initialQuery);
   useEffect(() => {
     let live = true;
     void indentRegisterAction(orderId ?? null).then((r) => {
@@ -35,16 +68,29 @@ export function IndentRegisterTable({ orderId, title, text, reloadKey }: { order
       live = false;
     };
   }, [orderId, reloadKey]);
-  const searched = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    if (!s) return rows ?? [];
-    return (rows ?? []).filter((r) =>
-      [r.poNumber, r.indentNo, r.sectionLabel, r.orderedTo, r.poRef, r.holdReason, ...r.marks, ...r.lots.map((l) => l.lot), ...r.lots.map((l) => l.assignedBy)].some((v) => v?.toLowerCase().includes(s)),
-    );
-  }, [rows, q]);
-  const counts = useMemo(() => statusCounts(searched), [searched]);
-  const shown = useMemo(() => (tab === 'All' ? searched : searched.filter((r) => r.status === tab)), [searched, tab]);
-  const tot = registerTotals(shown);
+  // Filters from the URL (Back / a shared link keep them) …
+  useEffect(() => {
+    if (urlRead.current) return;
+    urlRead.current = true;
+    setF(parseRegisterFilter(window.location.search));
+  }, []);
+  // … and back into it (replace, so Back leaves the page with the filters it had). On the order page the link also opens
+  // the RM Indent tab.
+  useEffect(() => {
+    if (!urlRead.current) return;
+    const t = setTimeout(() => {
+      const href = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      const next = withRegisterFilter(href, f, orderId && (hasRegisterFilter(f) || f.tab !== 'All') ? { tab: 'indent' } : {});
+      if (next !== href) window.history.replaceState(window.history.state, '', next);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [f, orderId]);
+
+  const df = useDeferredValue(f);
+  const view = useMemo(() => registerView(rows ?? [], df), [rows, df]);
+  const { shown, counts, totals: tot, choices, sectionLabels } = view;
+  const chips = registerFilterChips(f, sectionLabels);
+  const set = (p: Partial<RegisterFilter>) => setF((x) => ({ ...x, ...p }));
 
   async function exportExcel() {
     const XLSX = await import('xlsx');
@@ -52,9 +98,54 @@ export function IndentRegisterTable({ orderId, title, text, reloadKey }: { order
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'RM indent');
     const day = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
-    const who = orderId ? `-${(rows?.[0]?.poNumber ?? String(orderId)).replace(/[^A-Za-z0-9-]+/g, '_')}` : '';
-    XLSX.writeFile(wb, `rm-indent${who}-${tab === 'All' ? 'all' : tab.toLowerCase().replace(/\s+/g, '-')}-${day}.xlsx`);
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ['Filters', registerFilterText(df, sectionLabels)],
+        ['Lines', shown.length],
+        ['Required (MT)', tot.requiredKg / 1000],
+        ['From stock (MT)', tot.fromStockKg / 1000],
+        ['Already cut (MT)', tot.alreadyCutKg / 1000],
+        ['To buy (MT)', tot.toBuyKg / 1000],
+        ['Exported', day.split('-').reverse().join('-')],
+      ]),
+      'Filters',
+    );
+    const who = orderId ? `-IND-${orderId}` : '';
+    const what = df.tab === 'All' ? 'all' : df.tab.toLowerCase().replace(/\s+/g, '-');
+    XLSX.writeFile(wb, `rm-indent${who}-${what}${hasRegisterFilter(df) ? '-filtered' : ''}-${day}.xlsx`);
   }
+
+  const multi = (key: 'sec' | 'ltype' | 'ind' | 'oto' | 'po', label: string, cs: Choice[], hideWhenOne = false) => {
+    if (hideWhenOne && cs.length < 2 && !f[key].length) return null;
+    return (
+      <div className="w-44">
+        <MultiSelectFilter
+          label={label}
+          allLabel={`${label}: all`}
+          options={cs.map((c) => c.value)}
+          cascadedOptions={[]}
+          selected={f[key]}
+          onChange={(v) => set({ [key]: v } as Partial<RegisterFilter>)}
+          counts={Object.fromEntries(cs.map((c) => [c.value, c.count]))}
+          optionLabels={Object.fromEntries(cs.map((c) => [c.value, c.label]))}
+          renderButtonLabel={(sel, all) => (sel.length === 0 ? all : sel.length === 1 ? `${label}: ${cs.find((c) => c.value === sel[0])?.label ?? sel[0]}` : `${label}: ${sel.length} selected`)}
+          className={`h-7 text-xs ${f[key].length ? on : 'border-slate-300 bg-white'}`}
+          panelClassName="w-72"
+        />
+      </div>
+    );
+  };
+  const single = (key: 'ityp' | 'hold' | 'lot', label: string, cs: Choice[]) => (
+    <select aria-label={label} className={`${box} max-w-[220px] ${f[key] ? on : ''}`} value={f[key] ?? ''} onChange={(e) => set({ [key]: e.target.value || null } as Partial<RegisterFilter>)}>
+      <option value="">{label}: all</option>
+      {cs.map((c) => (
+        <option key={c.value} value={c.value}>
+          {c.label} ({c.count})
+        </option>
+      ))}
+    </select>
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -68,39 +159,86 @@ export function IndentRegisterTable({ orderId, title, text, reloadKey }: { order
       )}
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <div role="tablist" aria-label="Indent line status" className="flex flex-wrap gap-1">
-          {TABS.map((t) => (
+          {REGISTER_TABS.map((t) => (
             <button
               key={t}
               type="button"
               role="tab"
-              aria-selected={tab === t}
-              onClick={() => setTab(t)}
-              className={`rounded-full border px-3 py-1 text-xs ${tab === t ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-300 bg-white text-slate-700'}`}
+              aria-selected={f.tab === t}
+              onClick={() => set({ tab: t })}
+              className={`rounded-full border px-3 py-1 text-xs ${f.tab === t ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-300 bg-white text-slate-700'}`}
             >
               {t} · {counts[t]}
             </button>
           ))}
         </div>
-        <input className="w-60 rounded border border-slate-300 px-2 py-1" placeholder="Search order, section, mark, vendor, lot" value={q} onChange={(e) => setQ(e.target.value)} />
         <button type="button" onClick={exportExcel} disabled={!shown.length} className="ml-auto rounded border border-emerald-600 bg-emerald-50 px-3 py-1.5 text-sm font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50">
-          Export to Excel
+          Export to Excel{hasRegisterFilter(f) ? ' (filtered)' : ''}
         </button>
       </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 rounded border border-slate-200 bg-slate-50 p-2 text-xs" aria-label="Filters">
+        {multi('sec', 'Section', choices.sec)}
+        <span className="flex items-center gap-1">
+          <span className="text-slate-500">Length mm</span>
+          <NumBox label="Length from (mm)" placeholder="from" value={f.lmin} onChange={(n) => set({ lmin: n })} />
+          <NumBox label="Length to (mm)" placeholder="to" value={f.lmax} onChange={(n) => set({ lmax: n })} />
+        </span>
+        {multi('ltype', 'Length type', choices.ltype)}
+        {multi('ind', 'Indent no.', choices.ind, !!orderId)}
+        {single('ityp', 'Indent type', choices.ityp)}
+        {multi('oto', 'Ordered to', choices.oto)}
+        {multi('po', 'Supplier PO', choices.po)}
+        <input aria-label="Mark contains" className={`${box} w-24 ${f.mark ? on : ''}`} placeholder="Mark…" value={f.mark} onChange={(e) => set({ mark: e.target.value })} />
+        {single('hold', 'Hold', choices.hold)}
+        <span className="flex items-center gap-1" title="Due / delivery date of the line (lines without a date are left out while a date is set)">
+          <span className="text-slate-500">Due</span>
+          <input type="date" aria-label="Due from" className={`${box} ${f.dfrom ? on : ''}`} value={f.dfrom ?? ''} onChange={(e) => set({ dfrom: e.target.value || null })} />
+          <input type="date" aria-label="Due to" className={`${box} ${f.dto ? on : ''}`} value={f.dto ?? ''} onChange={(e) => set({ dto: e.target.value || null })} />
+        </span>
+        {single('lot', 'Stock lot', choices.lot)}
+        <span className="flex items-center gap-1">
+          <span className="text-slate-500">Required MT</span>
+          <NumBox label="Required MT from" placeholder="from" step="0.001" value={f.mtmin} onChange={(n) => set({ mtmin: n })} />
+          <NumBox label="Required MT to" placeholder="to" step="0.001" value={f.mtmax} onChange={(n) => set({ mtmax: n })} />
+        </span>
+        <input aria-label="Search" className={`${box} w-56 ${f.q ? on : ''}`} placeholder="Search indent, section, mark, vendor, lot" value={f.q} onChange={(e) => set({ q: e.target.value })} />
+        {hasRegisterFilter(f) && (
+          <button type="button" onClick={() => setF(clearFilters)} className="flex h-7 items-center gap-1 rounded border border-rose-200 bg-white px-2 text-rose-700 hover:bg-rose-50">
+            <X className="h-3.5 w-3.5" /> Clear filters
+          </button>
+        )}
+      </div>
+
+      {chips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1 text-xs text-slate-600">
+          <span className="font-medium">Filtered by:</span>
+          {chips.map((c) => (
+            <span key={c.facet} className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-blue-800">
+              {c.text}
+              <button type="button" aria-label={`Remove filter ${c.text}`} onClick={() => setF((x) => clearFacet(x, c.facet))} className="text-blue-500 hover:text-rose-700">
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
       <p className="text-xs text-slate-500">
-        {shown.length} lines · required <strong>{mt(tot.requiredKg)} MT</strong> = from stock <strong>{mt(tot.fromStockKg)} MT</strong> + already cut <strong>{mt(tot.alreadyCutKg)} MT</strong> + to buy <strong>{mt(tot.toBuyKg)} MT</strong>
+        {shown.length} lines{rows && shown.length !== rows.length ? ` of ${rows.length}` : ''} · required <strong>{mt(tot.requiredKg)} MT</strong> = from stock <strong>{mt(tot.fromStockKg)} MT</strong> + already cut{' '}
+        <strong>{mt(tot.alreadyCutKg)} MT</strong> + to buy <strong>{mt(tot.toBuyKg)} MT</strong>
       </p>
       {error ? (
         <p className="text-sm text-rose-700">{error}</p>
       ) : !rows ? (
         <p className="text-sm text-slate-500">Loading…</p>
       ) : !shown.length ? (
-        <p className="text-sm text-slate-500">{rows.length ? 'No line in this view.' : 'No current indent.'}</p>
+        <p className="text-sm text-slate-500">{rows.length ? 'No line matches the filters in this tab.' : 'No issued indent yet (a draft is shown on its order’s RM Indent tab until it is issued).'}</p>
       ) : (
         <div className="overflow-x-auto rounded border border-slate-200 bg-white">
           <table className="min-w-full">
             <thead className="bg-slate-50">
               <tr>
-                {!orderId && <th className={th}>Order (PO)</th>}
                 <th className={th}>Indent</th>
                 <th className={th}>Section</th>
                 <th className={`${th} text-right`}>Length (mm)</th>
@@ -117,20 +255,18 @@ export function IndentRegisterTable({ orderId, title, text, reloadKey }: { order
             </thead>
             <tbody>
               {shown.map((r) => (
-                <tr key={r.key} className={`border-t border-slate-100 ${r.status === 'Hold' ? 'bg-amber-50/50' : r.indentStatus === 'DRAFT' ? 'bg-slate-50/60' : ''}`}>
-                  {!orderId && (
-                    <td className={td}>
-                      <a href={`/orders/${r.orderId}?tab=indent`} className="text-blue-700 hover:underline">
-                        {r.poNumber}
-                      </a>
-                    </td>
-                  )}
+                <tr key={r.key} className={`border-t border-slate-100 ${r.status === 'Hold' ? 'bg-amber-50/50' : ''}`}>
                   <td className={td}>
-                    <div className="whitespace-nowrap font-medium">{r.indentNo}</div>
-                    <div className={`text-[11px] ${r.indentStatus === 'DRAFT' ? 'font-semibold text-amber-700' : 'text-slate-500'}`}>
-                      {r.indentStatusLabel}
-                      {r.indentKind === 'SUPPLEMENTARY' ? ' · supplementary' : ''}
+                    <div className="whitespace-nowrap font-medium">
+                      {orderId ? (
+                        r.indentNo
+                      ) : (
+                        <a href={`/orders/${r.orderId}?tab=indent`} className="text-blue-700 hover:underline" title="Open the indent on its order">
+                          {r.indentNo}
+                        </a>
+                      )}
                     </div>
+                    <div className="text-[11px] text-slate-500">{INDENT_KIND_LABEL[r.indentKind]}</div>
                   </td>
                   <td className={td}>
                     <div className="whitespace-nowrap">{r.sectionLabel}</div>
@@ -215,6 +351,37 @@ export function IndentRegisterTable({ orderId, title, text, reloadKey }: { order
         </div>
       )}
     </div>
+  );
+}
+
+const numOrNull = (s: string): number | null => {
+  const t = s.trim();
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+/** A number box that keeps what is typed ("1." while typing) and reports the number (or null when empty / not a number). */
+function NumBox({ value, onChange, label, placeholder, step }: { value: number | null; onChange: (n: number | null) => void; label: string; placeholder: string; step?: string }) {
+  const [s, setS] = useState(value === null ? '' : String(value));
+  useEffect(() => {
+    setS((cur) => (numOrNull(cur) === value ? cur : value === null ? '' : String(value)));
+  }, [value]);
+  return (
+    <input
+      type="number"
+      inputMode="decimal"
+      min={0}
+      step={step}
+      aria-label={label}
+      placeholder={placeholder}
+      className={`${box} w-20 ${value !== null ? on : ''}`}
+      value={s}
+      onChange={(e) => {
+        setS(e.target.value);
+        onChange(numOrNull(e.target.value));
+      }}
+    />
   );
 }
 

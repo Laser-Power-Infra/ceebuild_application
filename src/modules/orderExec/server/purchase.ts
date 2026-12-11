@@ -12,10 +12,12 @@ import { execSettings, istToday, logEdit, num, optDate, optNum, optText, txt, ym
 const sql = Prisma.sql;
 
 /**
- * Purchase position per order × section (Puja 06-12-2026): required (Issued + Draft indents), ordered (PO ref / ordered
- * to a supplier / local purchase / stock – Draft too; mail POs are booked on indent lines), received (lots not
- * rejected, standard kg), to order (never negative, Draft counts), not indented (BOM of live orders without an indent;
- * "BOM on hold" for held lines / orders) and legacy (record only). One order, or all live orders.
+ * Purchase position per order × section (Puja 06-12-2026): required (Issued indents), ordered (PO ref / ordered to a
+ * supplier / local purchase / stock; mail POs are booked on indent lines), received (lots not rejected, standard kg), to
+ * order (never negative), not indented (BOM of live orders without an issued indent – "Draft indent – not issued" when a
+ * draft is waiting, "BOM on hold" for held lines / orders) and legacy (record only). One order, or all live orders.
+ * Issued only since Puja 11-12-2026 ("indents not issued, still in Draft, are not to appear under RM indents"): a draft's
+ * lines no longer count in Required / To order (06-12-2026 they did); its order's BOM shows under Not indented instead.
  */
 export async function purchasePositionData(orderId?: number): Promise<ReturnType<typeof purchasePosition>> {
   const live = orderId ? sql`o.id = ${orderId}` : sql`o.cancel_status IS NULL`;
@@ -27,7 +29,7 @@ export async function purchasePositionData(orderId?: number): Promise<ReturnType
           THEN coalesce(l.wt_kg * coalesce(l.ordered_bars, l.bars)::numeric / nullif(l.bars, 0), l.wt_kg) ELSE 0 END)::float AS ordered,
         coalesce(l.order_ref, CASE l.ordered_to_kind WHEN 'STOCK' THEN 'from stock' WHEN 'LOCAL_PURCHASE' THEN 'local – ' || coalesce(l.ordered_to_name, 'purchase') WHEN 'SUPPLIER' THEN coalesce(l.ordered_to_name, 'supplier') END) AS po_ref
       FROM rm_indent_lines l JOIN rm_indents ri ON ri.id = l.indent_id JOIN orders o ON o.id = ri.order_id
-      WHERE l.line_type <> 'STOCK' AND ((ri.status IN ('ISSUED', 'DRAFT') AND ${live}) OR (ri.status = 'LEGACY' AND ${legacyScope}))`),
+      WHERE l.line_type <> 'STOCK' AND ((ri.status = 'ISSUED' AND ${live}) OR (ri.status = 'LEGACY' AND ${legacyScope}))`),
     // Lot kg = standard kg (measured length × nos × section master kg/m), whatever was typed (Puja 06-12-2026).
     prisma.$queryRaw<{ order_id: number; po_number: string; section_key: string; label: string | null; kg: number | null }[]>(sql`
       SELECT r.order_id, o.po_number, upper(l.section_key) AS section_key, max(coalesce(sm.label, l.section_label)) AS label,
@@ -35,13 +37,15 @@ export async function purchasePositionData(orderId?: number): Promise<ReturnType
       FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id JOIN orders o ON o.id = r.order_id LEFT JOIN section_master sm ON sm.section_key = l.section_key
       WHERE l.decision <> 'REJECTED' AND ${live}
       GROUP BY 1, 2, 3`),
-    // Live orders whose BOM has no indent yet (no Issued / Draft / Legacy indent): BOM kg by steel section (raw material only).
+    // Live orders whose BOM has no issued indent yet (no Issued / Legacy indent; a Draft does not count – Puja 11-12-2026):
+    // BOM kg by steel section (raw material only).
     prisma.$queryRaw<{ order_id: number; po_number: string; section_key: string; label: string | null; kg: number | null; note: string | null }[]>(sql`
       SELECT o.id AS order_id, o.po_number, p.section_key, max(coalesce(sm.label, p.section)) AS label, sum(coalesce(p.total_wt_kg, 0))::float AS kg,
-        (CASE WHEN o.on_hold OR p.supply_hold THEN 'BOM on hold' WHEN u.status <> 'CORRECT' THEN 'BOM not confirmed' END) AS note
+        (CASE WHEN o.on_hold OR p.supply_hold THEN 'BOM on hold' WHEN u.status <> 'CORRECT' THEN 'BOM not confirmed'
+          WHEN EXISTS (SELECT 1 FROM rm_indents d WHERE d.order_id = o.id AND d.status = 'DRAFT') THEN 'Draft indent – not issued' END) AS note
       FROM orders o JOIN bom_uploads u ON u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = o.id)
         JOIN bom_pieces p ON p.upload_id = u.id AND NOT p.scope_removed AND NOT p.client_supply JOIN section_master sm ON sm.section_key = p.section_key AND sm.is_raw_material
-      WHERE ${live} AND NOT EXISTS (SELECT 1 FROM rm_indents ri WHERE ri.order_id = o.id AND ri.status IN ('ISSUED', 'DRAFT', 'LEGACY'))
+      WHERE ${live} AND NOT EXISTS (SELECT 1 FROM rm_indents ri WHERE ri.order_id = o.id AND ri.status IN ('ISSUED', 'LEGACY'))
       GROUP BY 1, 2, 3, 6`),
   ]);
   return purchasePosition(

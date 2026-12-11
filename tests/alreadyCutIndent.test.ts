@@ -107,7 +107,7 @@ test('summary + RM indent register: an "Already cut" row, required = from stock 
   assert.deepEqual(s.balance.map((r) => [r.requiredPcs, r.fromStockPcs, r.alreadyCutPcs, r.toBuyPcs]), [[30, 10, 5, 15]]);
 
   const regLines = lines.map((l) => ({ ...l, orderedByName: null, orderedAt: null, status: 'NOT_ORDERED', receivedKg: 0, marks: ['A1'], deliveryDate: null })) as unknown as RegisterLineIn[];
-  const rows = registerRows({ orderId: 29, poNumber: 'OZ26D08-001', indentId: 7, indentNo: 'IND-29-2', kind: 'PRIMARY', status: 'DRAFT', createdByName: 'Puja Agarwal', createdAt: '2026-12-11T06:00:00.000Z', lines: regLines, summaryRows: s.sections.flatMap((x) => x.rows), orderHold: null });
+  const rows = registerRows({ orderId: 29, indentId: 7, indentNo: 'IND-29-2', kind: 'PRIMARY', status: 'ISSUED', createdByName: 'Puja Agarwal', createdAt: '2026-12-11T06:00:00.000Z', lines: regLines, summaryRows: s.sections.flatMap((x) => x.rows), orderHold: null });
   const c = rows.find((r) => r.status === 'Already cut')!;
   assert.deepEqual([c.qty, c.qtyUnit, c.qtyAlreadyCut, c.qtyFromStock, c.qtyToBuy, c.requiredKg, c.alreadyCutKg, c.fromStockKg, c.toBuyKg, c.marks], [5, 'pcs', 5, 0, 0, 40.8, 40.8, 0, 0, ['A1']]);
   assert.equal(statusCounts(rows)['Already cut'], 1);
@@ -118,7 +118,7 @@ test('summary + RM indent register: an "Already cut" row, required = from stock 
   assert.equal(x.length, REGISTER_EXCEL_HEAD.length);
   assert.equal(x[REGISTER_EXCEL_HEAD.indexOf('Already cut (kg)')], 40.8);
   // Hold still wins over the supply status.
-  const held = registerRows({ orderId: 29, poNumber: 'OZ26D08-001', indentId: 7, indentNo: 'IND-29-2', kind: 'PRIMARY', status: 'DRAFT', createdByName: null, createdAt: null, lines: regLines, summaryRows: s.sections.flatMap((x2) => x2.rows), orderHold: 'On hold' });
+  const held = registerRows({ orderId: 29, indentId: 7, indentNo: 'IND-29-2', kind: 'PRIMARY', status: 'ISSUED', createdByName: null, createdAt: null, lines: regLines, summaryRows: s.sections.flatMap((x2) => x2.rows), orderHold: 'On hold' });
   assert.deepEqual([held.find((r) => r.supplyStatus === 'Already cut')!.status], ['Hold']);
 });
 

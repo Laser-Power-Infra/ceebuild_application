@@ -82,8 +82,9 @@ export async function cashFlows(): Promise<{ flows: Flow[]; notes: string[]; ope
     }
   } else notes.push('Tally T11 not loaded – supplier payables only from payment plans.');
 
-  // RM ordered (committed) and RM to buy (indent lines not ordered)
-  const ind = await prisma.rmIndentLine.findMany({ where: { indent: { status: { notIn: ['CANCELLED', 'LEGACY'] } }, orderedToKind: { in: ['SUPPLIER', 'LOCAL_PURCHASE', 'NOT_ORDERED'] } }, select: { orderedToKind: true, orderedToName: true, orderRate: true, deliveryDate: true, wtKg: true, kgPerM: true, bars: true, bufferBars: true, orderedBars: true, barLengthMm: true } });
+  // RM ordered (committed) and RM to buy (indent lines not ordered) – issued indents only (Puja 11-12-2026: a Draft, not
+  // issued, indent is not under RM indents; it counts here once issued).
+  const ind = await prisma.rmIndentLine.findMany({ where: { indent: { status: 'ISSUED' }, orderedToKind: { in: ['SUPPLIER', 'LOCAL_PURCHASE', 'NOT_ORDERED'] } }, select: { orderedToKind: true, orderedToName: true, orderRate: true, deliveryDate: true, wtKg: true, kgPerM: true, bars: true, bufferBars: true, orderedBars: true, barLengthMm: true } });
   const credit = sNum(s, 'RM_CREDIT_DAYS', 0) ?? 0;
   const toBuyRate = sNum(s, 'CASH_RM_RATE_PER_KG');
   let toBuyKg = 0;

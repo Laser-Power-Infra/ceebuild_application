@@ -41,7 +41,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
   if (legacy || prod) redirect(legacy ?? STOCK_PAGE);
   const [pos, indents, sum, sv] = await Promise.all([
     safe(purchasePositionData(), null),
-    safe(listIndents({ page: 1, pageSize: 25, sort: { key: 'createdAt', dir: 'desc' }, search: '', filters: {} }).then((p) => p.rows), []),
+    // Issued / cancelled / legacy indents only: a Draft (not issued) shows on its order's RM Indent tab only (Puja 11-12-2026).
+    safe(listIndents({ page: 1, pageSize: 25, sort: { key: 'createdAt', dir: 'desc' }, search: '', filters: {} }, { noDrafts: true }).then((p) => p.rows), []),
     safe(summaryData(role), null),
     prod ? Promise.resolve(null) : safe(stockValueByOrder(), null),
   ]);
@@ -124,7 +125,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
           <p className="small muted" style={{ margin: '8px 0 0' }}>No PO without an approved indent, and no indent without an approved BOM. <RuleTag n={46} /> <RuleTag n={52} /></p>
         </Card>
       </div>
-      {/* Purchase position per section and order (Puja 06-12-2026): Draft indents, mail POs and orders without an indent count. */}
+      {/* Purchase position per section and order (Puja 06-12-2026): mail POs and orders without an indent count; Issued indents only (Puja 11-12-2026). */}
       <div style={{ marginTop: 14 }}><PurchasePositionCard p={pos} focus={sp.pos} /></div>
       <div style={{ marginTop: 14 }}>{stock}</div>
       <Card title="More" style={{ marginTop: 14 }}>

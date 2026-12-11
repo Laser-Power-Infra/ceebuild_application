@@ -5,7 +5,7 @@ import { planIndent, type CutSettings, type IndentLine, type SectionInfo } from 
 import { applySupplierRule, capSectionsToMaxBar, supplierLength, type SupplierRule } from '../src/lib/planning/indentView';
 import { routeIndentLine, routeLines, type RoutingConfig, type RoutingQuote } from '../src/lib/planning/supplierRouting';
 import { buildSupplierIndentWorkbook, clientLeaks, workbookText } from '../src/lib/planning/supplierCopy';
-import { buildIndentWorkbook } from '../src/lib/planning/indentExcel';
+import { buildIndentWorkbook, internalIndentLine } from '../src/lib/planning/indentExcel';
 
 const RULE: SupplierRule = { stepMm: 10, maxBarMm: 7000 };
 // Live settings after 30-11: no own cutting margin, kerf 3 mm per cut, 6 m standard.
@@ -113,7 +113,8 @@ test('supplier copy has none of the order client / party / PO / project strings'
   assert.ok(text.includes('Full length > 7 m – single piece'));
   assert.equal(book.totals.bars, 34);
 
-  // The internal workbook does carry the order line (and is the one not to send).
-  const internal = buildIndentWorkbook({ orderLine: `INTERNAL – not for suppliers · Order: ${order.client} PO No. ${order.poNumber}`, revisionLine: 'IND-2-2', plan: { lines, patterns: [] }, settings: S, sections: SEC, bom: [] });
-  assert.ok(clientLeaks(workbookText(internal), Object.values(order)).length > 0);
+  // The internal workbook is tracked by the indent no. only (Puja 11-12-2026): no party name / PO no. either.
+  const internal = buildIndentWorkbook({ orderLine: internalIndentLine('IND-2-2'), revisionLine: 'IND-2-2', plan: { lines, patterns: [] }, settings: S, sections: SEC, bom: [] });
+  assert.deepEqual(clientLeaks(workbookText(internal), Object.values(order)), []);
+  assert.ok(workbookText(internal).includes('Tracked by indent no. IND-2-2'));
 });
