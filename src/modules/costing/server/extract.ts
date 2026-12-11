@@ -75,7 +75,21 @@ const VISION_MODELS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/
  * 11-12-2026 ("AI extraction failed" – Groq down): Claude reads first, inside the USD per-run cap
  * (src/lib/ai/runBudget.ts); Groq only when Claude is not configured or fails.
  */
+/** The AI's own reason when it returns no lines (shown to the user instead of a bare "no piece list"). */
+let lastAiNote: string | null = null;
+
+const TAKEOFF = `
+IMPORTANT – this screen needs a take-off even when the drawing has no BOM table:
+- Look at every view (plan, elevation, sections, details) and the GTP / particulars table on the page images.
+- List each steel member type you can see (post / pillar / column, belting / tie flats, gate frame and infill bars,
+  mesh panel, clamps / cleats, base plates, bolts & nuts) with its section from the GTP or the view callouts.
+- lengthMm from the dimensions on the views (add stacked dimensions); qtyPerSet by counting in the plan / elevation.
+  Only these two may be null when really not shown – the line is still listed.
+- Add "note": one sentence on what the drawing is and anything you could not read.
+Answer: {"lines":[...],"note":"..."}`;
+
 async function claudeFirst(text: string | null, images: string[], fileName: string): Promise<string | null> {
+  lastAiNote = null;
   const { claudeConfigured, claudeJson, claudeRunSettings } = await import('@/lib/ai/claudeRead');
   if (!claudeConfigured()) return null;
   const { RunBudget } = await import('@/lib/ai/runBudget');
@@ -87,13 +101,15 @@ async function claudeFirst(text: string | null, images: string[], fileName: stri
     });
     const r = await claudeJson<unknown>({
       files,
-      system: SYSTEM,
+      system: SYSTEM + TAKEOFF,
       prompt: `${text ? `Drawing file: ${fileName}\nText extracted from the drawing (layout may be broken; rows of the BOM table are usually on one line):\n\n${text}\n\n` : ''}Read the bill of materials / piece list of this drawing (${fileName})${files.length ? ' – the page images are attached' : ''}. Answer with the JSON only.`,
       budget: new RunBudget(st.capUsd),
       model: st.model,
       purpose: 'costing_bom_extract',
-      effort: 'low',
+      effort: 'medium',
     });
+    const d = r.data as { lines?: unknown[]; note?: unknown };
+    lastAiNote = typeof d?.note === 'string' ? d.note.slice(0, 400) : null;
     return JSON.stringify(r.data);
   } catch (e) {
     console.warn(`[costing] Claude extraction failed: ${(e as Error).message?.slice(0, 300)}`);
@@ -137,6 +153,6 @@ export async function extractWithAi(input: { text?: string; images?: string[]; f
     how = `from ${images.length} page image(s) (scanned drawing)`;
   } else throw new UserError('The PDF has no readable text or images.');
   const lines = cleanLines(parseAiLines(reply));
-  if (lines.length === 0) throw new UserError('The AI found no piece list on this drawing. Upload the BOM as xlsx, or pick an approved drawing, or enter the lines.');
+  if (lines.length === 0) throw new UserError(`The AI found no piece list on this drawing${lastAiNote ? ` (AI: ${lastAiNote})` : ''}. Upload the BOM as xlsx, or pick an approved drawing, or enter the lines.`);
   return { lines, note: `Extracted by AI ${how}: ${lines.length} line(s). Check every line against the drawing before confirming.` };
 }
