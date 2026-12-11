@@ -160,7 +160,7 @@ export async function perMarkSheetsForOrder(orderId: number, user: PerMarkUser, 
     const r = rows[0];
     const piece = pieceById.get(r.pieceId);
     const category = String(((piece?.raw ?? {}) as Record<string, unknown>).Category ?? '');
-    if (isBoughtOutLine({ markNo: piece?.markNo ?? r.markNo, section: r.section, totalWtKg: r.totalWtKg, category })) continue;
+    if (isBoughtOutLine({ markNo: piece?.markNo ?? r.markNo, section: r.section, totalWtKg: r.totalWtKg, category, fabOverride: piece?.raw })) continue;
     const dmark = norm(r.approved?.mark ?? mk);
     const cur = current.get(`${orderId}|${mk}`) ?? current.get(`${orderId}|${dmark}`);
     if (!cur) continue; // no drawing at all: the normal generator makes it

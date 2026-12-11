@@ -340,7 +340,7 @@ async function ldFor(orderIds: number[], fcs: Map<number, { forecast: string }>)
     prisma.ldEvent.findMany({ where: { orderId: { in: orderIds }, deletedAt: null }, orderBy: { eventDate: 'asc' } }),
     prisma.$queryRaw<{ order_id: number; disp: number | null; bom: number | null }[]>(sql`
       SELECT o.id AS order_id, (SELECT sum(d.wt_kg) FROM dispatches d WHERE d.order_id = o.id)::float AS disp,
-        (SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.order_id = o.id)::float AS bom
+        (SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.order_id = o.id AND NOT p.scope_removed AND NOT p.client_supply)::float AS bom
       FROM orders o WHERE o.id IN (${orderIds.length ? Prisma.join(orderIds) : sql`NULL`})`),
   ]);
   const sBy = new Map(setups.map((x) => [x.orderId, x]));

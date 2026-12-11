@@ -106,7 +106,7 @@ async function load(): Promise<UnbilledData> {
       prisma.$queryRaw<{ id: number; d: Date; kg: number | null; vehicle: string | null; invoice_no: string | null; order_id: number; party: string | null; po: string; rate: number | null; items: string | null }[]>(sql`
         SELECT x.id, x.dispatch_date AS d, x.wt_kg::float AS kg, x.vehicle_no AS vehicle, x.invoice_no, x.order_id,
           coalesce(nullif(o.client, ''), dp.party_name) AS party, o.po_number AS po,
-          (coalesce(o.basic_value, o.contract_value) / nullif((SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.order_id = o.id), 0))::float AS rate,
+          (coalesce(o.basic_value, o.contract_value) / nullif((SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.order_id = o.id AND NOT p.scope_removed AND NOT p.client_supply), 0))::float AS rate,
           (SELECT string_agg(DISTINCT coalesce(pl.description, ''), ' | ') FROM order_po_lines pl WHERE pl.order_id = o.id) AS items
         FROM dispatches x JOIN orders o ON o.id = x.order_id LEFT JOIN "docket-party-name" dp ON dp.id = o.docket_id
         WHERE x.wt_kg > 0`),

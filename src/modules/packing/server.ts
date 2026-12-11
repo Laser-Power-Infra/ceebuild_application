@@ -129,6 +129,12 @@ export async function createPackingList(input: Record<string, unknown>, user: Au
   const zincPct = await orderZincPct(orderId);
   const lines = buildPackingLines(src, zincPct);
   const listNo = await nextListNo(orderId, order.poNumber);
+  // Rule 225: client / other party supply rows of the BOM are named on the list (never packed / weighed by us).
+  const bomUp = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  const clientRows = bomUp ? await prisma.bomPiece.findMany({ where: { uploadId: bomUp.id, clientSupply: true, scopeRemoved: false }, orderBy: { rowNo: 'asc' }, select: { markNo: true, partNo: true, description: true, totalQty: true } }) : [];
+  const clientNote = clientRows.length
+    ? `Client supply – not supplied by us: ${clientRows.map((r) => `${[r.partNo, r.markNo].filter((x, i, a) => x && a.indexOf(x) === i).join(' / ') || '–'}${r.description ? ` ${r.description}` : ''}${r.totalQty ? ` × ${num(r.totalQty)}` : ''}`).join('; ')}`.slice(0, 1500)
+    : null;
   const pl = await prisma.packingList.create({
     data: {
       listNo,
@@ -136,7 +142,7 @@ export async function createPackingList(input: Record<string, unknown>, user: Au
       sourceType: source,
       ...link,
       zincPct,
-      remarks: zincPct === null ? 'Galvanised kg: no measured zinc % on the order yet – enter the zinc % on the list.' : null,
+      remarks: [zincPct === null ? 'Galvanised kg: no measured zinc % on the order yet – enter the zinc % on the list.' : null, clientNote].filter(Boolean).join(' · ') || null,
       createdById: user.id,
       createdByName: user.name,
       lines: { create: lines.map((l) => ({ slNo: l.slNo, partNo: l.partNo ?? null, markNo: l.markNo, drawingNo: l.drawingNo ?? null, section: l.section ?? null, lengthMm: l.lengthMm ?? null, pieces: l.pieces, unitWtKg: l.unitWtKg ?? null, blackKg: l.blackKg, galvKg: l.galvKg, bundleNo: l.bundleNo })) },

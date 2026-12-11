@@ -568,6 +568,17 @@ model BomPiece {
   supplyConfirmRef   String?   @map("supply_confirm_ref")
   supplyConfirmedBy  String?   @map("supply_confirmed_by")
   supplyConfirmedAt  DateTime? @map("supply_confirmed_at")
+  // Rule 225 (Puja 11-12-2026, src/lib/bom/scope.ts): removed – not in PO scope (stays listed on the BOM tab, out of every
+  // plan / indent / drawing / dispatch list; Restore puts it back) and client / other party supply (on the BOM / AD /
+  // packing as "Client supply", never indented, produced or dispatched by us). Last change in scope_*; history in
+  // bom_line_fixes. The Bought-out <-> Fabricated switch is raw.fabOverride (src/lib/bom/fabOverride.ts).
+  scopeRemoved       Boolean   @default(false) @map("scope_removed")
+  clientSupply       Boolean   @default(false) @map("client_supply")
+  scopeNote          String?   @map("scope_note")
+  scopeByName        String?   @map("scope_by_name")
+  scopeAt            DateTime? @map("scope_at") @db.Timestamptz(6)
+  // "Scope check – not in PO BOQ: …" set when the BOM is read in (amber, never a block); null = found / not checked.
+  scopeCheck         String?   @map("scope_check")
 
   @@index([uploadId])
   @@index([orderId, markNo])
@@ -9813,7 +9824,8 @@ model BomLineFix {
   id          Int      @id @default(autoincrement())
   orderId     Int      @map("order_id")
   bomPieceId  Int      @map("bom_piece_id")
-  // FIX | BOM_RIGHT | DRAWING_RIGHT
+  // FIX | BOM_RIGHT | DRAWING_RIGHT; BOM row scope (rule 225): SCOPE_REMOVE | SCOPE_RESTORE | FAB_SWITCH | CLIENT_SUPPLY |
+  // CLIENT_SUPPLY_OFF | SCOPE_CARRY (decision carried to a new BOM version)
   kind        String
   before      Json?
   after       Json?

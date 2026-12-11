@@ -102,8 +102,8 @@ async function loadOrder(orderId: number) {
 async function loadOrderFacts(db: Db, orderId: number) {
   const upload = await db.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   const pieces = upload
-    ? await db.bomPiece.findMany({
-        where: { uploadId: upload.id },
+    ? await db.bomPiece.findMany({ // rule 225: removed / client-supply rows are never called for inspection
+        where: { uploadId: upload.id, scopeRemoved: false, clientSupply: false },
         orderBy: { rowNo: 'asc' },
         select: { markNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, unitWtKg: true, kgPerM: true, totalWtKg: true, raw: true },
       })

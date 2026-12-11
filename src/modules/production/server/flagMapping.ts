@@ -50,7 +50,7 @@ async function candidateLines(): Promise<CandidateLine[]> {
            p.total_qty::float AS "totalQty", coalesce(c.pcs, 0) AS cut
     FROM orders o
     JOIN up ON up.order_id = o.id
-    JOIN bom_pieces p ON p.upload_id = up.id AND nullif(btrim(p.mark_no), '') IS NOT NULL
+    JOIN bom_pieces p ON p.upload_id = up.id AND nullif(btrim(p.mark_no), '') IS NOT NULL AND NOT p.scope_removed AND NOT p.client_supply
     LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
     LEFT JOIN cut c ON c.order_id = o.id AND c.mark = upper(btrim(p.mark_no))
     WHERE o.cancel_status IS NULL`);

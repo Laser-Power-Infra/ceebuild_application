@@ -69,7 +69,8 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
   const empty: OrderMapping = { orderId, bomUploadId: null, bomStatus: null, indent: null, rows: [], items: [], totals: { lines: 0, blocking: 0, missing: 0, mismatched: 0, validated: 0, pending: 0 } };
   if (!upload) return empty;
 
-  const pieces = await db.bomPiece.findMany({ where: { uploadId: upload.id }, orderBy: { rowNo: 'asc' } });
+  // Rule 225: rows removed (not in PO scope) or client / other party supply need no drawing, indent or mapping.
+  const pieces = await db.bomPiece.findMany({ where: { uploadId: upload.id, scopeRemoved: false, clientSupply: false }, orderBy: { rowNo: 'asc' } });
 
   // Item BOMs of the docket (quotation) and the lines the pieces were copied from.
   const raws = pieces.map((p) => (p.raw ?? {}) as Record<string, unknown>);

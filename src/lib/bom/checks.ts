@@ -1,6 +1,7 @@
 // BOM check gate (A15 step 1). Pure: works on piece values plus the section master.
 import { saleItemOfRaw } from './saleItems';
 import { NO_ACCEPTANCES, blankQtyText, fractionalAcceptKey, fractionalText, markLengthAcceptKey, sectionAcceptKey, type BomAcceptances } from './flagAccept';
+import { fabOverrideOf } from './fabOverride';
 
 export interface CheckPiece {
   markNo: string | null;
@@ -22,6 +23,9 @@ export interface CheckPiece {
  */
 export function isBoughtOut(raw: unknown): boolean {
   if (!raw || typeof raw !== 'object') return false;
+  // Rule 225: the Bought-out <-> Fabricated switch on the BOM row (raw.fabOverride) wins over the Category column.
+  const o = fabOverrideOf(raw);
+  if (o) return o === 'BOUGHT_OUT';
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (/^(category|type|item ?type|kind)$/i.test(k.trim()) && /bought|non[- ]?fab|^bo$/i.test(String(v ?? '').trim())) return true;
   }
@@ -33,6 +37,8 @@ export function isBoughtOut(raw: unknown): boolean {
  * (Puja 09-12-2026, src/lib/bom/saleItems.ts – badge in raw). No RM, indent, cutting, plan or production.
  */
 export function isNotFabricated(raw: unknown): boolean {
+  const o = fabOverrideOf(raw);
+  if (o) return o === 'BOUGHT_OUT';
   return isBoughtOut(raw) || saleItemOfRaw(raw) !== null;
 }
 

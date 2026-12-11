@@ -66,7 +66,7 @@ async function orderHead(db: Db, orderId: number) {
 export async function bomLines(db: Db, orderId: number): Promise<{ uploadId: number | null; status: string | null; lines: BomLine[] }> {
   const up = await db.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
   if (!up) return { uploadId: null, status: null, lines: [] };
-  const rows = await db.bomPiece.findMany({ where: { uploadId: up.id }, orderBy: { rowNo: 'asc' } });
+  const rows = await db.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false, clientSupply: false }, orderBy: { rowNo: 'asc' } });
   return {
     uploadId: up.id,
     status: up.status,

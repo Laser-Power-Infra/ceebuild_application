@@ -14,6 +14,7 @@ import { EDITABLE_PIECE_FIELDS, type EditablePieceField } from '../columns';
 import { activeAcceptances, loadAcceptances } from './acceptances';
 import { confirmBomDecision } from '@/lib/bom/flagAccept';
 import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
+import { afterBomRead } from '@/lib/bom/scopeDb';
 
 const sql = Prisma.sql;
 type Tx = Prisma.TransactionClient;
@@ -133,13 +134,16 @@ export async function importBom(
           ...flags[i],
         })),
       });
+      // Rule 225: row decisions of the previous version carried over + scope check against the PO's BOQ (amber flag).
+      const scope = await afterBomRead(tx, upload.id, user);
+      if (scope.carried) await recheckUpload(tx, upload.id);
       await tx.editLog.create({
         data: {
           tableName: 'bom_uploads',
           recordId: upload.id,
           fieldName: 'ALL_FIELDS',
           oldValue: 'NONE (New Record)',
-          newValue: JSON.stringify({ orderId, poNumber: order.poNumber, fileName: file.name, sheet: preview.sheetName, rows: pieces.length, map }),
+          newValue: JSON.stringify({ orderId, poNumber: order.poNumber, fileName: file.name, sheet: preview.sheetName, rows: pieces.length, map, scope }),
           ...auditUser(user),
         },
       });
@@ -156,7 +160,9 @@ export async function importBom(
 /** One upload's rows as checkPieces reads them (numbers, raw kept for bought-out / sale items). */
 export async function checkRows(tx: Tx | typeof prisma, uploadId: number) {
   const rows = await tx.bomPiece.findMany({
-    where: { uploadId },
+    // Rule 225: a row removed (not in PO scope) is not checked – its flags are not open issues and its length never
+    // makes a mark-length clash with the rows that stay.
+    where: { uploadId, scopeRemoved: false },
     select: { id: true, orderId: true, rowNo: true, markNo: true, section: true, description: true, sectionKey: true, lengthMm: true, qtyPerSet: true, sets: true, totalQty: true, kgPerM: true, unitWtKg: true, raw: true, flagMarkLength: true, flagBlankQty: true, flagKgm: true, flagFractionalSets: true, flagSection: true },
     orderBy: { id: 'asc' },
   });
@@ -330,7 +336,7 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser)
     const [{ flagged, blank }] = await tx.$queryRaw<{ flagged: number; blank: number }[]>(sql`SELECT
         count(*) FILTER (WHERE flag_mark_length OR flag_blank_qty OR flag_kgm OR flag_fractional_sets OR flag_section)::int AS flagged,
         count(*) FILTER (WHERE flag_blank_qty)::int AS blank
-      FROM bom_pieces WHERE upload_id = ${uploadId}`);
+      FROM bom_pieces WHERE upload_id = ${uploadId} AND NOT scope_removed`); // rule 225: a removed row is not checked
     const overrideNote = note.trim().slice(0, 1000);
     const decision = confirmBomDecision({ open: { rows: flagged, blankQty: blank }, admin: isAdminRole(user.role), note: overrideNote });
     if (!decision.ok) throw new UserError(decision.error);

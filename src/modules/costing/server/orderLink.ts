@@ -2,6 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { checkPieces, type SectionStd } from '@/lib/bom/checks';
+import { afterBomRead } from '@/lib/bom/scopeDb';
 import { tagSalePieces } from '@/lib/bom/saleItems';
 import { loadSaleItemRules } from '@/modules/bom/server/saleItems';
 
@@ -100,13 +101,16 @@ export async function copyQuotationBomToOrder(tx: Tx, orderId: number, itemIds: 
     },
   });
   await tx.bomPiece.createMany({ data: pieces.map((p, i) => ({ ...p, uploadId: upload.id, orderId, ...flags[i] })) });
+  // Rule 225: decisions of the previous BOM carried over + scope check against the PO's BOQ (amber, never a block).
+  const scope = await afterBomRead(tx, upload.id, user);
+  if (scope.carried) await (await import('@/modules/bom/server/mutations')).recheckUpload(tx, upload.id);
   await tx.editLog.create({
     data: {
       tableName: 'bom_uploads',
       recordId: upload.id,
       fieldName: 'ALL_FIELDS',
       oldValue: 'NONE (New Record)',
-      newValue: JSON.stringify({ orderId, source: 'QUOTATION', rows: pieces.length, itemBoms: used, saleItems: tagged.lines.map((l) => l.markNo ?? l.description) }),
+      newValue: JSON.stringify({ orderId, source: 'QUOTATION', rows: pieces.length, itemBoms: used, saleItems: tagged.lines.map((l) => l.markNo ?? l.description), scope }),
       ...auditUser(user),
     },
   });

@@ -510,6 +510,8 @@ async function writeTallyBom(
       ...flags[i], issues: [x.issues, flags[i].issues].filter(Boolean).join('; '),
     })),
   });
+  // Rule 225: decisions of the previous BOM carried over + scope check against the PO's BOQ (amber, never a block).
+  await (await import('@/lib/bom/scopeDb')).afterBomRead(tx, up.id, user);
   await tx.editLog.create({ data: { tableName: 'bom_uploads', recordId: up.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ orderId: p.id, poNumber: p.po, source: TALLY_BOM_SOURCE, pieces: pieces.length, status: DRAFT_BOM_STATUS, job: 'BOM_BACKFILL_0612' }), userId: user.id, userName: user.name } });
   return up.id;
 }

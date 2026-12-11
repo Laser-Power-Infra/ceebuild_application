@@ -12,6 +12,8 @@ import { fileLink } from '@/lib/drawingmap/links';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { drawingKey, norm } from '@/lib/drawingmap/mapping';
 import { approvedByLetter } from '@/lib/drawingmap/approvedRef';
+import { fabOverrideOf } from '@/lib/bom/fabOverride';
+import { CLIENT_SUPPLY_TEXT } from '@/lib/bom/scope';
 import {
   AD_INDEX,
   BOUGHT_OUT_PREFIXES,
@@ -120,11 +122,15 @@ async function cropJpeg(sharp: Sharp, img: Uint8Array, box: { x: number; y: numb
 async function currentPieces(orderId: number) {
   const upload = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   if (!upload) return [];
-  return prisma.bomPiece.findMany({ where: { uploadId: upload.id }, orderBy: { rowNo: 'asc' } });
+  // Rule 225: rows removed (not in PO scope) are not on the assembly drawings; client-supply rows stay, marked.
+  return prisma.bomPiece.findMany({ where: { uploadId: upload.id, scopeRemoved: false }, orderBy: { rowNo: 'asc' } });
 }
 type Piece = Awaited<ReturnType<typeof currentPieces>>[number];
 
 const isBoughtOut = (p: Piece) => {
+  // Rule 225: the Bought-out <-> Fabricated switch on the BOM row wins (JB-3 post made here = a part).
+  const o = fabOverrideOf(p.raw);
+  if (o) return o === 'BOUGHT_OUT';
   const pre = prefixOfMark(p.markNo);
   const raw = (p.raw ?? {}) as Record<string, unknown>;
   return (pre !== null && (BOUGHT_OUT_PREFIXES as readonly string[]).includes(pre)) || /BOUGHT|FASTENER|NUT|BOLT/i.test(String(raw.Category ?? '')) || (!p.section && !num(p.totalWtKg));
@@ -141,7 +147,8 @@ function adLine(p: Piece): AdLine {
   return {
     pieceId: p.id,
     partNo: p.partNo ?? partNoOf(p.assemblyPrefix, p.markNo) ?? String(p.markNo ?? `row ${p.rowNo}`),
-    description: p.description,
+    // Rule 225: a client / other party supply line stays on the drawing, marked (we do not supply it).
+    description: p.clientSupply ? `${CLIENT_SUPPLY_TEXT} – ${p.description ?? ''}`.replace(/ – $/, '') : p.description,
     section: p.section,
     lengthMm: p.lengthMm,
     totalQty: qty,

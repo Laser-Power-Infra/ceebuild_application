@@ -23,7 +23,7 @@ const asUnit = (u: unknown): SaleUnit => (String(u ?? '').toUpperCase() === 'SET
 export async function saleBomMarksOfOrder(orderId: number, db: Db = prisma): Promise<Map<string, SaleBomMark>> {
   const up = await db.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   if (!up) return new Map();
-  const pieces = await db.bomPiece.findMany({ where: { uploadId: up.id }, orderBy: { rowNo: 'asc' }, select: { markNo: true, section: true, lengthMm: true, totalQty: true, unitWtKg: true, raw: true } });
+  const pieces = await db.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false, clientSupply: false }, orderBy: { rowNo: 'asc' }, select: { markNo: true, section: true, lengthMm: true, totalQty: true, unitWtKg: true, raw: true } });
   const out = new Map<string, SaleBomMark>();
   for (const p of pieces) {
     const tag = saleItemOfRaw(p.raw);
@@ -47,7 +47,7 @@ export async function saleMarksOfOrders(orderIds: number[], db: Db = prisma): Pr
       SELECT u.order_id, upper(btrim(p.mark_no)) AS mark, p.raw->>${SALE_ITEM_RAW_KEY} AS tag
       FROM bom_pieces p JOIN bom_uploads u ON u.id = p.upload_id
       WHERE u.id IN (SELECT max(id) FROM bom_uploads WHERE order_id IN (${Prisma.join(ids)}) GROUP BY order_id)
-        AND btrim(coalesce(p.mark_no, '')) <> '' AND btrim(coalesce(p.raw->>${SALE_ITEM_RAW_KEY}, '')) <> ''`)
+        AND btrim(coalesce(p.mark_no, '')) <> '' AND btrim(coalesce(p.raw->>${SALE_ITEM_RAW_KEY}, '')) <> '' AND NOT p.scope_removed AND NOT p.client_supply`)
     .catch(() => []);
   for (const r of rows) {
     const m = out.get(Number(r.order_id)) ?? new Map<string, string>();

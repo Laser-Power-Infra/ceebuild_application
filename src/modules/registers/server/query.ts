@@ -223,7 +223,7 @@ export async function registerOptions(orderId: number) {
     latest
       ? prisma.$queryRaw<{ mark: string; qty: number; partNo: string | null; hold: boolean }[]>(sql`SELECT mark_no AS mark, coalesce(sum(total_qty), 0)::float AS qty,
           max(nullif(btrim(part_no), '')) AS "partNo", bool_and(supply_hold) AS hold
-          FROM bom_pieces WHERE upload_id = ${latest.id} AND coalesce(mark_no, '') <> '' GROUP BY mark_no ORDER BY mark_no LIMIT 2000`)
+          FROM bom_pieces WHERE upload_id = ${latest.id} AND coalesce(mark_no, '') <> '' AND NOT scope_removed AND NOT client_supply GROUP BY mark_no ORDER BY mark_no LIMIT 2000`)
       : Promise.resolve([]),
     prisma.dispatchInstruction.findMany({ where: { orderId }, orderBy: { diDate: 'desc' }, select: { id: true, diNo: true } }),
     prisma.$queryRaw<{ id: number; label: string; wtKg: number | null }[]>(sql`SELECT d.id,

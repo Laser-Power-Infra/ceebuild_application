@@ -43,7 +43,7 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
 
   const pieces = ind.bomUploadId
     ? await prisma.bomPiece.findMany({
-        where: { uploadId: ind.bomUploadId },
+        where: { uploadId: ind.bomUploadId, scopeRemoved: false, clientSupply: false },
         orderBy: { rowNo: 'asc' },
         select: { rowNo: true, markNo: true, description: true, sectionKey: true, lengthMm: true, totalQty: true },
       })

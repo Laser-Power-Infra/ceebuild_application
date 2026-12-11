@@ -104,7 +104,7 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
   ]);
   const uploadIds = uploads.map((u) => u._max.id).filter((x): x is number => x !== null);
   const [pieces, lots, pulls, entries, challans, dispatches, invoices, orderedLines, reworkCosts, reworkItemCosts] = await Promise.all([
-    prisma.bomPiece.findMany({ where: { uploadId: { in: uploadIds } }, select: { orderId: true, sectionKey: true, markNo: true, totalQty: true, totalWtKg: true } }),
+    prisma.bomPiece.findMany({ where: { uploadId: { in: uploadIds }, scopeRemoved: false, clientSupply: false }, select: { orderId: true, sectionKey: true, markNo: true, totalQty: true, totalWtKg: true } }),
     prisma.rmReceiptLot.findMany({
       where: { receipt: { orderId: { in: orderIds } } },
       select: { id: true, sectionKey: true, decision: true, wtKg: true, measuredLengthMm: true, nos: true, debitAmount: true, receipt: { select: { orderId: true, receiptNo: true, receiptDate: true, invoiceRate: true, indentId: true } } },

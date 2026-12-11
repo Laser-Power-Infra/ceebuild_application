@@ -319,7 +319,7 @@ async function loadOrderPlan(orderId: number): Promise<OrderPlan> {
     q<{ mark: string; pcs: number }>(prisma, `SELECT mark_no AS mark, coalesce(sum(pieces), 0)::int AS pcs FROM production_entries WHERE order_id = $1 AND operation = ANY($2::text[]) GROUP BY 1`, orderId, CUT_OPS),
     q<{ mark: string | null; total_qty: unknown; qty_per_set: unknown; sets: unknown; supply_hold: boolean | null }>(
       prisma,
-      `SELECT p.mark_no AS mark, p.total_qty, p.qty_per_set, p.sets, p.supply_hold FROM bom_pieces p WHERE p.upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = $1)`,
+      `SELECT p.mark_no AS mark, p.total_qty, p.qty_per_set, p.sets, p.supply_hold FROM bom_pieces p WHERE p.upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = $1) AND NOT p.scope_removed AND NOT p.client_supply`,
       orderId,
     ),
     q<{ mark: string; pcs: number }>(prisma, `SELECT mark_no AS mark, coalesce(sum(pcs), 0)::int AS pcs FROM stock_allocations WHERE order_id = $1 AND status = 'APPROVED' AND source_kind = 'CUT_PIECE' GROUP BY 1`, orderId),

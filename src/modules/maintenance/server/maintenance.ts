@@ -54,6 +54,7 @@ import { ASSEMBLY_ANNEX_INPUT_HELP, ASSEMBLY_ANNEX_LABEL, runAssemblyAnnex1012 }
 import { MAP_UNMAPPED_INPUT_HELP, MAP_UNMAPPED_LABEL, runMapUnmapped1012 } from './jobMapUnmapped1012';
 import { HOLES_CAPTURE_INPUT_HELP, HOLES_CAPTURE_LABEL, runHolesCapture1012 } from './jobHolesCapture1012';
 import { WELD_ROUTE_INPUT_HELP, WELD_ROUTE_LABEL, runWeldRoute1012, undoWeldRoute } from './jobWeldRoute1012';
+import { BOM_SCOPE_INPUT_HELP, BOM_SCOPE_LABEL, runBomScope1112, undoBomScope } from './jobBomScope1112';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -195,6 +196,9 @@ export const JOBS = {
     input: WELD_ROUTE_INPUT_HELP,
     backup: ['mark_route_override', 'production_card_line', 'card_operation'],
   },
+  // Rule 225 (Puja 11-12-2026): BOM rows removed – not in PO scope / Bought-out ↔ Fabricated / client supply without
+  // reopening the ✓ Correct BOM (first use LCC PO 42008150 / CEE-000523); needs migration 20261218103000_bom_row_scope.
+  BOM_SCOPE_1112: { label: BOM_SCOPE_LABEL, files: [] as string[], run: runBomScope1112, tag: 'bom-scope-1112', input: BOM_SCOPE_INPUT_HELP, backup: ['bom_pieces', 'bom_line_fixes'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -925,6 +929,8 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       }
       // Welding on the route (WELD_ROUTE_1012, rule 221): routes, card-line routes and card operations of the run back.
       if (r.job === 'WELD_ROUTE_1012') done.push(await undoWeldRoute(c, r.run_user, bk));
+      // BOM row scope (BOM_SCOPE_1112, rule 225): rows back from the run's copy, the run's history rows deleted.
+      if (r.job === 'BOM_SCOPE_1112') done.push(await undoBomScope(c, r.run_user, bk));
       // Stage entry re-booking (STAGE_REBOOK_1012): its correction entries + scrap re-split rows go (their order / mark
       // bookings with the production_entries delete below); line / card status and OVERRUN flags back from the run's copy.
       if (r.job === 'STAGE_REBOOK_1012') {

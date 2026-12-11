@@ -178,7 +178,7 @@ export async function runPartDrawingCopy(ctx: JobCtx): Promise<JobReport> {
     const tRow = tRows[0];
     const piece = tPieceById.get(tRow.pieceId);
     const category = String(((piece?.raw ?? {}) as Record<string, unknown>).Category ?? '');
-    if (isBoughtOutLine({ markNo: piece?.markNo ?? tRow.markNo, section: tRow.section, totalWtKg: tRow.totalWtKg, category })) {
+    if (isBoughtOutLine({ markNo: piece?.markNo ?? tRow.markNo, section: tRow.section, totalWtKg: tRow.totalWtKg, category, fabOverride: piece?.raw })) {
       boughtOut++;
       continue;
     }

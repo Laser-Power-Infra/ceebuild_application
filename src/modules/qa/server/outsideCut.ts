@@ -105,7 +105,7 @@ async function pendingJobWorkIn(db: Db, orderIds: number[]): Promise<PendingIn[]
 async function markFacts(orderId: number) {
   const [bom, sent] = await Promise.all([
     prisma.$queryRaw<{ mark: string; qty: number; wt: number | null }[]>(sql`SELECT upper(btrim(p.mark_no)) AS mark, coalesce(sum(p.total_qty), 0)::float AS qty, max(p.unit_wt_kg)::float AS wt
-      FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${orderId}) AND btrim(coalesce(p.mark_no, '')) <> '' GROUP BY 1`),
+      FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${orderId}) AND btrim(coalesce(p.mark_no, '')) <> '' AND NOT p.scope_removed AND NOT p.client_supply GROUP BY 1`),
     prisma.$queryRaw<{ mark: string; pcs: number }[]>(sql`SELECT upper(btrim(l.mark_no)) AS mark, sum(l.pieces)::int AS pcs
       FROM galv_challan_lines l JOIN galv_challans c ON c.id = l.challan_id WHERE c.order_id = ${orderId} AND c.direction = 'OUT' GROUP BY 1`),
   ]);

@@ -96,7 +96,7 @@ export async function orderQaFlags(db: Db, orderId: number) {
     orderLots(db, orderId),
     db.orderQap.findUnique({ where: { orderId }, select: { id: true } }),
     db.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM bom_pieces p
-      WHERE p.upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = ${orderId})
+      WHERE p.upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = ${orderId}) AND NOT p.scope_removed AND NOT p.client_supply
         AND (coalesce(p.section, '') ~* ${FASTENER_SQL} OR coalesce(p.description, '') ~* ${FASTENER_SQL})`),
     instrumentFacts(db),
   ]);

@@ -73,7 +73,7 @@ async function approvedSubstitution(orderId: number | null, p: Record<string, un
   if (!marks.length) return { note: String(p.substitutionApproved), askedPcs: 0, openPcs: 0 };
   const bom = await prisma.$queryRawUnsafe<{ mark: string; qty: unknown }[]>(
     `SELECT regexp_replace(upper(p.mark_no), '[^A-Z0-9.]', '', 'g') AS mark, sum(coalesce(p.total_qty, p.qty_per_set * coalesce(p.sets, 1)))::float AS qty
-       FROM bom_pieces p WHERE p.upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = $1) AND regexp_replace(upper(p.mark_no), '[^A-Z0-9.]', '', 'g') = ANY($2::text[]) GROUP BY 1`,
+       FROM bom_pieces p WHERE p.upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = $1) AND NOT p.scope_removed AND NOT p.client_supply AND regexp_replace(upper(p.mark_no), '[^A-Z0-9.]', '', 'g') = ANY($2::text[]) GROUP BY 1`,
     orderId,
     marks,
   );

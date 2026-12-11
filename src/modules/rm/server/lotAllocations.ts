@@ -71,7 +71,7 @@ async function openDemand(keys: string[], lotIds: number[]): Promise<{ demand: A
     JOIN bom_uploads u ON u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = o.id) AND u.status = 'CORRECT'
     JOIN bom_pieces p ON p.upload_id = u.id
     LEFT JOIN section_master s ON s.section_key = p.section_key
-    WHERE o.cancel_status IS NULL AND p.section_key IN (${Prisma.join(keys)}) AND p.length_mm > 0 AND p.total_qty > 0 AND NOT p.supply_hold AND (p.raw ->> 'Sale item') IS NULL
+    WHERE o.cancel_status IS NULL AND p.section_key IN (${Prisma.join(keys)}) AND p.length_mm > 0 AND p.total_qty > 0 AND NOT p.supply_hold AND (p.raw ->> 'Sale item') IS NULL AND NOT p.scope_removed AND NOT p.client_supply AND coalesce(p.raw ->> 'fabOverride', '') <> 'BOUGHT_OUT'
     GROUP BY o.id, p.section_key, o.delivery_due`);
   const orderIds = [...new Set(bom.map((b) => b.order_id))];
   if (!orderIds.length) return { demand: [], correct: new Set() };

@@ -95,7 +95,7 @@ export function flagsSql(cfg: PlanSettingsValues): Prisma.Sql {
                 ELSE round(coalesce(dw.wt, 0) / 1000, 2) || ' of ' || round(bw.wt / 1000, 2) || ' MT dispatched.' END,
          o.delivery_due, 'dispatch'
   FROM orders o
-  LEFT JOIN LATERAL (SELECT sum(p.total_wt_kg) AS wt FROM bom_pieces p WHERE p.upload_id = ${LATEST_UPLOAD}) bw ON TRUE
+  LEFT JOIN LATERAL (SELECT sum(p.total_wt_kg) AS wt FROM bom_pieces p WHERE p.upload_id = ${LATEST_UPLOAD} AND NOT p.scope_removed AND NOT p.client_supply) bw ON TRUE
   LEFT JOIN LATERAL (SELECT sum(d.wt_kg) AS wt FROM dispatches d WHERE d.order_id = o.id) dw ON TRUE
   WHERE o.delivery_due < CURRENT_DATE AND (coalesce(bw.wt, 0) = 0 OR coalesce(dw.wt, 0) < bw.wt)
 
@@ -199,7 +199,7 @@ function inspectionFlagsSql(): Prisma.Sql {
              - (SELECT coalesce(sum(i.pieces_cleared), 0) FROM inspections i
                 WHERE i.order_id = o.id AND NOT EXISTS (SELECT 1 FROM inspection_calls c WHERE c.inspection_id = i.id)), 0)::int AS avail
     FROM (SELECT upper(p.mark_no) AS mark, sum(coalesce(p.total_qty, 0)) AS bom_qty FROM bom_pieces p
-          WHERE p.upload_id = ${LATEST_UPLOAD} AND coalesce(p.mark_no, '') <> '' GROUP BY 1) m
+          WHERE p.upload_id = ${LATEST_UPLOAD} AND coalesce(p.mark_no, '') <> '' AND NOT p.scope_removed AND NOT p.client_supply GROUP BY 1) m
     LEFT JOIN LATERAL (
       SELECT coalesce(max(ss.acc) FILTER (WHERE ss.fin), max(ss.acc)) AS acc
       FROM (SELECT s.stage ILIKE 'final%' AS fin, sum(s.pieces_accepted) AS acc FROM stage_inspections s
@@ -256,7 +256,7 @@ function inspectionFlagsSql(): Prisma.Sql {
   SELECT r.order_id, 'PARTS_TO_VALIDATE', 'medium', 'Part list to validate (production)',
          count(*)::int || ' BOM line(s) behind draft indent ' || r.indent_no || ' not yet validated by production.',
          r.created_at::date, 'mapping'
-  FROM rm_indents r JOIN bom_pieces p ON p.upload_id = r.bom_upload_id
+  FROM rm_indents r JOIN bom_pieces p ON p.upload_id = r.bom_upload_id AND NOT p.scope_removed AND NOT p.client_supply
   WHERE r.id = (SELECT max(x.id) FROM rm_indents x WHERE x.order_id = r.order_id AND x.status = 'DRAFT' AND x.kind = 'PRIMARY')
     AND NOT EXISTS (SELECT 1 FROM part_validations v WHERE v.bom_piece_id = p.id)
   GROUP BY r.order_id, r.indent_no, r.created_at

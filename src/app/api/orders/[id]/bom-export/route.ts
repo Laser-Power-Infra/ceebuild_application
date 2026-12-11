@@ -23,7 +23,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     return new NextResponse('This order has no BOM yet.', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
   const pieces = await prisma.bomPiece.findMany({ where: { uploadId: upload.id }, orderBy: { rowNo: 'asc' } });
 
-  const head = ['Sl', 'Mark no.', 'Part no.', 'Drawing no.', 'Description', 'Section', 'Length (mm)', 'Qty / set', 'Sets', 'Total qty', 'kg/m', 'Unit wt (kg)', 'Total wt (kg)', 'Assembly', 'Supply hold', 'Issues'];
+  // Rule 225: every row is exported with its scope (removed – not in PO scope / client supply / switched / scope check);
+  // the total is the BOM weight without the removed rows.
+  const head = ['Sl', 'Mark no.', 'Part no.', 'Drawing no.', 'Description', 'Section', 'Length (mm)', 'Qty / set', 'Sets', 'Total qty', 'kg/m', 'Unit wt (kg)', 'Total wt (kg)', 'Assembly', 'Supply hold', 'Issues', 'Scope', 'Scope reason'];
   const rows = pieces.map((p, i) => {
     const raw = (p.raw ?? {}) as Record<string, unknown>;
     return [
@@ -43,9 +45,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       s(p.assemblyPrefix),
       p.supplyHold ? `On hold${p.supplyHoldReason ? ` – ${p.supplyHoldReason}` : ''}` : null,
       s(p.issues),
+      [p.scopeRemoved ? 'Removed – not in PO scope' : p.clientSupply ? 'Client supply' : null, raw.fabOverride === 'FABRICATED' ? 'Switched to fabricated' : raw.fabOverride === 'BOUGHT_OUT' ? 'Switched to bought-out' : null, p.scopeCheck && !p.scopeRemoved ? p.scopeCheck : null].filter(Boolean).join(' · ') || null,
+      s(p.scopeNote),
     ];
   });
-  const totalKg = Math.round(pieces.reduce((t, p) => t + (n(p.totalWtKg) ?? 0), 0) * 1000) / 1000;
+  const totalKg = Math.round(pieces.filter((p) => !p.scopeRemoved).reduce((t, p) => t + (n(p.totalWtKg) ?? 0), 0) * 1000) / 1000;
   const now = new Date(Date.now() + 5.5 * 3600_000).toISOString();
   const title = [`BOM – PO ${order.poNumber}${order.client ? ` – ${order.client}` : ''} (BOM #${upload.id}, ${upload.status ?? '–'}) – as of ${now.slice(0, 10).split('-').reverse().join('-')}`];
   const aoa = [title, head, ...rows, [], ['', '', '', '', '', '', '', '', '', '', '', 'Total', totalKg]];

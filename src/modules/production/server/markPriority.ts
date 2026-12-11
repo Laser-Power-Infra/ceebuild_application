@@ -73,7 +73,7 @@ export async function orderMarkPriorityView(orderId: number): Promise<MarkPriori
   const ok = await ready();
   const [bom, rows, calls] = await Promise.all([
     prisma.$queryRaw<{ mark: string }[]>(sql`SELECT p.mark_no AS mark FROM bom_pieces p
-      WHERE p.upload_id = (SELECT id FROM bom_uploads WHERE order_id = ${orderId} ORDER BY id DESC LIMIT 1) AND btrim(coalesce(p.mark_no, '')) <> ''
+      WHERE p.upload_id = (SELECT id FROM bom_uploads WHERE order_id = ${orderId} ORDER BY id DESC LIMIT 1) AND btrim(coalesce(p.mark_no, '')) <> '' AND NOT p.scope_removed AND NOT p.client_supply
       ORDER BY p.row_no`).catch(() => []),
     ok ? markPriorityRows([orderId]) : Promise.resolve([]),
     prisma.inspectionCall

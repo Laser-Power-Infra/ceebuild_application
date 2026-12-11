@@ -34,7 +34,7 @@ export async function BomDrawingsView() {
   await pageRequires('orders.view');
   const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
     SELECT o.id, o.po_number AS "poNumber", o.docket_no AS "docketNo", o.client, o.state, o.project,
-      (SELECT count(*)::int FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id)) AS "bomLines",
+      (SELECT count(*)::int FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id) AND NOT p.scope_removed) AS "bomLines",
       (SELECT count(*)::int FROM production_card_line l WHERE l.order_id = o.id) AS cards,
       (SELECT count(*)::int FROM production_entries e WHERE e.order_id = o.id) AS entries
     FROM orders o

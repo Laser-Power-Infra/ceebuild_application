@@ -6,6 +6,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getObject } from '@/lib/s3';
 import { sectionKey } from '@/lib/bom/parse';
 import { checkPieces, type SectionStd } from '@/lib/bom/checks';
+import { afterBomRead } from '@/lib/bom/scopeDb';
 import { tagSalePieces } from '@/lib/bom/saleItems';
 import { afterOrderBomSaved, loadSaleItemRules } from '@/modules/bom/server/saleItems';
 import { resolveSection } from '@/lib/costing/mixedBom';
@@ -19,7 +20,7 @@ import { bomFullyDispatched, dispatchDoneNote, type DispatchCover } from '@/lib/
 async function dispatchCover(orderId: number, uploadId: number): Promise<DispatchCover> {
   const [r] = await prisma.$queryRaw<{ bom: number | null; app: number | null; lg: number | null; tally: number | null }[]>(Prisma.sql`
     SELECT
-      (SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.upload_id = ${uploadId})::float AS bom,
+      (SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.upload_id = ${uploadId} AND NOT p.scope_removed AND NOT p.client_supply)::float AS bom,
       (SELECT sum(x.wt_kg) FROM dispatches x WHERE x.order_id = ${orderId})::float AS app,
       (SELECT sum(coalesce(ld.kg_std, ld.kg_legacy)) FROM lg_v_dispatch ld JOIN lg_order lo ON lo.id = ld.eff_lg_order_id WHERE lo.order_id = ${orderId})::float AS lg,
       (SELECT sum(l.share * CASE
@@ -104,8 +105,11 @@ async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { fileNam
       },
     });
     await tx.bomPiece.createMany({ data: rows.map((r, i) => ({ ...r, uploadId: upload.id, orderId, ...flags[i] })) });
+    // Rule 225: decisions of the previous BOM carried over + scope check against the PO's BOQ (amber, never a block).
+    const scope = await afterBomRead(tx, upload.id, user);
+    if (scope.carried) await (await import('@/modules/bom/server/mutations')).recheckUpload(tx, upload.id);
     await tx.editLog.create({
-      data: { tableName: 'bom_uploads', recordId: upload.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ orderId, source: meta.source, fileName: meta.fileName, rows: rows.length, note: meta.note }), ...auditUser(user) },
+      data: { tableName: 'bom_uploads', recordId: upload.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ orderId, source: meta.source, fileName: meta.fileName, rows: rows.length, note: meta.note, scope }), ...auditUser(user) },
     });
     return { uploadId: upload.id, rows: rows.length, flagged: flags.filter((f) => f.issues).length };
   }, { timeout: 60_000 });
@@ -226,7 +230,7 @@ export async function runIndentJob(orderId: number, user: AuthUser): Promise<Job
 
     if (latest.status !== 'CORRECT') {
       const [{ flagged }] = await prisma.$queryRaw<{ flagged: number }[]>(Prisma.sql`SELECT count(*)::int AS flagged FROM bom_pieces
-        WHERE upload_id = ${latest.id} AND (flag_mark_length OR flag_blank_qty OR flag_kgm OR flag_fractional_sets OR flag_section)`);
+        WHERE upload_id = ${latest.id} AND NOT scope_removed AND (flag_mark_length OR flag_blank_qty OR flag_kgm OR flag_fractional_sets OR flag_section)`);
       if (flagged > 0) return await record(orderId, { status: 'BOM_FLAGS', note: `BOM "${latest.fileName}" has ${flagged} flagged row(s). Fix them on the BOM tab and mark it ✓ Correct, then re-run.`, steps }, user);
       try {
         await confirmBom(latest.id, '', user);

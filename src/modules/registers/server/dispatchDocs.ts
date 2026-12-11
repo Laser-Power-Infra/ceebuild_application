@@ -176,7 +176,7 @@ export async function storeCopy(
 export async function weightRefFor(orderId: number): Promise<WeightRef> {
   const up = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   const [pieces, sm, zinc, tol, galv] = await Promise.all([
-    up ? prisma.bomPiece.findMany({ where: { uploadId: up.id }, select: { markNo: true, sectionKey: true, totalWtKg: true, totalQty: true } }) : Promise.resolve([]),
+    up ? prisma.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false, clientSupply: false }, select: { markNo: true, sectionKey: true, totalWtKg: true, totalQty: true } }) : Promise.resolve([]),
     prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
     prisma.costRate.findFirst({ where: { kind: 'ZINC_PCT', withdrawnAt: null }, orderBy: { effectiveFrom: 'desc' }, select: { value: true } }),
     prisma.costRate.findFirst({ where: { kind: 'BOM_CHECK', subject: 'WT_TOL_PCT', withdrawnAt: null }, orderBy: { effectiveFrom: 'desc' }, select: { value: true } }),
@@ -340,7 +340,7 @@ export async function traceOrder(orderId: number, from: string | null = null): P
   // Execution map (user 05-12-2026): each section of the order through BOM → indent → received → produced → dispatched (kg).
   const up = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   const [pieces, indentLines, made, settings] = await Promise.all([
-    up ? prisma.bomPiece.findMany({ where: { uploadId: up.id }, select: { markNo: true, sectionKey: true, totalWtKg: true, totalQty: true } }) : Promise.resolve([]),
+    up ? prisma.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false, clientSupply: false }, select: { markNo: true, sectionKey: true, totalWtKg: true, totalQty: true } }) : Promise.resolve([]),
     prisma.rmIndentLine.findMany({ where: { indent: { orderId, status: { not: 'CANCELLED' } } }, select: { sectionKey: true, wtKg: true, indent: { select: { kind: true, status: true } } } }),
     prisma.$queryRaw<{ mark: string; pcs: number }[]>(sql`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pieces),0)::int AS pcs FROM production_entries WHERE order_id = ${orderId} AND operation IN ('CROPPING','SHEARING') GROUP BY 1`),
     import('@/modules/finance/server/reconcile').then((m) => m.reconSettings()).catch(() => null),

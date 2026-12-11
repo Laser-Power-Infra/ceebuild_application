@@ -6,6 +6,7 @@
 import type { Prisma } from '@prisma/client';
 import { sectionKey } from '@/lib/bom/parse';
 import { checkPieces, type SectionStd } from '@/lib/bom/checks';
+import { afterBomRead } from '@/lib/bom/scopeDb';
 import { REGISTER_SOURCE, draftPieces } from './transform';
 
 /** Register flags that say how a line is linked to the app BOM (only one of them at a time). */
@@ -97,13 +98,15 @@ export async function writeRegisterDraftBom(tx: Prisma.TransactionClient, o: Reg
         data: { flags: [...l.flags.filter((f) => !REGISTER_LINK_FLAGS.includes(f)), 'DRAFT_BOM'], bomPieceId: idByRow.get(p.rowNo) ?? null, ...(o.setOrderId ? { orderId: o.orderId } : {}) },
       });
     }
+  // Rule 225: decisions of the previous BOM carried over + scope check against the PO's BOQ (amber, never a block).
+  const scope = await afterBomRead(tx, up.id, { id: o.uploadedById ?? null, name: o.uploadedByName });
   await tx.editLog.create({
     data: {
       tableName: 'bom_uploads',
       recordId: up.id,
       fieldName: 'ALL_FIELDS',
       oldValue: o.replaceUploadId ? `REGISTER draft #${o.replaceUploadId} replaced` : 'NONE (New Record)',
-      newValue: JSON.stringify({ orderId: o.orderId, source: REGISTER_SOURCE, pieces: pieces.length, lines: o.lines.length, ...(o.log.extra ?? {}) }),
+      newValue: JSON.stringify({ orderId: o.orderId, source: REGISTER_SOURCE, pieces: pieces.length, lines: o.lines.length, scope, ...(o.log.extra ?? {}) }),
       userId: o.log.userId ?? null,
       userName: o.log.userName,
     },

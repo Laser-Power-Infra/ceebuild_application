@@ -278,7 +278,7 @@ export async function indentCheckFor(indentId: number): Promise<{ misses: Indent
   const ind = await prisma.rmIndent.findUnique({ where: { id: indentId }, select: { id: true, indentNo: true, orderId: true, kind: true, bomUploadId: true, plan: true } });
   if (!ind || ind.kind !== 'PRIMARY' || !ind.bomUploadId) return null;
   const [pieces, caps, stock] = await Promise.all([
-    prisma.bomPiece.findMany({ where: { uploadId: ind.bomUploadId }, select: { markNo: true, sectionKey: true, lengthMm: true, qtyPerSet: true, sets: true, totalQty: true, raw: true } }),
+    prisma.bomPiece.findMany({ where: { uploadId: ind.bomUploadId, scopeRemoved: false, clientSupply: false }, select: { markNo: true, sectionKey: true, lengthMm: true, qtyPerSet: true, sets: true, totalQty: true, raw: true } }),
     prisma.drawingCapture.findMany({ where: { orderId: ind.orderId, status: { in: ['VALIDATED', 'RELEASED'] }, supersededById: null }, orderBy: { id: 'desc' }, select: { bom: true } }),
     fromStockForOrder(prisma, ind.orderId),
   ]);
