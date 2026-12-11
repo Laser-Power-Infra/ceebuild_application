@@ -133,10 +133,72 @@ export function indentStep(f: { issuedPrimary: string | null; draftPrimary: { in
 
 /** Indent settings snapshot of a draft made by this rule. */
 export const isAutoReadIndent = (settings: unknown) => !!settings && typeof settings === 'object' && (settings as Record<string, unknown>).autoRead === true;
-/** A draft indent made from a DRAFT BOM (never issued – rule 242). */
-export const isDraftBomIndent = (settings: unknown) => !!settings && typeof settings === 'object' && (settings as Record<string, unknown>).bomDraft === true;
+
+// ------------------------------------------------------------------ draft indent from a draft BOM (never issued)
+// Puja 11-12-2026 "Draft indent from draft BOM": every Generate path (read on arrival, RM Indent tab, INDENT_ALL_OPEN_1112)
+// may plan the draft from the order's DRAFT BOM; such a draft is marked, never issued, and made again from the BOM once it
+// is ✓ Correct (remakeOnValidation, run after confirmBom). One flag, one guard, one re-make – for every path.
+
+/** Note on a draft indent planned on the draft BOM (remarks + Generate window + messages). */
+export const DRAFT_BOM_INDENT_NOTE = 'BOM not validated – draft indent from the draft BOM, not issuable';
+
+/**
+ * A draft indent planned on a DRAFT BOM – never issued. Keyed on the BOM the indent was planned from, as stored on the
+ * indent when it was planned: `bomDraft` (generateIndent sets it from the status of the BOM it planned on, whoever
+ * generated it) or a BOM_BACKFILL_0612 draft (bomStatus "Draft – not validated (backward mapping)").
+ */
+export function isDraftBomIndent(settings: unknown): boolean {
+  if (!settings || typeof settings !== 'object') return false;
+  const s = settings as Record<string, unknown>;
+  return s.bomDraft === true || (typeof s.bomStatus === 'string' && /^draft\b/i.test(s.bomStatus.trim()));
+}
 export const DRAFT_BOM_INDENT_REFUSAL = (indentNo: string) =>
-  `Indent ${indentNo} was made from a DRAFT BOM read on arrival (rule 242) – it is never issued. Mark the BOM ✓ Correct, then Generate the indent again.`;
+  `Indent ${indentNo} was planned on a DRAFT BOM (BOM not validated) – it is never issued. Once the BOM is marked ✓ Correct the draft is made again from it automatically (or Generate the indent again on the RM Indent tab).`;
+
+/** Remarks of a draft planned on the draft BOM: the note first, then the caller's remarks (never twice). */
+export function draftBomRemarks(remarks: string | null | undefined, planOnDraft: boolean): string | null {
+  const r = String(remarks ?? '').trim();
+  if (!planOnDraft || r.includes(DRAFT_BOM_INDENT_NOTE)) return r || null;
+  return `${DRAFT_BOM_INDENT_NOTE}${r ? ` · ${r}` : ''}`;
+}
+
+export interface RemakeDraft {
+  id: number;
+  indentNo: string;
+  bomUploadId: number | null;
+  strategy: string;
+  /** isDraftBomIndent(settings) */
+  bomDraft: boolean;
+  /** isAutoReadIndent(settings) */
+  autoRead: boolean;
+}
+
+export type RemakeDecision =
+  | { action: 'SKIP'; why: string; stale: RemakeDraft[] }
+  | { action: 'CANCEL_ONLY'; why: string; stale: RemakeDraft[]; by: string }
+  | { action: 'REMAKE'; why: string; stale: RemakeDraft[]; strategy: 'MIXED' | 'STANDARD'; autoRead: boolean };
+
+/**
+ * BOM marked ✓ Correct: the order's DRAFT primary indents planned on the draft BOM are made again from it (the existing
+ * Generate, stock first) and cancelled. An issued primary is never touched (the drafts stay, never issued); a draft already
+ * made from the ✓ Correct BOM (not on the draft) = the stale ones are only cancelled. `drafts` = the order's DRAFT primaries.
+ */
+export function remakeOnValidation(f: { bomStatus: string | null; uploadId: number | null; issuedPrimary: string | null; drafts: RemakeDraft[] }): RemakeDecision {
+  const stale = f.drafts.filter((d) => d.bomDraft).sort((a, b) => b.id - a.id);
+  const nos = stale.map((d) => d.indentNo).join(', ');
+  if (!stale.length) return { action: 'SKIP', why: 'no draft indent planned on the draft BOM', stale: [] };
+  if (f.bomStatus !== 'CORRECT') return { action: 'SKIP', why: `BOM not ✓ Correct – ${nos} (planned on the draft BOM) stays, not issuable`, stale: [] };
+  if (f.issuedPrimary) return { action: 'SKIP', why: `indent ${f.issuedPrimary} is issued – never changed; ${nos} (planned on the draft BOM) left, never issued`, stale: [] };
+  const fresh = f.drafts.filter((d) => !d.bomDraft && d.bomUploadId === f.uploadId).sort((a, b) => b.id - a.id)[0];
+  if (fresh) return { action: 'CANCEL_ONLY', why: `${fresh.indentNo} is already made from the ✓ Correct BOM – ${nos} (planned on the draft BOM) cancelled`, stale, by: fresh.indentNo };
+  return {
+    action: 'REMAKE',
+    why: `BOM now ✓ Correct – draft made again from it, ${nos} (planned on the draft BOM) cancelled`,
+    stale,
+    strategy: stale[0].strategy === 'STANDARD' ? 'STANDARD' : 'MIXED',
+    autoRead: stale.some((d) => d.autoRead),
+  };
+}
 
 // ------------------------------------------------------------------ Maintenance job BOM_FILES_READ_1112
 

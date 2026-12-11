@@ -60,10 +60,10 @@ test('no BOM → "No BOM – BOM needed", no indent', () => {
   assert.equal(d.why, 'No BOM – BOM needed');
 });
 
-test('draft BOM without a primary indent → generate (the Generate function decides; it plans from a ✓ Correct BOM only)', () => {
+test('draft BOM without a primary indent → "Generate (draft BOM)" – not issuable (Puja 11-12-2026 "Draft indent from draft BOM")', () => {
   const d = decide(order({ bomState: 'DRAFT' }));
-  assert.equal(d.action, 'GENERATE');
-  assert.match(d.why, /BOM still a draft/);
+  assert.equal(d.action, 'GENERATE_DRAFT_BOM');
+  assert.match(d.why, /BOM not validated – draft indent from the draft BOM, not issuable/);
 });
 
 test('a cancelled primary indent does not count – the order gets a new draft', () => {

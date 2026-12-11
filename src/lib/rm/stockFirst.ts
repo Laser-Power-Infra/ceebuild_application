@@ -237,6 +237,8 @@ export interface StockFirstPreview {
   planNote: string | null;
   issuedIndent: string | null;
   minYieldPct: number;
+  /** The order's BOM is not validated: the draft is planned on the draft BOM – not issuable (Puja 11-12-2026). */
+  bomDraft?: boolean;
 }
 
 export interface StockFirstResult {

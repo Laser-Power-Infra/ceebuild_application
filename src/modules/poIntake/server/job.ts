@@ -238,7 +238,8 @@ export async function runIndentJob(orderId: number, user: AuthUser): Promise<Job
         WHERE upload_id = ${latest.id} AND NOT scope_removed AND (flag_mark_length OR flag_blank_qty OR flag_kgm OR flag_fractional_sets OR flag_section)`);
       if (flagged > 0) return await record(orderId, { status: 'BOM_FLAGS', note: `BOM "${latest.fileName}" has ${flagged} flagged row(s). Fix them on the BOM tab and mark it ✓ Correct, then re-run.`, steps }, user);
       try {
-        await confirmBom(latest.id, '', user);
+        // This job makes the indent itself below (and cancels the draft planned on the draft BOM) – no re-make hook.
+        await confirmBom(latest.id, '', user, { remakeDraftIndent: false });
         steps.push('BOM: no flags, marked ✓ Correct by the indent job.');
       } catch (e) {
         return await record(orderId, { status: 'BOM_FLAGS', note: `BOM could not be confirmed: ${(e as Error).message}`, steps }, user);
@@ -258,11 +259,8 @@ export async function runIndentJob(orderId: number, user: AuthUser): Promise<Job
     if (bomFullyDispatched(cover, tol)) return await record(orderId, { status: 'DISPATCHED', note: dispatchDoneNote(cover), steps }, user);
 
     const ind = await generateIndent(orderId, 'MIXED', 'Made by the indent job when the order was confirmed from the PO copy.', user);
-    for (const s of stale) {
-      await prisma.rmIndent.updateMany({ where: { id: s.id, status: 'DRAFT' }, data: { status: 'CANCELLED', remarks: `Replaced by ${ind.indentNo} – planned while the BOM was a draft (rule 242)` } });
-      await prisma.editLog.create({ data: { tableName: 'rm_indents', recordId: s.id, fieldName: 'status', oldValue: 'DRAFT', newValue: `CANCELLED – replaced by ${ind.indentNo} from the ✓ Correct BOM (rule 242)`, ...auditUser(user) } });
-      steps.push(`Draft ${s.indentNo} (planned on the draft BOM) cancelled.`);
-    }
+    const { cancelReplacedDrafts } = await import('@/modules/rm/server/draftBomIndent');
+    for (const no of await cancelReplacedDrafts(stale, ind.indentNo, 'planned while the BOM was a draft; made from the ✓ Correct BOM (rule 242)', user)) steps.push(`Draft ${no} (planned on the draft BOM) cancelled.`);
     return await record(orderId, { status: 'INDENT_DRAFTED', note: `Draft indent ${ind.indentNo} made (Mixed: custom + 6 m). Check and issue it on the RM Indent tab.`, steps }, user);
   } catch (e) {
     const msg = e instanceof UserError ? e.message : 'Unexpected error, see the server log.';

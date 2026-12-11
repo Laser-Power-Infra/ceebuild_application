@@ -4,14 +4,20 @@
 //                          (generateIndentStockFirst + the indent auto-approve, as generateIndentAction): stock first
 //                          (rule 224 / 237 – matched stock netted and stored as proposed, allocated only on issue),
 //                          already cut / supplied pieces netted (rule 233 / 235), supply-hold / scope-removed /
-//                          client-supply / bought-out lines left out (rule 228). Never issued.
+//                          client-supply / bought-out lines left out (rule 228). Never issued. BOM not validated
+//                          (Puja 11-12-2026 "Draft indent from draft BOM") -> "Generate (draft BOM)": the same Generate
+//                          planned on the draft BOM – marked "BOM not validated – draft indent from the draft BOM, not
+//                          issuable", refused on Issue, made again when the BOM is ✓ Correct (confirmBom hook).
 //  - DRAFT primary      -> unchanged (listed); box refresh=yes: generated again with the same function when nobody
 //                          worked on it by hand (draftEditReasons), then the old draft is deleted with deleteIndent
-//                          (the Admin's Delete draft); else "draft edited – not refreshed" with the reasons.
+//                          (the Admin's Delete draft); else "draft edited – not refreshed" with the reasons. A draft
+//                          planned on the draft BOM whose BOM is ✓ Correct now -> made again with the validation hook's
+//                          own function (remakeDraftBomIndents), the old draft cancelled.
 //  - ISSUED primary     -> unchanged (listed). No BOM -> "No BOM – BOM needed".
 // Dry run = per order what apply does + the piece balance (required = from stock + already cut + to buy) and the bars to
 // buy; nothing written. Apply writes through the same functions (edit_logs as they do) as system:maint#<run>. Undo: the
-// run's drafts go, refreshed drafts come back from the run's copy, held lines the purchase split released go back to Held.
+// run's drafts go, refreshed drafts come back from the run's copy, drafts it cancelled (made again) are drafts again,
+// held lines the purchase split released go back to Held.
 import type { Client } from 'pg';
 import type { AuthUser } from '@/lib/auth/server';
 import type { BalanceRow } from '@/lib/rm/alreadyCut';
@@ -19,7 +25,7 @@ import type { PlanLineIn } from '@/lib/rm/indentAllOpen';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 
 export const INDENT_ALL_OPEN_LABEL =
-  'RM indent against every open order (Puja 11-12-2026: "populate indent against all open orders"): every live order (not cancelled / superseded / short-closed / closed / supply history / fully supplied, not LEGACY-only) with a BOM and NO primary indent gets its DRAFT primary indent through the RM Indent tab\'s Generate (stock first – matched stock netted, allocated only on issue; already cut / supplied pieces netted; supply hold / scope removed / client supply left out; Generate plans from a ✓ Correct BOM only and waits while a stock allocation is pending for Puja – the reason is listed). Never issued. Orders with a DRAFT or ISSUED primary indent are listed unchanged; no BOM = "No BOM – BOM needed". Box refresh=yes: a draft nobody worked on by hand (no Fix line / line change / Ordered to by a person / line accepted or corrected by hand / BOM line fix since / RM received) is generated again with the same function and the old draft deleted; else "draft edited – not refreshed". Dry run = per order PO no., BOM state, indent now, what apply does, lines (section, cut length, required / from stock / already cut / to buy pcs, kg) and bars to buy; totals. Undo: the run\'s drafts deleted, refreshed drafts restored from the run\'s copy.';
+  'RM indent against every open order (Puja 11-12-2026: "populate indent against all open orders"): every live order (not cancelled / superseded / short-closed / closed / supply history / fully supplied, not LEGACY-only) with a BOM and NO primary indent gets its DRAFT primary indent through the RM Indent tab\'s Generate (stock first – matched stock netted, allocated only on issue; already cut / supplied pieces netted; supply hold / scope removed / client supply left out; Generate waits while a stock allocation is pending for Puja – the reason is listed). Never issued. BOM not validated (Puja 11-12-2026 "Draft indent from draft BOM") = "Generate (draft BOM)": the draft is planned on the draft BOM, marked "BOM not validated – draft indent from the draft BOM, not issuable" – Issue refuses it and it is made again automatically when the BOM is marked ✓ Correct; a draft planned on the draft BOM whose BOM is ✓ Correct now is made again here the same way (old draft cancelled). Orders with a DRAFT or ISSUED primary indent are listed unchanged; no BOM = "No BOM – BOM needed". Box refresh=yes: a draft nobody worked on by hand (no Fix line / line change / Ordered to by a person / line accepted or corrected by hand / BOM line fix since / RM received) is generated again with the same function and the old draft deleted; else "draft edited – not refreshed". Dry run = per order PO no., BOM state, indent now, what apply does, lines (section, cut length, required / from stock / already cut / to buy pcs, kg) and bars to buy; totals. Undo: the run\'s drafts deleted, refreshed drafts restored from the run\'s copy, drafts it cancelled (made again) are drafts again.';
 
 export const INDENT_ALL_OPEN_INPUT_HELP =
   'orders=<PO no>|<PO no> – only these orders (empty = every order); refresh=yes – a DRAFT primary indent nobody worked on by hand is generated again with the same function (old draft deleted, restored by Undo). Empty = generate only where an open order has no primary indent.';
@@ -46,6 +52,7 @@ interface PrimaryRow {
   strategy: string;
   bomUploadId: number | null;
   createdAt: Date;
+  settings: unknown;
   _count: { lines: number };
 }
 
@@ -66,50 +73,75 @@ export async function runIndentAllOpen1112(ctx: JobCtx): Promise<JobReport> {
   const { ORDER_STATS, STATUS_SQL } = await import('@/modules/orders/server/query');
   const { CLOSED_STATUSES } = await import('@/modules/orders/columns');
   const L = await import('@/lib/rm/indentAllOpen');
+  const { DRAFT_BOM_INDENT_NOTE, isDraftBomIndent } = await import('@/lib/drawingCapture/autoRead');
   const opts = L.parseIndentAllOpenInput(ctx.input);
   const au = (user ? { id: user.id, name: user.name, username: 'maintenance', role: 'Admin' } : { id: 0, name: 'Maintenance (dry run)', username: 'maintenance', role: 'Admin' }) as unknown as AuthUser;
 
-  // The RM Indent tab's own functions: Generate (stock first), its step-1 preview, Delete draft, the indent detail.
+  // The RM Indent tab's own functions: Generate (stock first), its step-1 preview, Delete draft, the indent detail; the
+  // BOM validation hook's re-make of a draft planned on the draft BOM.
   const { stockFirstDryRun, generateIndentStockFirst } = await import('@/modules/rm/server/stockFirst');
   const { deleteIndent, listOrderIndents } = await import('@/modules/rm/server/indents');
+  const { remakeDraftBomIndents } = await import('@/modules/rm/server/draftBomIndent');
 
   // ---------------------------------------------------------------- helpers (closures over prisma / au)
 
+  /**
+   * How the order's draft is made: plain Generate (✓ Correct BOM), Generate from the draft BOM (BOM not validated –
+   * not issuable), or the re-make of a draft planned on the draft BOM now that the BOM is ✓ Correct (old draft cancelled).
+   */
+  type How = { old: PrimaryRow | null; draftBom: boolean; remake: boolean };
+
   /** Dry run: the Generate window's step 1 + the plan (nothing saved). */
-  async function previewFor(orderId: number, strategy: 'MIXED' | 'STANDARD', old: PrimaryRow | null): Promise<Outcome> {
-    const { preview: p, plan, allFromStock } = await stockFirstDryRun(orderId, strategy, au);
+  async function previewFor(orderId: number, strategy: 'MIXED' | 'STANDARD', how: How): Promise<Outcome> {
+    const { old } = how;
+    const { preview: p, plan, allFromStock } = await stockFirstDryRun(orderId, strategy, au, how.draftBom ? { draftBom: true } : {});
     const lines: PlanLineIn[] = (plan?.lines ?? []).map((l) => ({ ...l }));
     const balance = p.balance ?? [];
-    const repl = old ? ` (replaces draft ${old.indentNo})` : '';
+    const repl = old ? (how.remake ? ` from the ✓ Correct BOM (replaces ${old.indentNo} planned on the draft BOM – cancelled)` : ` (replaces draft ${old.indentNo})`) : '';
+    const what = how.draftBom ? `a draft from the DRAFT BOM (${DRAFT_BOM_INDENT_NOTE})` : 'a draft';
     const met = p.summary.pcs ? `; ${p.summary.pcs} pcs of ${p.summary.marks} mark(s) met from stock – proposed, allocated on issue` : '';
     if (p.block) return { result: `Would not generate – ${p.block}`, indentNo: null, lines: [], balance, warnings: [] };
     if (plan) {
       const b = L.buyTotals(lines);
-      return { result: `Would generate a draft${repl}: ${b.bars} bars / ${r3(b.kg / 1000)} MT to buy${met}`, indentNo: '(new draft)', lines, balance, warnings: plan.warnings };
+      return { result: `Would generate ${what}${repl}: ${b.bars} bars / ${r3(b.kg / 1000)} MT to buy${met}`, indentNo: '(new draft)', lines, balance, warnings: plan.warnings };
     }
-    if (allFromStock && p.summary.pcs) return { result: `Would generate a draft without bar lines${repl} – every piece met from stock (allocated on issue) or already cut${met}`, indentNo: '(new draft)', lines: [], balance, warnings: [] };
+    if (allFromStock && p.summary.pcs) return { result: `Would generate ${what} without bar lines${repl} – every piece met from stock (allocated on issue) or already cut${met}`, indentNo: '(new draft)', lines: [], balance, warnings: [] };
     if (allFromStock) return { result: `Would not generate – ${p.planNote ?? 'every piece covered from stock or already cut'}`, indentNo: null, lines: [], balance, warnings: [] };
     return { result: `Would not generate – ${p.planNote ?? 'cannot be planned'}`, indentNo: null, lines: [], balance, warnings: [] };
   }
 
-  /** Apply: Generate (same function as the button); a refresh deletes the old draft only after the new one is saved. */
-  async function generateFor(orderId: number, strategy: 'MIXED' | 'STANDARD', old: PrimaryRow | null): Promise<Outcome> {
-    const remarks = `${L.INDENT_ALL_OPEN_JOB} (Puja 11-12-2026: populate indent against all open orders)${old ? ` – replaces draft ${old.indentNo} (refresh)` : ''}`;
-    const r = await generateIndentStockFirst(orderId, strategy, remarks, au);
-    if (!r.indent) return { result: `Not generated – ${r.message}${old ? ` (draft ${old.indentNo} unchanged)` : ''}`, indentNo: null, lines: [], balance: [], warnings: [] };
-    let note = r.message;
-    if (old) {
-      try {
-        await deleteIndent(old.id, au);
-        note += ` Old draft ${old.indentNo} deleted (restored by Undo).`;
-      } catch (e) {
-        note += ` Old draft ${old.indentNo} NOT deleted: ${(e as Error).message} – delete it on Order › RM indent.`;
+  /**
+   * Apply: Generate (same function as the button); a refresh deletes the old draft only after the new one is saved; a
+   * re-make runs the BOM validation hook's function (the old draft cancelled only after the new one is saved).
+   */
+  async function generateFor(orderId: number, strategy: 'MIXED' | 'STANDARD', how: How): Promise<Outcome> {
+    const { old } = how;
+    let indent: { id: number; indentNo: string } | null;
+    let note: string;
+    if (how.remake) {
+      const r = await remakeDraftBomIndents(orderId, au, { why: L.INDENT_ALL_OPEN_JOB, afterGenerate: false });
+      if (!r.indent) return { result: `Not made again – ${r.note}`, indentNo: null, lines: [], balance: [], warnings: [] };
+      indent = r.indent;
+      note = `${r.note} (Undo: the old draft is a draft again)`;
+    } else {
+      const remarks = `${L.INDENT_ALL_OPEN_JOB} (Puja 11-12-2026: populate indent against all open orders)${old ? ` – replaces draft ${old.indentNo} (refresh)` : ''}`;
+      const r = await generateIndentStockFirst(orderId, strategy, remarks, au, how.draftBom ? { draftBom: true } : {});
+      if (!r.indent) return { result: `Not generated – ${r.message}${old ? ` (draft ${old.indentNo} unchanged)` : ''}`, indentNo: null, lines: [], balance: [], warnings: [] };
+      indent = r.indent;
+      note = r.message;
+      if (old) {
+        try {
+          await deleteIndent(old.id, au);
+          note += ` Old draft ${old.indentNo} deleted (restored by Undo).`;
+        } catch (e) {
+          note += ` Old draft ${old.indentNo} NOT deleted: ${(e as Error).message} – delete it on Order › RM indent.`;
+        }
       }
     }
-    const d = (await listOrderIndents(orderId, false)).find((x) => x.id === r.indent!.id);
+    const d = (await listOrderIndents(orderId, false)).find((x) => x.id === indent.id);
     return {
       result: note,
-      indentNo: r.indent.indentNo,
+      indentNo: indent.indentNo,
       lines: (d?.lines ?? []).map((l) => ({ sectionKey: l.sectionKey, sectionLabel: l.sectionLabel, barLengthMm: l.barLengthMm, lineType: l.lineType, forMark: l.forMark, bars: l.bars, bufferBars: l.bufferBars, wtKg: l.wtKg })),
       balance: d?.summary.balance ?? [],
       warnings: d?.warnings ?? [],
@@ -178,13 +210,14 @@ export async function runIndentAllOpen1112(ctx: JobCtx): Promise<JobReport> {
   const prim: PrimaryRow[] = ids.length
     ? await prisma.rmIndent.findMany({
         where: { orderId: { in: ids }, kind: 'PRIMARY' },
-        select: { id: true, orderId: true, indentNo: true, status: true, strategy: true, bomUploadId: true, createdAt: true, _count: { select: { lines: true } } },
+        select: { id: true, orderId: true, indentNo: true, status: true, strategy: true, bomUploadId: true, createdAt: true, settings: true, _count: { select: { lines: true } } },
         orderBy: { id: 'desc' },
       })
     : [];
   const primOf = new Map<number, PrimaryRow[]>();
   for (const p of prim) primOf.set(p.orderId, [...(primOf.get(p.orderId) ?? []), p]);
-  const primIn = (orderId: number) => (primOf.get(orderId) ?? []).map((p) => ({ id: p.id, indentNo: p.indentNo, status: p.status, lines: p._count.lines }));
+  // bomDraft = planned on a DRAFT BOM (the issue guard's own test) – never issued.
+  const primIn = (orderId: number) => (primOf.get(orderId) ?? []).map((p) => ({ id: p.id, indentNo: p.indentNo, status: p.status, lines: p._count.lines, bomDraft: isDraftBomIndent(p.settings) }));
 
   // Latest draft of every order without an issued primary: is it worked on by hand? (shown always, read by refresh)
   const drafts = ids.flatMap((id) => {
@@ -203,7 +236,7 @@ export async function runIndentAllOpen1112(ctx: JobCtx): Promise<JobReport> {
   const warnRows: Row[] = [];
   const count: Record<string, number> = {};
   const generated: number[] = [];
-  const t = { bars: 0, kg: 0, storeBars: 0, reqPcs: 0, stockPcs: 0, cutPcs: 0, buyPcs: 0, drafts: 0, notMade: 0 };
+  const t = { bars: 0, kg: 0, storeBars: 0, reqPcs: 0, stockPcs: 0, cutPcs: 0, buyPcs: 0, drafts: 0, draftBom: 0, notMade: 0 };
   for (const o of picked) {
     const primaries = primIn(o.id);
     const bomState = L.bomStateOf(o.bom_status);
@@ -229,20 +262,26 @@ export async function runIndentAllOpen1112(ctx: JobCtx): Promise<JobReport> {
       Why: dec.why,
     };
     const handNote = draft && dec.action !== 'DRAFT_EDITED' ? (draftEdits.length ? draftEdits.join('; ') : 'no – untouched (refresh=yes would generate it again)') : '';
-    if (dec.action !== 'GENERATE' && dec.action !== 'REFRESH_DRAFT') {
+    if (!L.GENERATING_ACTIONS.includes(dec.action)) {
       orderRows.push({ ...head, Result: dec.action === 'NO_BOM' ? 'no indent – upload / make the BOM first' : 'unchanged', 'Draft worked on by hand': handNote });
       continue;
     }
-    const old = dec.action === 'REFRESH_DRAFT' ? (draft ?? null) : null;
-    const strategy = old?.strategy === 'STANDARD' ? 'STANDARD' : 'MIXED';
+    // Generate from the draft BOM while it is not validated (new draft or refresh); a re-make plans on the ✓ Correct BOM.
+    const how = {
+      old: dec.action === 'REFRESH_DRAFT' || dec.action === 'REMAKE_VALIDATED' ? (draft ?? null) : null,
+      draftBom: bomState === 'DRAFT' && (dec.action === 'GENERATE_DRAFT_BOM' || dec.action === 'REFRESH_DRAFT'),
+      remake: dec.action === 'REMAKE_VALIDATED',
+    };
+    const strategy = how.old?.strategy === 'STANDARD' ? 'STANDARD' : 'MIXED';
     let out: Outcome;
     try {
-      out = apply ? await generateFor(o.id, strategy, old) : await previewFor(o.id, strategy, old);
+      out = apply ? await generateFor(o.id, strategy, how) : await previewFor(o.id, strategy, how);
     } catch (e) {
       out = { result: `${apply ? 'Not generated' : 'Would not generate'} – ${(e as Error).message}`, indentNo: null, lines: [], balance: [], warnings: [] };
     }
     if (out.indentNo) {
       t.drafts++;
+      if (how.draftBom) t.draftBom++;
       if (apply) generated.push(o.id);
     } else t.notMade++;
     const buy = L.buyTotals(out.lines);
@@ -321,13 +360,16 @@ export async function runIndentAllOpen1112(ctx: JobCtx): Promise<JobReport> {
     { Item: 'Draft edited – not refreshed', Value: n('DRAFT_EDITED') },
     { Item: opts.refresh ? 'Draft generated again (refresh)' : 'Refresh', Value: opts.refresh ? n('REFRESH_DRAFT') : 'off – box refresh=yes generates untouched drafts again' },
     { Item: 'No primary indent – generate', Value: n('GENERATE') },
+    { Item: 'No primary indent, BOM not validated – Generate (draft BOM): not issuable, made again when the BOM is ✓ Correct', Value: n('GENERATE_DRAFT_BOM') },
+    { Item: 'Draft planned on the draft BOM, BOM ✓ Correct now – made again (old draft cancelled)', Value: n('REMAKE_VALIDATED') },
     { Item: apply ? 'Draft indents made' : 'Draft indents that would be made', Value: t.drafts },
+    { Item: 'Of these from a draft BOM (not issuable)', Value: t.draftBom },
     { Item: apply ? 'Not made (reason per order)' : 'Would not be made (reason per order)', Value: t.notMade },
     { Item: 'Bars to buy (incl. buffer)', Value: `${t.bars} bars / ${r3(t.kg / 1000)} MT${t.storeBars ? ` (+ ${t.storeBars} store bars used by the planner)` : ''}` },
     { Item: 'Pieces', Value: `required ${t.reqPcs} = from stock ${t.stockPcs} + already cut ${t.cutPcs} + to buy ${t.buyPcs}` },
     { Item: 'Indent auto-approve', Value: autoNote },
-    { Item: 'Rule', Value: 'Same function as Order › RM indent › Generate (Mixed; a refreshed draft keeps its strategy): stock first – matched stock netted and stored on the draft as proposed, allocated only when the indent is issued (rule 237); approved allocations / received bars given to the order / already cut or supplied pieces netted; supply hold / scope removed / client supply / bought-out lines left out; ✓ Correct BOM only; refused while a stock allocation waits for Puja. Never issued.' },
-    { Item: 'Undo', Value: 'the run\'s draft indents deleted (refused if one was issued since), refreshed drafts restored from the run\'s copy, held lines the purchase split released go back to Held; line acceptances by the auto-approve rule stay (the daily indent-auto-approve makes the same).' },
+    { Item: 'Rule', Value: 'Same function as Order › RM indent › Generate (Mixed; a refreshed draft keeps its strategy): stock first – matched stock netted and stored on the draft as proposed, allocated only when the indent is issued (rule 237); approved allocations / received bars given to the order / already cut or supplied pieces netted; supply hold / scope removed / client supply / bought-out lines left out; refused while a stock allocation waits for Puja. Never issued. BOM not validated (Puja 11-12-2026 "Draft indent from draft BOM"): planned on the draft BOM, marked "BOM not validated – draft indent from the draft BOM, not issuable" – Issue refuses it; when the BOM is marked ✓ Correct it is made again from it automatically and the old draft cancelled (same function used here for drafts validated before).' },
+    { Item: 'Undo', Value: 'the run\'s draft indents deleted (refused if one was issued since), refreshed drafts restored from the run\'s copy, drafts the run cancelled (made again) are drafts again, held lines the purchase split released go back to Held; line acceptances by the auto-approve rule stay (the daily indent-auto-approve makes the same).' },
   ];
   return { Summary: summary, Orders: orderRows, Lines: lineRows, 'Bars to buy': barRows, Warnings: warnRows, 'Not open': notOpen };
 }
@@ -358,6 +400,21 @@ export async function undoIndentAllOpen1112(c: Client, runUser: string, bk: (t: 
           [made.map((m) => m.indent_no)],
         )
       ).rowCount ?? 0;
+  // Drafts the run cancelled (planned on the draft BOM, made again from the ✓ Correct BOM – cancelReplacedDrafts): DRAFT
+  // again, their remarks from the run's copy.
+  const cancelledIds = (
+    await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'rm_indents' AND field_name = 'status' AND new_value LIKE 'CANCELLED%' AND strpos(user_name, $1) = 1`, [runUser])
+  ).rows.map((x) => Number(x.id));
+  const reopened = cancelledIds.length
+    ? ((
+        await c.query(
+          bi
+            ? `UPDATE rm_indents x SET status = 'DRAFT', remarks = b.remarks FROM ${bi} b WHERE x.id = b.id AND x.id = ANY($1::int[]) AND x.status = 'CANCELLED' AND b.status = 'DRAFT'`
+            : `UPDATE rm_indents SET status = 'DRAFT' WHERE id = ANY($1::int[]) AND status = 'CANCELLED'`,
+          [cancelledIds],
+        )
+      ).rowCount ?? 0)
+    : 0;
   const del = made.length ? ((await c.query("DELETE FROM rm_indents WHERE created_by_name = $1 AND status = 'DRAFT'", [runUser])).rowCount ?? 0) : 0;
   const ids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'rm_indents' AND field_name = 'DELETED' AND strpos(user_name, $1) = 1`, [runUser])).rows.map((x) => Number(x.id));
   let back = 0;
@@ -378,5 +435,5 @@ export async function undoIndentAllOpen1112(c: Client, runUser: string, bk: (t: 
       (await c.query(`INSERT INTO rm_indent_lines (${lc.join(', ')}) SELECT ${lc.map((x) => `b.${x}`).join(', ')} FROM ${bil} b WHERE b.indent_id = ANY($1::int[]) AND EXISTS (SELECT 1 FROM rm_indents x WHERE x.id = b.indent_id) AND NOT EXISTS (SELECT 1 FROM rm_indent_lines x WHERE x.id = b.id)`, [ids])).rowCount ?? 0;
   }
   const missing = ids.length && !(bi && bil) ? ` – ${ids.length} replaced draft(s) NOT restored: the run's copy of rm_indents / rm_indent_lines is missing` : '';
-  return `${del} draft indent(s) of the run deleted (with their lines), ${back} replaced draft(s) restored from the run's copy (${backLines} line(s))${missing}, ${split} held line(s) the purchase split released back to Held; line acceptances by the auto-approve rule stay`;
+  return `${del} draft indent(s) of the run deleted (with their lines), ${back} replaced draft(s) restored from the run's copy (${backLines} line(s))${missing}, ${reopened} draft(s) the run cancelled (made again from the ✓ Correct BOM) are drafts again, ${split} held line(s) the purchase split released back to Held; line acceptances by the auto-approve rule stay`;
 }

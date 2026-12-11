@@ -104,7 +104,8 @@ export async function runBomValidateTasks(ctx: JobCtx): Promise<JobReport> {
       applied.push({ Order: o.poNumber, Action: 'Task added', Result: `task #${task.id} for ${owner?.name ?? 'Satya (no login – assign on Users & tasks)'}` });
     } else if (rm?.ok && bom) {
       const au = { id: user!.id, name: user!.name, username: 'maintenance', role: 'Admin' } as AuthUser;
-      const note = await afterBomValidated(id, bom.id, au);
+      // Stock re-match only (this job's scope and Undo); drafts planned on the draft BOM: INDENT_ALL_OPEN_1112.
+      const note = await afterBomValidated(id, bom.id, au, { remakeDraftIndent: false });
       applied.push({ Order: o.poNumber, Action: 'Stock re-match', Result: note || 'nothing raised' });
     }
   }

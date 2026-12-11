@@ -67,16 +67,28 @@ async function closeBomTasks(orderId: number, user: AuthUser): Promise<number> {
 }
 
 /**
- * After "✓ Correct BOM" (committed): close the BOM task, then re-match stock for the order when a request was rejected
- * for the draft BOM. Never throws; returns a short note (also in edit_logs).
+ * After "✓ Correct BOM" (committed): close the BOM task, make the draft indent planned on the draft BOM again from the
+ * ✓ Correct BOM (rule 242 / Puja 11-12-2026 "Draft indent from draft BOM" – before the stock re-match, whose stock-assign
+ * requests would hold the Generate; `remakeDraftIndent` false = the caller makes the indent itself, the PO indent job),
+ * then re-match stock for the order when a request was rejected for the draft BOM. Never throws; returns a short note
+ * (also in edit_logs).
  */
-export async function afterBomValidated(orderId: number, uploadId: number, user: AuthUser): Promise<string> {
+export async function afterBomValidated(orderId: number, uploadId: number, user: AuthUser, opts: { remakeDraftIndent?: boolean } = {}): Promise<string> {
   const notes: string[] = [];
   try {
     const n = await closeBomTasks(orderId, user);
     if (n) notes.push(`${n} BOM task(s) closed`);
   } catch (e) {
     notes.push(`BOM task close failed: ${(e as Error).message}`);
+  }
+  if (opts.remakeDraftIndent !== false) {
+    try {
+      const { remakeDraftBomIndents } = await import('@/modules/rm/server/draftBomIndent');
+      const r = await remakeDraftBomIndents(orderId, user, { why: `BOM #${uploadId} validated` });
+      if (r.action !== 'SKIP') notes.push(`draft indent: ${r.note}`);
+    } catch (e) {
+      notes.push(`draft indent not made again: ${(e as Error).message}`);
+    }
   }
   try {
     const [order, latest, facts, last] = await Promise.all([

@@ -317,8 +317,10 @@ export async function updatePiece(pieceId: number, field: string, value: string,
  * "✓ Correct BOM" (confirmBomDecision, src/lib/bom/flagAccept.ts – Puja 10-12-2026): every flag fixed or accepted with a
  * reason = any bom.validate login (Satya / Office / Admin) confirms; other flags = Admin override with a note; a row
  * without a quantity blocks everyone (never assumed). The action checks bom.validate; the indent job calls it too.
+ * After the commit (background, afterBomValidated): a draft indent planned on the draft BOM is made again from the ✓
+ * Correct BOM and cancelled (Puja 11-12-2026) – `remakeDraftIndent: false` when the caller makes the indent itself.
  */
-export async function confirmBom(uploadId: number, note: string, user: AuthUser) {
+export async function confirmBom(uploadId: number, note: string, user: AuthUser, opts: { remakeDraftIndent?: boolean } = {}) {
   const done = await prisma.$transaction(async (tx) => {
     const ref = await tx.bomUpload.findUnique({ where: { id: uploadId }, select: { orderId: true } });
     if (!ref) throw new UserError('BOM not found.');
@@ -371,8 +373,9 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser)
   autoPartDrawingsOnEvent({ kind: 'BOM_CONFIRMED', orderId: done.orderId, status: 'CORRECT' }); // backlog 1.9: after the commit, in the background
   // Puja 09-12-2026: Satya's BOM task closed, and stock re-matched for the order when an earlier stock-assign request
   // was rejected for the draft BOM – in the background, never blocking the confirm (failures in edit_logs).
+  // Puja 11-12-2026: first the draft indent planned on the draft BOM is made again from the ✓ Correct BOM (rule 242).
   void import('@/modules/satya/server/bomValidatedRematch')
-    .then(({ afterBomValidated }) => afterBomValidated(done.orderId, done.id, user))
+    .then(({ afterBomValidated }) => afterBomValidated(done.orderId, done.id, user, { remakeDraftIndent: opts.remakeDraftIndent !== false }))
     .then((n) => { if (n) console.warn(`[bom] confirm #${uploadId}: ${n}`); })
     .catch((e) => console.warn(`[bom] confirm #${uploadId}: stock re-match failed: ${(e as Error).message}`));
   return { id: done.id };

@@ -49,7 +49,7 @@ export const LENGTH_STATUS_LABELS: Record<string, string> = { OK: 'OK', SHORT: '
 
 export interface IndentSettingsSnapshot extends CutSettings {
   confirmed: boolean;
-  /** Rule 242: planned on a DRAFT BOM (read on arrival) – never issued. */
+  /** Rule 242 / Puja 11-12-2026: planned on a DRAFT BOM (any Generate path) – never issued. */
   bomDraft?: boolean;
   /** Rule 242: made by the read on arrival (the next auto draft replaces it). */
   autoRead?: boolean;
@@ -81,6 +81,8 @@ export interface IndentDetail {
   createdAt: string;
   issuedByName: string | null;
   issuedAt: string | null;
+  /** Planned on a DRAFT BOM (BOM not validated) – never issued; made again once the BOM is ✓ Correct (Puja 11-12-2026). */
+  plannedOnDraftBom?: boolean;
 }
 
 export interface IndentLineView extends IndentLine {

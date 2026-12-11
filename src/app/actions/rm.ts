@@ -45,13 +45,14 @@ export async function setIndentLinesOrderedAction(lineIds: unknown, input: unkno
 /**
  * Generate RM indent – stock first (Puja 11-12-2026): free stock matched to the order is assigned first (Admin: approved
  * at once; others: request to Puja, no indent until she decides), then the indent nets it. Refused while a stock
- * allocation of the order is pending.
+ * allocation of the order is pending. Puja 11-12-2026 "Draft indent from draft BOM": while the BOM is not ✓ Correct the
+ * draft is planned on the draft BOM (marked, not issuable, made again once the BOM is ✓ Correct).
  */
 export async function generateIndentAction(orderId: unknown, strategy: unknown, remarks: unknown) {
   return write(async (user) => {
     const id = toId(orderId, 'order');
     const { generateIndentStockFirst } = await import('@/modules/rm/server/stockFirst');
-    const r = await generateIndentStockFirst(id, strategy, remarks, user);
+    const r = await generateIndentStockFirst(id, strategy, remarks, user, { draftBom: true });
     // Indent auto-approve (Puja 05-12-2026): lines passing the rules are accepted at once; the rest wait for Satya.
     if (r.indent) await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove({ orderIds: [id] }).catch(() => null);
     // Rule 244: an MC of the order waiting for its indent ("generate again" / no draft) is re-tried (background).
@@ -63,7 +64,7 @@ export async function generateIndentAction(orderId: unknown, strategy: unknown, 
 export async function stockFirstPreviewAction(orderId: unknown, strategy: unknown) {
   return read(async () => {
     const { stockFirstPreview } = await import('@/modules/rm/server/stockFirst');
-    return stockFirstPreview(toId(orderId, 'order'), strategy, await getSessionUser());
+    return stockFirstPreview(toId(orderId, 'order'), strategy, await getSessionUser(), { draftBom: true });
   }, 'Could not check the stock');
 }
 /** Issue: drawing gate + production validation first (MD review 28-11); `override` = Admin remark for the drawing gate. */

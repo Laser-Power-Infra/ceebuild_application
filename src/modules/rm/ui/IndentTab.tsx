@@ -151,7 +151,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
         }
       >
         <p className="mb-3 text-xs text-slate-500">
-          Made from the order&apos;s ✓ Correct BOM. High-volume marks get custom bars that are an exact multiple of the piece (+ end allowance); the rest is nested on 6 m bars
+          Made from the order&apos;s ✓ Correct BOM (while the BOM is not validated: from the draft BOM – marked &quot;BOM not validated&quot;, not issuable, made again automatically once the BOM is ✓ Correct). High-volume marks get custom bars that are an exact multiple of the piece (+ end allowance); the rest is nested on 6 m bars
           (first-fit decreasing). Supply tolerance is plus only, never negative. Pieces per bar are decided on the ordered length + {settings?.nestPlusMm ?? 20} mm (the supplier gives +20 to +30 mm); store / offcut bars are used only at {settings?.stockMinYieldPct ?? 60}% yield or more.
         </p>
         {settings && <SettingsNote settings={settings} confirmed={settings.confirmed} isAdmin={isAdminRole(role)} />}
@@ -179,9 +179,10 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
                 </button>,
                 i.kind === 'PRIMARY' ? 'Primary' : 'Supplementary',
                 i.strategy === 'MIXED' ? 'Mixed' : '6 m only',
-                <Badge key="s" tone={STATUS_TONE[i.status]}>
-                  {statusWord(i.status)}
-                </Badge>,
+                <span key="s" className="inline-flex flex-wrap gap-1">
+                  <Badge tone={STATUS_TONE[i.status]}>{statusWord(i.status)}</Badge>
+                  {i.plannedOnDraftBom && i.status === 'DRAFT' && <Badge tone="red">BOM not validated – not issuable</Badge>}
+                </span>,
                 fmtNum(i.totalBars, 0),
                 fmtNum(i.totalWtKg / 1000, 3),
                 `${new Date(i.createdAt).toLocaleDateString('en-IN')} · ${i.createdByName ?? '–'}`,
@@ -264,8 +265,14 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             )}
             {canEdit && ind.status === 'DRAFT' && (
               <Button
-                disabled={busy || (ind.kind === 'PRIMARY' && !!issuedPrimary)}
-                title={ind.kind === 'PRIMARY' && issuedPrimary ? `Cancel ${issuedPrimary.indentNo} first` : 'Lock this indent and send it to purchase'}
+                disabled={busy || (ind.kind === 'PRIMARY' && !!issuedPrimary) || !!ind.plannedOnDraftBom}
+                title={
+                  ind.plannedOnDraftBom
+                    ? 'Planned on the draft BOM – not issuable. Made again automatically once the BOM is ✓ Correct.'
+                    : ind.kind === 'PRIMARY' && issuedPrimary
+                      ? `Cancel ${issuedPrimary.indentNo} first`
+                      : 'Lock this indent and send it to purchase'
+                }
                 onClick={() => {
                   if (!window.confirm(`Issue ${ind.indentNo}? Issued indents cannot be changed. The stock it is met from is allocated now and planned for production.`)) return;
                   void run(async () => {
@@ -300,6 +307,11 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
           {/* reloadKey: "X of Y lines confirmed" follows an accept / fix in Lines to approve below. */}
           {ind.kind === 'PRIMARY' && ind.status !== 'CANCELLED' && <IndentDrawingPanel key={`${ind.id}-${ind.status}`} orderId={orderId} indentId={ind.id} role={role} reloadKey={version} onIssued={() => void load().then(() => onChanged?.())} />}
           {ind.kind === 'PRIMARY' && ind.status === 'DRAFT' && <DraftLinesToApprove orderId={orderId} indentId={ind.id} role={role} reloadKey={version} onChanged={() => void load().then(() => onChanged?.())} />}
+          {ind.plannedOnDraftBom && ind.status === 'DRAFT' && (
+            <Notice tone="red">
+              BOM not validated – draft indent from the draft BOM, not issuable. Once Satya marks the BOM ✓ Correct this draft is made again from it automatically (stock first) and cancelled.
+            </Notice>
+          )}
           {!ind.settings.confirmed && <Notice tone="amber">Made with planning settings not yet confirmed by the plant (end allowance, buffer %). Regenerate once they are confirmed.</Notice>}
           {ind.warnings.length > 0 && (
             <Notice tone="amber">
@@ -360,6 +372,12 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
               void generate();
             }}
           >
+            {preview?.bomDraft && (
+              // Puja 11-12-2026 "Draft indent from draft BOM".
+              <Notice tone="amber">
+                BOM not validated – the draft indent is made from the draft BOM and is not issuable. Once Satya marks the BOM ✓ Correct it is made again from it automatically and this draft is cancelled.
+              </Notice>
+            )}
             <StockFirstStepView preview={preview} error={previewErr} strategy={strategy} />
             <fieldset className="flex flex-col gap-2 text-sm">
               <legend className={labelCls}>Step 2 – Plan</legend>
@@ -394,9 +412,11 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
                   ? 'Planning…'
                   : !preview && !previewErr
                     ? 'Checking stock…'
-                    : preview?.step === 'GENERATE_STOCK_ON_ISSUE'
-                      ? 'Generate draft (stock allocated on issue)'
-                      : 'Generate draft'}
+                    : preview?.bomDraft
+                      ? 'Generate draft from the draft BOM (not issuable)'
+                      : preview?.step === 'GENERATE_STOCK_ON_ISSUE'
+                        ? 'Generate draft (stock allocated on issue)'
+                        : 'Generate draft'}
               </Button>
             </div>
           </form>

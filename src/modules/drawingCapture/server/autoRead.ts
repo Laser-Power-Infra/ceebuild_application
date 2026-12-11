@@ -553,17 +553,13 @@ export async function draftIndentFor(orderId: number, uploadId: number, user: Au
   if (step.action === 'SKIP') return { indentNo: null, note: `draft indent: ${step.why}` };
   try {
     const { generateIndentStockFirst } = await import('@/modules/rm/server/stockFirst');
-    const x = await generateIndentStockFirst(
-      orderId,
-      'MIXED',
-      `Draft from the BOM read on arrival (${AUTO_READ_RULE})${latest.status !== 'CORRECT' ? ' – planned on the DRAFT BOM: never issued; generate again once the BOM is ✓ Correct' : ''}.`,
-      user,
-      { draftBom: latest.status !== 'CORRECT', autoRead: true },
-    );
+    // A DRAFT BOM: the draft is planned on it (flagged from the BOM, note in its remarks – never issued; made again from
+    // the BOM once it is ✓ Correct, src/modules/rm/server/draftBomIndent.ts).
+    const x = await generateIndentStockFirst(orderId, 'MIXED', `Draft from the BOM read on arrival (${AUTO_READ_RULE}).`, user, { draftBom: latest.status !== 'CORRECT', autoRead: true });
     if (!x.indent) return { indentNo: null, note: `draft indent: ${x.message}` };
     if (step.action === 'REPLACE' && draft) {
-      await prisma.rmIndent.updateMany({ where: { id: draft.id, status: 'DRAFT' }, data: { status: 'CANCELLED', remarks: `Replaced by ${x.indent.indentNo} – BOM read again (${AUTO_READ_RULE})` } });
-      await prisma.editLog.create({ data: { tableName: 'rm_indents', recordId: draft.id, fieldName: 'status', oldValue: 'DRAFT', newValue: `CANCELLED – replaced by ${x.indent.indentNo} (${AUTO_READ_RULE})`, ...auditUser(user) } });
+      const { cancelReplacedDrafts } = await import('@/modules/rm/server/draftBomIndent');
+      await cancelReplacedDrafts([draft], x.indent.indentNo, `BOM read again (${AUTO_READ_RULE})`, user);
     }
     return { indentNo: x.indent.indentNo, note: `${x.message}${step.action === 'REPLACE' && draft ? ` Earlier auto draft ${draft.indentNo} cancelled.` : ''}` };
   } catch (e) {

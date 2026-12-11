@@ -65,6 +65,8 @@ export interface PlanningInput {
   /** Plant has not signed the settings off yet. */
   settingsConfirmed: boolean;
   warnings: string[];
+  /** Planned on a DRAFT BOM (opts.draftBom and the latest upload not ✓ Correct): the indent is flagged, never issued. */
+  bomDraft?: boolean;
 }
 
 const toInt = (v: Prisma.Decimal | number | null) => (v === null ? null : typeof v === 'number' ? v : v.toNumber());
@@ -72,8 +74,9 @@ const toInt = (v: Prisma.Decimal | number | null) => (v === null ? null : typeof
 /**
  * Pieces of the order's current BOM (latest upload, must be "✓ Correct"), section kg/m (GTP section
  * master first, else the BOM's own kg/m) and the plant settings. Every gap is a UserError naming
- * the rows to fix, so a plan is never made on guessed data. `draftBom` (rule 242 only): the latest upload may still be a
- * DRAFT – used for the draft indent made when a drawing / BOM file is read on arrival; that indent is never issued.
+ * the rows to fix, so a plan is never made on guessed data. `draftBom` (rule 242; Puja 11-12-2026 "Draft indent from
+ * draft BOM"): the latest upload may still be a DRAFT – the draft indent of an order whose BOM is not validated yet (read
+ * on arrival, RM Indent tab Generate, INDENT_ALL_OPEN_1112); `bomDraft` in the result = it was – that indent is never issued.
  */
 export async function loadPlanningInput(tx: Tx | typeof import('@/lib/prisma').prisma, orderId: number, opts: { draftBom?: boolean } = {}): Promise<PlanningInput> {
   const upload = await tx.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
@@ -143,7 +146,7 @@ export async function loadPlanningInput(tx: Tx | typeof import('@/lib/prisma').p
   if (noKgm.length) throw new UserError(`No kg/m for ${noKgm.join(', ')}. Add them under GTP Sections or fill kg/m in the BOM.`);
 
   const settings = await getPlanSettings();
-  return { uploadId: upload.id, pieces, sections, settings: cutSettingsOf(settings), settingsConfirmed: settings.confirmed, warnings };
+  return { uploadId: upload.id, pieces, sections, settings: cutSettingsOf(settings), settingsConfirmed: settings.confirmed, warnings, bomDraft: upload.status !== 'CORRECT' };
 }
 
 /** Next indent number for the order: IND-<orderId>-<n>, n = highest used + 1. */

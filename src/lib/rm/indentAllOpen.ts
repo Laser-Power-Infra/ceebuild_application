@@ -10,28 +10,40 @@
 //                  only (its primary indents are old-cycle records: LEGACY, no draft / issued one)
 //   NO_BOM         no BOM upload – "No BOM – BOM needed" (no indent)
 //   KEEP_ISSUED    an ISSUED primary indent – never changed (listed)
+//   REMAKE_VALIDATED the latest draft was planned on the draft BOM and the BOM is ✓ Correct now – made again from it
+//                  and the old draft cancelled (remakeDraftBomIndents, the hook run when the BOM is validated; Undo
+//                  restores the old draft) – whatever refresh says: such a draft is never issued
 //   KEEP_DRAFT     a DRAFT primary indent – unchanged (listed "draft exists IND-…, n lines")
 //   REFRESH_DRAFT  refresh=yes and nobody worked on the latest draft by hand – generated again with the same function,
 //                  the old draft deleted (kept in the run's copy for Undo)
 //   DRAFT_EDITED   refresh=yes but the draft was worked on by hand – "draft edited – not refreshed" + the reasons
-//   GENERATE       no primary indent (cancelled ones do not count) – the DRAFT primary indent is generated
+//   GENERATE       no primary indent (cancelled ones do not count), ✓ Correct BOM – the DRAFT primary indent is generated
+//   GENERATE_DRAFT_BOM no primary indent, BOM not validated (Puja 11-12-2026 "Draft indent from draft BOM") – the draft is
+//                  generated from the draft BOM: marked "BOM not validated – draft indent from the draft BOM, not
+//                  issuable", refused on Issue, made again when the BOM is ✓ Correct
 import { orderEligibility } from '@/lib/satya/openNeed';
 import { poNoKey } from '@/lib/orders/poNumber';
 import { RULE_ORDERED_BY } from '@/lib/rm/stockToIndents';
+import { DRAFT_BOM_INDENT_NOTE } from '@/lib/drawingCapture/autoRead';
 
 export const INDENT_ALL_OPEN_JOB = 'INDENT_ALL_OPEN_1112';
 
-export type IndentAllOpenAction = 'NOT_OPEN' | 'NO_BOM' | 'KEEP_ISSUED' | 'KEEP_DRAFT' | 'REFRESH_DRAFT' | 'DRAFT_EDITED' | 'GENERATE';
+export type IndentAllOpenAction = 'NOT_OPEN' | 'NO_BOM' | 'KEEP_ISSUED' | 'REMAKE_VALIDATED' | 'KEEP_DRAFT' | 'REFRESH_DRAFT' | 'DRAFT_EDITED' | 'GENERATE' | 'GENERATE_DRAFT_BOM';
 
 export const ACTION_LABEL: Record<IndentAllOpenAction, string> = {
   NOT_OPEN: 'Not open – left out',
   NO_BOM: 'No BOM – BOM needed',
   KEEP_ISSUED: 'Issued indent – unchanged',
+  REMAKE_VALIDATED: 'Draft from the draft BOM – made again (BOM now ✓ Correct)',
   KEEP_DRAFT: 'Draft exists – unchanged',
   REFRESH_DRAFT: 'Draft generated again (refresh)',
   DRAFT_EDITED: 'Draft edited – not refreshed',
   GENERATE: 'Generate draft indent',
+  GENERATE_DRAFT_BOM: 'Generate (draft BOM)',
 };
+
+/** Actions that run the Generate (dry run: its plan). */
+export const GENERATING_ACTIONS: readonly IndentAllOpenAction[] = ['GENERATE', 'GENERATE_DRAFT_BOM', 'REFRESH_DRAFT', 'REMAKE_VALIDATED'];
 
 /** BOM state of the order's latest BOM upload. */
 export type BomState = 'NONE' | 'DRAFT' | 'CORRECT';
@@ -44,6 +56,8 @@ export interface PrimaryIndentIn {
   /** DRAFT | ISSUED | CANCELLED | LEGACY */
   status: string;
   lines: number;
+  /** Planned on a DRAFT BOM (isDraftBomIndent of its settings) – never issued. */
+  bomDraft?: boolean;
 }
 
 export interface IndentAllOpenOrderIn {
@@ -76,7 +90,7 @@ export function indentNowText(primaries: PrimaryIndentIn[]): string {
   const word: Record<string, string> = { DRAFT: 'Draft', ISSUED: 'Issued', CANCELLED: 'Cancelled', LEGACY: 'Legacy' };
   return [...primaries]
     .sort((a, b) => b.id - a.id)
-    .map((p) => `${word[p.status] ?? p.status} ${p.indentNo} (${lineWord(p.lines)})`)
+    .map((p) => `${word[p.status] ?? p.status} ${p.indentNo} (${lineWord(p.lines)}${p.bomDraft && p.status === 'DRAFT' ? ', draft BOM – not issuable' : ''})`)
     .join(' · ');
 }
 
@@ -99,12 +113,22 @@ export function decideIndentAllOpen(o: IndentAllOpenOrderIn, opts: { refresh: bo
     const d = drafts[0];
     const olderDrafts = drafts.slice(1).map((x) => x.indentNo);
     const older = olderDrafts.length ? ` (older draft${olderDrafts.length === 1 ? '' : 's'} ${olderDrafts.join(', ')} kept)` : '';
-    if (!opts.refresh) return { action: 'KEEP_DRAFT', why: `draft exists ${d.indentNo}, ${lineWord(d.lines)}${older}`, indent: d, olderDrafts };
+    const onDraft = d.bomDraft ? ' – planned on the draft BOM, not issuable' : '';
+    // Never issued, BOM validated since: made again from the ✓ Correct BOM (the validation hook's function), refresh or not.
+    if (d.bomDraft && o.bomState === 'CORRECT')
+      return { action: 'REMAKE_VALIDATED', why: `draft ${d.indentNo} was planned on the draft BOM and the BOM is ✓ Correct now – made again from it, the old draft cancelled${older}`, indent: d, olderDrafts };
+    if (!opts.refresh) return { action: 'KEEP_DRAFT', why: `draft exists ${d.indentNo}, ${lineWord(d.lines)}${onDraft}${older}`, indent: d, olderDrafts };
     const edits = opts.draftEdits ?? [];
     if (edits.length) return { action: 'DRAFT_EDITED', why: `draft edited – not refreshed: ${edits.join('; ')}${older}`, indent: d, olderDrafts };
-    return { action: 'REFRESH_DRAFT', why: `draft ${d.indentNo} (${lineWord(d.lines)}) not edited by hand – generated again, the old draft is deleted${older}`, indent: d, olderDrafts };
+    return {
+      action: 'REFRESH_DRAFT',
+      why: `draft ${d.indentNo} (${lineWord(d.lines)}) not edited by hand – generated again${o.bomState === 'DRAFT' ? ' from the draft BOM (not issuable)' : ''}, the old draft is deleted${older}`,
+      indent: d,
+      olderDrafts,
+    };
   }
-  return { action: 'GENERATE', why: o.bomState === 'CORRECT' ? 'no primary indent – draft generated from the ✓ Correct BOM' : 'no primary indent – BOM still a draft (Generate plans from a ✓ Correct BOM only)', ...none };
+  if (o.bomState === 'DRAFT') return { action: 'GENERATE_DRAFT_BOM', why: `no primary indent – ${DRAFT_BOM_INDENT_NOTE}; made again when the BOM is ✓ Correct`, ...none };
+  return { action: 'GENERATE', why: 'no primary indent – draft generated from the ✓ Correct BOM', ...none };
 }
 
 // ------------------------------------------------------------------ draft worked on by hand

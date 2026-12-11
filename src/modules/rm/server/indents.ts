@@ -41,7 +41,7 @@ import { isNotFabricated } from '@/lib/bom/checks';
 import { requireVendor, resolveVendorByName } from '@/modules/vendor/server/master';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
-import { DRAFT_BOM_INDENT_REFUSAL, isDraftBomIndent } from '@/lib/drawingCapture/autoRead';
+import { DRAFT_BOM_INDENT_REFUSAL, draftBomRemarks, isDraftBomIndent } from '@/lib/drawingCapture/autoRead';
 
 const sql = Prisma.sql;
 /** Planning a large BOM can take longer than Prisma's 5 s default. */
@@ -307,6 +307,8 @@ export async function pendingStockOf(db: Tx | typeof prisma, orderId: number): P
  * Generate button runs generateIndentStockFirst, which passes the stock the order would get as `proposed`).
  * Rule 237: `proposed` lines are netted off the draft and stored on it, never allocated here – on Issue they are
  * allocated by rule. Everything covered by them = a draft without bar lines that still carries them (issue allocates).
+ * `draftBom` (Puja 11-12-2026 "Draft indent from draft BOM"): the order's latest BOM may still be a DRAFT – the draft is
+ * then flagged `bomDraft` with the note in its remarks, never issued, and made again once the BOM is ✓ Correct.
  */
 export async function generateIndent(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser, opts: { proposed?: ProposedLine[]; draftBom?: boolean; autoRead?: boolean } = {}) {
   const strategy = strategyOf(strategyIn);
@@ -333,11 +335,13 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
       plan,
       {
         kind: 'PRIMARY',
-        // Rule 242: bomDraft = planned on a DRAFT BOM (never issued); autoRead = made by the read on arrival (its next draft replaces it).
-        settings: { ...input.settings, confirmed: input.settingsConfirmed, ...(opts.draftBom ? { bomDraft: true } : {}), ...(opts.autoRead ? { autoRead: true } : {}) },
+        // Rule 242 / Puja 11-12-2026 "Draft indent from draft BOM": bomDraft = the BOM it was planned on was a DRAFT (from
+        // the BOM itself, whoever generated it – Issue refuses it, the BOM's validation makes it again); autoRead = made by
+        // the read on arrival (its next draft replaces it).
+        settings: { ...input.settings, confirmed: input.settingsConfirmed, ...(input.bomDraft ? { bomDraft: true } : {}), ...(opts.autoRead ? { autoRead: true } : {}) },
         comparison,
         bomUploadId: input.uploadId,
-        remarks: String(remarks ?? '').trim().slice(0, 1000) || null,
+        remarks: draftBomRemarks(String(remarks ?? ''), !!input.bomDraft)?.slice(0, 1000) || null,
         fromStock,
         received,
         alreadyCut,
@@ -394,7 +398,9 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
   const pre = await prisma.rmIndent.findUnique({ where: { id }, select: { orderId: true, status: true, kind: true, indentNo: true, bomUploadId: true, settings: true } });
   if (!pre) throw new UserError('Indent not found.');
   if (pre.status !== 'DRAFT') throw new UserError(`Indent ${pre.indentNo} is ${pre.status.toLowerCase()}; only drafts can be issued.`);
-  // Rule 242: a draft planned on a DRAFT BOM (read on arrival) is never issued – generate again from the ✓ Correct BOM.
+  // Rule 242 / Puja 11-12-2026: a draft planned on a DRAFT BOM is never issued, however it was made (read on arrival, RM
+  // Indent tab, INDENT_ALL_OPEN_1112, BOM backfill) – keyed on the BOM it was planned on (stored on the indent). Validating
+  // the BOM makes it again (remakeDraftBomIndents); else generate again from the ✓ Correct BOM.
   if (isDraftBomIndent(pre.settings)) throw new UserError(DRAFT_BOM_INDENT_REFUSAL(pre.indentNo));
   if (pre.kind === 'PRIMARY') {
     const other = await prisma.rmIndent.findFirst({ where: { orderId: pre.orderId, kind: 'PRIMARY', status: 'ISSUED' }, select: { indentNo: true } });
@@ -666,6 +672,7 @@ function orderIndentDetails(
       createdAt: r.createdAt.toISOString(),
       issuedByName: r.issuedByName,
       issuedAt: r.issuedAt?.toISOString() ?? null,
+      plannedOnDraftBom: isDraftBomIndent(r.settings),
     };
   });
 }
