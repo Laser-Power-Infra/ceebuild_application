@@ -48,7 +48,7 @@ export async function runLotRemap1112(ctx: JobCtx): Promise<JobReport> {
     receiptNo,
   );
   const pick = pickLot(
-    lots.map((l) => ({ id: l.id, section: `${l.section_label ?? ''} ${l.section_key}`.trim(), lengthMm: l.measured_length_mm, nos: l.nos })),
+    lots.map((l) => ({ id: l.id, section: l.section_label || l.section_key, lengthMm: l.measured_length_mm, nos: l.nos })),
     { section, lengthMm: length, nos },
   );
   summary.push({ Item: 'Receipt / invoice', Value: `${receiptNo}: ${lots.length} lot(s)` });
@@ -77,7 +77,7 @@ export async function runLotRemap1112(ctx: JobCtx): Promise<JobReport> {
   const pieces = latest
     ? await prisma.bomPiece.findMany({ where: { uploadId: latest.id }, select: { markNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true } })
     : [];
-  const need = pieces.filter((p) => sameSection(section, `${p.section ?? ''} ${p.sectionKey ?? ''}`));
+  const need = pieces.filter((p) => sameSection(section, p.section || p.sectionKey || ''));
   const needRows = need.map((p) => ({ Mark: p.markNo, Section: p.section ?? p.sectionKey, 'Cut mm': p.lengthMm, Pcs: p.totalQty?.toNumber() ?? null, 'Pcs per bar (lot length)': p.lengthMm ? Math.floor(lot.measured_length_mm / (p.lengthMm + 3)) : null }));
 
   summary.push(
