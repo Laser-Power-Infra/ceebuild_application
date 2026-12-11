@@ -89,7 +89,7 @@ export const PAGE_TABS: Record<string, NavLeaf[]> = {
     T('Deliveries – committed / revised', '/planning/purchase?x=deliveries'),
     T('Emergency & small cash', '/planning/purchase?x=cash'),
     T('Vendor rating A–D', '/planning/purchase?x=rating'),
-    T('Acceptance rules', '/planning/purchase?x=rules'),
+    T('Acceptance rules', '/planning/purchase?x=rules', { admin: true }), // Admin / approvers only, not Purchase (Minmoy 11-12-2026)
     T('Monthly purchase MIS', '/planning/purchase?x=mis'),
     T('New vendors (AI)', '/planning/purchase?x=suggest'),
   ],

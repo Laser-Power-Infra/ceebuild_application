@@ -1,6 +1,6 @@
 'use server';
 
-import { read, write, cleanQuery, toId } from '@/lib/actionResult';
+import { read, write, cleanQuery, toId, UserError } from '@/lib/actionResult';
 import { ADMIN_ROLES, getSessionUser } from '@/lib/auth/server';
 import { can, rolesWith } from '@/lib/auth/permissions';
 import { currentCan } from '@/lib/useCanEdit';
@@ -90,6 +90,14 @@ export async function exportIndentSupplierCopyAction(id: unknown) {
 export async function listIndentsAction(query: unknown) {
   return read(() => listIndents(cleanQuery(query)));
 }
+/** RM indent lines: item | qty | length | ordered to | status (Pending / Overdue / Hold). `notOrdered` = RM purchase plan. */
+export async function indentLineRowsAction(notOrdered?: unknown) {
+  return read(async () => {
+    if (!(await currentCan('indent.view'))) throw new UserError('Not allowed');
+    const { indentLineRows } = await import('@/modules/rm/server/indentLineStatus');
+    return indentLineRows({ notOrdered: notOrdered === true });
+  });
+}
 export async function listIndentsFacetAction(key: unknown, query: unknown) {
   return read(() => listIndentsFacet(String(key), cleanQuery(query)));
 }
@@ -127,7 +135,7 @@ export async function addReceiptAction(orderId: unknown, input: unknown) {
     const id = toId(orderId, 'order');
     const i = obj(input);
     const r = await addReceipt(id, i, user);
-    // Rule 218 (Puja 10-12-2026): kanta slips attached in the form go with the receipt (same ref kind as Factory › RM inward).
+    // Rule 218 (Puja 10-12-2026): kanta slips attached in the form go with the receipt (same ref kind as Factory â€º RM inward).
     const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
     await linkMovement(i.moveKey, 'RM_RECEIPT', [r.id], user).catch(() => 0);
     const w = await reserve(id, user);
@@ -135,7 +143,7 @@ export async function addReceiptAction(orderId: unknown, input: unknown) {
     let v: string | null = null;
     try {
       const c = await checkReceiptAndNotify(r.id, user.name);
-      if (c.items) v = `Discrepancy notice raised (${c.items} check(s) failed)${c.sent ? `: e-mail ${c.sent.email.toLowerCase()}, WhatsApp ${c.sent.whatsapp.toLowerCase().replace(/_/g, ' ')}${c.sent.blocked ? ` – ${c.sent.blocked}` : ''}` : ''}. See "Vendor discrepancy notices".`;
+      if (c.items) v = `Discrepancy notice raised (${c.items} check(s) failed)${c.sent ? `: e-mail ${c.sent.email.toLowerCase()}, WhatsApp ${c.sent.whatsapp.toLowerCase().replace(/_/g, ' ')}${c.sent.blocked ? ` â€“ ${c.sent.blocked}` : ''}` : ''}. See "Vendor discrepancy notices".`;
     } catch (e) {
       v = `Receipt saved, but the vendor checks did not run: ${(e as Error).message}`;
     }
