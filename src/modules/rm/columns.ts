@@ -49,6 +49,10 @@ export const LENGTH_STATUS_LABELS: Record<string, string> = { OK: 'OK', SHORT: '
 
 export interface IndentSettingsSnapshot extends CutSettings {
   confirmed: boolean;
+  /** Rule 242: planned on a DRAFT BOM (read on arrival) – never issued. */
+  bomDraft?: boolean;
+  /** Rule 242: made by the read on arrival (the next auto draft replaces it). */
+  autoRead?: boolean;
 }
 
 export interface IndentDetail {

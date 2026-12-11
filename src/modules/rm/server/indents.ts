@@ -41,6 +41,7 @@ import { isNotFabricated } from '@/lib/bom/checks';
 import { requireVendor, resolveVendorByName } from '@/modules/vendor/server/master';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
+import { DRAFT_BOM_INDENT_REFUSAL, isDraftBomIndent } from '@/lib/drawingCapture/autoRead';
 
 const sql = Prisma.sql;
 /** Planning a large BOM can take longer than Prisma's 5 s default. */
@@ -197,7 +198,7 @@ export async function planOrderIndent(
   tx: Tx,
   orderId: number,
   strategy: Strategy,
-  opts: { excludeStockIds?: number[]; extraLots?: StockLot[]; proposedFromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string; source: string }[]; lessStockBars?: Map<number, number> } = {},
+  opts: { excludeStockIds?: number[]; extraLots?: StockLot[]; proposedFromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string; source: string }[]; lessStockBars?: Map<number, number>; draftBom?: boolean } = {},
 ) {
   const { input, fromStock: fromStockLines, received, alreadyCut } = await netOrderPieces(tx, orderId, opts);
   if (!input.pieces.length) throw new UserError(ALL_FROM_STOCK);
@@ -232,9 +233,10 @@ export async function planOrderIndent(
 export async function netOrderPieces(
   tx: Tx,
   orderId: number,
-  opts: { proposedFromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string; source: string }[] } = {},
+  opts: { proposedFromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string; source: string }[]; draftBom?: boolean } = {},
 ): Promise<{ input: PlanningInput; fromStock: FromStockLine[]; received: ReceivedUse[]; alreadyCut: AlreadyCutLine[] }> {
-  const input = await loadPlanningInput(tx, orderId);
+  // Rule 242: the draft indent of a BOM read on arrival is planned on the DRAFT BOM (never issued – issueIndent refuses it).
+  const input = await loadPlanningInput(tx, orderId, { draftBom: opts.draftBom });
   // Open stock allocated to the order and approved by Puja (spec 7D): "From stock", netted off the indent.
   const approved = [...(await fromStockForOrder(tx, orderId)), ...(opts.proposedFromStock ?? [])];
   const fromStock = netFromStock(input.pieces, approved);
@@ -306,14 +308,14 @@ export async function pendingStockOf(db: Tx | typeof prisma, orderId: number): P
  * Rule 237: `proposed` lines are netted off the draft and stored on it, never allocated here – on Issue they are
  * allocated by rule. Everything covered by them = a draft without bar lines that still carries them (issue allocates).
  */
-export async function generateIndent(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser, opts: { proposed?: ProposedLine[] } = {}) {
+export async function generateIndent(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser, opts: { proposed?: ProposedLine[]; draftBom?: boolean; autoRead?: boolean } = {}) {
   const strategy = strategyOf(strategyIn);
   const proposed = opts.proposed?.length ? opts.proposed : null;
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const block = pendingStockBlock(await pendingStockOf(tx, orderId), isAdminRole(user.role));
     if (block) throw new UserError(block);
-    const planOpts = proposed ? { proposedFromStock: proposedPieces(proposed), lessStockBars: storeBarsTaken(proposed) } : {};
+    const planOpts = { ...(proposed ? { proposedFromStock: proposedPieces(proposed), lessStockBars: storeBarsTaken(proposed) } : {}), ...(opts.draftBom ? { draftBom: true } : {}) };
     let r: Omit<Awaited<ReturnType<typeof planOrderIndent>>, 'comparison'> & { comparison: PlanComparison | null };
     try {
       r = await planOrderIndent(tx, orderId, strategy, planOpts);
@@ -331,7 +333,8 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
       plan,
       {
         kind: 'PRIMARY',
-        settings: { ...input.settings, confirmed: input.settingsConfirmed },
+        // Rule 242: bomDraft = planned on a DRAFT BOM (never issued); autoRead = made by the read on arrival (its next draft replaces it).
+        settings: { ...input.settings, confirmed: input.settingsConfirmed, ...(opts.draftBom ? { bomDraft: true } : {}), ...(opts.autoRead ? { autoRead: true } : {}) },
         comparison,
         bomUploadId: input.uploadId,
         remarks: String(remarks ?? '').trim().slice(0, 1000) || null,
@@ -388,9 +391,11 @@ export async function indentCheckFor(indentId: number): Promise<{ misses: Indent
 export async function issueIndent(id: number, user: AuthUser, opts: { override?: string } = {}): Promise<{ id: number; metFromStock: string | null }> {
   // Rule 237 (Puja 11-12-2026): the stock the draft would be met from is allocated by rule on Issue (never for a draft) –
   // after the cheap checks (no stock moves for a draft that cannot be issued), before R96 (which nets approved stock).
-  const pre = await prisma.rmIndent.findUnique({ where: { id }, select: { orderId: true, status: true, kind: true, indentNo: true, bomUploadId: true } });
+  const pre = await prisma.rmIndent.findUnique({ where: { id }, select: { orderId: true, status: true, kind: true, indentNo: true, bomUploadId: true, settings: true } });
   if (!pre) throw new UserError('Indent not found.');
   if (pre.status !== 'DRAFT') throw new UserError(`Indent ${pre.indentNo} is ${pre.status.toLowerCase()}; only drafts can be issued.`);
+  // Rule 242: a draft planned on a DRAFT BOM (read on arrival) is never issued – generate again from the ✓ Correct BOM.
+  if (isDraftBomIndent(pre.settings)) throw new UserError(DRAFT_BOM_INDENT_REFUSAL(pre.indentNo));
   if (pre.kind === 'PRIMARY') {
     const other = await prisma.rmIndent.findFirst({ where: { orderId: pre.orderId, kind: 'PRIMARY', status: 'ISSUED' }, select: { indentNo: true } });
     if (other) throw new UserError(`Indent ${other.indentNo} is already issued for this order. Cancel it first to issue a new one.`);

@@ -7,6 +7,7 @@ import { acceptBomFlags, applyStandardKgm, bomValidation, withdrawBomAcceptance 
 import { fileBytes } from '@/modules/bom/server/workbook';
 import { bomHistory, rowScopeAct, rowScopeRightOf } from '@/modules/bom/server/rowScope';
 import { rolesWith } from '@/lib/auth/permissions';
+import { readOnArrival } from '@/modules/drawingCapture/server/autoReadHook';
 
 export async function currentUploadAction(orderId: unknown) {
   return read(() => currentUpload(toId(orderId, 'order')));
@@ -44,7 +45,10 @@ export async function importBomAction(form: FormData) {
       throw new UserError('Invalid column mapping.');
     }
     const headerRow = optInt(form.get('headerRow'));
-    return importBom(toId(form.get('orderId'), 'order'), file, { sheet: (form.get('sheet') as string) || null, headerRow, map }, user);
+    const r = await importBom(toId(form.get('orderId'), 'order'), file, { sheet: (form.get('sheet') as string) || null, headerRow, map }, user);
+    // Rule 242 (Puja 11-12-2026): the BOM uploaded = its draft indent follows by itself (after the response).
+    readOnArrival({ kind: 'BOM_UPLOAD', uploadId: r.uploadId, why: `BOM ${file.name} uploaded on the BOM tab by ${user.name}` });
+    return r;
   }, { fallback: 'Import failed' });
 }
 

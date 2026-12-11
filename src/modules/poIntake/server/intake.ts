@@ -24,6 +24,7 @@ import { getMailThread, poMailCandidates, searchMailThreads, type MailFile, type
 import { callN8n, N8N_USER } from '@/lib/n8n';
 import { columnsFromFields } from './columns';
 import { runIndentJob, type JobResult } from './job';
+import { readAllOnArrival, readOnArrival } from '@/modules/drawingCapture/server/autoReadHook';
 import { customerFromSender, issuedByUs, mailSkipReason, senderFromWarnings } from '@/lib/po/direction';
 import { archiveDate, threadHandled, type IntakeOfThread } from '@/lib/po/threadHandled';
 import { fileForPo, filesForPart, focusLine, partTargets, splitThreadId } from '@/lib/po/multiPo';
@@ -427,6 +428,11 @@ export async function confirmIntake(intakeId: number, input: ConfirmIntakeInput,
     return { id: orderId, job: await runIndentJob(orderId, user) };
   } catch (e) {
     return { id: orderId, job: null, jobError: (e as Error).message };
+  } finally {
+    // Rule 242 (Puja 11-12-2026): the drawings / GTP / BOM that came with the PO are read on arrival (after the indent
+    // job loaded a BOM sheet, so a sheet is never loaded twice).
+    const docs = await prisma.orderDocument.findMany({ where: { orderId, kind: { in: ['DRAWING', 'GTP', 'BOM'] }, s3Key: { not: null } }, select: { id: true, fileName: true } }).catch(() => []);
+    readAllOnArrival(docs.map((d) => ({ kind: 'ORDER_DOCUMENT' as const, documentId: d.id, why: `${d.fileName} came with the PO (order confirmed by ${user.name})` })));
   }
 }
 
@@ -744,6 +750,8 @@ export async function attachN8nFile(intakeId: number, meta: { name: string; kind
   const doc = await prisma.orderDocument.create({
     data: { intakeId, orderId, kind: f.kind, fileName: name, s3Key, mimeType: f.type, sizeBytes: buffer.length, source: 'N8N_MAIL', gmailMessageId: intake.gmailMessageId, uploadedByName: N8N_USER.name },
   });
+  // Rule 242: a late drawing / GTP / BOM of a confirmed order is read on arrival.
+  if (orderId && ['DRAWING', 'GTP', 'BOM'].includes(String(f.kind))) readOnArrival({ kind: 'ORDER_DOCUMENT', documentId: doc.id, why: `${name} attached late to the PO mail (n8n)` });
   return { documentId: doc.id, kind: f.kind };
 }
 

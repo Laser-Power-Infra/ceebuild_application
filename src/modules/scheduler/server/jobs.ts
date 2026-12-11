@@ -159,6 +159,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // Rule 232 (Puja 11-12-2026): recent archive threads -> orders (one clear order = linked, else Mails to confirm),
   // attachments of linked threads filed on the order documents, pending BOM revision compares re-checked.
   'order-mail-sync': async () => (await import('@/modules/orderMails/server/sync')).orderMailSyncJob(),
+  // Rule 242 (Puja 11-12-2026): drawings / approved drawings / GTP / BOM files not read yet (AI was down, an arrival that
+  // never ran) read again – capped by exec_settings DRAWING_READ_CATCHUP_MAX new AI readings per run.
+  'drawing-read-catchup': async () => (await import('@/modules/drawingCapture/server/autoRead')).runDrawingReadCatchup(),
   // Tally sync PostgreSQL ceebuild_tally_data -> tl_* tables (user 05-12-2026).
   'tally-sync-load': async () => (await import('@/modules/finance/server/tallySyncDb')).tallySyncLoadJob(),
   // Puja 06-12-2026: monthly Accounts gap mail (open / escalated / marked fixed, ageing) – auto-send OFF by default.

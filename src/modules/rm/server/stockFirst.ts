@@ -141,7 +141,7 @@ export async function stockFirstPreview(orderId: number, strategyIn: unknown, us
  * Stock matched = the draft nets it and stores it as proposed ("allocated on issue") – nothing is allocated, requested
  * or planned for a draft (Admin or not); on Issue the proposed lines are allocated by rule and planned for production.
  */
-export async function generateIndentStockFirst(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser): Promise<StockFirstResult> {
+export async function generateIndentStockFirst(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser, opts: { draftBom?: boolean; autoRead?: boolean } = {}): Promise<StockFirstResult> {
   const strategy = strategyOf(strategyIn);
   const isAdmin = isAdminRole(user.role);
   const block = pendingStockBlock(await pendingStockOf(prisma, orderId), isAdmin);
@@ -149,13 +149,13 @@ export async function generateIndentStockFirst(orderId: number, strategyIn: unkn
   const { mine } = await orderMatch(orderId);
   const step = stockFirstStep({ pending: 0, matched: mine.length, isAdmin });
   if (step === 'GENERATE') {
-    const ind = await generateIndent(orderId, strategy, remarks, user);
+    const ind = await generateIndent(orderId, strategy, remarks, user, opts);
     return { indent: ind, requestId: null, message: `Draft indent ${ind.indentNo} generated – nothing in free stock for this order.`, tone: 'green' };
   }
   const s = stockFirstSummary(mine);
   const what = `${s.pcs} pcs of ${s.marks} mark${s.marks === 1 ? '' : 's'} (${s.kg} kg)`;
   try {
-    const ind = await generateIndent(orderId, strategy, remarks, user, { proposed: mine });
+    const ind = await generateIndent(orderId, strategy, remarks, user, { ...opts, proposed: mine });
     return {
       indent: ind,
       requestId: null,

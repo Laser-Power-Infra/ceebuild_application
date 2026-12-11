@@ -6,6 +6,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { archiveFile, s3Configured } from '@/lib/s3';
 import { fileLink } from '@/lib/drawingmap/links';
+import { readOnArrival } from '@/modules/drawingCapture/server/autoReadHook';
 import { detectFinish, isFinish, finishOfBom, type Finish } from '@/lib/finish';
 import { standardKgm } from '@/lib/costing/calc';
 import { clientLabel, isLaserClient, normaliseClientName, projectRef } from '@/lib/orders/clientRef';
@@ -533,6 +534,8 @@ export async function recordClientApproval(form: FormData, user: AuthUser) {
     await setStatusBySource(`drawing_file:${id}`, 'Approved', { approvalRef: ref, approvalDate: at }, user, tx);
     await logStatus(id, f.approvalStatus ?? 'DRAFT', `APPROVED by client: ref ${ref} dt ${at.toISOString().slice(0, 10)}; signed copy = approved drawing file #${approved.id} (${drawingNo})`, user, tx);
   });
+  // Rule 242: the client's approved copy is read on arrival (✓ Correct BOM = BOM revision check only).
+  readOnArrival({ kind: 'DRAWING_FILE', drawingFileId: approved.id, why: `client-approved copy ${file.name} uploaded by ${user.name}` });
   return { id, approvalStatus: 'APPROVED' as const, approvedFileId: approved.id };
 }
 

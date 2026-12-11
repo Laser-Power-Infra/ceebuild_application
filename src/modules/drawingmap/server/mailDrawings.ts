@@ -38,6 +38,7 @@ export async function pullDrawingsFromMail(orderId: number, opts: { byName?: str
   const storedNames = have.map((h) => h.file_name);
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } });
   const seen = new Set<string>();
+  const storedDocs: { id: number; fileName: string }[] = [];
   for (const t of threads) {
     const th = await getMailThread(t.threadId).catch(() => null);
     if (!th) continue;
@@ -78,6 +79,7 @@ export async function pullDrawingsFromMail(orderId: number, opts: { byName?: str
         await prisma.editLog.create({ data: { tableName: 'order_documents', recordId: doc.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ kind: 'DRAWING', file: d.fileName, from: c.label, drive: c.url, thread: t.threadId }), userId: BY.id, userName: byName } });
         haveRef.add(ref);
         haveHash.add(hash);
+        storedDocs.push({ id: doc.id, fileName: d.fileName });
         out.stored.push({ file: d.fileName, from: c.label });
       } catch (e) {
         out.skipped.push({ file: c.label, reason: (e as Error).message.slice(0, 200) });
@@ -93,6 +95,9 @@ export async function pullDrawingsFromMail(orderId: number, opts: { byName?: str
       const { continueOrderJob } = await import('@/modules/poIntake/server/job');
       await continueOrderJob(orderId, 'drawing received by mail');
     }
+    // Rule 242: every drawing / GTP stored from the mail (attachment or Drive link) is read on arrival (no switch).
+    const { readAllOnArrival } = await import('@/modules/drawingCapture/server/autoReadHook');
+    readAllOnArrival(storedDocs.map((d) => ({ kind: 'ORDER_DOCUMENT' as const, documentId: d.id, why: `drawing ${d.fileName} stored from the order mail / Drive link` })));
   }
   return out;
 }
