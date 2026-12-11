@@ -2,6 +2,17 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### RM indent: stock first – free stock assigned before the indent is generated (rule 224, 11-12-2026, Puja)
+- Request: "In the indent creation stage can we instead do one thing: first assign the offcuts and stock unassigned and then generate the indent?"
+- Generate indent window, step 1 "Stock first": the open-stock match of SAT-05 (all live orders, priority High > Normal > Low then due date, least leftover) and the part that lands on this order – mark, cut, pcs, from (store row / offcut / cut piece / finished part), bars, leftover / scrap kg and %; plus the order's approved / pending stock, the store bars the planner will still use (≥ min yield) and what is left to buy. Nothing matched = "Nothing in stock for this order" and the indent is made as before.
+- Admin: "Assign stock & generate" = the Start-from-stock request raised and approved by her in the same click (Approvals shows it Approved with the remark "Stock first at indent creation (Puja 11-12-2026)"; stock moved, edit logs, execution plan log, uncut plan reduced), then the Draft indent nets those pieces ("From stock: … (source)" warning; Excel OFFCUT USED now lists them under FROM STOCK).
+- Others (Office): "Send stock to Puja" = the same request for Puja, no indent: "Sent to Puja: N pcs of M marks from stock. Generate the indent after she decides." While the order has a pending stock allocation Generate is refused for everyone (server side too, also the automatic indent job); Admin gets "Open Approvals". Stock Puja rejected for the order is not offered again here.
+- Issued indents are never changed (stock now = excess listed for Puja / Purchase); supplementary indents unchanged. No migration.
+- Not done (reported): received lots allocated to the order from another order's indent (rm_lot_allocations PRIORITY / MANUAL) are still not netted off its indent.
+- Screens: Order › RM indent › Generate indent; Approvals (Allocate open stock request); indent Excel (OFFCUT USED, NOTES).
+- How to test: pick an order with a ✓ Correct BOM that SAT-05 (Open stock) shows free cut pieces / offcuts for. As Office: Generate indent → step 1 lists them → "Send stock to Puja" → message, no new indent; Generate again → refused "waiting for Puja". As Admin: Approvals → approve (or reject) it, then Generate → "Nothing in stock …" / the indent with "From stock" in its warnings and the Excel OFFCUT USED sheet. As Admin on another such order: "Assign stock & generate" → one approved request on Approvals + a Draft indent buying only the rest. An order without matching stock: Generate works as before.
+- Code: src/lib/rm/stockFirst.ts, src/modules/rm/server/stockFirst.ts, src/modules/rm/server/indents.ts, src/modules/satya/server/openStock.ts (fromStockForOrder source), src/lib/planning/indentExcel.ts, src/modules/rm/server/indentExport.ts, src/app/actions/rm.ts, src/modules/rm/ui/IndentTab.tsx. Tests: tests/stockFirstIndent.test.ts.
+
 
 ### Welding job: marks Puja names (V cross arms) – name= in the WELD_ROUTE_1012 box (10-12-2026, Puja)
 - Request: "all" (the 14 to-confirm marks) + "V cross arms in order" – the V-cross arm (ISMC 75x40 1476, HT-007A/R04-1476) has no weld wording, so the job could not take it.

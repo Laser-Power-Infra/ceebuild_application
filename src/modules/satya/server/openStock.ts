@@ -12,6 +12,7 @@ import { nablOpenLots } from '@/modules/qa/server/service';
 import { getPlanSettings } from '@/modules/settings/server';
 import { getSatyaSettings } from './settings';
 import { cutPieceUse } from '@/lib/factory/readyParts';
+import { sourceWords } from '@/lib/rm/stockFirst';
 import type { OpenStockData } from '../types';
 import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
@@ -270,10 +271,10 @@ export async function onSatyaRequestRejected(type: string, orderId: number | nul
   await prisma.execPlanLog.create({ data: { orderId, kind: type === 'STOCK_ALLOCATION' ? 'ALLOCATION' : 'REASSIGN', status: 'REJECTED', recipient: 'Satya', refId: requestId, reason: remark, message: `Request #${requestId} rejected – material stays as it was.`, createdByName: admin.name } });
 }
 
-/** Approved "from stock" pieces of an order (RM indent netting). */
-export async function fromStockForOrder(db: Tx | typeof prisma, orderId: number): Promise<{ markNo: string; lengthMm: number; pcs: number }[]> {
-  const rows = await db.stockAllocation.findMany({ where: { orderId, status: 'APPROVED' }, select: { markNo: true, cutLengthMm: true, pcs: true } });
-  return rows.map((r) => ({ markNo: r.markNo, lengthMm: r.cutLengthMm, pcs: r.pcs }));
+/** Approved "from stock" pieces of an order (RM indent netting), with their source in business words (indent warning / Excel). */
+export async function fromStockForOrder(db: Tx | typeof prisma, orderId: number): Promise<{ markNo: string; lengthMm: number; pcs: number; sectionKey: string; source: string }[]> {
+  const rows = await db.stockAllocation.findMany({ where: { orderId, status: 'APPROVED' }, select: { markNo: true, cutLengthMm: true, pcs: true, sectionKey: true, sourceKind: true, sourceId: true, sourceLengthMm: true }, orderBy: { id: 'asc' } });
+  return rows.map((r) => ({ markNo: r.markNo, lengthMm: r.cutLengthMm, pcs: r.pcs, sectionKey: r.sectionKey, source: sourceWords(r.sourceKind, null, { sectionKey: r.sectionKey, lengthMm: r.sourceLengthMm, sourceId: r.sourceId }) }));
 }
 
 /** Stock take: add unassigned cut pieces (physical verification pending until checked). */

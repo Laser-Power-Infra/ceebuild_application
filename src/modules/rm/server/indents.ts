@@ -26,6 +26,9 @@ import {
 import { assertItemsVerified, audit, loadPlanningInput, lockOrder, nextIndentNo, type Tx } from './common';
 import { routeWithSplit, sectionTotals, type RoutingConfig, type SplitConfig } from '@/lib/planning/supplierRouting';
 import { netFromStock } from '@/lib/satya/openStock';
+import { ALL_FROM_STOCK, fromStockText, lotsLessTaken, pendingStockBlock, type PendingAlloc } from '@/lib/rm/stockFirst';
+import { markKey } from '@/lib/factory/readyParts';
+import { isAdminRole } from '@/lib/auth/session';
 import { fromStockForOrder } from '@/modules/satya/server/openStock';
 import { capSectionsToMaxBar } from '@/lib/planning/indentView';
 import { checkIndent, cutsFromPatterns, type IndentMiss } from '@/lib/rm/indentCheck';
@@ -43,6 +46,16 @@ interface StoredPlan {
   warnings: string[];
   /** Store offcuts / bars deducted (read by the Excel export's OFFCUT USED sheet). */
   stock?: StockUse[];
+  /** Pieces netted off as approved stock allocations ("From stock", stock first – Puja 11-12-2026), with their source. */
+  fromStock?: FromStockLine[];
+}
+
+export interface FromStockLine {
+  markNo: string;
+  lengthMm: number;
+  pcs: number;
+  sectionKey: string | null;
+  source: string | null;
 }
 
 /** Persist a plan as an indent with its lines. */
@@ -50,7 +63,7 @@ export async function saveIndent(
   tx: Tx,
   orderId: number,
   plan: IndentPlan,
-  opts: { kind: 'PRIMARY' | 'SUPPLEMENTARY'; settings: IndentSettingsSnapshot; comparison: PlanComparison | null; bomUploadId: number | null; remarks?: string | null },
+  opts: { kind: 'PRIMARY' | 'SUPPLEMENTARY'; settings: IndentSettingsSnapshot; comparison: PlanComparison | null; bomUploadId: number | null; remarks?: string | null; fromStock?: FromStockLine[] },
   user: AuthUser,
 ) {
   const indentNo = await nextIndentNo(tx, orderId);
@@ -86,7 +99,7 @@ export async function saveIndent(
   const vendorOf = new Map<string, number | null>();
   for (const r of routed) if (r.kind === 'SUPPLIER' && r.name && !vendorOf.has(r.name)) vendorOf.set(r.name, await resolveVendorByName(tx, r.name));
   const now = new Date();
-  const stored: StoredPlan = { patterns: plan.patterns, warnings: plan.warnings, ...(plan.stock ? { stock: plan.stock } : {}) };
+  const stored: StoredPlan = { patterns: plan.patterns, warnings: plan.warnings, ...(plan.stock ? { stock: plan.stock } : {}), ...(opts.fromStock?.length ? { fromStock: opts.fromStock } : {}) };
   const indent = await tx.rmIndent.create({
     data: {
       orderId,
@@ -155,15 +168,35 @@ export async function saveIndent(
  * The plan of a PRIMARY indent from the order's "✓ Correct" BOM, nothing saved (generateIndent saves it; the
  * FLAT50X6_SURPLUS_0912 job shows it in its dry run). `excludeStockIds` = store rows never offered (no longer
  * available to the order); `extraLots` = bars counted as the order's own (e.g. "if Puja approves" – report only).
+ * Stock first preview (Puja 11-12-2026): `proposedFromStock` = pieces a not-yet-approved allocation would cover (netted
+ * like approved ones), `lessStockBars` = bars it takes per store row (taken off the free lots) – report only.
  */
-export async function planOrderIndent(tx: Tx, orderId: number, strategy: Strategy, opts: { excludeStockIds?: number[]; extraLots?: StockLot[] } = {}) {
+export async function planOrderIndent(
+  tx: Tx,
+  orderId: number,
+  strategy: Strategy,
+  opts: { excludeStockIds?: number[]; extraLots?: StockLot[]; proposedFromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string; source: string }[]; lessStockBars?: Map<number, number> } = {},
+) {
   const input = await loadPlanningInput(tx, orderId);
   // Open stock allocated to the order and approved by Puja (spec 7D): "From stock", netted off the indent.
-  const fromStock = netFromStock(input.pieces, await fromStockForOrder(tx, orderId));
+  const approved = [...(await fromStockForOrder(tx, orderId)), ...(opts.proposedFromStock ?? [])];
+  const fromStock = netFromStock(input.pieces, approved);
+  // Source of each netted mark + length (business words) for the warning and the Excel OFFCUT USED sheet.
+  const srcOf = new Map<string, { sectionKey: string; sources: Set<string> }>();
+  for (const a of approved) {
+    const k = `${markKey(a.markNo)}|${a.lengthMm}`;
+    const e = srcOf.get(k) ?? { sectionKey: a.sectionKey, sources: new Set<string>() };
+    e.sources.add(a.source);
+    srcOf.set(k, e);
+  }
+  const fromStockLines: FromStockLine[] = fromStock.netted.map((n) => {
+    const e = srcOf.get(`${markKey(n.markNo)}|${n.lengthMm}`);
+    return { markNo: n.markNo, lengthMm: n.lengthMm, pcs: n.pcs, sectionKey: e?.sectionKey ?? null, source: e ? [...e.sources].join('; ') : null };
+  });
   if (fromStock.netted.length) {
     input.pieces = fromStock.pieces;
-    input.warnings.push(`From stock: ${fromStock.netted.map((n) => `${n.markNo} ${n.lengthMm} mm × ${n.pcs}`).join(', ')} – netted off this indent (approved open-stock allocation).`);
-    if (!input.pieces.length) throw new UserError('Every piece is covered from stock (approved allocations): nothing to indent.');
+    input.warnings.push(`From stock: ${fromStockText(fromStockLines)} – netted off this indent (approved open-stock allocation).`);
+    if (!input.pieces.length) throw new UserError(ALL_FROM_STOCK);
   }
   await assertItemsVerified(tx, input.pieces);
   const ps = await getPlanSettings();
@@ -174,7 +207,7 @@ export async function planOrderIndent(tx: Tx, orderId: number, strategy: Strateg
     // bars assigned to this order (IND-<order>-STOCK) come first, whatever the yield, and stay reserved on issue.
     const skip = new Set(opts.excludeStockIds ?? []);
     const lots = (await stockLotsFor(tx, Object.keys(input.sections), orderId)).filter((l) => !skip.has(Number(STORE_TAG.exec(String(l.note ?? ''))?.[1])));
-    const stock = [...(opts.extraLots ?? []), ...lots];
+    const stock = [...(opts.extraLots ?? []), ...lotsLessTaken(lots, opts.lessStockBars ?? new Map())];
     // Multi-piece custom bars never longer than the max bar (7 m).
     result = planWithComparison(input.pieces, capSectionsToMaxBar(input.sections, input.settings.maxCustomMm, rule), input.settings, strategy, stock);
   } catch (e) {
@@ -184,15 +217,28 @@ export async function planOrderIndent(tx: Tx, orderId: number, strategy: Strateg
   // full-length member above the max bar stays one piece (flagged), every other bar <= max bar.
   const ruled = applySupplierRule(result.plan, rule, input.sections);
   const plan = { ...ruled, warnings: [...input.warnings, ...ruled.warnings] };
-  return { input, plan, comparison: result.comparison };
+  return { input, plan, comparison: result.comparison, fromStock: fromStockLines };
 }
 
-/** Draft PRIMARY indent from the order's "✓ Correct" BOM. Both strategies are computed for the comparison. */
+export const strategyOf = (strategyIn: unknown): Strategy => (strategyIn === 'STANDARD' ? 'STANDARD' : strategyIn === 'MIXED' ? 'MIXED' : (() => { throw new UserError('Choose Mixed or 6 m only.'); })());
+
+/** PENDING stock allocations of an order (stock first: Generate waits for Puja's decision). */
+export async function pendingStockOf(db: Tx | typeof prisma, orderId: number): Promise<PendingAlloc[]> {
+  return (await db.stockAllocation.findMany({ where: { orderId, status: 'PENDING' }, select: { approvalRequestId: true, markNo: true, pcs: true } })).map((p) => ({ requestId: p.approvalRequestId, markNo: p.markNo, pcs: p.pcs }));
+}
+
+/**
+ * Draft PRIMARY indent from the order's "✓ Correct" BOM. Both strategies are computed for the comparison. Stock first
+ * (Puja 11-12-2026): refused while the order has a PENDING stock allocation – for everyone, the indent job too (the
+ * Generate button runs generateIndentStockFirst, which assigns / requests the free stock before calling this).
+ */
 export async function generateIndent(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser) {
-  const strategy: Strategy = strategyIn === 'STANDARD' ? 'STANDARD' : strategyIn === 'MIXED' ? 'MIXED' : (() => { throw new UserError('Choose Mixed or 6 m only.'); })();
+  const strategy = strategyOf(strategyIn);
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
-    const { input, plan, comparison } = await planOrderIndent(tx, orderId, strategy);
+    const block = pendingStockBlock(await pendingStockOf(tx, orderId), isAdminRole(user.role));
+    if (block) throw new UserError(block);
+    const { input, plan, comparison, fromStock } = await planOrderIndent(tx, orderId, strategy);
     return saveIndent(
       tx,
       orderId,
@@ -203,6 +249,7 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
         comparison,
         bomUploadId: input.uploadId,
         remarks: String(remarks ?? '').trim().slice(0, 1000) || null,
+        fromStock,
       },
       user,
     );

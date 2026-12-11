@@ -5,6 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import type { BarPattern, IndentLine, SectionInfo, StockUse } from '@/lib/planning/cutting';
 import { buildIndentWorkbook, defaultIndentNotes, writeIndentXlsx } from '@/lib/planning/indentExcel';
 import type { IndentSettingsSnapshot } from '../columns';
+import type { FromStockLine } from './indents';
 import { buildSupplierIndentWorkbook, clientLeaks, workbookText } from '@/lib/planning/supplierCopy';
 import { getPlanSettings } from '@/modules/settings/server';
 
@@ -25,7 +26,7 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
   });
   if (!ind) throw new UserError('Indent not found.');
   const settings = ind.settings as unknown as IndentSettingsSnapshot;
-  const stored = (ind.plan ?? {}) as { patterns?: BarPattern[]; warnings?: string[]; stock?: StockUse[] };
+  const stored = (ind.plan ?? {}) as { patterns?: BarPattern[]; warnings?: string[]; stock?: StockUse[]; fromStock?: FromStockLine[] };
 
   const lines: IndentLine[] = ind.lines.map((l) => ({
     sectionKey: l.sectionKey,
@@ -82,7 +83,7 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
   const book = buildIndentWorkbook({
     orderLine: `INTERNAL – not for suppliers (send the Supplier copy) · Order: ${party} PO No. ${ind.order.poNumber} dt ${ddmmyyyy(ind.order.poDate)}${ref ? ` · ${ref}` : ''}`,
     revisionLine,
-    plan: { lines, patterns: stored.patterns ?? [], stock: stored.stock },
+    plan: { lines, patterns: stored.patterns ?? [], stock: stored.stock, fromStock: stored.fromStock },
     settings,
     sections,
     bom,

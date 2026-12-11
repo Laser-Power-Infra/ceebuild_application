@@ -44,7 +44,8 @@ export interface IndentExcelInput {
   orderLine: string;
   /** "REV 3 · Indent date: ... · reason" */
   revisionLine: string;
-  plan: { lines: IndentLine[]; patterns: BarPattern[]; stock?: StockUse[] };
+  /** fromStock = pieces netted off as approved stock allocations (stock first, Puja 11-12-2026), listed on OFFCUT USED. */
+  plan: { lines: IndentLine[]; patterns: BarPattern[]; stock?: StockUse[]; fromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string | null; source: string | null }[] };
   /** Same BOM planned without store stock: gives "bars before" on OFFCUT USED. */
   planBeforeStock?: { lines: IndentLine[] } | null;
   settings: CutSettings;
@@ -290,7 +291,16 @@ export function buildIndentWorkbook(input: IndentExcelInput): IndentWorkbook {
     offcut.push([]);
     if (before) offcut.push([`${plural(savedBars, 'bar', 'bars')} less to order (about ${r3(savedKg / 1000)} MT). Offcut pieces that do not complete a bar leave the bar count unchanged; the balance pieces go to nesting.`]);
     offcut.push(['Store to reserve the listed offcuts/bars for this order.']);
-  } else offcut.push(['No store offcuts or stock deducted in this indent.']);
+  }
+  // Stock first (Puja 11-12-2026): pieces from approved stock allocations (cut pieces, finished parts, bars / offcuts
+  // assigned to the order) are netted off before planning – listed here so the sheet shows everything that came from stock.
+  const fromStock = plan.fromStock ?? [];
+  if (fromStock.length) {
+    if (stock.length) offcut.push([]);
+    offcut.push(['FROM STOCK (approved allocation – pieces netted off this indent before planning)']);
+    for (const f of fromStock) offcut.push([f.sectionKey ?? '', `${f.markNo} ${f.lengthMm} mm`, f.source ?? 'approved stock allocation', { v: f.pcs, z: '#,##0' }, null, null, null]);
+  }
+  if (!stock.length && !fromStock.length) offcut.push(['No store offcuts or stock deducted in this indent.']);
 
   // ---------------------------------------------------------------- NOTES
   const notes = input.notes ?? defaultIndentNotes(settings);

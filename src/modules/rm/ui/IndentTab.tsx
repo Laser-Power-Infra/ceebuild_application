@@ -7,7 +7,8 @@ import { Ban, CheckCircle2, Download, Play, Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
-import { cancelIndentAction, deleteIndentAction, exportIndentExcelAction, exportIndentSupplierCopyAction, generateIndentAction, issueIndentAction, listOrderIndentsAction } from '@/app/actions/rm';
+import { cancelIndentAction, deleteIndentAction, exportIndentExcelAction, exportIndentSupplierCopyAction, generateIndentAction, issueIndentAction, listOrderIndentsAction, stockFirstPreviewAction } from '@/app/actions/rm';
+import type { StockFirstPreview } from '@/lib/rm/stockFirst';
 import { getPlanSettingsAction } from '@/app/actions/settings';
 import type { PlanSettingsValues } from '@/modules/settings/types';
 import type { IndentDetail } from '../columns';
@@ -65,6 +66,10 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
   const [cancelling, setCancelling] = useState<IndentDetail | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  // Stock first (Puja 11-12-2026): step 1 of the Generate window = free stock that goes to this order first.
+  const [preview, setPreview] = useState<StockFirstPreview | null>(null);
+  const [previewErr, setPreviewErr] = useState('');
+  const [notice, setNotice] = useState<{ text: string; tone: 'green' | 'amber' } | null>(null);
 
   const load = useCallback(async () => {
     const [r, s] = await Promise.all([listOrderIndentsAction(orderId), getPlanSettingsAction()]);
@@ -77,6 +82,34 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (!generating) return;
+    let live = true;
+    setPreview(null);
+    setPreviewErr('');
+    void stockFirstPreviewAction(orderId, strategy).then((r) => {
+      if (!live) return;
+      if (r.success) setPreview(r.data);
+      else setPreviewErr(r.error);
+    });
+    return () => {
+      live = false;
+    };
+  }, [generating, strategy, orderId]);
+
+  const generate = async () => {
+    setBusy(true);
+    setError('');
+    const r = await generateIndentAction(orderId, strategy, remarks);
+    setBusy(false);
+    if (!r.success) return setError(r.error);
+    setGenerating(false);
+    setRemarks('');
+    setSelected(null);
+    setNotice({ text: r.data.message, tone: r.data.tone });
+    await load();
+    onChanged?.();
+  };
 
   const run = async (fn: () => Promise<{ success: boolean; error?: string }>, after?: () => void) => {
     setBusy(true);
@@ -116,6 +149,11 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
         <div className="mt-3">
           <FormError error={error} />
         </div>
+        {notice && (
+          <div className="mt-3">
+            <Notice tone={notice.tone}>{notice.text}</Notice>
+          </div>
+        )}
         {indents.length > 0 && (
           <div className="mt-3">
             <SimpleTable
@@ -272,20 +310,17 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
       )}
 
       {generating && (
-        <Modal title="Generate RM indent" onClose={() => setGenerating(false)}>
+        <Modal title="Generate RM indent" onClose={() => setGenerating(false)} wide>
           <form
             className="flex flex-col gap-3"
             onSubmit={(e) => {
               e.preventDefault();
-              void run(() => generateIndentAction(orderId, strategy, remarks), () => {
-                setGenerating(false);
-                setRemarks('');
-                setSelected(null);
-              });
+              void generate();
             }}
           >
+            <StockFirstStepView preview={preview} error={previewErr} strategy={strategy} />
             <fieldset className="flex flex-col gap-2 text-sm">
-              <legend className={labelCls}>Plan</legend>
+              <legend className={labelCls}>Step 2 – Plan</legend>
               <label className="flex items-start gap-2">
                 <input type="radio" name="strategy" checked={strategy === 'MIXED'} onChange={() => setStrategy('MIXED')} className="mt-1" />
                 <span>
@@ -311,8 +346,17 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
               <Button variant="outline" type="button" onClick={() => setGenerating(false)}>
                 Close
               </Button>
-              <Button type="submit" disabled={busy}>
-                <Play /> {busy ? 'Planning…' : 'Generate draft'}
+              <Button type="submit" disabled={busy || (!preview && !previewErr) || preview?.step === 'BLOCKED'}>
+                <Play />{' '}
+                {busy
+                  ? 'Planning…'
+                  : !preview && !previewErr
+                    ? 'Checking stock…'
+                    : preview?.step === 'ASSIGN_AND_GENERATE'
+                      ? 'Assign stock & generate'
+                      : preview?.step === 'REQUEST'
+                        ? 'Send stock to Puja'
+                        : 'Generate draft'}
               </Button>
             </div>
           </form>
@@ -350,5 +394,79 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
         </Modal>
       )}
     </div>
+  );
+}
+
+const APPROVALS_HREF = '/production/approval-requests';
+
+/** Step 1 of the Generate window (Puja 11-12-2026): free stock that goes to this order before the indent is planned. */
+function StockFirstStepView({ preview: p, error, strategy }: { preview: StockFirstPreview | null; error: string; strategy: 'MIXED' | 'STANDARD' }) {
+  const list = (rows: { mark: string; cutLengthMm: number; pcs: number; source: string }[]) => rows.map((r) => `${r.mark} ${r.cutLengthMm} mm × ${r.pcs} (${r.source})`).join(', ');
+  return (
+    <fieldset className="flex flex-col gap-2 text-sm">
+      <legend className={labelCls}>Step 1 – Stock first</legend>
+      {error ? (
+        <Notice tone="amber">Could not check the stock: {error}. Generate still assigns free stock first.</Notice>
+      ) : !p ? (
+        <p className="text-xs text-slate-500">Checking free stock (store bars, offcuts, cut pieces, finished parts) for this order…</p>
+      ) : (
+        <>
+          {p.block && (
+            <Notice tone="amber">
+              {p.block}{' '}
+              {p.isAdmin && (
+                <a href={APPROVALS_HREF} className="font-semibold underline">
+                  Open Approvals
+                </a>
+              )}
+            </Notice>
+          )}
+          {p.pending.length > 0 && <p className="text-xs text-slate-600">Waiting for decision: {list(p.pending)}.</p>}
+          {p.proposed.length > 0 ? (
+            <>
+              <p className="text-xs text-slate-700">
+                Free stock for PO {p.poNumber}:{' '}
+                <strong>
+                  {p.summary.pcs} pcs of {p.summary.marks} mark{p.summary.marks === 1 ? '' : 's'} ({fmtNum(p.summary.kg, 0)} kg)
+                </strong>{' '}
+                – {p.isAdmin ? 'assigned to this order (approved by you) before the indent is planned; the indent buys only the rest.' : 'sent to Puja for approval; the indent is generated after she decides.'} Matched across all live
+                orders by priority (High &gt; Normal &gt; Low, then due date) with the least leftover.
+              </p>
+              <SimpleTable
+                head={['Mark', 'Cut (mm)', 'Pcs', 'From', 'Bars', 'Leftover / scrap']}
+                align={['left', 'right', 'right', 'left', 'right', 'right']}
+                rows={p.proposed.map((r, i) => [
+                  <span key={`m${i}`} className="font-semibold">
+                    {r.mark}
+                  </span>,
+                  fmtNum(r.cutLengthMm, 0),
+                  fmtNum(r.pcs, 0),
+                  r.source,
+                  r.bars === null ? '–' : fmtNum(r.bars, 0),
+                  `${fmtNum(r.leftoverMm, 0)} mm · ${r.scrapKg === null ? '–' : `${fmtNum(r.scrapKg, 1)} kg`} · ${fmtNum(r.scrapPct, 1)}%`,
+                ])}
+              />
+            </>
+          ) : (
+            !p.block && <p className="text-xs text-slate-500">Nothing in stock for this order – the indent is generated as usual.</p>
+          )}
+          {p.notOffered.length > 0 && <p className="text-xs text-slate-500">Not offered again (Puja rejected this stock for the order earlier): {list(p.notOffered)}.</p>}
+          {p.approved.length > 0 && <p className="text-xs text-slate-600">Already from stock (approved, netted off the indent): {list(p.approved)}.</p>}
+          {p.storeBars.length > 0 && (
+            <p className="text-xs text-slate-600">
+              Store bars the indent will still use (bars assigned to the order first, free bars only at {p.minYieldPct}% yield or more):{' '}
+              {p.storeBars.map((b) => `${b.source} – ${b.bars} bar${b.bars === 1 ? '' : 's'} → ${b.pieces} pcs${b.assigned ? ' (assigned)' : ''}`).join(', ')}.
+            </p>
+          )}
+          {p.issuedIndent && p.proposed.length > 0 && <Notice tone="amber">Indent {p.issuedIndent} is already issued – it is never changed; what stock covers now shows as excess on it for Puja / Purchase.</Notice>}
+          {p.indentAfter && (
+            <p className="text-xs text-slate-600">
+              Then to buy ({strategy === 'MIXED' ? 'Mixed' : '6 m only'}): {fmtNum(p.indentAfter.bars, 0)} bars / {fmtNum(p.indentAfter.mt, 3)} MT.
+            </p>
+          )}
+          {p.planNote && <p className="text-xs font-medium text-amber-800">{p.planNote}</p>}
+        </>
+      )}
+    </fieldset>
   );
 }
