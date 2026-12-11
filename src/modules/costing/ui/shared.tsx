@@ -68,9 +68,11 @@ export async function readPdf(file: File): Promise<{ text: string; images: strin
     const lines = [...rows.entries()].sort((a, b) => b[0] - a[0]).map(([, r]) => r.sort((a, b) => a.x - b.x).map((c) => c.s).join(' | '));
     text += `\n--- page ${p} ---\n${lines.join('\n')}`;
   }
+  // 11-12-2026 (approved drawing with no BOM table: "The AI found no piece list"): the first pages always go as
+  // images too, so the AI reads the members off the drawing views / GTP, not only the text.
   const images: string[] = [];
-  if (text.replace(/[\s|-]|page \d+/g, '').length < 40) {
-    for (let p = 1; p <= Math.min(doc.numPages, 2); p++) {
+  {
+    for (let p = 1; p <= Math.min(doc.numPages, 3); p++) {
       const page = await doc.getPage(p);
       const vp = page.getViewport({ scale: 1.6 });
       const canvas = document.createElement('canvas');

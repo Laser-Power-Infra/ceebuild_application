@@ -62,7 +62,11 @@ Rules:
 - lengthMm in millimetres (convert metres). qtyPerSet = quantity for ONE set/structure.
 - Nuts, bolts, washers -> category NUTS_BOLTS and put the size (e.g. M16x40) in section.
 - Danger board, stay set, eye bolt, insulator and similar purchased items -> BOUGHT_OUT.
-- Use null when a value is not on the drawing. Never guess numbers.`;
+- Use null when a value is not on the drawing. Never guess numbers.
+- If the drawing has NO bill of materials table (e.g. a GTP / design drawing of fencing or a structure), take off the
+  members from the drawing views and the GTP particulars instead: one line per member type (posts, belting flats, gate
+  frame, bars, mesh, clamps, bolts) with its section, the length from the dimensions shown (sum the stacked dimensions;
+  null if not dimensioned) and the qty per set counted from the views. Return an empty list only if no steel member is shown.`;
 
 const TEXT_MODELS = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'];
 const VISION_MODELS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
@@ -84,7 +88,7 @@ async function claudeFirst(text: string | null, images: string[], fileName: stri
     const r = await claudeJson<unknown>({
       files,
       system: SYSTEM,
-      prompt: text ? `Drawing file: ${fileName}\nText extracted from the drawing (layout may be broken; rows of the BOM table are usually on one line):\n\n${text}` : `Read the bill of materials / piece list on this drawing (${fileName}).`,
+      prompt: `${text ? `Drawing file: ${fileName}\nText extracted from the drawing (layout may be broken; rows of the BOM table are usually on one line):\n\n${text}\n\n` : ''}Read the bill of materials / piece list of this drawing (${fileName})${files.length ? ' – the page images are attached' : ''}. Answer with the JSON only.`,
       budget: new RunBudget(st.capUsd),
       model: st.model,
       purpose: 'costing_bom_extract',
@@ -118,10 +122,10 @@ export async function extractWithAi(input: { text?: string; images?: string[]; f
   let how: string;
   const fileName = input.fileName ?? 'drawing';
   const hasText = text.replace(/\s/g, '').length >= 40;
-  const viaClaude = hasText || images.length ? await claudeFirst(hasText ? text : null, hasText ? [] : images, fileName) : null;
+  const viaClaude = hasText || images.length ? await claudeFirst(hasText ? text : null, images, fileName) : null;
   if (viaClaude) {
     reply = viaClaude;
-    how = hasText ? 'from the PDF text (Claude)' : `from ${images.length} page image(s) (Claude)`;
+    how = `from ${[hasText ? 'the PDF text' : null, images.length ? `${images.length} page image(s)` : null].filter(Boolean).join(' + ')} (Claude)`;
   } else if (hasText) {
     reply = await groq(TEXT_MODELS, `Drawing file: ${input.fileName ?? 'drawing'}\nText extracted from the drawing (layout may be broken; rows of the BOM table are usually on one line):\n\n${text}`);
     how = 'from the PDF text';
