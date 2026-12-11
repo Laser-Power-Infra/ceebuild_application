@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { indentSplitOptionsAction, requestIndentLineFromStockAction } from '@/app/actions/indentSplit';
 import type { SplitOptions } from '@/modules/rm/server/indentSplit';
+import { ISSUE_FIRST } from '@/lib/planning/indentSplit';
 
 const field = 'h-8 rounded border border-slate-300 px-2 text-xs';
 
@@ -28,7 +29,9 @@ export function IndentSplitPanel({ indentId, canAsk, onSaved }: { indentId: numb
   if (!o) return err ? <p className="mt-2 text-xs text-rose-700">{err}</p> : null;
   const withStock = o.lines.filter((l) => l.candidates.length && !l.problem);
   const pendingReq = o.requests.filter((r) => r.status === 'PENDING' || r.status === 'APPLYING');
-  if (!withStock.length && !o.requests.length) return null;
+  // Puja 11-12-2026: a Draft indent is never offered against store stock – issue it first.
+  const draftWithStock = o.status === 'DRAFT' && o.lines.some((l) => l.candidates.length);
+  if (!withStock.length && !o.requests.length) return draftWithStock ? <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs text-slate-600">{ISSUE_FIRST}</p> : null;
   const ask = async (lineId: number) => {
     const p = pick[lineId];
     setBusy(lineId);
@@ -46,6 +49,7 @@ export function IndentSplitPanel({ indentId, canAsk, onSaved }: { indentId: numb
     <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs">
       <p className="font-semibold text-slate-700">Part of a line from store stock (same section and bar length)</p>
       <p className="text-slate-500">Only N bars of a line From stock: Puja approves; then the line is split – N bars From stock (the store bars are reserved to this order), the rest stays to order. A line already on a PO is not split here.</p>
+      {draftWithStock && <p className="text-slate-600">{ISSUE_FIRST}</p>}
       {withStock.length > 0 && (
         <table className="mt-1 min-w-full">
           <thead className="text-left text-slate-500">

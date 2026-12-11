@@ -11,7 +11,7 @@
 import type { AuthUser } from '@/lib/auth/server';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 import {
-  barKg, barsToBuy, indentLinePieces, lineBalance, lineCoverage, matchStock, requestsOf,
+  barKg, barsToBuy, DRAFT_NOT_OFFERED, indentLinePieces, lineBalance, lineCoverage, matchStock, requestsOf, stockDemandLine,
   type BomPieceIn, type DemandPiece, type LinePiece, type PatternIn, type StockRowIn, type Substitution,
 } from '@/lib/rm/stockToIndents';
 
@@ -258,6 +258,8 @@ function demandOf(c: Ctx, prio: Map<number, { rank: number }>): DemandPiece[] {
   const out: DemandPiece[] = [];
   for (const l of c.lines) {
     if (!l.live) continue;
+    // Puja 11-12-2026: a Draft (not issued) indent is never offered / proposed against stock – issue it first.
+    if (!stockDemandLine(l.indentStatus)) continue;
     if (l.indentStatus === 'LEGACY' && !legacyDecision(l, c).plan) continue;
     for (const [mk, n] of l.open) {
       if (n <= 0) continue;
@@ -357,7 +359,7 @@ export async function runStockToIndents(ctx: JobCtx, opts: StockToIndentsOpts = 
       Order: l.poNumber, Indent: l.indentNo, 'Indent status': l.indentStatus, Line: l.id, Mark: [...new Set(l.pieces.map((p) => p.markNo))].join(', ') || l.forMark || '–', Section: l.section,
       'Cut length mm': [...new Set(l.pieces.map((p) => p.lengthMm))].join(', '), 'Bar mm': l.barLengthMm, 'Line bars': l.bars, 'Line kg': r3(l.wtKg),
       'PO coverage': l.coverage.basis, 'Required pcs': req, 'Open pcs (not on PO)': open, 'From offcut pcs': off, 'From free stock pcs': free,
-      'BALANCE TO BUY pcs': balPcs, 'BALANCE bars': bars, 'BALANCE kg': kg, Note: l.note.join('; '),
+      'BALANCE TO BUY pcs': balPcs, 'BALANCE bars': bars, 'BALANCE kg': kg, Note: [...(stockDemandLine(l.indentStatus) ? [] : [DRAFT_NOT_OFFERED]), ...l.note].join('; '),
     });
     if (bars > 0) {
       const k = `${l.sectionKey}|${l.barLengthMm}`;

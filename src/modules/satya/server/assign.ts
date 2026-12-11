@@ -4,7 +4,11 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { createApprovalRequest } from '@/modules/approvalRequests/server';
 import { getPlanSettings } from '@/modules/settings/server';
-import { assignedIndentNo, assignedOrderId, netOpenByBars, reservationOrderId } from '@/lib/stores/stockReservation';
+import { Prisma } from '@prisma/client';
+import { assignedIndentNo, reservationOrderId } from '@/lib/stores/stockReservation';
+import { addNeed, needText, zeroNeed, type NeedBreakdown } from '@/lib/satya/openNeed';
+import { stockEarmark } from '@/lib/stores/earmark';
+import type { OpenNeedResult, OrderOpenFact } from '@/modules/production/server/openNeed';
 import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
 // Assign a free / unassigned stock row to an order (user 04-12-2026). The factory picks the order from the orders that
@@ -36,40 +40,80 @@ export interface AssignCandidate {
   orderId: number;
   poNumber: string;
   client: string | null;
+  /** OPEN pieces of the section that fit this length (net of dispatched, ready, in process, allocated, pending, on indent). */
   openPcs: number;
   piecesPerBar: number;
   scrapPct: number;
   lengths: number[];
+  /** Breakdown of the same pieces (hover): BOM / dispatched / ready / in process / allocated / pending / on indent / OPEN. */
+  need: NeedBreakdown;
+  needText: string;
 }
 
-/** Orders that can use this row: open pieces of the same section that fit the length; pieces per bar and scrap % (first fit, longest first). */
-export async function assignCandidates(stockId: number): Promise<{ row: { id: number; section: string; lengthMm: number; qty: number; assignedTo: string | null }; candidates: AssignCandidate[] }> {
+/** An order with BOM pieces of the section that is not offered, and why ("No open need", dispatched, earmarked stock …). */
+export interface NotOffered {
+  orderId: number;
+  poNumber: string;
+  why: string;
+  needText: string | null;
+}
+
+export interface AssignOpts {
+  /** "Replace indent": pieces of issued indent lines not yet received may be given from stock. */
+  replaceIndent?: boolean;
+  /** Pending requests not netted (the request the auto rule is deciding). */
+  excludeRequestIds?: number[];
+  /** Order facts / open need read once per run (auto-assign dry run). */
+  facts?: OrderOpenFact[];
+  needs?: OpenNeedResult;
+}
+
+/**
+ * Orders that can use this row (Puja 11-12-2026, rule 235): live orders only (not dispatched / closed / cancelled /
+ * balance moved), their OPEN pieces of the same section that fit the length – the shared open need
+ * (src/modules/production/server/openNeed.ts) – with pieces per bar and scrap % (first fit, longest first). An order
+ * whose OPEN is 0 is not offered ("No open need"); earmarked stock (e.g. UPCL – do not use for other orders) only to
+ * its orders.
+ */
+export async function assignCandidates(
+  stockId: number,
+  opts: AssignOpts = {},
+): Promise<{ row: { id: number; section: string; lengthMm: number; qty: number; assignedTo: string | null; earmark: string | null }; candidates: AssignCandidate[]; notOffered: NotOffered[]; replaceIndent: boolean }> {
   const s = await freeRow(stockId, true);
   const current = orderOfIndent(s.reservedIndentNo);
   const st = await getPlanSettings();
-  const { openDemand } = await import('@/modules/production/server/dailyPlan');
+  const { openNeeds, earmarkOrders, earmarkSetting } = await import('@/modules/production/server/openNeed');
   // Full open quantity (Puja 09-12-2026): the forming first-off limit is for cutting, not for reserving bars.
-  const { lines } = await openDemand(prisma, s.sectionKey, null, null, undefined, { ungated: true });
+  const [{ lines, notLive }, setting, eOrders] = await Promise.all([
+    opts.needs ?? openNeeds({ sectionKey: s.sectionKey, replaceIndent: opts.replaceIndent, excludeRequestIds: opts.excludeRequestIds, excludeStockIds: [s.id], facts: opts.facts }),
+    earmarkSetting().catch(() => []),
+    earmarkOrders().catch(() => []),
+  ]);
+  const em = stockEarmark({ note: s.note, reservedOrderId: current }, setting, eOrders);
   const usable = s.lengthMm - st.endAllowanceMm;
-  const by = new Map<number, { poNumber: string; client: string | null; pieces: { len: number; open: number }[] }>();
+  const by = new Map<number, { poNumber: string; client: string | null; pieces: { len: number; open: number }[]; need: NeedBreakdown; assumed: boolean }>();
   for (const d of lines) {
-    if (d.lengthMm > usable || d.orderId === current) continue;
-    const c = by.get(d.orderId) ?? { poNumber: d.poNumber, client: d.client, pieces: [] };
-    c.pieces.push({ len: d.lengthMm, open: d.open });
+    if (d.sectionKey !== s.sectionKey || d.lengthMm > usable || d.orderId === current) continue;
+    const c = by.get(d.orderId) ?? { poNumber: d.poNumber, client: d.client, pieces: [], need: zeroNeed(), assumed: false };
+    c.pieces.push({ len: d.lengthMm, open: Math.max(0, d.need.open) });
+    c.need = addNeed(c.need, d.need);
+    c.assumed ||= d.assumedSupply;
     by.set(d.orderId, c);
   }
-  // Puja 09-12-2026: bars of this section already assigned to an order (IND-<order>-STOCK, not yet cut) cover its
-  // open pieces first – openDemand does not see them, so without this the same pieces were covered twice.
-  const assignedRows = await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, sectionKey: s.sectionKey, reservedIndentNo: { endsWith: '-STOCK' }, id: { not: s.id } }, select: { reservedIndentNo: true, lengthMm: true, qty: true } });
-  const barsOf = new Map<number, { lengthMm: number; qty: number }[]>();
-  for (const r of assignedRows) {
-    const o = assignedOrderId(r.reservedIndentNo);
-    if (o) barsOf.set(o, [...(barsOf.get(o) ?? []), { lengthMm: r.lengthMm, qty: r.qty }]);
-  }
   const candidates: AssignCandidate[] = [];
+  const notOffered: NotOffered[] = [];
   for (const [orderId, c] of by) {
-    const left = netOpenByBars(c.pieces, barsOf.get(orderId) ?? [], st.endAllowanceMm, st.kerfMm);
-    c.pieces = left.map((p) => ({ ...p }));
+    const needText = needLine(c.need, c.assumed, !!opts.replaceIndent);
+    if (em && !em.orderIds.includes(orderId)) {
+      notOffered.push({ orderId, poNumber: c.poNumber, why: `Stock earmarked – ${em.why}`, needText });
+      continue;
+    }
+    const openPcs = c.pieces.reduce((t, p) => t + p.open, 0);
+    if (openPcs <= 0) {
+      notOffered.push({ orderId, poNumber: c.poNumber, why: c.need.onIndent > 0 && !opts.replaceIndent ? 'No open need – the rest is on an issued indent (tick "Replace indent" to offer stock against it)' : 'No open need', needText });
+      continue;
+    }
+    const left = c.pieces.filter((p) => p.open > 0).sort((a, b) => b.len - a.len);
     let rem = usable;
     let n = 0;
     for (const p of left) {
@@ -80,25 +124,42 @@ export async function assignCandidates(stockId: number): Promise<{ row: { id: nu
       }
     }
     if (!n) continue;
-    candidates.push({ orderId, poNumber: c.poNumber, client: c.client, openPcs: c.pieces.reduce((t, p) => t + p.open, 0), piecesPerBar: n, scrapPct: Math.round(((s.lengthMm - (usable - rem)) / s.lengthMm) * 1000) / 10, lengths: [...new Set(c.pieces.map((p) => p.len))].sort((a, b) => b - a) });
+    candidates.push({ orderId, poNumber: c.poNumber, client: c.client, openPcs, piecesPerBar: n, scrapPct: Math.round(((s.lengthMm - (usable - rem)) / s.lengthMm) * 1000) / 10, lengths: [...new Set(c.pieces.filter((p) => p.open > 0).map((p) => p.len))].sort((a, b) => b - a), need: c.need, needText });
   }
-  return { row: { id: s.id, section: s.section, lengthMm: s.lengthMm, qty: s.qty, assignedTo: s.reservedIndentNo ? await (await import('@/modules/orders/server/indentLabel')).indentLabel(s.reservedIndentNo) : null }, candidates: candidates.sort((a, b) => a.scrapPct - b.scrapPct) };
+  // Orders with BOM pieces of this section that are not live (dispatched, closed, balance moved …).
+  if (notLive.length) {
+    const nl = await prisma.$queryRaw<{ orderId: number }[]>(Prisma.sql`SELECT DISTINCT u.order_id AS "orderId" FROM bom_pieces p JOIN bom_uploads u ON u.id = p.upload_id
+        WHERE u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = u.order_id) AND p.section_key = ${s.sectionKey} AND NOT p.scope_removed
+          AND u.order_id IN (${Prisma.join(notLive.map((o) => o.orderId))})`).catch(() => []);
+    const has = new Set(nl.map((r) => r.orderId));
+    for (const o of notLive) if (has.has(o.orderId) && o.orderId !== current) notOffered.push({ orderId: o.orderId, poNumber: o.poNumber, why: o.why, needText: null });
+  }
+  return {
+    row: { id: s.id, section: s.section, lengthMm: s.lengthMm, qty: s.qty, assignedTo: s.reservedIndentNo ? await (await import('@/modules/orders/server/indentLabel')).indentLabel(s.reservedIndentNo) : null, earmark: em ? `${em.why} – offered only to ${em.tag} orders` : null },
+    candidates: candidates.sort((a, b) => a.scrapPct - b.scrapPct),
+    notOffered: notOffered.sort((a, b) => a.poNumber.localeCompare(b.poNumber)),
+    replaceIndent: !!opts.replaceIndent,
+  };
 }
 
+const needLine = (b: NeedBreakdown, assumed: boolean, replaceIndent: boolean) => needText(b, { assumedSupply: assumed, replaceIndent });
+
 /** The factory asks to assign the row (all or some bars) to an order; Puja approves. The row is held meanwhile. */
-export async function requestStockAssign(input: { stockId: number; orderId: number; pcs?: number; reason?: string }, user: AuthUser) {
+export async function requestStockAssign(input: { stockId: number; orderId: number; pcs?: number; reason?: string; replaceIndent?: boolean }, user: AuthUser) {
   const s = await freeRow(input.stockId, true);
   const pcs = input.pcs ? Math.floor(input.pcs) : s.qty;
   if (!(pcs > 0) || pcs > s.qty) throw new UserError(`Pieces must be 1 to ${s.qty}.`);
-  const { candidates } = await assignCandidates(s.id);
+  const { candidates, notOffered } = await assignCandidates(s.id, { replaceIndent: input.replaceIndent });
   const c = candidates.find((x) => x.orderId === input.orderId);
-  if (!c) throw new UserError('This order has no open piece of this section that fits this length.');
+  if (!c) throw new UserError(notOffered.find((x) => x.orderId === input.orderId)?.why ?? 'This order has no open piece of this section that fits this length.');
   return createApprovalRequest(
     {
       type: 'STOCK_ASSIGN',
       orderId: input.orderId,
-      reason: input.reason?.trim() || `${s.reservedIndentNo ? `Reassign from ${await (await import('@/modules/orders/server/indentLabel')).indentLabel(s.reservedIndentNo)}:` : 'Free stock'} ${s.section} ${s.lengthMm} mm × ${pcs} proposed for ${c.poNumber}: ${c.piecesPerBar} pcs per bar, scrap ${c.scrapPct} %`,
-      payload: { source: 'STORE_OFFCUT', stockId: s.id, fromIndent: s.reservedIndentNo, pcs, section: s.section, lengthMm: s.lengthMm, poNumber: c.poNumber, piecesPerBar: c.piecesPerBar, scrapPct: c.scrapPct },
+      reason:
+        input.reason?.trim() ||
+        `${s.reservedIndentNo ? `Reassign from ${await (await import('@/modules/orders/server/indentLabel')).indentLabel(s.reservedIndentNo)}:` : 'Free stock'} ${s.section} ${s.lengthMm} mm × ${pcs} proposed for ${c.poNumber}: ${c.piecesPerBar} pcs per bar, scrap ${c.scrapPct} %, open ${c.openPcs} pcs${input.replaceIndent ? ' – replaces pieces of the issued indent (reduce the indent)' : ''}`,
+      payload: { source: 'STORE_OFFCUT', stockId: s.id, fromIndent: s.reservedIndentNo, pcs, section: s.section, lengthMm: s.lengthMm, poNumber: c.poNumber, piecesPerBar: c.piecesPerBar, scrapPct: c.scrapPct, openPcs: c.openPcs, ...(input.replaceIndent ? { replaceIndent: true } : {}) },
     },
     user,
   );
@@ -152,16 +213,23 @@ export interface AutoAssignRow {
 export async function autoAssignFreeStock(admin: AuthUser, opts: { dry: boolean }): Promise<AutoAssignRow[]> {
   const held = new Set(await heldStockIds());
   const rows = await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: null, notToCut: null }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
-  // Pieces already given in this run per order + section (openDemand does not see this run's assignments yet).
+  // Pieces already given in this run per order + section (the open need does not see this run's assignments yet).
   const taken = new Map<string, number>();
   const out: AutoAssignRow[] = [];
+  // The shared open need (rule 235): order facts read once; in a dry run the need of a section too (nothing changes
+  // between rows – a free row is nobody's own bar). Applying re-reads it per row (assigned bars net the next rows).
+  const { orderOpenFacts, openNeeds } = await import('@/modules/production/server/openNeed');
+  const facts = await orderOpenFacts();
+  const needOf = new Map<string, Promise<OpenNeedResult>>();
   for (const s of rows) {
     const base = { stockId: s.id, section: s.section, lengthMm: s.lengthMm };
     if (held.has(s.id)) {
       out.push({ ...base, bars: 0, poNumber: null, piecesPerBar: null, scrapPct: null, note: 'On hold – request pending' });
       continue;
     }
-    const { candidates } = await assignCandidates(s.id).catch(() => ({ candidates: [] as AssignCandidate[] }));
+    if (opts.dry && !needOf.has(s.sectionKey)) needOf.set(s.sectionKey, openNeeds({ sectionKey: s.sectionKey, facts }));
+    const needs = opts.dry ? await needOf.get(s.sectionKey)!.catch(() => undefined) : undefined;
+    const { candidates } = await assignCandidates(s.id, { facts, needs }).catch(() => ({ candidates: [] as AssignCandidate[] }));
     let left = s.qty;
     for (const c of candidates) {
       if (left <= 0) break;

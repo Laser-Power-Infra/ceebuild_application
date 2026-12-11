@@ -30,6 +30,8 @@ export interface StockSource {
    * NC26Y-00008 / NC26Y-00016 – Puja 11-12-2026): PO keys; never matched to any other order. Empty = any order.
    */
   keepFor?: string[];
+  /** Earmarked stock (Puja 11-12-2026, src/lib/stores/earmark.ts – e.g. "UPCL – DO NOT USE FOR OTHER ORDERS"): only these orders. */
+  onlyOrderIds?: number[] | null;
 }
 
 export interface UncoveredNeed {
@@ -95,7 +97,8 @@ export function matchOpenStock(sourcesIn: StockSource[], needsIn: UncoveredNeed[
   const sources = sourcesIn.filter((x) => x.nos > 0 && x.lengthMm > 0 && x.use !== 'HOLD').map((x) => ({ ...x }));
   // Finished parts (Puja 09-12-2026): only for the same mark at the same length – never re-cut to another piece.
   // Kept for some orders only (UPCL GALV rows, Puja 11-12-2026): every other order never gets them.
-  const sameMarkOk = (x: StockSource, need: UncoveredNeed) => keepForOk(x.keepFor, need.poNumber) && (x.use !== 'SAME_MARK' || (norm(x.markNo) === norm(need.markNo) && x.lengthMm === need.cutLengthMm));
+  // Earmarked stock (e.g. UPCL – do not use for other orders) goes only to its orders.
+  const sameMarkOk = (x: StockSource, need: UncoveredNeed) => keepForOk(x.keepFor, need.poNumber) && (!x.onlyOrderIds || x.onlyOrderIds.includes(need.orderId)) && (x.use !== 'SAME_MARK' || (norm(x.markNo) === norm(need.markNo) && x.lengthMm === need.cutLengthMm));
   const out: Allocation[] = [];
   for (const need of sortNeeds(needsIn)) {
     let open = need.openPcs;
@@ -143,7 +146,7 @@ export function matchOpenStock(sourcesIn: StockSource[], needsIn: UncoveredNeed[
     // 3. bars / offcuts: best fit.
     while (open > 0) {
       const cands = sources
-        .filter((x) => x.kind !== 'CUT_PIECE' && x.nos > 0 && x.sectionKey === need.sectionKey && gradeOk(x.grade, need.grade, s.sameGrade) && keepForOk(x.keepFor, need.poNumber))
+        .filter((x) => x.kind !== 'CUT_PIECE' && x.nos > 0 && x.sectionKey === need.sectionKey && gradeOk(x.grade, need.grade, s.sameGrade) && (!x.onlyOrderIds || x.onlyOrderIds.includes(need.orderId)) && keepForOk(x.keepFor, need.poNumber))
         .map((x) => ({ x, per: piecesPerBar(x.lengthMm, need.cutLengthMm, s.allowanceMm) }))
         .filter((c) => c.per > 0);
       if (!cands.length) break;

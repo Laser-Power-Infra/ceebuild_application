@@ -173,6 +173,8 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
       text: `${order.cancelStatus === 'SUPERSEDED' ? `Superseded by PO ${order.replacedByPo ?? '–'}` : order.cancelStatus === 'SHORT_CLOSED' ? 'Short-closed' : order.cancelStatus === 'CLOSED' ? 'Closed (complete)' : 'Cancelled'} on ${order.cancelDate ?? '–'}${order.cancelReason ? ` · ${order.cancelReason.replace(/_/g, ' ').toLowerCase()}` : ''}${order.cancelNote ? ` · ${order.cancelNote}` : ''} · by ${order.cancelledByName ?? '–'}`,
     });
   if (!order.cancelStatus && order.cancelledMt) flags.push({ key: 'partcancel', tone: 'amber', text: `Partly cancelled: ${order.cancelledMt} MT taken off this order (Quoted MT is the balance).` });
+  // Rule 235: a balance moved to another order (replaced_by_order_id without a cancel status) – no open quantity here.
+  if (!order.cancelStatus && order.replacedByPo) flags.push({ key: 'balmoved', tone: 'amber', text: `Balance moved to PO ${order.replacedByPo} – no open quantity on this order (stock is not offered to it); what was supplied stays here.` });
   if (order.onHold)
     flags.push({ key: 'hold', tone: 'amber', text: `${HOLD_STATUS}${order.holdReason ? `: ${order.holdReason}` : ''} (open PO details to release)`, onClick: canViewOrderTab(role, 'po') ? () => goTo('po') : undefined });
   if (!order.state) flags.push({ key: 'state', tone: 'red', text: 'State missing' });
