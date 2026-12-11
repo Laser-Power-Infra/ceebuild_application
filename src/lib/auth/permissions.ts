@@ -407,6 +407,8 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/growth', 'growth.view'],
   ['/api/growth', 'growth.view'],
   ['/management', 'management.open'],
+  // Rule 245 (Puja 11-12-2026): Laser's project purchase history – values in crore and party names, Admin / Management only.
+  ['/sales/laser-purchases', 'management.open'],
   // Ceebuild UI screens (App Preview 03-12-2026); Production's own screens (/plan, /quality, /assets, /purchase, /open) stay open.
   ['/review', 'management.open'],
   ['/money', 'billing.view'],

@@ -160,6 +160,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     L('Enquiries', '/costing/enquiries'),
     L('Costing & offers', '/?tab=dockets', ['Costing & Offers']),
     L('Sales pipeline', '/growth', ['Sales Pipeline']),
+    // Rule 245 (Puja 11-12-2026): Laser's Power BI purchase data (values in crore, party names) – Admin / Management only.
+    L('Project purchase history (Laser)', '/sales/laser-purchases', ['Project purchase review', 'Historical purchase', 'Power BI purchase', 'Laser purchases', 'Project purchase execution tracking'], { roleOnly: ['admin', 'management'] }),
     // Terms & conditions, costing audit log, master dropdowns: Admin only, in the ADMIN block (masters).
   ],
   // ORDERS (Office) – screen button "Orders" (/orders)
