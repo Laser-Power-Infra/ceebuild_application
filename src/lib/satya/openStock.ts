@@ -4,6 +4,8 @@
 // "re-run" after every inward, new order, BOM revision and production entry. Pure, tests in
 // tests/satyaApp.test.ts.
 
+import { keepForOk } from '@/lib/factory/galvReuse1112';
+
 export type SourceKind = 'FREE_BAR' | 'OFFCUT' | 'CUT_PIECE';
 
 export interface StockSource {
@@ -23,6 +25,11 @@ export interface StockSource {
   markNo?: string | null;
   /** ANY (default) | SAME_MARK = finished part, only the same mark at the same length (never re-cut) | HOLD = never matched. */
   use?: 'ANY' | 'SAME_MARK' | 'HOLD';
+  /**
+   * Cut pieces kept for some orders only ([KEEP FOR …] in the note, e.g. GALV sheet rows "CAN BE MAPPED AGAINST" UPCL
+   * NC26Y-00008 / NC26Y-00016 – Puja 11-12-2026): PO keys; never matched to any other order. Empty = any order.
+   */
+  keepFor?: string[];
 }
 
 export interface UncoveredNeed {
@@ -87,7 +94,8 @@ export function sortNeeds(needs: UncoveredNeed[]): UncoveredNeed[] {
 export function matchOpenStock(sourcesIn: StockSource[], needsIn: UncoveredNeed[], s: MatchSettings): Allocation[] {
   const sources = sourcesIn.filter((x) => x.nos > 0 && x.lengthMm > 0 && x.use !== 'HOLD').map((x) => ({ ...x }));
   // Finished parts (Puja 09-12-2026): only for the same mark at the same length – never re-cut to another piece.
-  const sameMarkOk = (x: StockSource, need: UncoveredNeed) => x.use !== 'SAME_MARK' || (norm(x.markNo) === norm(need.markNo) && x.lengthMm === need.cutLengthMm);
+  // Kept for some orders only (UPCL GALV rows, Puja 11-12-2026): every other order never gets them.
+  const sameMarkOk = (x: StockSource, need: UncoveredNeed) => keepForOk(x.keepFor, need.poNumber) && (x.use !== 'SAME_MARK' || (norm(x.markNo) === norm(need.markNo) && x.lengthMm === need.cutLengthMm));
   const out: Allocation[] = [];
   for (const need of sortNeeds(needsIn)) {
     let open = need.openPcs;
@@ -135,7 +143,7 @@ export function matchOpenStock(sourcesIn: StockSource[], needsIn: UncoveredNeed[
     // 3. bars / offcuts: best fit.
     while (open > 0) {
       const cands = sources
-        .filter((x) => x.kind !== 'CUT_PIECE' && x.nos > 0 && x.sectionKey === need.sectionKey && gradeOk(x.grade, need.grade, s.sameGrade))
+        .filter((x) => x.kind !== 'CUT_PIECE' && x.nos > 0 && x.sectionKey === need.sectionKey && gradeOk(x.grade, need.grade, s.sameGrade) && keepForOk(x.keepFor, need.poNumber))
         .map((x) => ({ x, per: piecesPerBar(x.lengthMm, need.cutLengthMm, s.allowanceMm) }))
         .filter((c) => c.per > 0);
       if (!cands.length) break;

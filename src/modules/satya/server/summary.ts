@@ -70,8 +70,9 @@ export async function summaryData(role: string): Promise<SummaryData> {
   // Rows held by a pending STOCK_ASSIGN request (same rule as heldStockIds in ./assign).
   const assignHeld = new Set((await prisma.approvalRequest.findMany({ where: { type: 'STOCK_ASSIGN', status: 'PENDING', refTable: 'rm_store_stock' }, select: { refId: true } })).map((r) => r.refId));
   // Cut pieces / finished parts held by a pending STOCK_ALLOCATION (stock_allocations PENDING) – on hold, never free.
+  // Source pieces held = bars (a galvanised piece re-cut into several pieces, GALV_REUSE_1112; bars = pcs before).
   const cutPieceHeld = new Map(
-    (await prisma.stockAllocation.groupBy({ by: ['sourceId'], where: { sourceKind: 'CUT_PIECE', status: 'PENDING' }, _sum: { pcs: true } })).map((g) => [g.sourceId, g._sum.pcs ?? 0]),
+    (await prisma.stockAllocation.groupBy({ by: ['sourceId'], where: { sourceKind: 'CUT_PIECE', status: 'PENDING' }, _sum: { bars: true } })).map((g) => [g.sourceId, g._sum.bars ?? 0]),
   );
   // Puja 07-12-2026: rows waiting for delete approval are on hold too.
   const deleteHeld = new Set(await (await import('@/modules/stores/server/entryDelete')).pendingDeleteIds(prisma, 'STORE_STOCK'));

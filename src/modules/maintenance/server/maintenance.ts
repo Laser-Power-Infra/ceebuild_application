@@ -58,6 +58,7 @@ import { LCC_R2_FILES, LCC_R2_LABEL, runLccR2, undoLccR2 } from './jobLccR2';
 import { INSPECTION_BACKFILL_INPUT_HELP, INSPECTION_BACKFILL_LABEL, runInspectionBackfill, undoInspectionBackfill } from './jobInspectionBackfill';
 import { BOM_SCOPE_INPUT_HELP, BOM_SCOPE_LABEL, runBomScope1112, undoBomScope } from './jobBomScope1112';
 import { LOT_REMAP_INPUT_HELP, LOT_REMAP_LABEL, runLotRemap1112, undoLotRemap } from './jobLotRemap1112';
+import { GALV_REUSE_FILES, GALV_REUSE_INPUT_HELP, GALV_REUSE_LABEL, runGalvReuse1112, undoGalvReuse } from './jobGalvReuse1112';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -216,6 +217,16 @@ export const JOBS = {
   BOM_SCOPE_1112: { label: BOM_SCOPE_LABEL, files: [] as string[], run: runBomScope1112, tag: 'bom-scope-1112', input: BOM_SCOPE_INPUT_HELP, backup: ['bom_pieces', 'bom_line_fixes'] },
   // Puja 11-12-2026: a received lot's bars mapped to an order (first use: Angle 75x75x6 5000 × 84, R-PO-138 → OZ26D08-001).
   LOT_REMAP_1112: { label: LOT_REMAP_LABEL, files: [] as string[], run: runLotRemap1112, tag: 'lot-remap-1112', input: LOT_REMAP_INPUT_HELP, backup: ['rm_lot_allocations'] },
+  // Rule 234 (Puja 11-12-2026): GALV sheet → ready galvanised stock, reuse plan for orders 26 / 29 (requests to Puja),
+  // cutting order Rev 1 as a DRAFT daily plan dated 11-12-2026.
+  GALV_REUSE_1112: {
+    label: GALV_REUSE_LABEL,
+    files: GALV_REUSE_FILES,
+    run: runGalvReuse1112,
+    tag: 'galv-reuse-1112',
+    input: GALV_REUSE_INPUT_HELP,
+    backup: ['cut_piece_stock', 'stock_allocations', 'approval_requests', 'exec_plan_log', 'rework_items', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation'],
+  },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -952,6 +963,7 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // BOM row scope (BOM_SCOPE_1112, rule 229): rows back from the run's copy, the run's history rows deleted.
       if (r.job === 'BOM_SCOPE_1112') done.push(await undoBomScope(c, r.run_user, bk));
       if (r.job === 'LOT_REMAP_1112') done.push(await undoLotRemap(c, r.run_user, bk));
+      if (r.job === 'GALV_REUSE_1112') done.push(await undoGalvReuse(c, r.run_user, bk));
       if (r.job === 'LCC_R2_1112') done.push(await undoLccR2(c, r.run_user, bk));
       // Stage entry re-booking (STAGE_REBOOK_1012): its correction entries + scrap re-split rows go (their order / mark
       // bookings with the production_entries delete below); line / card status and OVERRUN flags back from the run's copy.
