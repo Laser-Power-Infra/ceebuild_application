@@ -19,7 +19,7 @@ import { INDENT_STATE_LABEL, INDENT_STATE_TONE, approvedHref, productionHref } f
  * the drawing gate (lines with "Drawing mapping missing" / mismatches block the issue; Admin can
  * override with a remark), and the drawing + mark behind each indent line.
  */
-export function IndentDrawingPanel({ orderId, indentId, role, onIssued }: { orderId: number; indentId: number; role: string; onIssued?: () => void }) {
+export function IndentDrawingPanel({ orderId, indentId, role, reloadKey, onIssued }: { orderId: number; indentId: number; role: string; reloadKey?: number; onIssued?: () => void }) {
   const [m, setM] = useState<OrderMapping | null>(null);
   const [error, setError] = useState('');
   const [remark, setRemark] = useState('');
@@ -31,9 +31,10 @@ export function IndentDrawingPanel({ orderId, indentId, role, onIssued }: { orde
     if (r.success) setM(r.data);
     else setError(r.error);
   }, [orderId, indentId]);
+  // reloadKey (IndentTab's reload count): re-read after an accept / fix in the draft's Lines to approve (Puja 11-12-2026).
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, reloadKey]);
 
   const lines = useMemo(() => {
     if (!m) return [];

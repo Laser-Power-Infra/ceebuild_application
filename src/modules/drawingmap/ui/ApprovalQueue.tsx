@@ -9,14 +9,17 @@ import type { ApprovalLine } from '@/modules/drawingmap/server/validation';
 
 // One approval queue (user 05-12-2026, R97): tiles on top, one table of every pending indent line; sections with free
 // stock first; Accept (tick many) or Fix line (M14) right here – no separate page. Lines with a blocking
-// drawing flag cannot be accepted until the flag is cleared.
+// drawing flag cannot be accepted until the flag is cleared. Since Puja 11-12-2026 (rule 230) it shows one order's draft
+// indent on that order's RM Indent tab (a draft is not on "Indent lines to approve"): `orderId` scopes Run auto-approve
+// to the order and `onChanged` reloads the tab after an accept / fix (the tab is client state, not a server page).
 
 const fld = 'h-8 rounded border border-slate-300 bg-white px-1 text-xs';
 type F = { order: string; section: string; stock: string; state: string; q: string };
 const NONE: F = { order: '', section: '', stock: '', state: '', q: '' };
 
-export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; canApprove: boolean }) {
+export function ApprovalQueue({ lines, canApprove, orderId, onChanged }: { lines: ApprovalLine[]; canApprove: boolean; orderId?: number; onChanged?: () => void }) {
   const router = useRouter();
+  const refresh = () => (onChanged ? onChanged() : router.refresh());
   const [f, setF] = useState<F>(NONE);
   const [pick, setPick] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -55,7 +58,7 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
       setBusy(false);
     }
     setMsg(r.success ? { ok: true, text: r.data } : { ok: false, text: r.error });
-    if (r.success) (setPick(new Set()), router.refresh());
+    if (r.success) (setPick(new Set()), refresh());
   };
   return (
     <div className="grid gap-2">
@@ -66,13 +69,13 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
             <div className="text-2xl font-extrabold">{t.n}</div>
           </button>
         ))}
-        <a href="/factory/drawing-validation" className="rounded-xl bg-slate-700 p-3 text-white" style={{ textDecoration: 'none' }}>
+        <a href={orderId ? `/factory/drawing-validation?order=${orderId}` : '/factory/drawing-validation'} className="rounded-xl bg-slate-700 p-3 text-white" style={{ textDecoration: 'none' }}>
           <div className="text-sm font-bold">Production drawings to validate</div>
           <div className="text-xs opacity-90">open the production drawing list →</div>
         </a>
       </div>
       <div className="flex flex-wrap items-center gap-1">
-        <select value={f.order} onChange={(e) => setF({ ...f, order: e.target.value })} className={fld}><option value="">Order: all</option>{opts('poNumber').map((x) => <option key={x}>{x}</option>)}</select>
+        {!orderId && <select value={f.order} onChange={(e) => setF({ ...f, order: e.target.value })} className={fld}><option value="">Order: all</option>{opts('poNumber').map((x) => <option key={x}>{x}</option>)}</select>}
         <select value={f.section} onChange={(e) => setF({ ...f, section: e.target.value })} className={fld}><option value="">Section: all</option>{opts('section').map((x) => <option key={x}>{x}</option>)}</select>
         <select value={f.stock} onChange={(e) => setF({ ...f, stock: e.target.value })} className={fld}><option value="">Stock: any</option><option value="YES">In stock</option><option value="NO">Not in stock</option></select>
         <select value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} className={fld}><option value="">Status: any</option><option value="OK">Ready to accept</option><option value="FLAG">Drawing flag</option><option value="RECHECK">Re-check</option></select>
@@ -85,13 +88,13 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
             <button
               className="h-8 rounded border border-green-600 px-2 text-xs font-semibold text-green-700 disabled:opacity-50"
               disabled={busy}
-              title="Accept every line that passes the rules: drawing match, weight within ± tolerance of standard, mark unique, PO on file"
+              title={`Accept every line${orderId ? ' of this draft' : ''} that passes the rules: drawing match, weight within ± tolerance of standard, mark unique, PO on file`}
               onClick={async () => {
                 setBusy(true);
                 try {
-                  const r = await runIndentAutoApproveAction();
+                  const r = await runIndentAutoApproveAction(orderId);
                   setMsg(r.success ? { ok: true, text: r.data } : { ok: false, text: r.error });
-                  if (r.success) router.refresh();
+                  if (r.success) refresh();
                 } catch {
                   setMsg({ ok: false, text: 'Not run – the server did not answer. Reload and try again.' });
                 } finally {
@@ -127,7 +130,10 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
                 <td className="whitespace-nowrap p-1">
                   {canApprove && !l.blocking && <button className="mr-1 rounded bg-green-600 px-2 py-0.5 font-semibold text-white" disabled={busy} onClick={() => void accept([l.pieceId])}>Accept</button>}
                   {/* M14 Fix line (Puja 06-12-2026) replaces Correction: BOM owner / Admin fix, others see it read-only. */}
-                  <FixLineDialog orderId={l.orderId} pieceId={l.pieceId} label={l.blocking ? 'Fix line' : 'Fix / view'} onDone={(t, ok) => setMsg({ ok, text: t })} />
+                  <FixLineDialog orderId={l.orderId} pieceId={l.pieceId} label={l.blocking ? 'Fix line' : 'Fix / view'} onDone={(t, ok) => {
+                    setMsg({ ok, text: t });
+                    if (ok) onChanged?.();
+                  }} />
                 </td>
               </tr>
             ))}

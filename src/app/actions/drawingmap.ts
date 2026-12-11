@@ -6,7 +6,7 @@ import { assertCan, currentCan } from '@/lib/useCanEdit';
 import { refreshQuoteCheck } from '@/modules/costing/server/quotedVsApproved';
 import { loadMapping } from '@/modules/drawingmap/server/load';
 import { orderDrawingDocs, uploadDrawingFile } from '@/modules/drawingmap/server/files';
-import { acceptLines, correctLine, resetLine, validationQueue } from '@/modules/drawingmap/server/validation';
+import { acceptLines, correctLine, orderApprovalLines, resetLine, validationQueue } from '@/modules/drawingmap/server/validation';
 import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
 import {
   generateApprovalDrawing,
@@ -162,11 +162,26 @@ export async function acceptQueueLinesAction(byOrder: unknown) {
   );
 }
 
-/** Indent auto-approve (Puja 05-12-2026): run the rules now on every draft indent (also a scheduler job). */
-export async function runIndentAutoApproveAction() {
+/**
+ * Lines to approve of the order's draft primary indent (Puja 11-12-2026): approved on the order's RM Indent tab before
+ * the issue – a draft is never listed on "Indent lines to approve".
+ */
+export async function orderApprovalLinesAction(orderId: unknown) {
+  return read(async () => {
+    await assertCan('orders.view');
+    return orderApprovalLines(toId(orderId, 'order'));
+  });
+}
+
+/**
+ * Indent auto-approve (Puja 05-12-2026): run the rules now on every draft indent (also a scheduler job), or on one
+ * order's draft only (its RM Indent tab, Puja 11-12-2026).
+ */
+export async function runIndentAutoApproveAction(orderId?: unknown) {
   return write(
     async () => {
-      const r = await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove();
+      const one = orderId === undefined || orderId === null || orderId === '' ? null : toId(orderId, 'order');
+      const r = await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove(one ? { orderIds: [one] } : {});
       return 'note' in r && r.note ? r.note : `${r.accepted} line(s) auto-approved on ${r.orders} draft indent(s); ${r.held} line(s) wait for Satya.`;
     },
     { roles: rolesWith('indent.approve') },

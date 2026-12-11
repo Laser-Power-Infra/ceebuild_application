@@ -103,6 +103,8 @@ export interface MissingEntry {
   missing: number;
   what: string;
   responsible: string[];
+  /** Where each part of the task is done, when it is not one screen (e.g. the orders of the draft indents to approve). */
+  links?: { label: string; href: string }[];
 }
 
 /**
@@ -112,15 +114,22 @@ export interface MissingEntry {
 export async function missingEntries(people: FactoryPerson[]): Promise<MissingEntry[]> {
   const who = (k: EntryRight) => people.filter((p) => p.duties?.includes(k)).map((p) => p.name);
   const out: MissingEntry[] = [];
-  const add = (key: EntryRight, missing: number, what: string) => out.push({ key, label: ENTRY_RIGHTS.find((r) => r.key === key)!.label, missing, what, responsible: who(key) });
+  const add = (key: EntryRight, missing: number, what: string, links?: MissingEntry['links']) =>
+    out.push({ key, label: ENTRY_RIGHTS.find((r) => r.key === key)!.label, missing, what, responsible: who(key), ...(links ? { links } : {}) });
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const since = new Date(`${today}T00:00:00+05:30`);
 
-  // Indent approval: draft indents with part-list lines not yet accepted.
+  // Indent approval: draft indents with part-list lines not yet accepted – approved on each order's RM Indent tab
+  // (Puja 11-12-2026, rule 230: drafts are not on "Indent lines to approve"), so the task links those orders.
   try {
     const { orderIndentStatus } = await import('@/modules/drawingmap/server/validation');
     const d = (await orderIndentStatus()).filter((x) => x.state === 'DRAFT');
-    add('INDENT_APPROVAL', d.reduce((t, x) => t + Math.max(0, x.lines - x.done), 0), `${d.length} draft indent(s): part-list lines not approved`);
+    add(
+      'INDENT_APPROVAL',
+      d.reduce((t, x) => t + Math.max(0, x.lines - x.done), 0),
+      `${d.length} draft indent(s): part-list lines not approved`,
+      d.filter((x) => x.lines > x.done).map((x) => ({ label: x.poNumber, href: `/orders/${x.orderId}?tab=indent#validate-lines` })),
+    );
   } catch {}
   // TC: receipts saved with "TC not received".
   try {

@@ -181,7 +181,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           <span key="o">{v.poNumber} <BomChip orderId={v.orderId} /></span>,
           v.state === 'NONE' ? <Chip key="i" s="grey">{tr(lang, 'Not made yet', 'अभी नहीं बना')}</Chip> : <span key="i">{v.indentNo} <Chip s={v.state === 'ISSUED' ? 'green' : 'amber'}>{v.state === 'ISSUED' ? tr(lang, 'Issued', 'जारी') : tr(lang, 'Draft', 'ड्राफ्ट')}</Chip></span>,
           v.state === 'DRAFT' && v.lines ? <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={(100 * v.done) / v.lines} /><span className="small muted num">{v.done} / {v.lines}</span></span> : v.state === 'ISSUED' ? '✓' : '–',
-          v.state === 'DRAFT' ? <Lnk key="g" href="/receive?home=indent">{tr(lang, 'Approve', 'अप्रूव')} →</Lnk> : '',
+          // Puja 11-12-2026 (rule 230): a draft's lines are approved on its order's RM Indent tab, not on Indent lines to approve.
+          v.state === 'DRAFT' ? <Lnk key="g" href={`/orders/${v.orderId}?tab=indent#validate-lines`}>{tr(lang, 'Approve', 'अप्रूव')} →</Lnk> : '',
         ])}
         empty="No live orders."
       />

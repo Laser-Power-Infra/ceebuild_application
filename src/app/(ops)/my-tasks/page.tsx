@@ -2,7 +2,7 @@ import { getSessionUser } from '@/lib/auth/server';
 import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { prisma } from '@/lib/prisma';
-import { factoryPeople, missingEntries, peopleUnder } from '@/modules/satya/server/access';
+import { factoryPeople, missingEntries, peopleUnder, type MissingEntry } from '@/modules/satya/server/access';
 import type { EntryRight } from '@/lib/factory/entryRights';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 import { can } from '@/lib/auth/permissions';
@@ -30,9 +30,11 @@ function taskHref(t: { refTable: string | null; refId: number | null; source: st
 export const metadata = { title: 'My pending tasks · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
-/** Where each entry type is updated (one link per task). */
+/**
+ * Where each entry type is updated (one link per task). Indent approval has none: a draft's lines are approved on its
+ * order's RM Indent tab (Puja 11-12-2026, rule 230), so the task carries one link per order (`links`).
+ */
 const WHERE: Partial<Record<EntryRight, string>> = {
-  INDENT_APPROVAL: '/receive?home=indent',
   PART_DRAWING_APPROVAL: '/factory/drawing-validation',
   PURCHASE_ENTRY: '/receive?home=purchase&tab=enter',
   TC_UPLOAD: '/receive?home=purchase&tab=tc',
@@ -52,6 +54,25 @@ const WHERE: Partial<Record<EntryRight, string>> = {
   MACHINE_CHECKS: '/receive?home=maint',
   LAB_STATUS: '/quality/lab',
 };
+
+/** The task's own links (by PO no.), else its screen. */
+function whereCell(m: MissingEntry, word: string) {
+  if (m.links?.length) {
+    const shown = m.links.slice(0, 8);
+    return (
+      <span key="u">
+        {shown.map((l, i) => (
+          <span key={l.href}>
+            {i ? ' · ' : ''}
+            <Lnk href={l.href}>{l.label} →</Lnk>
+          </span>
+        ))}
+        {m.links.length > shown.length ? ` · +${m.links.length - shown.length}` : ''}
+      </span>
+    );
+  }
+  return WHERE[m.key] ? <Lnk key="u" href={WHERE[m.key]!}>{word} →</Lnk> : '–';
+}
 
 /**
  * My pending tasks (user 04-12-2026, main function 8): the missing entries the logged-in person is responsible for
@@ -102,7 +123,7 @@ export default async function Page() {
       <Card icon="review" title={`${tr(lang, 'Entries to update', 'अपडेट करने वाली एंट्री')} · ${mine.length}`}>
         <Tbl
           head={[tr(lang, 'Task', 'काम'), tr(lang, 'Pending', 'बाकी'), tr(lang, 'What', 'क्या'), '']}
-          rows={mine.map((m) => [<b key="l">{m.label}</b>, <b key="n" style={{ color: 'var(--bad)' }}>{m.missing}</b>, m.what, WHERE[m.key] ? <Lnk key="u" href={WHERE[m.key]!}>{tr(lang, 'Update', 'अपडेट करें')} →</Lnk> : '–'])}
+          rows={mine.map((m) => [<b key="l">{m.label}</b>, <b key="n" style={{ color: 'var(--bad)' }}>{m.missing}</b>, m.what, whereCell(m, tr(lang, 'Update', 'अपडेट करें'))])}
           empty={tr(lang, 'Nothing pending for you.', 'आपका कुछ बाकी नहीं।')}
         />
         {!me?.duties && <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'No duties ticked for you yet in "Who does what" – all missing entries are shown.', '"कौन क्या करेगा" में आपकी एंट्री तय नहीं – सब दिख रही हैं।')}</p>}
@@ -111,7 +132,7 @@ export default async function Page() {
         <Card icon="users" title={`${tr(lang, 'Pending with people under me', 'मेरे अधीन लोगों के बाकी काम')} · ${teamTasks.length}`} style={{ marginTop: 14 }}>
           <Tbl
             head={[tr(lang, 'Person', 'व्यक्ति'), tr(lang, 'Task', 'काम'), tr(lang, 'Pending', 'बाकी'), tr(lang, 'What', 'क्या'), '']}
-            rows={teamTasks.map(({ person, m }) => [person, <b key="l">{m.label}</b>, <b key="n" style={{ color: 'var(--bad)' }}>{m.missing}</b>, m.what, WHERE[m.key] ? <Lnk key="u" href={WHERE[m.key]!}>{tr(lang, 'Open', 'खोलें')} →</Lnk> : '–'])}
+            rows={teamTasks.map(({ person, m }) => [person, <b key="l">{m.label}</b>, <b key="n" style={{ color: 'var(--bad)' }}>{m.missing}</b>, m.what, whereCell(m, tr(lang, 'Open', 'खोलें'))])}
             empty={tr(lang, 'Nothing pending with your team (duties set under Who does what).', 'टीम का कुछ बाकी नहीं।')}
           />
         </Card>
