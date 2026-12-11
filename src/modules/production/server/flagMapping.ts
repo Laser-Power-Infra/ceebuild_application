@@ -6,6 +6,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { AUTO_RULE_NOTE, checkSplit, freePieces, matchesQuery, ruleFor, suggest, type CandidateLine } from '@/lib/planning/flagMapping';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // "Map to order" on Flags to Puja (Puja 05-12-2026; rules in src/lib/planning/flagMapping.ts). Allocations in
 // flag_allocations (migration 20261207170000_flag_allocations), read with guarded raw SQL.
@@ -69,7 +70,8 @@ export async function flagMapData(exceptionId: number, q: string) {
     flag: { id: x.id, kind: x.kind, sectionKey: x.sectionKey, lengthMm: x.lengthMm, pieces: x.pieces, machineCode: x.machineCode, operation: x.operation, remark: x.remark, status: x.status },
     free: freePieces(x.pieces, allocs ?? []),
     allocations: allocs ?? [],
-    lines: shown.slice(0, 60),
+    // Rule 241: the factory dialog never gets the client (search by client still works above).
+    lines: shown.slice(0, 60).map(({ client: _client, ...l }) => l),
   };
 }
 
@@ -189,7 +191,7 @@ export async function autoMapOtherEntry(tx: Prisma.TransactionClient, user: Auth
   if (!pick) return null;
   const rule = ruleFor({ sectionKey: e.sectionKey ?? pick.sectionKey, lengthMm: e.lengthMm, pieces: e.pieces }, pick, e.pieces);
   if (!rule.auto) return null;
-  const peId = await book(tx, user, { orderId: pick.orderId, markNo: pick.markNo, pieces: e.pieces, operation: e.operation, sectionKey: e.sectionKey ?? pick.sectionKey, lengthMm: e.lengthMm, machineId: e.machineId, note: `Other entry #${e.id} against order ${pick.poNumber} – ${AUTO_RULE_NOTE}` });
+  const peId = await book(tx, user, { orderId: pick.orderId, markNo: pick.markNo, pieces: e.pieces, operation: e.operation, sectionKey: e.sectionKey ?? pick.sectionKey, lengthMm: e.lengthMm, machineId: e.machineId, note: `Other entry #${e.id} against ${worksOrderNo(pick.orderId)} – ${AUTO_RULE_NOTE}` });
   await tx.cardEntry.update({ where: { id: e.id }, data: { productionEntriesId: peId, mappedBomLineId: pick.bomPieceId, mapStatus: 'MAPPED', mappedBy: AUTO_RULE_NOTE, mappedAt: new Date(), mapNote: `→ ${pick.poNumber} ${pick.markNo} (${AUTO_RULE_NOTE})` } });
   return `${pick.poNumber} ${pick.markNo}`;
 }

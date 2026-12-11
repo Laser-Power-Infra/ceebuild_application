@@ -2,7 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { isNotFabricated } from '@/lib/bom/checks';
-import { clientLabel } from '@/lib/orders/clientRef';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { processOfOperation } from '@/lib/orderExec/capacity';
 import { numSetting } from '@/lib/orderExec/settings';
 import { routeFromRegister } from '@/lib/planning/dailyPlan';
@@ -82,7 +82,7 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
   const draftBoms: string[] = [];
   const live = orders.filter((o) => {
     const u = upBy.get(o.id);
-    if (u && u.status !== 'CORRECT') draftBoms.push(o.poNumber);
+    if (u && u.status !== 'CORRECT') draftBoms.push(worksOrderNo(o.id));
     return u?.status === 'CORRECT';
   });
   const ids = live.map((o) => o.id);
@@ -170,11 +170,11 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
       sec.pcs += Math.max(...stages.map((x) => x.pending));
       secBy.set(sk, sec);
     }
-    const state = o.state ?? o.docket?.deliveryState ?? o.docket?.state ?? null;
+    // Factory screen (rule 241, Puja 11-12-2026): the order is its works order no. only – no client PO / party / project.
     items.push({
       orderId: o.id,
-      po: o.poNumber,
-      client: clientLabel({ client: o.client || o.docket?.partyName, state, project: o.project, endClient: o.endClient, scheme: o.scheme, poDate: o.poDate }) || null,
+      po: worksOrderNo(o.id),
+      client: null,
       markNo: m.markNo,
       priority: prio.get(o.id)?.rank ?? 2,
       markPriority: markPriorityAt(markPrio, o.id, m.markNo),

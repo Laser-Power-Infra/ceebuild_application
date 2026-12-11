@@ -7,6 +7,7 @@ import { PrintButton } from '@/app/job-card/[id]/PrintButton';
 import { formatPrintData } from '@/modules/qap/server/params';
 import { limitLabel, linesOfFormat } from '@/lib/qa/qapParams';
 import { LOT_TYPE_LABEL, type QaLotType } from '@/lib/qa/forms';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'QC print · Ceebuild' };
@@ -35,13 +36,26 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
   const order = orderId ? await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, project: true } }) : null;
   if (!order) return <Sheet title={KINDS[kind]} sub="">Pick an order on the QC tab first.</Sheet>;
   const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-  const head = (
+  // Rule 241 (Puja 11-12-2026): the Internal Test Report is an in-house QC paper – works order no. only. The client
+  // internal TC and the F-13 inspection report go to the client (inspection stage) and keep PO / client / project.
+  const internal = kind === 'itr';
+  const ref = internal ? worksOrderNo(order.id) : order.poNumber; // party-ok: client documents (ITC / F-13) keep the PO
+  const head = internal ? (
     <table className="mt-2 w-full border-collapse">
       <tbody>
         <tr>
-          <td className={cell}><b>PO</b> {order.poNumber}</td>
-          <td className={cell}><b>Client</b> {order.client ?? ''}</td>
-          <td className={cell}><b>Project</b> {order.project ?? ''}</td>
+          <td className={cell}><b>Works order</b> {worksOrderNo(order.id)}</td>
+          <td className={cell}><b>Date</b> {today}</td>
+        </tr>
+      </tbody>
+    </table>
+  ) : (
+    <table className="mt-2 w-full border-collapse">
+      <tbody>
+        <tr>
+          <td className={cell} /* party-ok: client document */><b>PO</b> {order.poNumber}</td>
+          <td className={cell} /* party-ok: client document */><b>Client</b> {order.client ?? ''}</td>
+          <td className={cell} /* party-ok: client document */><b>Project</b> {order.project ?? ''}</td>
           <td className={cell}><b>Date</b> {today}</td>
         </tr>
       </tbody>
@@ -52,7 +66,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
     const itc = await itcStatus(orderId);
     if (!itc.allowed)
       return (
-        <Sheet title={KINDS.itc} sub={order.poNumber}>
+        <Sheet title={KINDS.itc} sub={ref}>
           {head}
           <p className="mt-4 text-sm font-bold">Client internal TC cannot be printed for this order: {itc.reason}</p>
         </Sheet>
@@ -67,7 +81,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
   const checks = kind === 'f13' ? data.summary.filter((s) => s.checked > 0) : data.summary;
 
   return (
-    <Sheet title={KINDS[kind]} sub={`${order.poNumber} · ${today}`}>
+    <Sheet title={KINDS[kind]} sub={`${ref} · ${today}`}>
       {head}
       {lab && lab.pendingMarks.length > 0 && kind === 'itc' && (
         <p className="mt-3 border border-black p-2 text-sm font-bold">DRAFT – not a final TC: test pending for mark(s) {lab.pendingMarks.join(', ')}.</p>
@@ -181,13 +195,21 @@ async function FormatPrint({ sp }: { sp: Sp }) {
   const title = `${code} · ${fmt?.title ?? ''}`;
   const lotLabel = lotType ? `${LOT_TYPE_LABEL[lotType as QaLotType]}${lotId ? ` #${lotId}` : ''}` : blank ? '' : 'All lots';
   const qapRef = d.isMaster && order ? '' : `${d.set.qapNo} / ${d.set.rev}`;
+  // Rule 241 (Puja 11-12-2026): a blank format (blank=1) is the shop-floor sheet – works order no. only; a filled format is
+  // the order's QA record (witnessed by the purchaser / TPI, goes into the client dossier) and keeps PO / client / project.
   const head = (
     <table className="mt-2 w-full border-collapse">
       <tbody>
         <tr>
-          <td className={cell}><b>Order / PO</b> {order?.poNumber ?? ''}</td>
-          <td className={cell}><b>Client</b> {order?.client ?? ''}</td>
-          <td className={cell}><b>Project</b> {order?.project ?? ''}</td>
+          {blank ? (
+            <td className={cell} colSpan={3}><b>Works order</b> {order ? worksOrderNo(order.id) : ''}</td>
+          ) : (
+            <>
+              <td className={cell} /* party-ok: QA record for the client dossier */><b>Order / PO</b> {order?.poNumber ?? ''}</td>
+              <td className={cell} /* party-ok: QA record for the client dossier */><b>Client</b> {order?.client ?? ''}</td>
+              <td className={cell} /* party-ok: QA record for the client dossier */><b>Project</b> {order?.project ?? ''}</td>
+            </>
+          )}
           <td className={cell}><b>QAP no. / Rev.</b> {qapRef}</td>
         </tr>
         <tr>

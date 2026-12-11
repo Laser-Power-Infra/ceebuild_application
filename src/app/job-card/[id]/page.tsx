@@ -14,8 +14,9 @@ export const metadata = { title: 'Job card · Ceebuild' };
 
 /**
  * Printable factory job card (Puja 28-11-2026): one page, hand-fill columns, card no as barcode. Bar by bar with the
- * PO + mark and the next step (hole count / dia) against every cut; a combined card prints every job's own pattern
- * and bars (Puja 10-12-2026).
+ * works order no. + mark and the next step (hole count / dia) against every cut; a combined card prints every job's own
+ * pattern and bars (Puja 10-12-2026). Rule 241 (Puja 11-12-2026): the order is its works order no. WO-<id> only – no
+ * client PO, party, project or State on the factory card.
  */
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -36,14 +37,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <div>
           <div className="text-lg font-bold">CEEBUILD – FACTORY JOB CARD</div>
           <div>
-            PO <b>{c.poNumber}</b> · {c.client ?? ''} · Job {c.jobNo}
+            WO <b>{c.wo}</b> · Job {c.jobNo}
           </div>
-          <div className="font-bold">{await orderMcHeader({ poNumbers: c.orders.map((o) => o.poNumber) })}</div>
+          <div className="font-bold">{await orderMcHeader({ orderIds: c.orders.map((o) => o.id) })}</div>
           {/* Puja 10-12-2026: BOM of the order(s) right after the MC line – text in print, the link on screen only. */}
           {c.orders.map((o) => {
             const s = bom.get(o.id);
             if (!s) return null;
-            const po = c.orders.length > 1 ? o.poNumber : null;
+            const po = c.orders.length > 1 ? o.wo : null;
             return (
               <div key={`bom-${o.id}`}>
                 <span className="hidden print:inline">{bomPrintText(s, { po })}</span>
@@ -53,15 +54,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               </div>
             );
           })}
-          {c.orders.length > 1 && <div className="font-bold">COMBINED CARD – {c.section} @ {c.barLengthMm} mm for {c.orders.length} orders (each piece tagged with its PO and mark)</div>}
-          {c.orders.map((o) => (
-            <div key={o.poNumber}>
-              {o.poNumber}: {o.client ?? '–'}{o.projectRef ? ` (${o.projectRef})` : ''}{o.state ? ` · ${o.state}` : ''}
-            </div>
-          ))}
-          <div>
-            State <b>{c.state ?? 'State missing'}</b> · Project ref. <b>{c.projectRef ?? 'Project ref. missing'}</b>
-          </div>
+          {c.orders.length > 1 && <div className="font-bold">COMBINED CARD – {c.section} @ {c.barLengthMm} mm for {c.orders.length} orders (each piece tagged with its WO no. and mark)</div>}
           <div>
             Started {new Date(c.startedAt).toLocaleString('en-IN')} by {c.startedBy ?? '–'} · Machine {c.machineCode ?? '________'} · Status {c.status === 'IN_PROGRESS' ? 'In progress' : 'Closed'}
           </div>
@@ -88,7 +81,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <table className="mt-2 w-full border-collapse">
         <thead>
           <tr className="bg-gray-100">
-            {['Job / PO', 'Bars to pull', 'Cutting pattern / bar', 'Remnant / scrap'].map((h) => (
+            {['Job / WO', 'Bars to pull', 'Cutting pattern / bar', 'Remnant / scrap'].map((h) => (
               <th key={h} className={`${cell} text-left`}>{h}</th>
             ))}
           </tr>
@@ -97,7 +90,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           {c.jobs.map((j) => (
             <tr key={j.cardNo}>
               <td className={cell}>
-                <b>{j.jobNo}</b> · PO {j.poNumber}
+                <b>{j.jobNo}</b> · {j.wo}
                 {c.jobs.length > 1 && <div>card {j.cardNo}</div>}
               </td>
               <td className={cell}>
@@ -124,14 +117,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </tbody>
       </table>
 
-      {/* Bar by bar: every cut with its PO + mark and the next step after cutting (hole count / dia from the records). */}
+      {/* Bar by bar: every cut with its WO no. + mark and the next step after cutting (hole count / dia from the records). */}
       <div className="mt-2 border border-black px-2 py-1">
-        <div className="font-bold">Bar by bar – cut length × pcs per bar [PO mark] → next step after cutting</div>
+        <div className="font-bold">Bar by bar – cut length × pcs per bar [WO mark] → next step after cutting</div>
         {c.jobs.map((j) => (
           <div key={j.cardNo} className="mt-1">
             {c.jobs.length > 1 && (
               <div className="font-semibold">
-                {j.jobNo} · PO {j.poNumber} · {j.bars} bar(s)
+                {j.jobNo} · {j.wo} · {j.bars} bar(s)
               </div>
             )}
             {j.barGroups.map((g) => (
@@ -154,7 +147,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <table className="mt-2 w-full border-collapse">
           <thead>
             <tr className="bg-gray-100">
-              {['Part code (cut / punch / drill / bend as one setup)', 'Length', 'Pcs', 'Mark / PO split (stamp each piece with its mark no.)'].map((h) => (
+              {['Part code (cut / punch / drill / bend as one setup)', 'Length', 'Pcs', 'Mark / WO split (stamp each piece with its mark no.)'].map((h) => (
                 <th key={h} className={`${cell} text-left`}>{h}</th>
               ))}
             </tr>
@@ -165,7 +158,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 <td className={cell}><b>{p.code}</b></td>
                 <td className={cell}>{p.lengthMm}</td>
                 <td className={cell}>{p.pieces}</td>
-                <td className={cell}>{p.split.map((s) => `${markLabel(s.markNo, s.partNo)} × ${s.pieces} (PO ${s.poNumber})`).join(' · ')}</td>
+                <td className={cell}>{p.split.map((s) => `${markLabel(s.markNo, s.partNo)} × ${s.pieces} (${s.wo})`).join(' · ')}</td>
               </tr>
             ))}
           </tbody>
@@ -175,7 +168,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <table className="mt-2 w-full border-collapse">
         <thead>
           <tr className="bg-gray-100">
-            {['PO / mark / drawing (rev)', 'Member', 'Length', 'Pcs', 'Step (from drawing)', 'Per pc', 'Total', 'Done qty', 'Date / shift', 'Operator', 'Sign'].map((h) => (
+            {['WO / mark / drawing (rev)', 'Member', 'Length', 'Pcs', 'Step (from drawing)', 'Per pc', 'Total', 'Done qty', 'Date / shift', 'Operator', 'Sign'].map((h) => (
               <th key={h} className={`${cell} text-left`}>{h}</th>
             ))}
           </tr>
@@ -187,7 +180,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 {i === 0 && (
                   <>
                     <td className={cell} rowSpan={l.steps.length}>
-                      <div>{l.poNumber}</div>
+                      <div>{l.wo}</div>
                       <b><PartMark markNo={l.markNo} partNo={l.partNo} /></b>
                       {l.partCode && <div>Part code <b>{l.partCode}</b></div>}
                       <div>{l.drawingNo ?? '–'} {l.drawingRev ? `rev ${l.drawingRev}` : ''}</div>

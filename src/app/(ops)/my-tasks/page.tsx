@@ -5,8 +5,9 @@ import { prisma } from '@/lib/prisma';
 import { factoryPeople, missingEntries, peopleUnder, type MissingEntry } from '@/modules/satya/server/access';
 import type { EntryRight } from '@/lib/factory/entryRights';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
-import { can } from '@/lib/auth/permissions';
+import { can, isFactoryLogin } from '@/lib/auth/permissions';
 import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
+import { maskOrderRefs } from '@/lib/orders/worksOrder';
 import { approvedNotSentList } from '@/modules/enquiry/server/offerQueue';
 import { offerAutoSendOn } from '@/modules/offer/server/send';
 import { ApprovedNotSentPanel } from '@/modules/enquiry/ui/OfferQueuePanels';
@@ -28,6 +29,32 @@ function taskHref(t: { refTable: string | null; refId: number | null; source: st
   if (t.refTable === 'orders' && t.refId) return t.source === 'BOM_VALIDATE' ? `/orders/${t.refId}?tab=bom` : `/orders/${t.refId}`;
   if (t.refTable === 'rm_receipt_lots') return '/factory/rm-inward?tab=receipts';
   return null;
+}
+
+/**
+ * Rule 241 (Puja 11-12-2026): a Factory / QC login sees stored task / request text without the party – the order's client
+ * PO no., docket, project and client replaced by its works order no. (WO-<id>) when the task names its order; any other
+ * order's PO / docket no. by that order's WO no.; client / project names of other orders by "client" / "site". Office,
+ * Admin and Management logins see the text unchanged.
+ */
+async function factoryScrub(role: string | null | undefined): Promise<(text: string | null | undefined, orderId?: number | null) => string | null> {
+  if (!isFactoryLogin(role)) return (text) => text ?? null;
+  const orders = await prisma.order.findMany({ select: { id: true, poNumber: true, client: true, project: true, docketNo: true } }).catch(() => []);
+  const byId = new Map(orders.map((o) => [o.id, o]));
+  const has = (s: string, x: string | null) => !!x && x.trim().length >= 3 && s.toLowerCase().includes(x.trim().toLowerCase());
+  const generic = (s: string, x: string, word: string) => s.replace(new RegExp(x.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), word);
+  return (text, orderId) => {
+    if (text === null || text === undefined) return null;
+    let s = text;
+    const own = orderId ? byId.get(orderId) : undefined;
+    if (own) s = maskOrderRefs(s, own, own.id);
+    for (const o of orders) {
+      if (has(s, o.poNumber) || has(s, o.docketNo)) s = maskOrderRefs(s, { poNumber: o.poNumber, docketNo: o.docketNo }, o.id); // party-ok: masking for the factory login, not rendered
+      if (o.client && has(s, o.client)) s = generic(s, o.client, 'client'); // party-ok: masking, not rendered
+      if (o.project && has(s, o.project)) s = generic(s, o.project, 'site'); // party-ok: masking, not rendered
+    }
+    return s;
+  };
 }
 
 export const metadata = { title: 'My pending tasks · Ceebuild' };
@@ -94,7 +121,7 @@ export default async function Page() {
   const team = (ppl?.people ?? []).filter((p) => under.personIds.includes(p.id));
   const teamTasks = team.flatMap((p) => missing.filter((m) => m.missing > 0 && p.duties?.includes(m.key)).map((m) => ({ person: p.name, m })));
   const requests = user
-    ? await prisma.approvalRequest.findMany({ where: { status: 'PENDING', requestedById: { in: [user.id, ...under.userIds] } }, orderBy: { requestedAt: 'desc' }, take: 200, select: { id: true, type: true, summary: true, requestedAt: true, requestedByName: true } }).catch(() => [])
+    ? await prisma.approvalRequest.findMany({ where: { status: 'PENDING', requestedById: { in: [user.id, ...under.userIds] } }, orderBy: { requestedAt: 'desc' }, take: 200, select: { id: true, type: true, summary: true, requestedAt: true, requestedByName: true, orderId: true } }).catch(() => [])
     : [];
   // Fix 31 (Puja 06-12-2026): approved offers not yet sent to the party, with Send (Admin; auto-send off = "would send").
   const offerRole = can(user?.role, 'costing.view');
@@ -106,6 +133,7 @@ export default async function Page() {
   const todo = user
     ? await prisma.adminTask.findMany({ where: { status: 'OPEN', OR: [{ assignedToUserId: { in: [user.id, ...under.userIds] } }, ...(factory ? [{ assignedToUserId: null, source: { in: [...FACTORY_TASK_SOURCES] } }] : [])] }, orderBy: [{ dueDate: 'asc' }, { id: 'asc' }], take: 100 }).catch(() => [])
     : [];
+  const scrub = await factoryScrub(user?.role);
   return (
     <Screen>
       <PageHead eyebrow={tr(lang, 'My pending tasks', 'मेरे बाकी काम')} title={`${user?.name ?? ''} · ${mine.length + requests.length + notSent.length + todo.length} ${tr(lang, 'pending', 'बाकी')}`} />
@@ -118,7 +146,7 @@ export default async function Page() {
         <Card icon="review" title={`${tr(lang, 'To do', 'करना है')} · ${todo.length}`} style={{ marginBottom: 14 }}>
           <Tbl
             head={[tr(lang, 'Task', 'काम'), tr(lang, 'Detail', 'विवरण'), tr(lang, 'For', 'किसके लिए'), tr(lang, 'Due', 'तारीख'), '']}
-            rows={todo.map((t) => [<b key="t">{t.title}</b>, t.details ?? '–', t.assignedToName ?? '–', t.dueDate ? t.dueDate.toISOString().slice(0, 10).split('-').reverse().join('-') : '–', taskHref(t) ? <Lnk key="o" href={taskHref(t)!}>{tr(lang, 'Open', 'खोलें')} →</Lnk> : '–'])}
+            rows={todo.map((t) => [<b key="t">{scrub(t.title, t.refTable === 'orders' ? t.refId : null)}</b>, scrub(t.details, t.refTable === 'orders' ? t.refId : null) ?? '–', t.assignedToName ?? '–', t.dueDate ? t.dueDate.toISOString().slice(0, 10).split('-').reverse().join('-') : '–', taskHref(t) ? <Lnk key="o" href={taskHref(t)!}>{tr(lang, 'Open', 'खोलें')} →</Lnk> : '–'])}
             empty=""
           />
         </Card>
@@ -143,7 +171,7 @@ export default async function Page() {
       <Card icon="review" title={`${tr(lang, 'Requests waiting for approval (mine and my team)', 'मंज़ूरी के लिए रिक्वेस्ट')} · ${requests.length}`} style={{ marginTop: 14 }}>
         <Tbl
           head={[tr(lang, 'Request', 'रिक्वेस्ट'), tr(lang, 'Detail', 'विवरण'), tr(lang, 'By', 'किसने'), tr(lang, 'Asked on', 'कब'), '']}
-          rows={requests.map((r) => [<Chip key="t" s="amber">{r.type}</Chip>, r.summary ?? '–', r.requestedByName ?? '–', r.requestedAt.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }), <Lnk key="o" href="/production/approval-requests">{tr(lang, 'Open', 'खोलें')} →</Lnk>])}
+          rows={requests.map((r) => [<Chip key="t" s="amber">{r.type}</Chip>, scrub(r.summary, r.orderId) ?? '–', r.requestedByName ?? '–', r.requestedAt.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }), <Lnk key="o" href="/production/approval-requests">{tr(lang, 'Open', 'खोलें')} →</Lnk>])}
           empty={tr(lang, 'No request waiting.', 'कोई रिक्वेस्ट बाकी नहीं।')}
         />
       </Card>

@@ -9,6 +9,7 @@ import { hasAnyRole } from '@/lib/auth/session';
 import { lotAllocationOptionsAction, reallocateLotAction, resetLotAllocationAction } from '@/app/actions/rm';
 import { ALLOC_BASIS_LABELS, type LotAllocShare } from '../columns';
 import { Badge, type Tone } from './parts';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 
 // "Allocated to" per received lot (Puja 06-12-2026): order (PO no.), bars, kg, basis; Re-allocate = bars per order + Free.
 
@@ -17,15 +18,19 @@ const BASIS_TONE: Record<string, Tone> = { INDENT: 'green', PRIORITY: 'blue', MA
 /** Admin / Factory may re-allocate a lot. */
 export const canReallocate = (role: string | null | undefined) => hasAnyRole(role, ['Admin', 'Production']);
 
-export function AllocatedTo({ allocations }: { allocations: LotAllocShare[] | undefined }) {
+/**
+ * `factory` (rule 241, Puja 11-12-2026): on a factory screen – or the order page of a Factory / QC login – the order is
+ * its works order no. (WO-29) and the link opens its factory side; the office order page keeps the PO no.
+ */
+export function AllocatedTo({ allocations, factory = false }: { allocations: LotAllocShare[] | undefined; factory?: boolean }) {
   if (!allocations?.length) return <span className="text-xs text-slate-400">–</span>;
   return (
     <span className="flex flex-col gap-0.5 text-xs">
       {allocations.map((a, i) => (
         <span key={`${a.orderId ?? 'F'}-${a.basis}-${i}`} className="whitespace-nowrap">
           {a.orderId ? (
-            <a href={`/orders/${a.orderId}`} className="font-semibold text-blue-700 hover:underline">
-              {a.poNumber}
+            <a href={factory ? factoryOrderHref(a.orderId) : `/orders/${a.orderId}`} className="font-semibold text-blue-700 hover:underline">
+              {factory ? worksOrderNo(a.orderId) : a.poNumber /* party-ok: office order page only (factory = WO no.) */}
             </a>
           ) : (
             <strong>Free stock</strong>
@@ -41,7 +46,7 @@ export function AllocatedTo({ allocations }: { allocations: LotAllocShare[] | un
 type Opts = { lotId: number; sectionKey: string; lengthMm: number; bars: number; kgPerBar: number; current: LotAllocShare[]; orders: { id: number; poNumber: string; client: string | null }[] };
 type Draft = { orderId: string; bars: string };
 
-export function ReallocateButton({ lotId, label, onDone }: { lotId: number; label: string; onDone: () => void }) {
+export function ReallocateButton({ lotId, label, onDone, factory = false }: { lotId: number; label: string; onDone: () => void; factory?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -52,6 +57,7 @@ export function ReallocateButton({ lotId, label, onDone }: { lotId: number; labe
         <ReallocateModal
           lotId={lotId}
           label={label}
+          factory={factory}
           onClose={() => setOpen(false)}
           onSaved={() => {
             setOpen(false);
@@ -63,7 +69,7 @@ export function ReallocateButton({ lotId, label, onDone }: { lotId: number; labe
   );
 }
 
-function ReallocateModal({ lotId, label, onClose, onSaved }: { lotId: number; label: string; onClose: () => void; onSaved: () => void }) {
+function ReallocateModal({ lotId, label, factory, onClose, onSaved }: { lotId: number; label: string; factory: boolean; onClose: () => void; onSaved: () => void }) {
   const [opts, setOpts] = useState<Opts | null>(null);
   const [rows, setRows] = useState<Draft[]>([]);
   const [reason, setReason] = useState('');
@@ -138,8 +144,7 @@ function ReallocateModal({ lotId, label, onClose, onSaved }: { lotId: number; la
                         <option value="">Choose order…</option>
                         {opts.orders.map((o) => (
                           <option key={o.id} value={String(o.id)} disabled={used.has(String(o.id)) && r.orderId !== String(o.id)}>
-                            {o.poNumber}
-                            {o.client ? ` · ${o.client}` : ''}
+                            {factory ? worksOrderNo(o.id) : `${o.poNumber}${o.client ? ` · ${o.client}` : ''}` /* party-ok: office order page only (factory = WO no.) */}
                           </option>
                         ))}
                       </select>

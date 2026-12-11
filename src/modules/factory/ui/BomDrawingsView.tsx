@@ -2,23 +2,15 @@ import Link from 'next/link';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { pageRequires } from '@/lib/useCanEdit';
-import { orderClientLabel } from '@/lib/orders/clientRef';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { orderMcMap } from '@/modules/orders/server/mfgClearance';
 import { McTag } from '@/modules/orders/ui/McTag';
 import { BomChip } from '@/components/BomChip';
 import { bomStatusFor } from '@/lib/bom/statusDb';
 import type { BomStatus } from '@/lib/bom/chip';
 
-
-
-
 type Row = {
   id: number;
-  poNumber: string;
-  docketNo: string | null;
-  client: string | null;
-  state: string | null;
-  project: string | null;
   bomLines: number;
   cards: number;
   entries: number;
@@ -29,11 +21,12 @@ type Row = {
  * be visible immediately"). The Factory menu had no way to the order page, so Satya / Kalyan / Avijit could not reach
  * the order's "Full mapping" (BOM → approved drawing → production drawing → indent / job card, GA and assembly).
  * Live orders with a BOM; orders under production (cards or entries) first. Links only – nothing is edited here.
+ * Rule 241 (Puja 11-12-2026): each order is its works order no. WO-<id> – no client PO, docket, client, state or project.
  */
 export async function BomDrawingsView() {
   await pageRequires('orders.view');
   const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
-    SELECT o.id, o.po_number AS "poNumber", o.docket_no AS "docketNo", o.client, o.state, o.project,
+    SELECT o.id,
       (SELECT count(*)::int FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id) AND NOT p.scope_removed) AS "bomLines",
       (SELECT count(*)::int FROM production_card_line l WHERE l.order_id = o.id) AS cards,
       (SELECT count(*)::int FROM production_entries e WHERE e.order_id = o.id) AS entries
@@ -59,7 +52,7 @@ export async function BomDrawingsView() {
         <table className="min-w-full text-xs">
           <thead className="bg-slate-50 text-left text-slate-600">
             <tr>
-              {['PO / docket', 'Client · state · project', 'BOM lines', 'Production', 'Open'].map((h) => (
+              {['Works order', 'BOM lines', 'Production', 'Open'].map((h) => (
                 <th key={h} className="px-2 py-1.5">{h}</th>
               ))}
             </tr>
@@ -68,13 +61,9 @@ export async function BomDrawingsView() {
             {sorted.map((r, i) => (
               <tr key={r.id} className={`border-t ${i % 2 ? 'bg-slate-50/60' : ''}`}>
                 <td className={td}>
-                  <div className="font-semibold">{r.poNumber}</div>
-                  <div className="text-slate-500">{r.docketNo ?? ''}</div>
+                  <div className="font-semibold">{worksOrderNo(r.id)}</div>
                   <McTag mc={mc.get(r.id)} orderId={r.id} />
                   <BomChip orderId={r.id} status={bom.get(r.id)} />
-                </td>
-                <td className={td}>
-                  {orderClientLabel({ client: r.client, state: r.state, project: r.project })}
                 </td>
                 <td className={`${td} tabular-nums`}>{r.bomLines}</td>
                 <td className={td}>
@@ -92,7 +81,7 @@ export async function BomDrawingsView() {
             ))}
             {sorted.length === 0 && (
               <tr>
-                <td className={td} colSpan={5}>No live order with a BOM.</td>
+                <td className={td} colSpan={4}>No live order with a BOM.</td>
               </tr>
             )}
           </tbody>

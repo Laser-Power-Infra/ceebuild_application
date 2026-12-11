@@ -465,7 +465,7 @@ function StockFirstStepView({ preview: p, error, strategy }: { preview: StockFir
           {p.proposed.length > 0 ? (
             <>
               <p className="text-xs text-slate-700">
-                Free stock for PO {p.poNumber}:{' '}
+                Free stock for this order:{' '}
                 <strong>
                   {p.summary.pcs} pcs of {p.summary.marks} mark{p.summary.marks === 1 ? '' : 's'} ({fmtNum(p.summary.kg, 0)} kg)
                 </strong>{' '}

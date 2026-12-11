@@ -8,6 +8,7 @@ import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
 import { SHIFTS } from '../columns';
 import { EMPTY_LABOUR, LabourPicker, labourMissing } from './LabourPicker';
 import type { DailyList, DailyOptions, DailyOrderOptions, DailyPreview } from '../dailyEntryTypes';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Daily production entry, phone screen (Puja 30-11, items 10 + 6): one column, large touch targets.
 
@@ -182,18 +183,18 @@ export function DailyEntryPage({ role }: { role: string }) {
           </div>
 
           <div>
-            <label className={label} htmlFor="de-order">PO / order</label>
+            <label className={label} htmlFor="de-order">Works order</label>
             <select id="de-order" className={field} value={v.orderId} onChange={(e) => set('orderId', e.target.value)}>
               <option value="">Choose the order…</option>
               {(opts?.orders ?? []).map((o) => (
                 <option key={o.id} value={o.id}>
-                  {o.poNumber} · {o.client}{o.hasPlan ? '' : o.hasBom ? ' · BOM' : ' · no BOM (manual)'}{o.unmapped ? ` · ${o.unmapped} to map` : ''}
+                  {worksOrderNo(o.id)}{o.hasPlan ? '' : o.hasBom ? ' · BOM' : ' · no BOM (manual)'}{o.unmapped ? ` · ${o.unmapped} to map` : ''}
                 </option>
               ))}
             </select>
             {ord && (
               <p className="mt-1 text-sm text-slate-600">
-                {ord.order.client ?? '–'} · {[ord.order.projectRef, ord.order.state].filter(Boolean).join(' · ') || <span className="text-amber-700">project ref. / state missing</span>}
+                {worksOrderNo(ord.order.orderId)}
                 {ord.hasBom ? ` · BOM ${ord.bomStatus === 'CORRECT' ? '✓' : 'draft'}${ord.boughtOutLines ? `, ${ord.boughtOutLines} bought-out lines` : ''}` : ''}
               </p>
             )}
@@ -298,7 +299,7 @@ export function DailyEntryPage({ role }: { role: string }) {
               <div className="border-b border-slate-100 bg-slate-50 px-3 py-2 text-sm">
                 <b>{preview.basis === 'MANUAL' ? MANUAL_LABEL : preview.basis === 'PLAN' ? 'Mapped to the cutting plan' : 'Mapped to the BOM (no plan line yet)'}</b>
                 <div className="text-slate-600">
-                  PO {preview.order.poNumber} · {preview.order.client ?? '–'} · {[preview.order.projectRef, preview.order.state].filter(Boolean).join(' · ')}
+                  {worksOrderNo(preview.order.orderId)}
                 </div>
                 {preview.basis !== 'MANUAL' && (
                   <div className="text-slate-600">
@@ -381,7 +382,7 @@ export function DailyEntryPage({ role }: { role: string }) {
           <select aria-label="Order filter" className={field} value={flt.orderId} onChange={(e) => setFlt((f) => ({ ...f, orderId: e.target.value }))}>
             <option value="">All orders</option>
             {(opts?.orders ?? []).map((o) => (
-              <option key={o.id} value={o.id}>{o.poNumber}</option>
+              <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>
             ))}
           </select>
         </div>
@@ -401,7 +402,7 @@ export function DailyEntryPage({ role }: { role: string }) {
                     <b>{r.machineCode} · {r.sectionLabel ?? '–'} @ {r.lengthMm} × {r.pieces}</b>
                     <span className="text-slate-500">{r.date} {r.shift}</span>
                   </div>
-                  <div className="text-slate-600">PO {r.poNumber} · {r.marks}</div>
+                  <div className="text-slate-600">{worksOrderNo(r.orderId)} · {r.marks}</div>
                   <div className="text-slate-500">
                     {r.operation} · {kg(r.wtKg)} kg · {r.source === 'OLD_STOCK' ? `old stock${r.stockId ? ` #${r.stockId}` : ''}` : 'new bar'}{` · ${r.labour}`}{r.operatorName ? ` · ${r.operatorName}` : ''}
                     {r.photoKey && (

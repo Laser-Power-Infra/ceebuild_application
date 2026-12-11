@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 const TABS = [
   { key: 'summary', label: 'Summary', href: '/factory/summary' },
@@ -14,7 +15,8 @@ export function SatyaTabs({ active, orderId, orderLabel }: { active: (typeof TAB
     <div className="flex flex-wrap items-center gap-2">
       {orderId && current ? (
         <span className="flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">
-          Order: {orderLabel ?? `#${orderId}`}
+          {/* Rule 241 (Puja 11-12-2026): the works order no. only. */}
+          Order: {orderLabel ?? worksOrderNo(orderId)}
           <Link href={current.href} className="text-blue-600 underline">
             clear
           </Link>

@@ -20,7 +20,9 @@ export function ExecutionPage({ role, view = 'all', reg = null }: { role: string
       </div>
       <h2 className="text-sm font-semibold text-slate-800">{REGISTER_LABELS[tab]}</h2>
       <div>
-        <RegisterTable key={tab} register={tab} role={role} />
+        {/* Rule 241 (Puja 11-12-2026): the stage / galvanising registers of the Quality view are factory screens (WO no.,
+            no client); the inspection register is inspection stage and keeps the party. */}
+        <RegisterTable key={tab} register={tab} role={role} factory={view === 'quality' && tab !== 'inspection'} />
       </div>
     </div>
   );

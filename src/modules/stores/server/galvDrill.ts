@@ -8,6 +8,7 @@ import { ensureGalvLotNos } from '@/modules/tmpl/server/galv';
 import { getTmplSettings } from '@/modules/tmpl/server/settings';
 import { addChallanItems, zincNorms } from './galv';
 import { audit, getStoresSettings, num, ymd } from './common';
+import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Galvanising receive drill (FAC-01 "level-by-level receive drill", 03-12-2026 r4) – /factory/galvanising/receive.
 // Read side + one post that goes through the existing receive (addChallanItems) and lot link (addLotLink).
@@ -18,7 +19,8 @@ export interface DrillLot {
   challanNo: string;
   date: string;
   galvaniser: string | null;
-  poNumber: string;
+  /** The order by its works order no. WO-<id> (rule 241, Puja 11-12-2026 – factory screen). */
+  order: string;
   sentPcs: number;
   balancePcs: number;
   /** IN challans of the same galvaniser on / after the lot date (newest first) */
@@ -29,11 +31,12 @@ export interface DrillLot {
 export async function drillLots(q = ''): Promise<DrillLot[]> {
   await ensureGalvLotNos();
   const s = q.trim();
+  const wo = parseWorksOrderNo(s); // WO-29 finds the order's lots
   const outs = await prisma.galvChallan.findMany({
-    where: { direction: 'OUT', ...(s ? { OR: [{ challanNo: { contains: s, mode: 'insensitive' } }, { jobWorker: { contains: s, mode: 'insensitive' } }, { order: { poNumber: { contains: s, mode: 'insensitive' } } }] } : {}) },
+    where: { direction: 'OUT', ...(s ? { OR: [{ challanNo: { contains: s, mode: 'insensitive' } }, { jobWorker: { contains: s, mode: 'insensitive' } }, { order: { poNumber: { contains: s, mode: 'insensitive' } } }, ...(wo ? [{ orderId: wo }] : [])] } : {}) },
     orderBy: [{ challanDate: 'desc' }, { id: 'desc' }],
     take: 300,
-    select: { id: true, challanNo: true, challanDate: true, jobWorker: true, vendorId: true, order: { select: { poNumber: true } } },
+    select: { id: true, challanNo: true, challanDate: true, jobWorker: true, vendorId: true, orderId: true },
   });
   const items = await prisma.galvChallanItem.findMany({ where: { challanId: { in: outs.map((o) => o.id) }, direction: 'OUT' }, select: { id: true, challanId: true, pieces: true } });
   const back = await prisma.galvChallanItem.groupBy({ by: ['outItemId'], where: { direction: 'IN', outItemId: { in: items.map((i) => i.id) } }, _sum: { pieces: true } });
@@ -65,7 +68,7 @@ export async function drillLots(q = ''): Promise<DrillLot[]> {
     challanNo: o.challanNo,
     date: ymd(o.challanDate)!,
     galvaniser: o.jobWorker,
-    poNumber: o.order.poNumber,
+    order: worksOrderNo(o.orderId),
     sentPcs,
     balancePcs,
     ins: ins
@@ -75,7 +78,7 @@ export async function drillLots(q = ''): Promise<DrillLot[]> {
 }
 
 export interface DrillData {
-  lot: { outId: number; lotNo: string | null; challanNo: string; date: string; galvaniser: string | null; poNumber: string; contractZincPct: number | null };
+  lot: { outId: number; lotNo: string | null; challanNo: string; date: string; galvaniser: string | null; /** WO-<id> (rule 241). */ order: string; contractZincPct: number | null };
   inn: { id: number; challanNo: string; date: string; galvKg: number | null };
   items: DrillItem[];
   tree: DrillType[];
@@ -86,7 +89,7 @@ export interface DrillData {
 
 async function loadDrill(outId: number, inId: number): Promise<DrillData> {
   const [out, inn] = await Promise.all([
-    prisma.galvChallan.findUnique({ where: { id: outId }, select: { id: true, direction: true, challanNo: true, challanDate: true, jobWorker: true, vendorId: true, contractZincPct: true, order: { select: { poNumber: true } } } }),
+    prisma.galvChallan.findUnique({ where: { id: outId }, select: { id: true, direction: true, challanNo: true, challanDate: true, jobWorker: true, vendorId: true, contractZincPct: true, orderId: true } }),
     prisma.galvChallan.findUnique({ where: { id: inId }, select: { id: true, direction: true, challanNo: true, challanDate: true, jobWorker: true, vendorId: true, galvWtKg: true } }),
   ]);
   if (!out || out.direction !== 'OUT') throw new UserError('Lot (OUT challan) not found.');
@@ -104,7 +107,7 @@ async function loadDrill(outId: number, inId: number): Promise<DrillData> {
     prisma.galvLotLink.findUnique({ where: { outChallanId_inChallanId: { outChallanId: outId, inChallanId: inId } } }),
   ]);
   return {
-    lot: { outId, lotNo: lot?.lotNo ?? null, challanNo: out.challanNo, date: ymd(out.challanDate)!, galvaniser: out.jobWorker, poNumber: out.order.poNumber, contractZincPct: num(out.contractZincPct) },
+    lot: { outId, lotNo: lot?.lotNo ?? null, challanNo: out.challanNo, date: ymd(out.challanDate)!, galvaniser: out.jobWorker, order: worksOrderNo(out.orderId), contractZincPct: num(out.contractZincPct) },
     inn: { id: inId, challanNo: inn.challanNo, date: ymd(inn.challanDate)!, galvKg: num(inn.galvWtKg) },
     items,
     tree: drillTree(items),

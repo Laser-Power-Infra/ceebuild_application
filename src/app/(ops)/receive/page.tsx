@@ -37,6 +37,7 @@ import { productionEntryLog } from '@/modules/production/server/entryList';
 import { deleteTrialReceiptForm, editReceiptLotForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 import { fixHref } from '@/lib/ui/fixHref';
+import { factoryLogRow, factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 import { isSquareBar } from '@/lib/outsideJob/rules';
 import { PrintSectionButton } from '@/components/hub/PrintSectionButton';
 import { FOUND_STAGES } from '@/lib/stores/foundStock';
@@ -119,7 +120,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const galvView = home === 'production' && stage.view === 'galvReady' ? await galvReadyView().catch(() => null) : null;
   const stageTestLines = home === 'production' ? await stageCheckLines(stage.ops).catch(() => ({})) : {};
   const undoCtx = { user: { id: user?.id ?? 0, isAdmin }, today: todayIst };
-  const rLog = home === 'purchase' && sp.tab === 'history' ? await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => []) : [];
+  // Rule 241 (Puja 11-12-2026): factory screen – orders by works order no. only.
+  const rLog = home === 'purchase' && sp.tab === 'history' ? (await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => [])).map((r) => factoryLogRow(r)) : [];
   const sCards = home === 'production' ? await stageCards(stage.ops).catch(() => ({ cards: [], machines: [] })) : { cards: [], machines: [] };
   // Done-by names for the inline entry: fabrication contractors (party master) and active users.
   const entryPeople = home === 'production' ? await entryPeopleLists().catch(() => ({ contractors: [], employees: [] })) : { contractors: [], employees: [] };
@@ -147,7 +149,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const dmy = (d: string | null) => (d ? d.slice(0, 10).split('-').reverse().join('-') : '–');
   const secShare = home === 'summary' ? await sectionShare().catch(() => []) : [];
   const unmapped = home === 'summary' ? await unmappedCount().catch(() => ({ entries: 0, pcs: 0 })) : { entries: 0, pcs: 0 };
-  const closed = home === 'summary' ? await prisma.order.findMany({ where: { cancelStatus: { in: ['CLOSED', 'SHORT_CLOSED'] } }, orderBy: { cancelDate: 'desc' }, take: 50, select: { id: true, poNumber: true, cancelStatus: true, cancelDate: true } }).catch(() => []) : [];
+  const closed = home === 'summary' ? await prisma.order.findMany({ where: { cancelStatus: { in: ['CLOSED', 'SHORT_CLOSED'] } }, orderBy: { cancelDate: 'desc' }, take: 50, select: { id: true, cancelStatus: true, cancelDate: true } }).catch(() => []) : [];
   const barUse = home === 'stock' && sp.stage === 'used' ? await barsUsedByEntries(false, null).catch(() => []) : [];
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
   // Work waiting per stage (user 05-12-2026): pieces ready on released cards + cut stock waiting outside cards; 0 = idle.
@@ -176,6 +178,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   ]);
   // All incoming steel as per Tally with section (indent back-mapping) and TC status (Puja 05-12-2026).
   const incoming = home === 'purchase' ? await tallyIncoming().catch(() => null) : null;
+  // Rule 241 (Puja 11-12-2026): the client orders of those Tally lines (PO nos. on the indents) by works order no.; an
+  // old order that is not in the app = "old order".
+  const woOfPo = incoming ? new Map((await prisma.order.findMany({ select: { id: true, poNumber: true } }).catch(() => [])).map((o) => [String(o.poNumber).toUpperCase(), worksOrderNo(o.id)])) : null; // party-ok: lookup only
+  const woOrders = (s: string) => [...new Set(s.split(',').map((p) => p.trim()).filter(Boolean).map((p) => woOfPo?.get(p.toUpperCase()) ?? tr(lang, 'old order', 'पुराना ऑर्डर')))].join(', ');
   const tcGap = incoming?.counts.notInApp ?? 0;
   const tol = ns?.defaultTolPlusMaxMm ?? 30;
   const vendorId = Number(sp.vendor) || 0;
@@ -433,7 +439,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                         <option value="" disabled>{tr(lang, 'Pick the line', 'लाइन चुनें')}</option>
                         {stageLines.filter((l) => l.ready > 0).map((l) => (
                           <option key={`${l.cardLineId}-${l.operation}`} value={`${l.cardLineId}|${l.machineId ?? ''}|${l.operation}`}>
-                            {l.markPriority ? `[P${l.markPriority}] ` : ''}{l.poNumber} · {l.partCode ? `${l.partCode} ` : ''}{l.markNo} · {l.sectionLabel} × {l.cutLengthMm} · {tr(lang, 'ready', 'तैयार')} {l.ready} ({l.cardNo})
+                            {l.markPriority ? `[P${l.markPriority}] ` : ''}{worksOrderNo(l.orderId)} · {l.partCode ? `${l.partCode} ` : ''}{l.markNo} · {l.sectionLabel} × {l.cutLengthMm} · {tr(lang, 'ready', 'तैयार')} {l.ready} ({l.cardNo})
                           </option>
                         ))}
                       </select>
@@ -551,7 +557,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <Tbl
                 head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Pcs for this stage', 'इस स्टेज के पीस'), tr(lang, 'Passed so far', 'अब तक'), tr(lang, 'Now at', 'अभी कहाँ'), tr(lang, 'Coming', 'आने वाले'), tr(lang, 'Card', 'कार्ड')]}
                 rows={comShown.map((r) => [
-                  <span key="o">{r.poNumber} <BomChip orderId={r.orderId} /></span>,
+                  <span key="o">{worksOrderNo(r.orderId)} <BomChip orderId={r.orderId} /></span>,
                   <span key="m">
                     <PriorityBadge p={r.markPriority} /> {r.partCode ? <b>{r.partCode}</b> : null} {r.partNo ?? ''} {r.markNo}
                   </span>,
@@ -613,7 +619,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <Tbl
                 head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Cut', 'कटे'), tr(lang, 'Done here', 'यहाँ हुए'), tr(lang, 'Waiting', 'बाकी'), tr(lang, 'Enter pcs + sample check', 'पीस + सैंपल')]}
                 rows={waitingCut.map((w) => [
-                  <span key="o">{w.poNumber} <BomChip orderId={w.orderId} /></span>,
+                  <span key="o">{worksOrderNo(w.orderId)} <BomChip orderId={w.orderId} /></span>,
                   <span key="m"><PriorityBadge p={w.markPriority} title={w.priorityWhy} /> {w.markNo}{!w.routeKnown && <div className="small muted">{tr(lang, 'route not defined', 'रूट तय नहीं')}</div>}</span>,
                   `${w.section} × ${w.lengthMm ?? '–'}`,
                   w.cutPcs,
@@ -649,7 +655,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             <Tbl
               head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), stage.key === 'cut' ? tr(lang, 'Remaining balance', 'बाकी बैलेंस') : tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample length check', 'आज के पीस + सैंपल लंबाई जाँच')]}
               rows={shownLines.map((l) => [
-                <span key="o">{l.poNumber} <BomChip orderId={l.orderId} /></span>,
+                <span key="o">{worksOrderNo(l.orderId)} <BomChip orderId={l.orderId} /></span>,
                 <span key="m">
                   <PriorityBadge p={l.markPriority} /> {l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}
                   <div className="small muted">{l.cardNo}</div>
@@ -742,7 +748,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                         r.lengthMm ?? '',
                         r.pcs || '',
                         Math.round(r.kg).toLocaleString('en-IN'),
-                        r.group === 'STORE' && r.storeId ? (r.assignedLabel ? <span key="a">{r.assignedLabel} <Link className="lnk small" href={`/stock/assign?id=${r.storeId}`}>{tr(lang, 'Reassign', 'दूसरे ऑर्डर पर')}</Link></span> : <Link key="a" className="lnk small" href={`/stock/assign?id=${r.storeId}`}>{tr(lang, 'Assign', 'ऑर्डर पर दें')}</Link>) : (r.onOrder ?? ''),
+                        r.group === 'STORE' && r.storeId ? (r.factoryOrder ? <span key="a">{r.factoryOrder} <Link className="lnk small" href={`/stock/assign?id=${r.storeId}`}>{tr(lang, 'Reassign', 'दूसरे ऑर्डर पर')}</Link></span> : <Link key="a" className="lnk small" href={`/stock/assign?id=${r.storeId}`}>{tr(lang, 'Assign', 'ऑर्डर पर दें')}</Link>) : (r.factoryOrder ?? ''),
                         r.location ?? '',
                         <span key="n" style={isStale(r, chk.today) ? { color: '#b45309' } : undefined}>{[r.note, isStale(r, chk.today) && tr(lang, 'not counted for over 30 days', '30 दिन से नहीं गिना')].filter(Boolean).join(' · ')}</span>,
                         !isPhysical(g) ? (
@@ -960,7 +966,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             {/* User 05-12-2026: the three charts side by side in one row. */}
             <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(340px,1fr))', gap: 12, marginBottom: 12 }}>
               <Card title={`${tr(lang, 'Share by order', 'ऑर्डर वार हिस्सा')} · ${mtf(total)} MT · ${asOn}`} icon="order">
-                {pie(progress.map((o) => ({ label: o.poNumber, kg: o.bomKg, href: `/orders/${o.orderId}` })), tr(lang, 'Others', 'अन्य'))}
+                {pie(progress.map((o) => ({ label: worksOrderNo(o.orderId), kg: o.bomKg, href: factoryOrderHref(o.orderId) })), tr(lang, 'Others', 'अन्य'))}
               </Card>
               <Card title={tr(lang, 'Share by section', 'सेक्शन वार हिस्सा')} icon="stock">
                 {secShare.length ? pie(secShare.map((x) => ({ label: x.section, kg: x.kg })), tr(lang, 'Other sections', 'अन्य सेक्शन')) : <span className="small muted">–</span>}
@@ -1001,7 +1007,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <Card title={`${sb} – ${tr(lang, 'order-wise', 'ऑर्डर वार')}`} icon="order">
                 <Tbl
                   head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Unexecuted MT', 'बाकी MT'), tr(lang, 'Done MT', 'हुआ MT'), tr(lang, 'Pending MT', 'बाकी MT'), tr(lang, 'Due', 'देय')]}
-                  rows={breakup.map(({ o, st }) => [mgmt ? <Link key="o" className="lnk" href={`/orders/${o.orderId}`}>{o.poNumber}</Link> : o.poNumber, mtf(st.baseKg ?? o.unexecKg), mtf(st.doneKg), mtf(Math.max(0, (st.baseKg ?? o.unexecKg) - st.doneKg)), o.deliveryDue ? o.deliveryDue.split('-').reverse().join('-') : '–'])}
+                  rows={breakup.map(({ o, st }) => [<Link key="o" className="lnk" href={factoryOrderHref(o.orderId)}>{worksOrderNo(o.orderId)}</Link>, mtf(st.baseKg ?? o.unexecKg), mtf(st.doneKg), mtf(Math.max(0, (st.baseKg ?? o.unexecKg) - st.doneKg)), o.deliveryDue ? o.deliveryDue.split('-').reverse().join('-') : '–'])}
                   empty={tr(lang, 'No order needs this stage.', 'किसी ऑर्डर में यह स्टेज नहीं।')}
                 />
                 <p className="small muted" style={{ margin: '6px 0 0' }}><Link className="lnk" href="/receive?home=summary">{tr(lang, 'Close', 'बंद')}</Link></p>
@@ -1038,12 +1044,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               </div>
             );
           })()}
-          <div className="space-y-2" style={{ overflowX: 'auto' }} data-searchlist="orders (PO, client, dates)">
+          <div className="space-y-2" style={{ overflowX: 'auto' }} data-searchlist="orders (WO no., dates)">
             {sortedProgress.map((o) => (
               <div key={o.orderId} className="rounded-lg border border-slate-200 p-2" style={{ minWidth: 720 }}>
                 <div className="flex flex-wrap items-center gap-2" style={{ marginBottom: 4 }}>
-                  {mgmt ? <Link className="lnk" href={`/orders/${o.orderId}`}><b>{o.poNumber}</b></Link> : <b>{o.poNumber}</b>}
-                  {o.client && <span className="small muted">{o.client}</span>}
+                  <Link className="lnk" href={factoryOrderHref(o.orderId)}><b>{worksOrderNo(o.orderId)}</b></Link>
                   {o.boughtOut.lines > 0 && <span className="small muted">· {tr(lang, `Bought-outs: ${o.boughtOut.ready ?? '–'} of ${o.boughtOut.lines} ready`, `बॉट-आउट: ${o.boughtOut.lines} में ${o.boughtOut.ready ?? '–'} तैयार`)}</span>}
                   <span className="flex-1" />
                   {/* User 05-12-2026: key dates on every order (MC received, indent, production start). */}
@@ -1066,7 +1071,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                     <form action={orderCloseRequestForm} className="flex flex-wrap gap-1" style={{ marginTop: 4 }}>
                       <input type="hidden" name="_back" value="/receive?home=summary" />
                       <input type="hidden" name="orderId" value={o.orderId} />
-                      <input type="hidden" name="poNumber" value={o.poNumber} />
                       <select name="action" defaultValue="CLOSE" className={field}><option value="CLOSE">{tr(lang, 'Close (complete)', 'बंद (पूरा)')}</option><option value="SHORT_CLOSE">{tr(lang, 'Short-close', 'शॉर्ट-क्लोज़')}</option></select>
                       <input name="note" required={!isAdmin} minLength={isAdmin ? undefined : 5} placeholder={tr(lang, 'Reason', 'कारण')} className={`${field} w-48`} />
                       <button className={btn}>{isAdmin ? tr(lang, 'Apply now', 'अभी लागू करें') : tr(lang, 'Send for approval', 'मंज़ूरी के लिए भेजें')}</button>
@@ -1087,7 +1091,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               </div>
             ))}
           </div>
-          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Flow: BOM (validated = 100, draft = 50) → Indent (issued ÷ indented kg) → Material inward (received ÷ indented kg) → production stages (pcs done ÷ BOM pcs of the marks through the stage) → Galvanising, Inspection, DI, Dispatch (pcs ÷ BOM pcs) → Testing (weekly lots passed ÷ lots). – = not applicable / no data. Orders open from here only for management.', 'BOM → इंडेंट → माल आया → उत्पादन → गैल्वनाइजिंग → टेस्ट → इंस्पेक्शन → DI → डिस्पैच।')}</p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Flow: BOM (validated = 100, draft = 50) → Indent (issued ÷ indented kg) → Material inward (received ÷ indented kg) → production stages (pcs done ÷ BOM pcs of the marks through the stage) → Galvanising, Inspection, DI, Dispatch (pcs ÷ BOM pcs) → Testing (weekly lots passed ÷ lots). – = not applicable / no data. Orders by works order no. (WO-<id>); each opens its part list, drawings and production order (Section release).', 'BOM → इंडेंट → माल आया → उत्पादन → गैल्वनाइजिंग → टेस्ट → इंस्पेक्शन → DI → डिस्पैच।')}</p>
         </Card>
         </div>
       )}
@@ -1096,13 +1100,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           <Tbl
             head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Closed on', 'कब'), '']}
             rows={closed.map((c) => [
-              c.poNumber,
+              worksOrderNo(c.id),
               c.cancelStatus === 'SHORT_CLOSED' ? tr(lang, 'Short-closed', 'शॉर्ट-क्लोज़') : tr(lang, 'Closed', 'बंद'),
               c.cancelDate ? c.cancelDate.toISOString().slice(0, 10).split('-').reverse().join('-') : '–',
               <form key="r" action={orderCloseRequestForm} className="flex gap-1">
                 <input type="hidden" name="_back" value="/receive?home=summary" />
                 <input type="hidden" name="orderId" value={c.id} />
-                <input type="hidden" name="poNumber" value={c.poNumber} />
                 <input type="hidden" name="action" value="REOPEN" />
                 <input name="note" required={!isAdmin} minLength={isAdmin ? undefined : 5} placeholder={tr(lang, 'Rework reason', 'रीवर्क कारण')} className={`${field} w-48`} />
                 <button className={btn}>{isAdmin ? tr(lang, 'Reopen now', 'अभी खोलें') : tr(lang, 'Reopen – send for approval', 'खोलें – मंज़ूरी')}</button>
@@ -1294,7 +1297,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               r.kg === null ? '–' : Math.round(r.kg).toLocaleString('en-IN'),
               r.sections || '–',
               <span key="b" title={r.basisNote}>{r.basis === 'ITEM' ? tr(lang, 'Item name', 'आइटम नाम') : r.basis === 'INDENT' ? tr(lang, 'Indent of the PO', 'PO का इंडेंट') : r.basis === 'INDENT_SPLIT' ? tr(lang, 'Indent – split by kg', 'इंडेंट – kg से बाँटा') : tr(lang, 'Not found', 'नहीं मिला')}</span>,
-              r.orders || '–',
+              woOrders(r.orders) || '–',
               <Chip key="t" s={r.tc === 'TC_RECEIVED' ? 'green' : r.tc === 'TC_PENDING' ? 'amber' : 'red'}>
                 {r.tc === 'TC_RECEIVED' ? tr(lang, 'TC received', 'TC मिला') : r.tc === 'TC_PENDING' ? tr(lang, 'TC pending', 'TC बाकी') : tr(lang, 'Not in app – TC pending', 'ऐप में नहीं – TC बाकी')}
               </Chip>,

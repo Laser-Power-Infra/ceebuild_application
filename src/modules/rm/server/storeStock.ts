@@ -9,6 +9,7 @@ import { stockLineKg, stockTonnage } from '@/lib/planning/indentView';
 import { nablOpenLots } from '@/modules/qa/server/service';
 import { addToBin, isSquareSection } from '@/modules/outsideJob/server/service';
 import { assignedOrderId, reservationOrderId, rowsForIndent } from '@/lib/stores/stockReservation';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Rev 2 §10 "offcut / stock first": the store's usable offcuts and spare full bars. The indent plan
 // takes active stock of the order's sections before ordering new bars (Excel sheet OFFCUT USED).
@@ -55,7 +56,12 @@ export interface StoreStockList {
 
 /** Register with weights: kg per line, per section and overall, in store and reserved (Puja 28-11). */
 export async function listStoreStock(): Promise<StoreStockList> {
-  const label = await (await import('@/modules/orders/server/indentLabel')).indentLabeller();
+  // Rule 241 (Puja 11-12-2026): the store register (Factory › Stock › store, Purchase store stock) names the order a bar
+  // was kept for by its works order no. + our indent no. ("WO-29 · IND-29-STOCK") – never the client PO / party.
+  const label = (ind: string | null) => {
+    const id = reservationOrderId(ind);
+    return ind ? (id ? `${worksOrderNo(id)} · ${ind}` : ind) : null;
+  };
   const [rows, masters, jobs] = await Promise.all([
     prisma.rmStoreStock.findMany({ orderBy: [{ active: 'desc' }, { sectionKey: 'asc' }, { lengthMm: 'desc' }] }),
     prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),

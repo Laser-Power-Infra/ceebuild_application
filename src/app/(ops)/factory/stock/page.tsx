@@ -24,6 +24,7 @@ import { fixHref } from '@/lib/ui/fixHref';
 import { STOCK_FILTERS, STOCK_PAGE, rowsOfFilter, stockFilterHref, stockFilterOf, stockTotals } from '@/lib/factory/stockFilter';
 import { dayRangeText, filterStockList, hasStockListFilter, parseStockListQuery, stockListFilterText, stockListOptions } from '@/lib/factory/stockListFilter';
 import { ddmmyyyy } from '@/lib/ui/drill';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'Stock · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -168,8 +169,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                 <option value="">{tr(lang, 'All', 'सब')}</option>
                 <option value="FREE">{`${tr(lang, 'Free (no order)', 'फ्री')} (${opts.free})`}</option>
                 <option value="HOLD">{`${tr(lang, 'On hold', 'होल्ड')} (${opts.hold})`}</option>
-                {opts.orders.map(([po, n]) => (
-                  <option key={po} value={po}>{`${po} (${n})`}</option>
+                {opts.orders.map(([wo, n]) => (
+                  <option key={wo} value={wo}>{`${wo} (${n})`}</option>
                 ))}
               </select>
             </label>
@@ -219,9 +220,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                 <b key="p">{r.pcs}</b>,
                 r.kg.toLocaleString('en-IN', { maximumFractionDigits: 1 }),
                 <span key="o" className="flex flex-col">
-                  {r.poNumber ? (
+                  {r.orderId || r.poNumber /* party-ok: test only (store rows kept for an indent carry our indent no. here) */ ? (
                     <span>
-                      {`${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}`}
+                      {/* Rule 241 (Puja 11-12-2026): the factory names the order by its works order no. only. */}
+                      {`${r.orderId ? worksOrderNo(r.orderId) : r.poNumber /* party-ok: no order = our indent no. the bars are kept for */}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}`}
                       {r.orderId ? (
                         <>
                           {' '}
@@ -232,7 +234,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                   ) : (
                     <span>{r.hold ? tr(lang, 'on hold', 'होल्ड') : tr(lang, 'free', 'फ्री')}</span>
                   )}
-                  {/* Stock first (Puja 10-12-2026): reserved / allocated to an order – PO + mark. */}
+                  {/* Stock first (Puja 10-12-2026): reserved / allocated to an order – WO no. + mark. */}
                   {refsOf(r).map((t) => (
                     <span key={t} className="small muted">{t}</span>
                   ))}

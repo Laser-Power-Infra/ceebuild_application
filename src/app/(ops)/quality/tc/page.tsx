@@ -11,6 +11,7 @@ import { NABL_PARAMS, storeLotsNabl } from '@/modules/exceptions/server/nablStor
 import { storeLotNablForm } from '@/app/actions/exceptions';
 import Link from 'next/link';
 import { isCurrentExtract, NOT_READABLE, tcExtractView } from '@/lib/stores/tcExtract';
+import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'Mill TCs · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -34,8 +35,9 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const reviewer = can(role, 'lot.decide');
   const q = sp.q ?? '';
   const back = `/quality/tc?q=${encodeURIComponent(q)}${sp.order ? `&order=${sp.order}` : ''}`;
-  const [rows, settings, orders] = await Promise.all([tcRegister({ q }), getStoresSettings(), ordersWithReceipts()]);
-  const orderId = Number(sp.order) || 0;
+  const [rows, settings, orders] = await Promise.all([tcRegister(parseWorksOrderNo(q) ? { orderId: parseWorksOrderNo(q) } : { q }), getStoresSettings(), ordersWithReceipts()]);
+  // Rule 241 (Puja 11-12-2026): orders by their works order no. (WO-<id>); the supplier / mill stays.
+  const orderId = parseWorksOrderNo(sp.order) ?? (Number(sp.order) || 0);
   const itc = orderId ? await itcStatus(orderId) : null;
   return (
     <Page title="Mill test certificates (RM inward)" sub="Heat flags are internal only – never on a client document · client ITC only when all heats are clear">
@@ -43,14 +45,14 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       <Msg msg={sp.msg} />
       <div className="flex flex-wrap items-end gap-3">
         <form action="/quality/tc" className="flex gap-2">
-          <input name="q" defaultValue={q} placeholder="Receipt / supplier / PO" className={field} />
+          <input name="q" defaultValue={q} placeholder="Receipt / supplier / WO no." className={field} />
           <button className={btnGrey}>Search</button>
         </form>
         <form action="/quality/tc" className="flex gap-2">
           <input type="hidden" name="q" value={q} />
           <select name="order" defaultValue={orderId || ''} className={field}>
             <option value="">Client ITC status – pick order</option>
-            {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+            {orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
           </select>
           <button className={btnGrey}>Check</button>
         </form>
@@ -64,15 +66,15 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
             inline
             text="Client ITC blocked"
             clears="every lot has a heat no. from an uploaded mill TC and every heat is clear (or a NABL report is on the order's QA records)"
-            href={fixHref(role, `/quality/tc?q=${encodeURIComponent(orders.find((o) => o.id === orderId)?.poNumber ?? '')}&order=${orderId}`)}
+            href={fixHref(role, `/quality/tc?q=${encodeURIComponent(worksOrderNo(orderId))}&order=${orderId}`)}
             label="Show this order's receipts"
           />
         )}
-        {itc && !itc.allowed && <BlockNote inline text="Open market / no TC" href={fixHref(role, `/orders/${orderId}?tab=qa`)} label="NABL report on QA records" who="QC" />}
+        {itc && !itc.allowed && <BlockNote inline text="Open market / no TC" href={fixHref(role, `/factory/qc?order=${orderId}#compliance`)} label="NABL report on QA records" who="QC" />}
         <span className="text-xs text-slate-500">Every TC is read on upload (all values, one AI read per file) · default grade {settings.tcDefaultGrade}</span>
       </div>
       {rows.map((r) => (
-        <Card key={r.id} title={`${r.receiptNo} · ${r.supplier ?? ''} · ${r.order.poNumber} · ${ymd(r.receiptDate)}`}>
+        <Card key={r.id} title={`${r.receiptNo} · ${r.supplier ?? ''} · ${worksOrderNo(r.order.id)} · ${ymd(r.receiptDate)}`}>
           <div className="mb-2 text-xs text-slate-600">Lots: {r.lots.map((l) => `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}${l.heatNo ? ` [${l.heatNo}]` : ''}`).join(' · ')}</div>
           {r.tcs.map((t) => (
             <div key={t.id} className="mb-3 rounded border border-slate-100 p-2">

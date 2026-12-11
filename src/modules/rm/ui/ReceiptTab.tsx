@@ -1,7 +1,8 @@
 'use client';
 
 import { isAdminRole } from '@/lib/auth/session';
-import { can } from '@/lib/auth/permissions';
+import { can, isFactoryLogin } from '@/lib/auth/permissions';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { useCallback, useEffect, useState } from 'react';
 import { VendorPicker } from '@/modules/vendor/ui/VendorPicker';
 import { VendorNoticesPanel } from '@/modules/vendor/ui/VendorNoticesPanel';
@@ -160,7 +161,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
             ))}
           </div>
         )}
-        {receipts.length > 0 && <ReceiptLotsTable receipts={receipts} kgm={opts?.sectionKgm ?? {}} canDecide={can(role, 'lot.decide')} onEdit={setEditLot} orderLabel={opts?.orderLabel ?? `Order ${orderId}`} canRealloc={canReallocate(role)} onChanged={() => { void load(); onChanged?.(); }} />}
+        {receipts.length > 0 && <ReceiptLotsTable receipts={receipts} kgm={opts?.sectionKgm ?? {}} canDecide={can(role, 'lot.decide')} onEdit={setEditLot} orderLabel={isFactoryLogin(role) ? worksOrderNo(orderId) : (opts?.orderLabel ?? `Order ${orderId}`)} canRealloc={canReallocate(role)} factory={isFactoryLogin(role)} onChanged={() => { void load(); onChanged?.(); }} />}
       </Card>
 
       <VendorNoticesPanel orderId={orderId} role={role} receipts={receipts} reload={receipts} />
@@ -225,7 +226,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
               </div>
             )}
 
-            <CuttingPlanTables plan={plan} orderLabel={opts?.orderLabel ?? `Order ${orderId}`} />
+            <CuttingPlanTables plan={plan} orderLabel={isFactoryLogin(role) ? worksOrderNo(orderId) : (opts?.orderLabel ?? `Order ${orderId}`)} />
 
             <div className="grid gap-4 lg:grid-cols-2">
               <div>

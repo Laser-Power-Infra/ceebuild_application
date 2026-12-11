@@ -14,6 +14,7 @@ import { fmtKg } from '@/lib/ui/templateF';
 import { drillHref } from '@/lib/ui/drill';
 import type { QcOverview } from '../server/qc';
 import { QcEmailButton } from '@/modules/tmpl/ui/QcEmailButton';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 const SCREEN = screenOf('SAT-04');
 const TILE_LABEL: Record<string, string> = { due: 'Checks due', done: 'Checks done', ncr: 'NCRs open', flag: "Flags 'TO BE ARRANGED'" };
@@ -23,8 +24,9 @@ const TILE_LABEL: Record<string, string> = { due: 'Checks due', done: 'Checks do
  * flags, lots awaiting 4.1, ready for inspection offer), order / item-wise summary of checks and internal tests,
  * RM lots with TC route and grade, prints (ITR, client ITC, F-13), actions; below, the order's compliance view
  * (flags lot-wise, hold points 4.1 / 7.1, fab-lot release, records) and the NCR register (F-10).
+ * Rule 241 (Puja 11-12-2026): orders by their works order no. (WO-<id>) only – no client PO / party on the QC screen.
  */
-export function QcPage({ role, orderId, orders, overview }: { role: string; orderId: number | null; orders: { id: number; poNumber: string; party: string }[]; overview: QcOverview }) {
+export function QcPage({ role, orderId, orders, overview }: { role: string; orderId: number | null; orders: { id: number }[]; overview: QcOverview }) {
   const router = useRouter();
   const [tile, setTile] = useState<string | null>(null);
   const t = overview.tiles;
@@ -39,7 +41,7 @@ export function QcPage({ role, orderId, orders, overview }: { role: string; orde
           <option value="">All orders</option>
           {orders.map((o) => (
             <option key={o.id} value={o.id}>
-              {o.poNumber} – {o.party}
+              {worksOrderNo(o.id)}
             </option>
           ))}
         </select>
@@ -70,7 +72,7 @@ export function QcPage({ role, orderId, orders, overview }: { role: string; orde
       </div>
 
       <Card
-        title={`Summary of checks${order ? ` – ${order.poNumber}` : ' – all orders'}`}
+        title={`Summary of checks${order ? ` – ${worksOrderNo(order.id)}` : ' – all orders'}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {orderId ? (
@@ -101,7 +103,7 @@ export function QcPage({ role, orderId, orders, overview }: { role: string; orde
         }
       >
         <TemplateTable
-          exportName={`qc-summary${order ? `-${order.poNumber}` : ''}`}
+          exportName={`qc-summary${order ? `-${worksOrderNo(order.id)}` : ''}`}
           searchPlaceholder="Search order, item, check"
           tile={tile}
           empty="No sampling check lines for these orders (orders with a QAP only)."
@@ -117,13 +119,13 @@ export function QcPage({ role, orderId, orders, overview }: { role: string; orde
           ]}
           rows={overview.summary.map((s) => ({
             id: s.key,
-            values: { order: s.poNumber, item: s.item, stage: s.stage, required: s.required, checked: s.checked, pass: s.pass, ncr: s.ncr, flag: s.flags },
+            values: { order: worksOrderNo(s.orderId), item: s.item, stage: s.stage, required: s.required, checked: s.checked, pass: s.pass, ncr: s.ncr, flag: s.flags },
             tags: [s.checked < s.required ? 'due' : 'done', ...(s.ncr ? ['ncr'] : []), ...(s.flags ? ['flag'] : [])],
             tone: s.ncr ? 'blocked' : s.checked < s.required ? 'due' : undefined,
             cells: {
               order: (
                 <span className="flex flex-col items-start gap-0.5">
-                  <Link className="font-semibold text-blue-700 hover:underline" href={`/factory/qc?order=${s.orderId}`}>{s.poNumber}</Link>
+                  <Link className="font-semibold text-blue-700 hover:underline" href={`/factory/qc?order=${s.orderId}`}>{worksOrderNo(s.orderId)}</Link>
                   <BomChip orderId={s.orderId} />
                 </span>
               ),
@@ -137,7 +139,7 @@ export function QcPage({ role, orderId, orders, overview }: { role: string; orde
 
       <Card title="RM lots – TC route and grade">
         <TemplateTable
-          exportName={`qc-rm-lots${order ? `-${order.poNumber}` : ''}`}
+          exportName={`qc-rm-lots${order ? `-${worksOrderNo(order.id)}` : ''}`}
           searchPlaceholder="Search lot, heat, status"
           empty="No RM lot received against these orders."
           columns={[
@@ -151,7 +153,7 @@ export function QcPage({ role, orderId, orders, overview }: { role: string; orde
           ]}
           rows={overview.lots.map((l) => ({
             id: l.key,
-            values: { order: l.poNumber, lot: `${l.lot}${l.heatNo ? ` · heat ${l.heatNo}` : ''}`, route: l.tcRoute, grade: l.grade, chem: l.chemical, mech: l.mechanical, status: l.status },
+            values: { order: worksOrderNo(l.orderId), lot: `${l.lot}${l.heatNo ? ` · heat ${l.heatNo}` : ''}`, route: l.tcRoute, grade: l.grade, chem: l.chemical, mech: l.mechanical, status: l.status },
             cells: {
               grade: <StatusPill status={l.grade} tone={l.grade === 'A' ? 'ok' : l.grade === 'B' ? 'due' : 'blocked'} />,
               status: <StatusPill status={l.status} tone={l.status === 'Clear' ? 'ok' : l.status.startsWith('TO BE') || l.status === 'TC pending' ? 'due' : 'blocked'} />,

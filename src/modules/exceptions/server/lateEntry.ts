@@ -5,6 +5,7 @@ import type { AuthUser } from '@/lib/auth/server';
 import { ENTRY_MAX_BACK_DAYS } from '@/lib/planning/entryDetails';
 import { LATE_ENTRY_TAG, lateEntryProblem } from '@/lib/exceptions/rules';
 import { createApprovalRequest } from '@/modules/approvalRequests/server';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Back-entry older than 60 days (management 11-12-2026): the entry is sent as a LATE_ENTRY approval request with a
 // reason and a proof document; Puja (Admin) approves -> it posts through the normal entry save (60-day limit lifted
@@ -22,7 +23,8 @@ export async function lateEntryLines(cardNo: string) {
   return {
     cardNo: card.cardNo,
     found: true as const,
-    lines: card.lines.map((l) => ({ id: l.id, label: `${l.poNumber} · ${l.markNo} · ${l.cutLengthMm} mm × ${l.plannedPcs}` })),
+    // Rule 241 (Puja 11-12-2026): the factory form names the order by its works order no.
+    lines: card.lines.map((l) => ({ id: l.id, label: `${worksOrderNo(l.orderId)} · ${l.markNo} · ${l.cutLengthMm} mm × ${l.plannedPcs}` })),
     ops: card.ops.map((o) => ({ operation: o.operation, machineId: o.machineId, machineCode: o.machineCode })),
   };
 }

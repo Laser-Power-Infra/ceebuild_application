@@ -8,6 +8,7 @@ import { barCutText } from '@/lib/planning/cutNextStep';
 import { cardSplitText, stageBuckets, type CardSplitResult } from '@/lib/factory/stageFlow';
 import { sortRows } from '@/lib/factory/stageSort';
 import { LineEntryList, type UndoCtx } from './LineEntryList';
+import { maskOrderRefs, worksOrderNo } from '@/lib/orders/worksOrder';
 
 /**
  * Cutting on Stage entry (backlog 3.4, Puja's briefs 08-12-2026): the unit of work is the BAR card – section × bar length ×
@@ -96,7 +97,7 @@ export function CardEntryTable({
                     <BarCard c={c} />
                   </td>
                   <td style={cell} className="small">
-                    {c.lines}
+                    {cardLinesText(c)}
                     {c.lineItems.map((l) => (
                       <LineEntryList key={l.id} entries={entries[`${l.id}|${c.operation}`]} label={`${l.markNo}${l.balance <= 0 ? ' ✓ done' : ''}`} undo={undoCtx} />
                     ))}
@@ -170,7 +171,7 @@ export function CardEntryTable({
                               {openLines.map((l) => (
                                 <tr key={l.id}>
                                   <td>
-                                    <PriorityBadge p={l.markPriority} /> {l.poNumber} · <b>{l.markNo}</b>
+                                    <PriorityBadge p={l.markPriority} /> {worksOrderNo(l.orderId)} · <b>{l.markNo}</b>
                                   </td>
                                   <td>{l.cutLengthMm}</td>
                                   <td>{l.planned}</td>
@@ -329,7 +330,7 @@ export function CardEntryTable({
                     <td style={cell}>{c.doneDay ? c.doneDay.split('-').reverse().join('-') : '–'}</td>
                     <td style={cell} className="small">
                       {c.lineItems.map((l) => (
-                        <LineEntryList key={l.id} entries={entries[`${l.id}|${c.operation}`]} label={`${l.poNumber} ${l.markNo} ${l.made}/${l.planned}`} />
+                        <LineEntryList key={l.id} entries={entries[`${l.id}|${c.operation}`]} label={`${worksOrderNo(l.orderId)} ${l.markNo} ${l.made}/${l.planned}`} />
                       ))}
                     </td>
                     <td style={cell} className="small">
@@ -346,7 +347,7 @@ export function CardEntryTable({
   );
 }
 
-/** The bar card bar by bar: "Bars 2–5 (5940): 1476 × 4 [PO HT-007] → Punch 2 × Ø18, then Marking". */
+/** The bar card bar by bar: "Bars 2–5 (5940): 1476 × 4 [WO-29 HT-007] → Punch 2 × Ø18, then Marking". */
 function BarCard({ c }: { c: StageCardRow }) {
   if (!c.barRows.length) return <div className="small muted">pattern not on record – see the printed card</div>;
   return (
@@ -358,7 +359,7 @@ function BarCard({ c }: { c: StageCardRow }) {
           {g.scrapMm ? <span className="muted"> · end {g.scrapMm} mm</span> : null}
           {g.cuts.map((x, k) => (
             <div key={k} style={{ paddingLeft: 10 }}>
-              {barCutText(x)}
+              {woText(barCutText(x), c)}
             </div>
           ))}
         </div>
@@ -371,10 +372,23 @@ function BarCard({ c }: { c: StageCardRow }) {
 function SplitCheck({ s }: { s: CardSplitResult | null }) {
   if (!s || s.orders.length < 1) return null;
   const color = s.status === 'OK' ? '#15803d' : s.status === 'OFF SPLIT' ? '#b45309' : '#b91c1c';
+  // Rule 241 (Puja 11-12-2026): the check is built with the client PO no. – shown with the works order no. only.
+  const mask = (t: string) => s.lines.reduce((x, l) => maskOrderRefs(x, { poNumber: l.poNumber }, l.orderId), t); // party-ok: replaced, never shown
+  const w: CardSplitResult = { ...s, orders: s.orders.map((o) => ({ ...o, poNumber: worksOrderNo(o.orderId) })), flags: s.flags.map(mask) };
   return (
-    <div style={{ marginTop: 4, color }} title={s.flags.join('\n') || 'Pieces booked per order add up to the card plan.'}>
-      <b>Bar card → orders split:</b> {cardSplitText(s)}
-      {s.flags.length ? <div style={{ fontWeight: 400 }}>{s.flags.slice(0, 3).join(' · ')}</div> : null}
+    <div style={{ marginTop: 4, color }} title={w.flags.join('\n') || 'Pieces booked per order add up to the card plan.'}>
+      <b>Bar card → orders split:</b> {cardSplitText(w)}
+      {w.flags.length ? <div style={{ fontWeight: 400 }}>{w.flags.slice(0, 3).join(' · ')}</div> : null}
     </div>
   );
+}
+
+/** Text of a card with every client PO no. of its lines replaced by the works order no. (rule 241, e.g. cut tags). */
+function woText(text: string, c: StageCardRow): string {
+  return c.lineItems.reduce((t, l) => maskOrderRefs(t, { poNumber: l.poNumber }, l.orderId), text); // party-ok: replaced, never shown
+}
+
+/** The card's order · mark lines ("[P1] WO-29 A1 ×12 · WO-26 B2 ×4"), built here with the works order no. (rule 241). */
+function cardLinesText(c: StageCardRow): string {
+  return c.lineItems.map((l) => `${l.markPriority ? `[P${l.markPriority}] ` : ''}${worksOrderNo(l.orderId)} ${l.markNo} ×${l.planned}`).join(' · ');
 }

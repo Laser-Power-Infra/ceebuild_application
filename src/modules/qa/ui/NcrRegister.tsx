@@ -10,6 +10,7 @@ import { NCR_DISPOSITIONS, NCR_DISPOSITION_LABEL, type NcrDisposition } from '@/
 import { LOT_TYPE_LABEL, type QaLotType } from '@/lib/qa/forms';
 import type { NcrView } from '../server/phase2';
 import type { LotOption } from '../server/service';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const STATUS_TONE: Record<string, string> = { OPEN: 'bg-rose-100 text-rose-700', CLOSED: 'bg-emerald-100 text-emerald-700', VOID: 'bg-slate-100 text-slate-500' };
@@ -82,7 +83,8 @@ export function NcrRegister({ orderId, role, lotOptions, onChanged }: { orderId?
                   <div className="font-normal text-slate-400">{r.auto ? 'auto' : 'manual'}{r.qaRecordId ? <> · <a className="text-blue-700 hover:underline" href={`/qa-form/${r.qaRecordId}`} target="_blank" rel="noreferrer">record</a></> : null}</div>
                 </td>
                 {!orderId && (
-                  <td className="px-3 py-2"><a className="font-semibold text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a><div className="text-slate-400">{r.client ?? ''}</div></td>
+                  // Rule 241 (Puja 11-12-2026): the QC register names the order by its works order no. – no PO / client.
+                  <td className="px-3 py-2"><a className="font-semibold text-blue-700 hover:underline" href={`/factory/qc?order=${r.orderId}`}>{worksOrderNo(r.orderId)}</a></td>
                 )}
                 <td className="whitespace-nowrap px-3 py-2">{r.raisedDate}</td>
                 <td className="px-3 py-2">{LOT_TYPE_LABEL[r.lotType as QaLotType] ?? r.lotType}<div className="text-slate-400">{r.lotLabel}</div></td>

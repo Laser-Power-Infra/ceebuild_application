@@ -7,6 +7,7 @@ import { machineTypeBoard, type BoardMachine, type MachineTypeBoardData } from '
 import { releaseSelectedCardsFormAction, sectionMachineFormAction } from '@/app/actions/machineTypes';
 import { orderMcMap } from '@/modules/orders/server/mfgClearance';
 import { McTag } from '@/modules/orders/ui/McTag';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 import { NO_CUT_FILTER, cutFilterOn, cutMatch, sectionOnly, shownOf, withCutFilter, type CutFilter } from '@/lib/factory/cutFilter';
 
 // Orders on machines (backlog 3.3, Puja 08-12-2026): tiles per machine type above the release-cards screen; a tile
@@ -163,7 +164,7 @@ export async function MachineTypeBoard({
                 <thead className="bg-slate-50 text-left text-slate-600">
                   <tr>
                     {admin && <th className="p-1">Release</th>}
-                    <th className="p-1">PO / client</th>
+                    <th className="p-1">Works order</th>
                     <th>Section</th>
                     <th>Marks</th>
                     <th>Pcs open</th>
@@ -182,10 +183,9 @@ export async function MachineTypeBoard({
                         </td>
                       )}
                       <td className="p-1">
-                        <a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.po}</a>
+                        <a className="text-blue-700 underline" href={factoryOrderHref(r.orderId)}>{worksOrderNo(r.orderId)}</a>
                         <Badges awaited={r.poAwaited} short={r.shortSupply} />
                         <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
-                        <div className="text-slate-500">{r.client ?? ''}</div>
                         <McTag mc={mc.get(r.orderId)} orderId={r.orderId} />
                       </td>
                       <td>{r.sectionLabel}</td>

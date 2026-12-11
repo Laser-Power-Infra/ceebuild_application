@@ -156,7 +156,7 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
           </Link>
           <form className="cb-search" action="/search" role="search">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-            <input name="q" placeholder="Search order, PO, drawing, heat no." aria-label="Search" />
+            <input name="q" placeholder="Search WO no., PO, drawing, heat no." aria-label="Search" />
           </form>
           <div className="cb-top-actions">
             <div className="cb-rolesel" role="group" aria-label={realRole === 'admin' ? 'View as role' : 'Your role'}>

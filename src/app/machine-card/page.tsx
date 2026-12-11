@@ -1,6 +1,7 @@
 import { machineJobCard } from '@/modules/production/server/dailyPlan';
 import { entryUrl } from '@/lib/planning/prodStages';
 import { qrSvg } from '@/lib/qr';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'Machine job card · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -8,7 +9,8 @@ export const dynamic = 'force-dynamic';
 /**
  * Printable job card per machine (user 05-12-2026): open card operations on the machine – card, order, mark / part
  * code, section × length, planned / made / balance, with the QR to Production Entry per line and blank boxes to write
- * the pieces done and the sample length by hand. Ceebuild logo only; no rates.
+ * the pieces done and the sample length by hand. Ceebuild logo only; no rates. The order is its works order no. WO-<id>
+ * (rule 241, Puja 11-12-2026) – no client PO / party on the factory print.
  */
 export default async function Page({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
   const sp = await searchParams;
@@ -42,7 +44,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                 <td className={cell}>{k === 0 ? n + 1 : ''}</td>
                 <td className={cell}>{k === 0 ? <><b>{j.cardNo}</b><div>{j.planNo}{j.planStatus === 'RELEASED' ? '' : ' (draft)'}</div></> : ''}</td>
                 <td className={cell}>{k === 0 ? `${j.section} × ${j.barLengthMm} × ${j.bars}` : ''}</td>
-                <td className={cell}>{l.poNumber}</td>
+                <td className={cell}>{worksOrderNo(l.orderId)}</td>
                 <td className={cell}>{l.partCode ? <b>{l.partCode} </b> : null}{l.markNo}</td>
                 <td className={cell}>{l.cutLengthMm}</td>
                 <td className={cell}>{l.planned}</td>

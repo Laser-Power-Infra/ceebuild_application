@@ -5,11 +5,14 @@
 // src/lib/factory/stockDates.ts – a row without the date is left out while that filter is set.
 import { STOCK_GROUPS } from '@/lib/satya/stock';
 import { ddmmyyyy } from '@/lib/ui/drill';
+import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 export interface StockListRow {
   group: string;
   section: string;
   lengthMm: number | null;
+  /** Order of the row (rule 241, Puja 11-12-2026: the factory sees the works order no. WO-<id> only). */
+  orderId?: number | null;
   poNumber: string | null;
   markNo: string | null;
   partCode: string | null;
@@ -27,7 +30,7 @@ export interface StockListQuery {
   lmin: number | null;
   lmax: number | null;
   grp: string | null;
-  /** PO no., "FREE" (no order, not on hold) or "HOLD". */
+  /** Works order no. "WO-29" (an old link's PO no. still matches), "FREE" (no order, not on hold) or "HOLD". */
   ord: string | null;
   q: string | null;
   /** "Available only" toggle (Puja 11-12-2026): free stock – no order, not on hold. */
@@ -73,6 +76,12 @@ export const hasStockListFilter = (q: StockListQuery) => !!(q.sec || q.lmin !== 
 /** A date inside from..to (both included); a row without the date is outside while either end is set. */
 const inDays = (d: string | null | undefined, from: string | null, to: string | null) => (!from && !to) || (!!d && (!from || d >= from) && (!to || d <= to));
 
+/** The row's order is the one picked: works order no. (WO-29) or – old links – the PO no. */
+const isOrder = (r: StockListRow, ord: string) => {
+  const wo = parseWorksOrderNo(ord);
+  return wo ? r.orderId === wo : r.poNumber === ord;
+};
+
 export function filterStockList<R extends StockListRow>(rows: R[], q: StockListQuery): R[] {
   const words = (q.q ?? '').toUpperCase().split(/\s+/).filter(Boolean);
   return rows.filter((r) => {
@@ -83,11 +92,12 @@ export function filterStockList<R extends StockListRow>(rows: R[], q: StockListQ
     if (q.av && (r.poNumber || r.hold)) return false;
     if (q.ord === 'FREE' && (r.poNumber || r.hold)) return false;
     if (q.ord === 'HOLD' && !r.hold) return false;
-    if (q.ord && q.ord !== 'FREE' && q.ord !== 'HOLD' && r.poNumber !== q.ord) return false;
+    if (q.ord && q.ord !== 'FREE' && q.ord !== 'HOLD' && !isOrder(r, q.ord)) return false;
     if (!inDays(r.inStockSince, q.sf, q.st)) return false;
     if (!inDays(r.lastEntryDate, q.pf, q.pt)) return false;
     if (words.length) {
-      const hay = [r.section, r.poNumber, r.markNo, r.partCode, r.note, r.hold, r.status, r.lengthMm != null ? String(r.lengthMm) : null].filter(Boolean).join(' ').toUpperCase();
+      // Words match the works order no. and (typed by someone who knows it) the PO no. – only the WO no. is shown.
+      const hay = [r.section, r.orderId ? worksOrderNo(r.orderId) : null, r.poNumber, r.markNo, r.partCode, r.note, r.hold, r.status, r.lengthMm != null ? String(r.lengthMm) : null].filter(Boolean).join(' ').toUpperCase();
       if (!words.every((w) => hay.includes(w))) return false;
     }
     return true;
@@ -113,7 +123,8 @@ export function stockListOptions(rows: StockListRow[]) {
   };
   const sections = count(rows.map((r) => r.section)).sort((a, b) => a[0].localeCompare(b[0]));
   const groups = count(rows.map((r) => r.group)).sort((a, b) => STOCK_GROUPS.findIndex((g) => g.key === a[0]) - STOCK_GROUPS.findIndex((g) => g.key === b[0]));
-  const orders = count(rows.map((r) => r.poNumber)).sort((a, b) => a[0].localeCompare(b[0]));
+  // Order choices by works order no. (rule 241), in number order (WO-9 before WO-29).
+  const orders = count(rows.map((r) => (r.orderId ? worksOrderNo(r.orderId) : null))).sort((a, b) => (parseWorksOrderNo(a[0]) ?? 0) - (parseWorksOrderNo(b[0]) ?? 0));
   return {
     sections,
     groups: groups.map(([k, n]) => [k, groupLabel(k), n] as const),
@@ -143,7 +154,8 @@ export function stockListFilterText(q: StockListQuery): string | null {
     q.lmin !== null || q.lmax !== null ? `${q.lmin ?? 0}–${q.lmax ?? '…'} mm` : null,
     q.grp ? groupLabel(q.grp) : null,
     q.av ? 'available only' : null,
-    q.ord === 'FREE' ? 'free' : q.ord === 'HOLD' ? 'on hold' : q.ord,
+    // An old link's PO no. is never echoed on the factory screen (rule 241): "one order".
+    q.ord === 'FREE' ? 'free' : q.ord === 'HOLD' ? 'on hold' : q.ord ? (parseWorksOrderNo(q.ord) ? worksOrderNo(parseWorksOrderNo(q.ord)) : 'one order') : null,
     since ? `in stock since ${since}` : null,
     entry ? `production entry ${entry}` : null,
     q.q ? `"${q.q}"` : null,

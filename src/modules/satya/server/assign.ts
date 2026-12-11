@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client';
 import { assignedIndentNo, reservationOrderId } from '@/lib/stores/stockReservation';
 import { addNeed, needText, zeroNeed, type NeedBreakdown } from '@/lib/satya/openNeed';
 import { stockEarmark } from '@/lib/stores/earmark';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import type { OpenNeedResult, OrderOpenFact } from '@/modules/production/server/openNeed';
 import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
@@ -105,7 +106,8 @@ export async function assignCandidates(
   for (const [orderId, c] of by) {
     const needText = needLine(c.need, c.assumed, !!opts.replaceIndent);
     if (em && !em.orderIds.includes(orderId)) {
-      notOffered.push({ orderId, poNumber: c.poNumber, why: `Stock earmarked – ${em.why}`, needText });
+      // Rule 241: a factory screen – the earmark named by works order nos. (no tag / PO / utility).
+      notOffered.push({ orderId, poNumber: c.poNumber, why: `Stock earmarked for ${em.orderIds.map(worksOrderNo).join(', ') || 'no live order'}`, needText });
       continue;
     }
     const openPcs = c.pieces.reduce((t, p) => t + p.open, 0);
@@ -135,7 +137,8 @@ export async function assignCandidates(
     for (const o of notLive) if (has.has(o.orderId) && o.orderId !== current) notOffered.push({ orderId: o.orderId, poNumber: o.poNumber, why: o.why, needText: null });
   }
   return {
-    row: { id: s.id, section: s.section, lengthMm: s.lengthMm, qty: s.qty, assignedTo: s.reservedIndentNo ? await (await import('@/modules/orders/server/indentLabel')).indentLabel(s.reservedIndentNo) : null, earmark: em ? `${em.why} – offered only to ${em.tag} orders` : null },
+    // Rule 241 (Puja 11-12-2026): the Assign page is a factory stock screen – orders by works order no. only.
+    row: { id: s.id, section: s.section, lengthMm: s.lengthMm, qty: s.qty, assignedTo: s.reservedIndentNo ? (current ? worksOrderNo(current) : s.reservedIndentNo) : null, earmark: em ? `do not use for other orders – offered only to ${em.orderIds.map(worksOrderNo).join(', ') || 'no live order'}` : null },
     candidates: candidates.sort((a, b) => a.scrapPct - b.scrapPct),
     notOffered: notOffered.sort((a, b) => a.poNumber.localeCompare(b.poNumber)),
     replaceIndent: !!opts.replaceIndent,
@@ -197,6 +200,8 @@ export interface AutoAssignRow {
   section: string;
   lengthMm: number;
   bars: number;
+  /** Order the bars go to (shown as its works order no., rule 241); null = none. */
+  orderId: number | null;
   poNumber: string | null;
   piecesPerBar: number | null;
   scrapPct: number | null;
@@ -224,7 +229,7 @@ export async function autoAssignFreeStock(admin: AuthUser, opts: { dry: boolean 
   for (const s of rows) {
     const base = { stockId: s.id, section: s.section, lengthMm: s.lengthMm };
     if (held.has(s.id)) {
-      out.push({ ...base, bars: 0, poNumber: null, piecesPerBar: null, scrapPct: null, note: 'On hold – request pending' });
+      out.push({ ...base, bars: 0, orderId: null, poNumber: null, piecesPerBar: null, scrapPct: null, note: 'On hold – request pending' });
       continue;
     }
     if (opts.dry && !needOf.has(s.sectionKey)) needOf.set(s.sectionKey, openNeeds({ sectionKey: s.sectionKey, facts }));
@@ -244,10 +249,10 @@ export async function autoAssignFreeStock(admin: AuthUser, opts: { dry: boolean 
         // The row id stays with the unassigned remainder when split, so later bars of the same row keep working.
         note = await applyStockAssign(c.orderId, { stockId: s.id, fromIndent: null, pcs: bars }, 'Auto-assign of free stock (Puja 07-12-2026, lowest scrap)', admin).catch((e: Error) => `Not assigned: ${e.message}`);
       }
-      out.push({ ...base, bars, poNumber: c.poNumber, piecesPerBar: c.piecesPerBar, scrapPct: c.scrapPct, note });
+      out.push({ ...base, bars, orderId: c.orderId, poNumber: c.poNumber, piecesPerBar: c.piecesPerBar, scrapPct: c.scrapPct, note });
       left -= bars;
     }
-    if (left === s.qty) out.push({ ...base, bars: 0, poNumber: null, piecesPerBar: null, scrapPct: null, note: 'No open order needs this section at this length – stays free' });
+    if (left === s.qty) out.push({ ...base, bars: 0, orderId: null, poNumber: null, piecesPerBar: null, scrapPct: null, note: 'No open order needs this section at this length – stays free' });
   }
   return out;
 }

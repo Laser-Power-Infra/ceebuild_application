@@ -11,6 +11,7 @@ import { Badge, type Tone } from '@/modules/rm/ui/parts';
 import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
 import { ToConfirmLinks, uploadHref } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 import { ownSheetText } from '@/lib/drawingValidation/sheet';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 type View = Awaited<ReturnType<typeof dvValidationList>>;
 
@@ -35,7 +36,7 @@ const statusOf = (r: Row) =>
       : r.tab === 'NOT_MAPPED' && r.notMapped
         ? `Not mapped – ${r.notMapped.text}`
         : r.statusText;
-const short = (s: string | null) => (s ?? '').replace(/\b(Private|Pvt\.?|Limited|Ltd\.?)\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 28);
+
 
 /**
  * Drawing validation (user 04-12-2026): opens directly on the drawings waiting for validation across all open orders –
@@ -81,7 +82,8 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
     if (!v) return [] as (DvListGroup & { shown: DvListGroup['rows'] })[];
     const s = q.trim().toUpperCase();
     return v.groups
-      .map((g) => ({ ...g, shown: g.rows.filter((r) => r.tab === tab && (!s || [g.poNumber, g.itemLabel, r.mark, r.partCode, r.member].some((x) => String(x ?? '').toUpperCase().includes(s)))) }))
+      // Rule 241: orders by works order no. (WO-29); a typed PO still matches (search only, never shown).
+      .map((g) => ({ ...g, shown: g.rows.filter((r) => r.tab === tab && (!s || [worksOrderNo(g.orderId), g.poNumber, g.itemLabel, r.mark, r.partCode, r.member].some((x) => String(x ?? '').toUpperCase().includes(s)))) })) // party-ok: search match only
       .filter((g) => g.shown.length)
       .sort((a, b) => (tab === 'TO_VALIDATE' ? String(a.due ?? '9999').localeCompare(String(b.due ?? '9999')) : 0));
   }, [v, tab, q]);
@@ -100,10 +102,10 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <input aria-label="Search" placeholder="Search order, item, mark…" className={`${fieldCls} max-w-xs`} value={q} onChange={(e) => setQ(e.target.value)} />
+        <input aria-label="Search" placeholder="Search WO no., item, mark…" className={`${fieldCls} max-w-xs`} value={q} onChange={(e) => setQ(e.target.value)} />
         <select aria-label="Order" className={`${fieldCls} max-w-xs`} value={orderId ?? ''} onChange={(e) => setOrderId(Number(e.target.value) || null)}>
           <option value="">All open orders</option>
-          {v?.orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}{o.client ? ` · ${short(o.client)}` : ''}</option>)}
+          {v?.orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
         </select>
         {v && !v.canValidate && <span className="text-xs text-slate-500">View only – Satya and Admin validate.</span>}
       </div>
@@ -150,10 +152,9 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
                       <div className="flex flex-wrap items-center gap-3">
                         <button type="button" aria-expanded={isOpen} className="flex items-center gap-1 font-bold text-slate-800" onClick={() => { const n = new Set(closed); if (isOpen) n.add(key); else n.delete(key); setClosed(n); }}>
                           {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                          {g.poNumber}
+                          {worksOrderNo(g.orderId)}
                         </button>
                         <BomChip orderId={g.orderId} />
-                        {g.client && <span className="text-slate-600">{short(g.client)}</span>}
                         <span className="font-semibold">{g.itemLabel}</span>
                         {g.qty !== null && <span className="text-slate-500">Qty {g.qty}</span>}
                         <span className="text-slate-500">{g.validated} of {g.parts} parts validated</span>
@@ -252,7 +253,7 @@ function SheetList({ v, q, busy, onSheet, onMark }: { v: View; q: string; busy: 
   const toggle = (k: string, m: string) => setTicked((t) => ({ ...t, [k]: (t[k] ?? []).includes(m) ? (t[k] ?? []).filter((x) => x !== m) : [...(t[k] ?? []), m] }));
   const s = q.trim().toUpperCase();
   const orders = v.sheets
-    .map((o) => ({ ...o, groups: o.groups.filter((g) => !s || [o.poNumber, g.label, ...g.matching, ...g.exceptions.map((e) => e.mark)].some((x) => String(x ?? '').toUpperCase().includes(s))) }))
+    .map((o) => ({ ...o, groups: o.groups.filter((g) => !s || [worksOrderNo(o.orderId), o.poNumber, g.label, ...g.matching, ...g.exceptions.map((e) => e.mark)].some((x) => String(x ?? '').toUpperCase().includes(s))) })) // party-ok: search match only
     .filter((o) => o.groups.length);
   if (!orders.length) return <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500">Nothing to validate.</p>;
   return (
@@ -260,9 +261,8 @@ function SheetList({ v, q, busy, onSheet, onMark }: { v: View; q: string; busy: 
       {orders.map((o) => (
         <div key={o.orderId} className="rounded-xl border border-slate-200 bg-white">
           <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
-            <b className="text-slate-800">{o.poNumber}</b>
+            <b className="text-slate-800">{worksOrderNo(o.orderId)}</b>
             <BomChip orderId={o.orderId} />
-            {o.client && <span className="text-slate-600">{short(o.client)}</span>}
             <span className="text-slate-500">Due {dmy(o.due)}</span>
           </div>
           {o.groups.map((g) => (

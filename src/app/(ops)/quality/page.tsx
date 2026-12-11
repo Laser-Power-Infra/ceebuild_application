@@ -11,6 +11,11 @@ import { tr } from '@/lib/ui/hub';
 import { mt, shortDate } from '@/lib/ui/format';
 import { InstrumentsCard } from '@/components/hub/cards';
 import { Screen, PageHead, Card, Chip, Tbl, Lnk, RuleTag, Mod, type Status } from '@/components/hub/ui';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
+
+// Rule 241 (Puja 11-12-2026): QC screens name an order by its works order no. (WO-<id>); its link opens the order's
+// QC view (/factory/qc?order=<id> – checks, RM lots, compliance, NCRs), never the client PO / party.
+const qcOrderHref = (orderId: number) => `/factory/qc?order=${orderId}`;
 
 export const metadata = { title: 'Quality (QC) · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -77,7 +82,7 @@ export default async function Page() {
       <Card title={tr(lang, 'Order and item-wise checks', 'ऑर्डर और आइटम वार जाँच')} style={{ marginTop: 14 }}>
         <Tbl
           head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Item · mark', 'आइटम'), tr(lang, 'Stage', 'स्टेज'), tr(lang, 'Required', 'ज़रूरी'), tr(lang, 'Checked', 'हुई'), tr(lang, 'Pass', 'पास'), 'NCR', tr(lang, 'Flags', 'फ़्लैग')]}
-          rows={(qc?.summary ?? []).slice(0, 40).map((r) => [<Lnk key="o" href={`/orders/${r.orderId}?tab=qa`}>{r.poNumber}</Lnk>, r.item, r.stage, r.required, r.checked, r.pass, r.ncr ? <Chip key="n" s="red">{r.ncr}</Chip> : '0', r.flags ? <Chip key="f" s="red">{r.flags}</Chip> : '0'])}
+          rows={(qc?.summary ?? []).slice(0, 40).map((r) => [<Lnk key="o" href={qcOrderHref(r.orderId)}>{worksOrderNo(r.orderId)}</Lnk>, r.item, r.stage, r.required, r.checked, r.pass, r.ncr ? <Chip key="n" s="red">{r.ncr}</Chip> : '0', r.flags ? <Chip key="f" s="red">{r.flags}</Chip> : '0'])}
           empty="No checks recorded yet."
         />
       </Card>
@@ -86,14 +91,14 @@ export default async function Page() {
         <Card title={tr(lang, 'RM lots · heat and TC route', 'RM लॉट · हीट और TC')} right={<RuleTag n={35} />}>
           <Tbl
             head={[tr(lang, 'Lot', 'लॉट'), tr(lang, 'Heat', 'हीट'), 'TC', tr(lang, 'Grade', 'ग्रेड'), tr(lang, 'Chem.', 'केमिकल'), tr(lang, 'Mech.', 'मैकेनिकल')]}
-            rows={(qc?.lots ?? []).slice(0, 25).map((l) => [<Lnk key="l" href={`/orders/${l.orderId}?tab=receipt`}>{l.poNumber} · {l.lot}</Lnk>, l.heatNo ?? <Chip key="h" s="red">not visible</Chip>, l.tcRoute, <Chip key="g" s={String(l.grade) === 'A' ? 'green' : String(l.grade) === 'C' ? 'red' : 'amber'}>{String(l.grade)}</Chip>, <span key="c" className="small">{l.chemical || '–'}</span>, <span key="m" className="small">{l.mechanical || '–'}</span>])}
+            rows={(qc?.lots ?? []).slice(0, 25).map((l) => [<Lnk key="l" href={qcOrderHref(l.orderId)}>{worksOrderNo(l.orderId)} · {l.lot}</Lnk>, l.heatNo ?? <Chip key="h" s="red">not visible</Chip>, l.tcRoute, <Chip key="g" s={String(l.grade) === 'A' ? 'green' : String(l.grade) === 'C' ? 'red' : 'amber'}>{String(l.grade)}</Chip>, <span key="c" className="small">{l.chemical || '–'}</span>, <span key="m" className="small">{l.mechanical || '–'}</span>])}
             empty="No RM lots with a TC yet."
           />
         </Card>
         <Card id="ncr" title="NCR register (F-10) · open" right={<Lnk href="/production/ncr">All NCRs →</Lnk>}>
           <Tbl
             head={['NCR', 'Order', 'Mark · stage', 'Raised', 'Defect']}
-            rows={ncrs.slice(0, 15).map((n) => [<span key="n" className="mono">{n.ncrNo}</span>, <Lnk key="o" href={`/orders/${n.orderId}?tab=qa`}>{n.poNumber}</Lnk>, `${n.markNo ?? '–'} · ${n.stage ?? '–'}`, shortDate(n.raisedDate), <span key="d" className="small">{n.defect}</span>])}
+            rows={ncrs.slice(0, 15).map((n) => [<span key="n" className="mono">{n.ncrNo}</span>, <Lnk key="o" href={qcOrderHref(n.orderId)}>{worksOrderNo(n.orderId)}</Lnk>, `${n.markNo ?? '–'} · ${n.stage ?? '–'}`, shortDate(n.raisedDate), <span key="d" className="small">{n.defect}</span>])}
             empty="No NCR open. An out-of-limit reading raises one by itself and blocks the inspection call."
           />
         </Card>
@@ -101,7 +106,7 @@ export default async function Page() {
 
       {(qc?.flaggedOrders ?? []).length > 0 && (
         <Card title="Inspection call blocked (TO BE ARRANGED)" style={{ marginTop: 14 }}>
-          <div className="pill-row">{qc!.flaggedOrders.map((f) => <Lnk key={f.orderId} href={`/orders/${f.orderId}?tab=qa`}><Chip s="red">{f.poNumber} · {f.flags} flags</Chip></Lnk>)}</div>
+          <div className="pill-row">{qc!.flaggedOrders.map((f) => <Lnk key={f.orderId} href={qcOrderHref(f.orderId)}><Chip s="red">{worksOrderNo(f.orderId)} · {f.flags} flags</Chip></Lnk>)}</div>
         </Card>
       )}
 

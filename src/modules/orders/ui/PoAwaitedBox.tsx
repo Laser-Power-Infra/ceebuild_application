@@ -1,21 +1,23 @@
 import { PROVISIONAL_LABEL } from '@/lib/orders/poAwaited';
 import { poAwaitedView } from '@/modules/orders/server/poAwaited';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 const inr = (v: number | null) => (v == null ? '–' : v.toLocaleString('en-IN', { maximumFractionDigits: 2 }));
 
 /**
  * PO awaited – provisional lines (Puja 08-12-2026 brief PART F, backlog 3.10): on an order booked before the client's
  * PO, its lines are shown "Provisional – PO awaited" with what may run on them and what waits for the PO – each block
- * with the exact reason and what clears it. Renders nothing for an order with a real PO.
+ * with the exact reason and what clears it. Renders nothing for an order with a real PO. `factory` (rule 241, Factory / QC
+ * login): the order by its works order no., no basis text.
  */
-export async function PoAwaitedBox({ orderId, money }: { orderId: number; money: boolean }) {
+export async function PoAwaitedBox({ orderId, money, factory = false }: { orderId: number; money: boolean; factory?: boolean }) {
   const v = await poAwaitedView(orderId).catch(() => null);
   if (!v) return null;
   const made = v.entries.filter((e) => e.count > 0);
   return (
     <div id="po-awaited" style={{ border: '1px solid #c4b5fd', background: '#f5f3ff', borderRadius: 10, padding: 12, margin: '12px 0' }}>
       <strong>{PROVISIONAL_LABEL}</strong>
-      <span className="small muted"> · {v.poNumber}{v.facts.basis ? ` · ${v.facts.basis}` : ''}</span>
+      <span className="small muted"> · {factory ? worksOrderNo(orderId) : <>{v.poNumber /* party-ok: office logins only */}{v.facts.basis ? ` · ${v.facts.basis}` : ''}</>}</span>
       <p className="small" style={{ margin: '4px 0' }}>
         The client&apos;s PO has not come yet. The lines below are provisional: the order may be planned, indented and produced on them. When the PO comes, &quot;Apply fresh PO&quot; (box below) turns
         these same lines into the PO lines – every entry stays.

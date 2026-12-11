@@ -9,6 +9,7 @@ import type { CheckLine } from '@/lib/qa/limits';
 import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 import { LineEntryList, type UndoCtx } from './LineEntryList';
 import { stageHrefOfOp } from '@/lib/factory/stageEntry';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import Link from 'next/link';
 
 /**
@@ -95,7 +96,7 @@ export function LineItemTable({
               return [
                 <tr key={`r${l.cardLineId}-${l.operation}`} style={finished ? { background: '#f0fdf4' } : undefined}>
                   <td style={cell}>
-                    <PriorityBadge p={l.markPriority} /> {l.poNumber} · <b>{l.partCode ? `${l.partCode} ` : ''}{l.markNo}</b>
+                    <PriorityBadge p={l.markPriority} /> {worksOrderNo(l.orderId)} · <b>{l.partCode ? `${l.partCode} ` : ''}{l.markNo}</b>
                     {l.orderId ? <div><BomChip orderId={l.orderId} /></div> : null}
                     <Route line={l} />
                     <LineEntryList entries={ents} undo={undoCtx} />
@@ -122,7 +123,7 @@ export function LineItemTable({
                         <summary style={{ cursor: 'pointer', padding: '6px 0', fontWeight: 700, color: '#c2410c' }}>
                           + Entry{' '}
                           <span style={{ fontWeight: 400, color: '#334155' }}>
-                            – {stageLabel} · {l.poNumber} · {l.markNo} · {l.ready} pcs available
+                            – {stageLabel} · {worksOrderNo(l.orderId)} · {l.markNo} · {l.ready} pcs available
                           </span>
                         </summary>
                         {openLine === `${l.cardLineId}-${l.operation}` && msg ? (
@@ -266,7 +267,7 @@ export function LineItemTable({
                             <button className="btn">Save entry</button>
                           </div>
                           <p className="small muted" style={{ margin: 0 }}>
-                            Booked to {l.poNumber} · {l.markNo} (never &quot;to be mapped&quot;); not more than the {Math.min(l.ready, l.balance)} pcs available here. A test reading outside its spec, or sample Not OK, raises an NCR to Puja. Rejected pcs go to scrap with the reason.
+                            Booked to {worksOrderNo(l.orderId)} · {l.markNo} (never &quot;to be mapped&quot;); not more than the {Math.min(l.ready, l.balance)} pcs available here. A test reading outside its spec, or sample Not OK, raises an NCR to Puja. Rejected pcs go to scrap with the reason.
                           </p>
                         </form>
                       </details>
@@ -294,7 +295,7 @@ export function LineItemTable({
                 {completed.map((l) => (
                   <tr key={`c${l.cardLineId}-${l.operation}`}>
                     <td style={cell}>
-                      {l.poNumber} · <b>{l.markNo}</b>
+                      {worksOrderNo(l.orderId)} · <b>{l.markNo}</b>
                     </td>
                     <td style={cell}>
                       {l.sectionLabel} × {l.cutLengthMm}

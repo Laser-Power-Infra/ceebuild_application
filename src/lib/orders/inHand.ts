@@ -2,6 +2,8 @@
 // sorting option…"; "print the template summary in pdf in coloured version as is available on the main ui view or in
 // excel"). Pure: the receive page and /api/production/orders-in-hand/export share it. Tests in tests/inHand.test.ts.
 
+import { worksOrderNo } from './worksOrder';
+
 export const IN_HAND_SORTS = ['due', 'po', 'mc', 'indent', 'prod'] as const;
 export type InHandSort = (typeof IN_HAND_SORTS)[number];
 
@@ -54,15 +56,15 @@ export function inHandSheets(rows: InHandRow[], o: { asOf: string; sort: InHandS
   const labels: string[] = [];
   for (const r of rows) for (const s of r.stages) if (!labels.includes(s.label)) labels.push(s.label);
   const title = `Ceebuild · Orders in hand as on ${o.asOf} · sorted by ${SORT_LABEL[o.sort]}${o.desc ? ' (latest first)' : ''} · stage % = progress by weight of fabricated items`;
-  const head = ['PO no.', 'Client', 'PO date', 'MC received', 'MC from', 'Indent', 'Indent status', 'Production start', 'Due', 'BOM kg', 'Fabricated kg', 'Dispatched kg', 'Unexecuted kg', 'Bought-outs ready', ...labels.map((l) => `${l} %`)];
+  // Rule 241 (Puja 11-12-2026): a factory report – the order by its works order no. only (no PO no. / client).
+  const head = ['Works order', 'PO date', 'MC received', 'MC from', 'Indent', 'Indent status', 'Production start', 'Due', 'BOM kg', 'Fabricated kg', 'Dispatched kg', 'Unexecuted kg', 'Bought-outs ready', ...labels.map((l) => `${l} %`)];
   const r1 = (n: number) => Math.round(n * 10) / 10;
   const summary: (string | number)[][] = [[title], head];
-  const details: (string | number)[][] = [['PO no.', 'Stage', '%', 'Detail']];
+  const details: (string | number)[][] = [['Works order', 'Stage', '%', 'Detail']];
   for (const r of rows) {
     const by = new Map(r.stages.map((s) => [s.label, s]));
     summary.push([
-      r.poNumber,
-      r.client ?? '',
+      worksOrderNo(r.orderId),
       dmy(r.dates.po),
       dmy(r.dates.mc),
       r.dates.mcFrom ?? '',
@@ -77,7 +79,7 @@ export function inHandSheets(rows: InHandRow[], o: { asOf: string; sort: InHandS
       r.boughtOut.lines ? `${r.boughtOut.ready ?? '–'} of ${r.boughtOut.lines}` : '',
       ...labels.map((l) => (by.has(l) ? pctCell(by.get(l)!.pct) : '')),
     ]);
-    for (const s of r.stages) details.push([r.poNumber, s.label, pctCell(s.pct), s.text ?? '']);
+    for (const s of r.stages) details.push([worksOrderNo(r.orderId), s.label, pctCell(s.pct), s.text ?? '']);
   }
   return { summary, details };
 }

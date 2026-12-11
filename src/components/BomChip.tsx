@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react';
 import { bomChipView, bomHref, type BomStatus } from '@/lib/bom/chip';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { bomStatusAction } from '@/app/actions/bomStatus';
 import type { DataColumn } from '@/components/data-table/types';
 
@@ -158,7 +159,7 @@ export function withBomColumn<Row>(columns: DataColumn<Row>[], orderIdOf: (r: Ro
   return at < 0 ? [col, ...columns] : [...columns.slice(0, at + 1), col, ...columns.slice(at + 1)];
 }
 
-/** One chip per order (a card / line with several orders). */
+/** One chip per order (a card / line with several orders), named by the works order no. (rule 241 – factory screens; `poNumber` is ignored). */
 export function BomChips({ orders, statuses, className = '' }: { orders: { orderId: number | null | undefined; poNumber?: string | null }[]; statuses?: Map<number, BomStatus> | Record<number, BomStatus>; className?: string }) {
   const seen = new Set<number>();
   const list = orders.filter((o) => o.orderId && !seen.has(o.orderId) && seen.add(o.orderId));
@@ -167,7 +168,7 @@ export function BomChips({ orders, statuses, className = '' }: { orders: { order
   return (
     <span className={`inline-flex flex-wrap items-center gap-1 ${className}`}>
       {list.map((o) => (
-        <BomChip key={o.orderId!} orderId={o.orderId} status={get(o.orderId!)} po={list.length > 1 ? o.poNumber ?? null : null} />
+        <BomChip key={o.orderId!} orderId={o.orderId} status={get(o.orderId!)} po={list.length > 1 ? worksOrderNo(o.orderId) : null} />
       ))}
     </span>
   );

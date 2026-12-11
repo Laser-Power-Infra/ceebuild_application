@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { can } from '@/lib/auth/permissions';
+import { can, isFactoryLogin } from '@/lib/auth/permissions';
+import { factoryOrderHref, maskOrderRefs, worksOrderNo } from '@/lib/orders/worksOrder';
 import { Button } from '@/components/ui/button';
 import { FormError, fieldCls, labelCls } from '@/components/Modal';
 import {
@@ -51,10 +52,18 @@ export function ReworkPanel({ orderId, role, onChanged }: { orderId: number; rol
     <section className={box} aria-label="Rework order">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="rounded bg-violet-600 px-2 py-0.5 text-xs font-bold text-white">Rework</span>
-        <h2 className="text-sm font-semibold text-slate-900">
-          {rw.reworkNo} against PO{' '}
-          <a className="text-blue-700 underline" href={`/orders/${rw.parent.id}`}>{rw.parent.poNumber}</a> dt {rw.parent.poDate}
-        </h2>
+        {isFactoryLogin(role) ? (
+          // Rule 241 (Puja 11-12-2026): Factory / QC login – the parent by its works order no., never the client PO.
+          <h2 className="text-sm font-semibold text-slate-900">
+            {maskOrderRefs(rw.reworkNo, { poNumber: rw.parent.poNumber }, rw.parent.id) /* party-ok: masked */} against{' '}
+            <a className="text-blue-700 underline" href={factoryOrderHref(rw.parent.id)}>{worksOrderNo(rw.parent.id)}</a>
+          </h2>
+        ) : (
+          <h2 className="text-sm font-semibold text-slate-900">
+            {rw.reworkNo} against PO{' '}
+            <a className="text-blue-700 underline" href={`/orders/${rw.parent.id}`}>{rw.parent.poNumber /* party-ok: office logins */}</a> dt {rw.parent.poDate}
+          </h2>
+        )}
         <span className="text-xs text-slate-600">· no billing (Rs 0) · cost booked against the parent PO</span>
       </div>
       <p className="text-sm text-slate-900"><b>Reason:</b> {rw.reason}</p>
@@ -212,7 +221,7 @@ function Costs({ rw, canEdit, onAdd, onDelete }: { rw: ReworkView; canEdit: bool
   const [ref, setRef] = useState('');
   return (
     <div className="mt-3">
-      <h3 className="text-xs font-bold text-slate-800">Cost of rework – booked against PO {rw.parent.poNumber} (total Rs {inr(rw.costTotal)})</h3>
+      <h3 className="text-xs font-bold text-slate-800">Cost of rework – booked against PO {rw.parent.poNumber /* party-ok: cost block = money view only, never a factory login */} (total Rs {inr(rw.costTotal)})</h3>
       <ul className="text-xs text-slate-800">
         {rw.costs.map((c) => (
           <li key={c.id} className="flex items-center gap-2">
@@ -299,13 +308,15 @@ export function ParentReworks({ orderId, role }: { orderId: number; role: string
   }, [orderId]);
   if (!rows.length) return null;
   const money = can(role, 'money.view');
+  const factory = isFactoryLogin(role);
   return (
     <div className="rounded-lg border border-violet-200 bg-violet-50/40 px-3 py-2 text-xs text-slate-800">
-      <b>Rework orders of this PO:</b>{' '}
+      <b>{factory ? 'Rework orders of this works order:' : 'Rework orders of this PO:'}</b>{' '}
       {rows.map((r, i) => (
         <span key={r.orderId}>
           {i ? '; ' : ''}
-          <a className="font-semibold text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.reworkNo}</a> ({REWORK_STATUS_LABELS[r.status as keyof typeof REWORK_STATUS_LABELS] ?? r.status}, {((r.totalWtKg ?? 0) / 1000).toFixed(3)} MT{money ? `, cost Rs ${inr(r.cost)} booked here` : ''})
+          {/* Rule 241: "RW-<parent PO>-n" shown as "RW-WO-<parent>-n" to a Factory / QC login. */}
+          <a className="font-semibold text-blue-700 underline" href={`/orders/${r.orderId}`}>{factory ? r.reworkNo.replace(/^RW-.*-(\d+)$/, `RW-${worksOrderNo(orderId)}-$1`) : r.reworkNo}</a> ({REWORK_STATUS_LABELS[r.status as keyof typeof REWORK_STATUS_LABELS] ?? r.status}, {((r.totalWtKg ?? 0) / 1000).toFixed(3)} MT{money ? `, cost Rs ${inr(r.cost)} booked here` : ''})
         </span>
       ))}
     </div>

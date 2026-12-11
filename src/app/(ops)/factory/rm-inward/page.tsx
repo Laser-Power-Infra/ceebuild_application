@@ -19,6 +19,7 @@ import { kantaBrief } from '@/lib/factory/kantaSlip';
 import { BlockNote } from '@/components/hub/BlockNote';
 import { fixHref } from '@/lib/ui/fixHref';
 import { isBackfillNo } from '@/lib/inspection/inspectionBackfill';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 
 const S = FACTORY_SCREENS['FAC-02'];
 /** Rules of the UI template FAC-02, shown on the page. */
@@ -138,7 +139,7 @@ function WhyEmpty({ why, vendor }: { why: InwardEmptyReason; vendor: string }) {
         {why.drafts.map((d) => (
           <li key={d.indentId} className="flex flex-wrap items-center gap-2">
             <span>
-              Indent <b>{d.indentNo}</b> (order {d.poNumber}) has {d.lines} line{d.lines === 1 ? '' : 's'} for {vendor}
+              Indent <b>{d.indentNo}</b> ({worksOrderNo(d.orderId)}) has {d.lines} line{d.lines === 1 ? '' : 's'} for {vendor}
               {d.withPo ? ` (${d.withPo} with PO no.)` : ''} but is still a <b>Draft</b>. Issue the indent, then come back here.
             </span>
             <Link href={`/orders/${d.orderId}?tab=indent`} className={fix}>Fix – issue indent</Link>
@@ -156,7 +157,7 @@ function WhyEmpty({ why, vendor }: { why: InwardEmptyReason; vendor: string }) {
         {why.notOrdered.map((r) => (
           <li key={r.indentNo} className="flex flex-wrap items-center gap-2">
             <span>
-              Indent <b>{r.indentNo}</b> (order {r.poNumber}) has {r.lines} line{r.lines === 1 ? '' : 's'} of the same sections with no supplier / PO no. yet. Record the Tally PO no. and supplier on Purchase.
+              Indent <b>{r.indentNo}</b> ({worksOrderNo(r.orderId)}) has {r.lines} line{r.lines === 1 ? '' : 's'} of the same sections with no supplier / PO no. yet. Record the Tally PO no. and supplier on Purchase.
             </span>
             <Link href="/purchase/section" className={fix}>Fix – record Tally PO</Link>
           </li>
@@ -193,7 +194,7 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
         { key: 'receipt', label: 'Receipt' },
         { key: 'date', label: 'Date' },
         { key: 'supplier', label: 'Vendor', filter: true },
-        { key: 'order', label: 'PO / order', filter: true },
+        { key: 'order', label: 'Order (WO)', filter: true },
         { key: 'lots', label: 'Section × length × pcs' },
         { key: 'kg', label: 'Weight kg', align: 'right' },
         { key: 'kanta', label: 'Kanta slips' },
@@ -220,7 +221,7 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
             receipt: r.receiptNo,
             date: r.date,
             supplier: r.supplier,
-            order: r.poNumber,
+            order: worksOrderNo(r.orderId),
             lots: r.lots.map((l) => `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}`).join('; '),
             kg: kg || null,
             kanta: (kanta[r.id] ?? []).map((m) => kantaBrief(m.net)).join(' | ') || 'No kanta slip',
@@ -236,7 +237,7 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
             receipt: <b>{r.receiptNo}</b>,
             // Rule 218: the receipt's kanta slips (from any receipt screen) + attach later.
             kanta: <KantaRecordCell stage="RM_INWARD" refKind="RM_RECEIPT" refId={r.id} canEdit={edit} title={`Kanta slips – receipt ${r.receiptNo}`} />,
-            order: <><Link className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</Link> <BomChip orderId={r.orderId} /></>,
+            order: <><Link className="text-blue-700 underline" href={factoryOrderHref(r.orderId)}>{worksOrderNo(r.orderId)}</Link> <BomChip orderId={r.orderId} /></>,
             lots: (
               <>
                 {r.lots.map((l) => (
@@ -267,7 +268,7 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
                 role={role}
                 stage="RECEIPT"
                 lots={r.lots.filter((l) => l.decision !== 'REJECTED').map((l) => ({ lotType: 'RM_LOT' as const, id: l.id }))}
-                title={`QAP checks – receipt ${r.receiptNo} (${r.poNumber})`}
+                title={`QAP checks – receipt ${r.receiptNo} (${worksOrderNo(r.orderId)})`}
               />
             ),
             tc: <Link className="text-blue-700 underline" href={`/quality/tc?q=${encodeURIComponent(r.receiptNo)}`}>{r.tcs.length ? r.tcs.join(', ') : 'Add TC'}</Link>,
@@ -333,11 +334,11 @@ async function Reviews({ admin, back }: { admin: boolean; back: string }) {
         id: r.id,
         tone: 'due' as const,
         values: {
-          receipt: [r.lot?.receipt.receiptNo, r.lot?.receipt.supplier, r.lot?.receipt.order.poNumber].filter(Boolean).join(' · '),
+          receipt: [r.lot?.receipt.receiptNo, r.lot?.receipt.supplier, r.lot ? worksOrderNo(r.lot.receipt.orderId) : null].filter(Boolean).join(' · '),
           lot: r.lot ? `${r.lot.sectionLabel ?? r.lot.sectionKey} – ordered ${r.lot.orderedLengthMm}, measured ${r.lot.measuredLengthMm} mm × ${r.lot.nos}` : `lot #${r.lotId}`,
           why: r.proposedReason ?? '',
         },
-        cells: { receipt: <>{r.lot?.receipt.receiptNo}<div className="text-xs text-slate-500">{r.lot?.receipt.supplier} · {r.lot?.receipt.order.poNumber}</div></> },
+        cells: { receipt: <>{r.lot?.receipt.receiptNo}<div className="text-xs text-slate-500">{r.lot?.receipt.supplier} · {r.lot ? worksOrderNo(r.lot.receipt.orderId) : '–'}</div></> },
         action: admin ? (
           <form action={decideLotForm} className="flex flex-wrap justify-end gap-1">
             <Back to={back} />

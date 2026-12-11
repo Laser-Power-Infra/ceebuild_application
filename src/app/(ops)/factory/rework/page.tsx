@@ -12,6 +12,7 @@ import { fmtRs } from '@/lib/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 
 const S = FACTORY_SCREENS['SAT-06'];
 /** List names as in the UI template SAT-06. */
@@ -56,9 +57,9 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
             ]}
             rows={returns.map((r) => ({
               id: r.id,
-              values: { ref: r.reworkNo, parent: r.parentOrder.poNumber, reason: r.reason, status: r.status.replace(/_/g, ' '), kg: r.totalWtKg === null ? null : Number(r.totalWtKg) },
+              values: { ref: r.reworkNo, parent: r.parent, reason: r.reason, status: r.status.replace(/_/g, ' '), kg: r.totalWtKg === null ? null : Number(r.totalWtKg) },
               cells: {
-                ref: <Link className="text-blue-700 underline" href={`/orders/${r.order.id}`}>{r.reworkNo}</Link>,
+                ref: <Link className="text-blue-700 underline" href={factoryOrderHref(r.orderId)}>{r.reworkNo}</Link>,
                 status: <StatusPill status={r.status.replace(/_/g, ' ')} />,
               },
             }))}
@@ -87,13 +88,13 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
             ) : (
               <select name="orderId" className={field} defaultValue="">
                 <option value="">Order bearing the cost</option>
-                {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+                {orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
               </select>
             )}
             {tab === 'REASSIGN_MODIFY' && (
               <select name="toOrderId" className={field} defaultValue="">
                 <option value="">Reassign to order (optional)</option>
-                {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+                {orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
               </select>
             )}
             <input name="markNo" placeholder="Mark" className={`${field} w-24`} />
@@ -140,7 +141,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
               tone: awaiting ? ('due' as const) : undefined,
               values: {
                 ref: i.itemNo,
-                order: i.poNumber,
+                order: i.order,
                 mark: i.markNo ?? '',
                 reason: i.reason ?? '',
                 qty: i.pieces ?? null,
@@ -158,8 +159,8 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
                 ),
                 order: (
                   <>
-                    <Link className="text-blue-700 hover:underline" href={`/orders/${i.orderId}`}>{i.poNumber}</Link>
-                    {i.toPoNumber ? <div className="text-xs">→ {i.toPoNumber} {i.approvedByName ? `(approved ${i.approvedByName})` : <span className="text-amber-700">(awaiting Puja)</span>}</div> : null}
+                    <Link className="text-blue-700 hover:underline" href={factoryOrderHref(i.orderId)}>{i.order}</Link>
+                    {i.toOrder ? <div className="text-xs">→ {i.toOrder} {i.approvedByName ? `(approved ${i.approvedByName})` : <span className="text-amber-700">(awaiting Puja)</span>}</div> : null}
                   </>
                 ),
                 mark: i.markNo ? (
@@ -213,7 +214,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
                       <button className={btnGrey}>Set</button>
                     </form>
                   )}
-                  {awaiting && !admin && <span className="text-xs text-amber-800">Reassignment to {i.toPoNumber} waits for Puja – work starts after approval.</span>}
+                  {awaiting && !admin && <span className="text-xs text-amber-800">Reassignment to {i.toOrder} waits for Puja – work starts after approval.</span>}
                   {admin && awaiting && (
                     <form action={approveReworkForm}>
                       <Back to={back} />
@@ -234,7 +235,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
           })}
         />
       </section>
-      {money && data.byOrder.length > 0 && <p className="text-sm">Rework cost by order: {data.byOrder.map((o) => `${o.poNumber} ${fmtRs(o.amount)}`).join(' · ')}</p>}
+      {money && data.byOrder.length > 0 && <p className="text-sm">Rework cost by order: {data.byOrder.map((o) => `${o.order} ${fmtRs(o.amount)}`).join(' · ')}</p>}
     </div>
   );
 }

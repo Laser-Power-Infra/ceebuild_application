@@ -24,4 +24,9 @@ test('split, free pieces and search', () => {
   assert.match(checkSplit(12, [{ pieces: 1.5 }]) ?? '', /whole/);
   assert.ok(matchesQuery(line({}), 'assam'));
   assert.ok(!matchesQuery(line({}), 'bihar'));
+  // Rule 241: the factory types the works order no.; WO-1 is order 1 only (not WO-12).
+  assert.ok(matchesQuery(line({ orderId: 29 }), 'WO-29'));
+  assert.ok(matchesQuery(line({ orderId: 29 }), 'wo 29'));
+  assert.ok(!matchesQuery(line({ orderId: 290 }), 'WO-29'));
+  assert.ok(matchesQuery(line({ orderId: 29 }), 'PO-1')); // a PO typed still finds the line (only WO-29 is shown)
 });

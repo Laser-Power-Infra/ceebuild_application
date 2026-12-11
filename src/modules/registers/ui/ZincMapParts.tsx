@@ -8,6 +8,7 @@ import { ZINC_RATIO_SOURCE_LABEL } from '@/lib/registers/zincMap';
 import { Card } from '@/modules/rm/ui/parts';
 import { addManualZincAllocAction, deleteManualZincAllocAction, remapZincAction, setLotZincRatioAction } from '@/app/actions/galvLots';
 import type { GalvOverview } from '../server/galvLots';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Zinc issued -> lots (Puja 09-12-2026): ratio cell per lot, zinc mapped per lot, Admin re-allocation + re-map.
 type Run = (p: Promise<{ success: boolean; error?: string }>) => Promise<boolean>;
@@ -99,7 +100,7 @@ export function ZincMapAdmin({ data, isAdmin, run }: { data: GalvOverview; isAdm
           </select>
           <select aria-label="Lot" className={fieldCls} value={f.lotId} onChange={(e) => setF({ ...f, lotId: e.target.value })}>
             <option value="">Lot…</option>
-            {lots.map((l) => <option key={l.id} value={l.id}>{l.challanNo} · {l.date} · PO {l.poNumber} · short {kg(l.zinc.shortKg)} kg</option>)}
+            {lots.map((l) => <option key={l.id} value={l.id}>{l.challanNo} · {l.date} · {worksOrderNo(l.orderId)} · short {kg(l.zinc.shortKg)} kg</option>)}
           </select>
           <input aria-label="Kg" className={`${fieldCls} w-24`} placeholder="Kg" value={f.kg} onChange={(e) => setF({ ...f, kg: e.target.value })} />
           <input aria-label="Reason" className={`${fieldCls} max-w-xs`} placeholder="Reason" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />

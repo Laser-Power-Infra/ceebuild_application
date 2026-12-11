@@ -23,6 +23,8 @@ const WA_TEXT: Record<string, string> = {
 const kg = (n: number | null | undefined) => (n === null || n === undefined ? '–' : `${(Math.round(n * 10) / 10).toLocaleString('en-IN')} kg`);
 const dt = (s: string) => new Date(s).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+/** Order of a review row: the server actions send it as the works order no. WO-<id> (rule 241, asFactory). */
+const wo = (x: { poNumber: string }) => x.poNumber; // party-ok: value is the WO no. (masked by cuttingReviewDataAction / runCuttingReviewAction)
 
 /**
  * 6 am cutting review (backlog 3.7, Puja 08-12-2026): today's cards reviewed before the first shift – pieces added to
@@ -150,17 +152,17 @@ export function CuttingReviewPage({ initial, canRun, isAdmin }: { initial: Data;
                         <td className="max-w-xs px-2 py-1 font-mono text-[11px]">{c.before.map((l, i) => <div key={i}>{l}</div>)}</td>
                         <td className="max-w-xs px-2 py-1 font-mono text-[11px]">{c.after.length ? c.after.map((l, i) => <div key={i}>{l}</div>) : '–'}</td>
                         <td className="px-2 py-1">
-                          {c.added.length ? c.added.map((a, i) => <div key={i}>{a.poNumber} · {a.markNo} · {a.lengthMm} mm × {a.pcs} ({kg(a.kg)})</div>) : '–'}
+                          {c.added.length ? c.added.map((a, i) => <div key={i}>{wo(a)} · {a.markNo} · {a.lengthMm} mm × {a.pcs} ({kg(a.kg)})</div>) : '–'}
                           {c.kgSaved > 0 && <div className="font-semibold">{kg(c.kgSaved)} saved</div>}
                         </td>
                         <td className="px-2 py-1">{c.remnantBeforeMm} → {c.remnantAfterMm} mm<div className="text-slate-500">{kg(c.remnantBeforeKg)} → {kg(c.remnantAfterKg)}</div></td>
                         <td className="px-2 py-1">{c.scrapPctBefore} → {c.scrapPctAfter}</td>
                         <td className="px-2 py-1">
-                          {c.tolerance.length ? c.tolerance.map((r, i) => <div key={i}>{r.poNumber} {r.markNo}: {r.nominalMm} → {r.cutMm} (+{r.extraMm} mm × {r.pcs}) {kg(r.kgGained)}<div className="text-slate-500">{r.text}</div></div>) : '–'}
+                          {c.tolerance.length ? c.tolerance.map((r, i) => <div key={i}>{wo(r)} {r.markNo}: {r.nominalMm} → {r.cutMm} (+{r.extraMm} mm × {r.pcs}) {kg(r.kgGained)}<div className="text-slate-500">{r.text}</div></div>) : '–'}
                         </td>
                         <td className="px-2 py-1">
                           {c.marks.map((m, i) => (
-                            <div key={i} className={m.flag ? 'text-amber-700' : ''}>{m.poNumber} {m.markNo}: {m.flag ? m.flag : `${m.tolerance} (+${m.plusMm} mm)`}</div>
+                            <div key={i} className={m.flag ? 'text-amber-700' : ''}>{wo(m)} {m.markNo}: {m.flag ? m.flag : `${m.tolerance} (+${m.plusMm} mm)`}</div>
                           ))}
                         </td>
                         <td className="px-2 py-1">
@@ -183,7 +185,7 @@ export function CuttingReviewPage({ initial, canRun, isAdmin }: { initial: Data;
                 <tbody>
                   {shown.offcuts.map((o, i) => (
                     <tr key={i} className="border-t border-slate-100">
-                      <td className="px-2 py-1">{o.poNumber}</td>
+                      <td className="px-2 py-1">{wo(o)}</td>
                       <td className="px-2 py-1">{o.markNo}</td>
                       <td className="px-2 py-1">{o.lengthMm} mm × {o.pcs}</td>
                       <td className="px-2 py-1">{o.source}</td>
@@ -249,7 +251,7 @@ function ToleranceCard({ rows, isAdmin, onSaved }: { rows: TolRow[]; isAdmin: bo
                 const k = `${r.orderId}|${r.markNo}`;
                 return (
                   <tr key={k} className="border-t border-slate-100 align-top">
-                    <td className="px-2 py-1">{r.poNumber}</td>
+                    <td className="px-2 py-1">{wo(r)}</td>
                     <td className="px-2 py-1">{r.markNo}</td>
                     <td className="px-2 py-1">{r.nominalMm} mm</td>
                     <td className="px-2 py-1">{r.approvedDrawingNo ?? '–'}{r.approvedRevision ? ` rev ${r.approvedRevision}` : ''}</td>

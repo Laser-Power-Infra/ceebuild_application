@@ -8,6 +8,7 @@ import { ENTRY_MAX_BACK_DAYS, SHIFT_CODES, entryMinDate } from '@/lib/planning/e
 import { Screen, PageHead, Card, Tbl, Chip } from '@/components/hub/ui';
 import { BackButton } from '@/components/hub/BackButton';
 import { Msg } from '@/modules/stores/ui/kit';
+import { maskOrderRefs } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'Late entry (older than 60 days) · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -76,7 +77,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
           empty="No late entry asked yet."
           rows={mine.map((r) => [
             r.id,
-            <span key="s" className="text-xs">{r.summary}</span>,
+            // Rule 241: the stored summary names the PO – shown with the works order no. instead.
+            <span key="s" className="text-xs">{maskOrderRefs(r.summary, { poNumber: (r.payload as { poNumber?: string } | null)?.poNumber }, r.orderId) /* party-ok: the PO is replaced by the WO no. */}</span>,
             <span key="r" className="text-xs">{r.reason}</span>,
             <span key="b" className="text-xs">{r.requestedByName} · {r.requestedAt.toISOString().slice(0, 10)}</span>,
             <span key="t" className="text-xs">

@@ -6,6 +6,7 @@ import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 import { MaterialPicker, type PickRow } from '@/components/hub/MaterialPicker';
 import type { GalvReadyRow } from '@/modules/registers/server/galvReady';
 import { ProvisionalTag } from '@/modules/orders/ui/ProvisionalTag';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { galvOutPreviewAction } from '@/app/actions/kantaSlips';
 import { KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
 import type { MovementView } from '@/modules/factory/server/kantaSlips';
@@ -51,7 +52,7 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
   const pickRows: PickRow[] = rows.map((r) => ({
     key: `${r.orderId}|${r.markNo}`,
     // Rows come in galvanising OUT priority (P1 marks first, backlog 3.9) with the badge; PO-awaited orders tagged (3.10).
-    label: <>{r.markPriority ? <><PriorityBadge p={r.markPriority} title={r.priorityWhy} />{' '}</> : null}<b>{r.poNumber}</b><ProvisionalTag po={r.poNumber} /> · {r.markNo}</>,
+    label: <>{r.markPriority ? <><PriorityBadge p={r.markPriority} title={r.priorityWhy} />{' '}</> : null}<b>{worksOrderNo(r.orderId)}</b><ProvisionalTag po={r.poNumber /* party-ok: tag only, the PO is not shown */} /> · {r.markNo}</>,
     detail: [
       r.section,
       r.unitWtKg ? `${r.unitWtKg} kg/pc` : null,
@@ -60,7 +61,7 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
       // Backlog 3.10: the reason pieces cannot all go, on the row itself (never a silent refusal on save).
       direction === 'OUT' && r.reasons?.length ? `⚠ ${r.reasons.map((x) => x.text.split(' – ')[0]).join('; ')}` : null,
     ].filter(Boolean).join(' · '),
-    search: `${r.poNumber} ${r.markNo} ${r.section ?? ''} ${r.with ?? ''}`,
+    search: `${worksOrderNo(r.orderId)} ${r.markNo} ${r.section ?? ''} ${r.with ?? ''}`,
     available: direction === 'OUT' ? r.readyOut : r.pendingIn,
   }));
   // Puja 09-12-2026: OUT = kanta slips (empty / loaded) instead of a challan no.; black kg by RM inward backward mapping.
@@ -110,7 +111,7 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
             {held.flatMap((r) =>
               (r.reasons ?? []).map((x, i) => (
                 <li key={`${r.orderId}|${r.markNo}|${i}`}>
-                  <a className="font-semibold text-blue-700 underline" href={`/orders/${r.orderId}?tab=qa`}>{r.poNumber}</a> · {r.markNo}: {x.text} <span className="text-slate-600">To clear: {x.clears}</span>
+                  <a className="font-semibold text-blue-700 underline" href={`/orders/${r.orderId}?tab=qa`}>{worksOrderNo(r.orderId)}</a> · {r.markNo}: {x.text} <span className="text-slate-600">To clear: {x.clears}</span>
                 </li>
               )),
             )}
@@ -187,12 +188,12 @@ function OutWeights({ pv, basis, setBasis }: { pv: GalvOutPreview; basis: 'RM_TR
       <b className="text-sm">Black kg of the picked pieces – RM inward backward mapping</b>
       <table className="mt-1 w-full">
         <thead className="bg-slate-50 text-left">
-          <tr><th className="p-1">PO</th><th className="p-1">Mark</th><th className="p-1 text-right">Pcs</th><th className="p-1 text-right">Length mm</th><th className="p-1 text-right">kg/m</th><th className="p-1 text-right">Kg</th><th className="p-1">Source</th></tr>
+          <tr><th className="p-1">Order (WO)</th><th className="p-1">Mark</th><th className="p-1 text-right">Pcs</th><th className="p-1 text-right">Length mm</th><th className="p-1 text-right">kg/m</th><th className="p-1 text-right">Kg</th><th className="p-1">Source</th></tr>
         </thead>
         <tbody>
           {w.marks.map((m) => (
             <tr key={`${m.orderId}|${m.markNo}`} className="border-t">
-              <td className="p-1">{m.poNumber}</td>
+              <td className="p-1">{worksOrderNo(m.orderId)}</td>
               <td className="p-1">{m.markNo}</td>
               <td className="p-1 text-right">{m.pieces}</td>
               <td className="p-1 text-right">{m.lengthMm ?? '–'}</td>

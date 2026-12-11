@@ -238,7 +238,7 @@ export interface DayReport {
   machines: { machineCode: string; operation: string; plannedPcs: number; plannedKg: number | null; madePcs: number; madeKg: number | null; firstAt: string | null; lastAt: string | null; idleGapMin: number; entries: number }[];
   entries: { id: number; at: string; date: string | null; shift: string | null; machineCode: string; cardNo: string | null; markNo: string | null; operation: string; qty: number; unplanned: boolean; mapStatus: string | null; remark: string | null; by: string | null; operator: string | null; source: string | null; photoKey: string | null; device: string | null }[];
   cards: { cardNo: string; status: string; ops: { operation: string; planned: number; made: number; balance: number }[]; barsUsed: number; barsConsumed: number; scrapPct: number }[];
-  orders: { poNumber: string; markNo: string; bomLineId: number | null; planned: number; cut: number; lastOp: number; status: string }[];
+  orders: { orderId: number; poNumber: string; markNo: string; bomLineId: number | null; planned: number; cut: number; lastOp: number; status: string }[];
 }
 
 export interface ExceptionRow {
@@ -315,7 +315,7 @@ export interface UnmappedEntry {
   photoKey: string | null;
   bomLoaded: boolean;
   suggestion: string | null;
-  cardLines: { cardLineId: number; cardNo: string; poNumber: string; markNo: string; cutLengthMm: number; sectionLabel: string; planned: number; why: string }[];
+  cardLines: { cardLineId: number; cardNo: string; /** Rule 241: shown as WO-<orderId>. */ orderId: number; poNumber: string; markNo: string; cutLengthMm: number; sectionLabel: string; planned: number; why: string }[];
   bomLines: { bomLineId: number; markNo: string; section: string | null; lengthMm: number | null; qty: number; suggested: boolean }[];
 }
 
@@ -353,7 +353,7 @@ export interface ReceiptPlanLine {
   lengthMm: number;
   pcs: number;
   kg: number | null;
-  /** e.g. "Offcut use – <PO> <mark> (no indent yet)". */
+  /** e.g. "Offcut use – WO-29 <mark> (no indent yet)" (works order no., rule 241). */
   tag: string | null;
 }
 
@@ -398,6 +398,8 @@ export interface ReceiptLotRow {
   receiptNo: string;
   receiptDate: string;
   supplier: string | null;
+  /** Order the receipt is against (shown as its works order no., rule 241). */
+  orderId: number;
   poNumber: string;
   sectionKey: string;
   section: string;
@@ -456,5 +458,5 @@ export interface LotDecisionRow {
   lengthStatus: string;
   decision: string;
   reason: string | null;
-  fits: { poNumber: string; markNo: string; lengthMm: number; perBar: number; open: number; wastePct: number }[];
+  fits: { orderId: number; poNumber: string; markNo: string; lengthMm: number; perBar: number; open: number; wastePct: number }[];
 }

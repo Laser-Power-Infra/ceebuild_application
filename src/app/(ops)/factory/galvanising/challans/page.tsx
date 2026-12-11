@@ -54,7 +54,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const shortPcs = c.direction === 'IN' ? (d.tree ?? []).reduce((t, g) => t + g.balancePcs, 0) : 0;
   return (
     <div className="space-y-3 p-3 text-slate-900">
-      <TemplateHeader screen="FAC-01" title={`${c.direction === 'OUT' ? `Galvanising out – lot ${f.lotNo ?? '(not numbered)'} · challan` : 'Galvanising in – challan'} ${challanLabel(c.challanNo)}`} sub={`${c.date} · ${c.jobWorker ?? ''} · ${c.poNumber}`} help={S.help}>
+      <TemplateHeader screen="FAC-01" title={`${c.direction === 'OUT' ? `Galvanising out – lot ${f.lotNo ?? '(not numbered)'} · challan` : 'Galvanising in – challan'} ${challanLabel(c.challanNo)}`} sub={`${c.date} · ${c.jobWorker ?? ''} · ${c.order}`} help={S.help}>
         {c.direction === 'OUT' && (
           <ChallanPrintButton
             data={{ challanNo: c.challanNo, date: c.date ?? '', galvaniser: c.jobWorker, vehicleNo: e?.vehicleNo ?? null, ownVehicle: e?.ownVehicle ?? false, weighbridgeKg: num(e?.weighbridgeKg), weighbridgeSlip: e?.weighbridgeSlip ?? null, blackKg: c.blackKg, zincKg: zincSent, zincCalc: lz ? { lines: lz.lines, zincKg: lz.zincKg, warning: lz.warning, withGalvaniserKg: lz.withGalvaniser.lyingKg || null } : null, items: d.items.map((i) => ({ sectionType: i.sectionType, size: i.size, lengthMm: i.lengthMm, markNo: i.markNo, pieces: i.pieces, weightKg: i.weightKg })) }}
@@ -219,7 +219,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
               <Table head={['OUT challan / order', 'Type', 'Size', 'Length', 'Mark', 'Balance', 'Pcs received', 'Kg']} min={1000}>
                 {d.balances.map((b) => (
                   <tr key={b.id}>
-                    <td className={td}>{b.challanNo}<div className="text-xs text-slate-500">{b.poNumber}</div></td>
+                    <td className={td}>{b.challanNo}<div className="text-xs text-slate-500">{b.order}</div></td>
                     <td className={td}>{b.sectionType}</td><td className={td}>{b.size}</td><td className={td}>{b.lengthMm ?? '–'}</td><td className={td}>{b.markNo ?? '–'}</td><td className={td}>{b.balance}</td>
                     <td className={td}><input name={`pcs_${b.id}`} type="number" min={0} max={b.balance} className={`${field} w-20`} /></td>
                     <td className={td}><input name={`kg_${b.id}`} type="number" step="0.001" className={`${field} w-24`} /></td>
@@ -281,7 +281,7 @@ async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boo
       </div>
       <Msg msg={msg} />
       <form action="/factory/galvanising/challans" className="flex gap-2">
-        <input name="q" defaultValue={q} placeholder="Challan / galvaniser / PO / mark" className={field} />
+        <input name="q" defaultValue={q} placeholder="Challan / galvaniser / WO no. / mark" className={field} />
         <button className={btnGrey}>Search</button>
       </form>
       <TemplateTable
@@ -316,7 +316,7 @@ async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boo
             dir: r.direction,
             date: r.date,
             party: r.jobWorker ?? '',
-            order: r.poNumber,
+            order: r.order,
             kg: r.direction === 'OUT' ? r.blackKg : r.galvKg,
             wb: num(r.ext?.weighbridgeKg),
             kanta: kanta.get(r.id) ?? '',

@@ -1,6 +1,6 @@
 import 'server-only';
 import { addToBin, isSquareSection, marksNeedingOutside } from '@/modules/outsideJob/server/service';
-import { clientLabel, projectRef } from '@/lib/orders/clientRef';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -727,6 +727,7 @@ export async function startOptions(): Promise<StartOption[]> {
     o.jobs.push({
       jobId: j.id,
       jobNo: j.jobNo,
+      orderId: j.orderId,
       poNumber: j.order.poNumber,
       source: j.sourceRef ?? '',
       location: j.location,
@@ -781,13 +782,13 @@ export async function startProduction(i: Input, user: AuthUser) {
     const combinedNo = cardNo(1);
     let left = nos;
     let k = 0;
-    const made: { id: number; cardNo: string; jobNo: string; poNumber: string; bars: number; holdLines: number }[] = [];
+    const made: { id: number; cardNo: string; jobNo: string; orderId: number; poNumber: string; bars: number; holdLines: number }[] = [];
     for (const { j, free: f } of free) {
       if (left <= 0) break;
       const take = Math.min(left, f);
       const c = await tx.productionCard.create({ data: { cardNo: cardNo(++k), jobId: j.id, bars: take, machineCode, startedByName: user.name, combinedNo } });
       await audit(tx, user, 'production_cards', c.id, 'STARTED', null, { card: c.cardNo, job: j.jobNo, po: j.order.poNumber, section: sectionKey, barLengthMm, bars: take, machineCode });
-      made.push({ id: c.id, cardNo: c.cardNo, jobNo: j.jobNo, poNumber: j.order.poNumber, bars: take, holdLines: j.lines.filter((l) => l.holdReason).length });
+      made.push({ id: c.id, cardNo: c.cardNo, jobNo: j.jobNo, orderId: j.orderId, poNumber: j.order.poNumber, bars: take, holdLines: j.lines.filter((l) => l.holdReason).length });
       left -= take;
     }
     return { cards: made, combinedNo };
@@ -847,7 +848,9 @@ export async function generatedDrawingLinks(orderId: number): Promise<{ parts: R
 /**
  * One job card for printing: bars to pull, pattern, steps per mark, remnant. A combined card (one
  * start of a section + bar length) prints the portions of every order together, each piece tagged
- * with its PO and mark, with in-app links to the part and assembly drawings.
+ * with its works order no. and mark, with in-app links to the part and assembly drawings.
+ * Rule 241 (Puja 11-12-2026): the factory card names an order by its works order no. WO-<id> only – no client PO,
+ * party, project / site or State.
  */
 export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
   const first = await prisma.productionCard.findUnique({ where: { id: cardId }, select: { combinedNo: true } });
@@ -855,7 +858,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
   const cards = await prisma.productionCard.findMany({
     where: first.combinedNo ? { combinedNo: first.combinedNo } : { id: cardId },
     orderBy: { id: 'asc' },
-    include: { job: { include: { order: { select: { id: true, poNumber: true, client: true, project: true, state: true, endClient: true, scheme: true, poDate: true } }, lines: { orderBy: { id: 'asc' } } } } },
+    include: { job: { include: { order: { select: { id: true, poNumber: true } }, lines: { orderBy: { id: 'asc' } } } } },
   });
   const c = cards.find((x) => x.id === cardId) ?? cards[0];
   const j = c.job;
@@ -879,7 +882,8 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     const share = x.job.bars ? x.bars / x.job.bars : 0;
     const dl = links.get(x.job.orderId)!;
     return x.job.lines.map((l) => ({
-      poNumber: x.job.order.poNumber,
+      orderId: x.job.orderId,
+      wo: worksOrderNo(x.job.orderId),
       jobNo: x.job.jobNo,
       cardNo: x.cardNo,
       partDrawingId: dl.parts[l.markNo.trim().toUpperCase()] ?? null,
@@ -903,7 +907,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     if (!l.partCode) continue;
     const g = byCode.get(l.partCode) ?? { code: l.partCode, lengthMm: l.lengthMm, pieces: 0, split: [] };
     g.pieces += l.pieces;
-    g.split.push({ poNumber: l.poNumber, markNo: l.markNo, partNo: l.partNo, pieces: l.pieces });
+    g.split.push({ wo: l.wo, markNo: l.markNo, partNo: l.partNo, pieces: l.pieces });
     byCode.set(l.partCode, g);
   }
   // Puja 01-12-2026: a card using a steel lot without a traceable TC shows "NABL TEST TO BE ARRANGED"
@@ -914,7 +918,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
   });
   const qaFlags = cards
     .filter((x) => x.job.sourceId && ((x.job.sourceType === 'STOCK' && nabl.stock.has(x.job.sourceId)) || (x.job.sourceType === 'RECEIPT' && nabl.rmLots.has(x.job.sourceId))))
-    .map((x) => `NABL TEST TO BE ARRANGED – ${x.job.sourceRef ?? `${x.job.sourceType.toLowerCase()} lot ${x.job.sourceId}`} (${x.job.order.poNumber})`);
+    .map((x) => `NABL TEST TO BE ARRANGED – ${x.job.sourceRef ?? `${x.job.sourceType.toLowerCase()} lot ${x.job.sourceId}`} (${worksOrderNo(x.job.orderId)})`);
   const jobsOut = await jobCardBars(cards, parts);
   return {
     qaFlags: [...new Set(qaFlags)],
@@ -923,11 +927,8 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     startedAt: c.startedAt.toISOString(),
     startedBy: c.startedByName,
     machineCode: c.machineCode,
-    poNumber: orders.map((o) => o.poNumber).join(' + '),
-    // Client with project ref. and State (Puja 28-11).
-    client: [...new Set(orders.map((o) => clientLabel(o)).filter(Boolean))].join(' + ') || null,
-    state: [...new Set(orders.map((o) => o.state).filter(Boolean))].join(' + ') || null,
-    projectRef: [...new Set(orders.map((o) => projectRef(o)).filter(Boolean))].join(' + ') || null,
+    // Rule 241 (Puja 11-12-2026): works order no(s). only – client, project ref. and State are not printed for the factory.
+    wo: orders.map((o) => worksOrderNo(o.id)).join(' + '),
     jobNo: cards.map((x) => x.job.jobNo).join(', '),
     source: [...new Set(cards.map((x) => x.job.sourceRef).filter(Boolean))].join('; ') || null,
     location: j.location,
@@ -940,7 +941,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     remnantMm: j.remnantMm,
     scrapMm: j.scrapMm,
     combinedNo: c.combinedNo,
-    orders: orders.map((o) => ({ id: o.id, poNumber: o.poNumber, client: clientLabel(o), projectRef: projectRef(o), state: o.state })),
+    orders: orders.map((o) => ({ id: o.id, wo: worksOrderNo(o.id) })),
     lines,
     partCodes: [...byCode.values()],
     jobs: jobsOut,
@@ -984,7 +985,7 @@ async function jobCardBars(cards: PrintCardRow[], parts: Awaited<ReturnType<type
       const src = holes.get(holeKey(j.orderId, l.markNo));
       const h = pickHoles(src?.partDrawing, src?.features, holesFromSteps(steps, drawingKnown ? null : l.holdReason), src?.routing);
       const next = nextStep({ route: route.ops, routeSource: route.source, outsideProcess: outside.get(j.orderId)?.get(l.markNo.trim().toUpperCase())?.process ?? null, holes: h }).text;
-      return { key: `${x.id}|${l.id}`, poNumber: j.order.poNumber, markNo: l.markNo, partNo: partFor(parts, j.orderId, l.markNo)?.partNo ?? null, lengthMm: l.lengthMm, pieces: Math.round(l.piecesPlanned * share), next };
+      return { key: `${x.id}|${l.id}`, orderId: j.orderId, markNo: l.markNo, partNo: partFor(parts, j.orderId, l.markNo)?.partNo ?? null, lengthMm: l.lengthMm, pieces: Math.round(l.piecesPlanned * share), next };
     });
     return { jobNo: j.jobNo, barLengthMm: j.barLengthMm, bars: x.bars, pattern: (j.pattern as number[] | null) ?? [], lines };
   });
@@ -992,6 +993,6 @@ async function jobCardBars(cards: PrintCardRow[], parts: Awaited<ReturnType<type
   const groups = jobCardBarGroups(jobs);
   return cards.map((x, k) => {
     const j = x.job;
-    return { jobNo: j.jobNo, cardNo: x.cardNo, poNumber: j.order.poNumber, source: j.sourceRef, location: j.location, barLengthMm: j.barLengthMm, bars: x.bars, pattern: jobs[k].pattern, cutsPerBar: j.cutsPerBar, cutMethod: j.cutMethod, remnantMm: j.remnantMm, scrapMm: j.scrapMm, barGroups: groups[k].groups };
+    return { jobNo: j.jobNo, cardNo: x.cardNo, orderId: j.orderId, wo: worksOrderNo(j.orderId), source: j.sourceRef, location: j.location, barLengthMm: j.barLengthMm, bars: x.bars, pattern: jobs[k].pattern, cutsPerBar: j.cutsPerBar, cutMethod: j.cutMethod, remnantMm: j.remnantMm, scrapMm: j.scrapMm, barGroups: groups[k].groups };
   });
 }

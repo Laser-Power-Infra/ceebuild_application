@@ -12,6 +12,7 @@ import type { TColumn, TileDef } from '@/lib/ui/templateF';
 import { addCutPieceAction, requestAllocationAction, verifyCutPieceAction } from '@/app/actions/satya';
 import type { OpenStockData } from '../types';
 import { BlockNote } from '@/components/hub/BlockNote';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 const kgf = (kg: number | null) => (kg === null ? '–' : `${Math.round(kg).toLocaleString('en-IN')} kg`);
 const PRIORITY: Record<number, string> = { 1: 'High', 2: 'Normal', 3: 'Low' };
@@ -61,11 +62,11 @@ export function OpenStockPage({ data, canEdit, approvalsHref }: { data: OpenStoc
   const verifyPending = data.allocations.some((a) => a.verificationPending) || data.cutPieces.some((c) => c.verificationPending);
   const firstOfOrder = new Set<string>();
 
-  const approve = async (oid: number, po: string) => {
+  const approve = async (oid: number) => {
     setError('');
     const r = await requestAllocationAction(oid, '');
     if (!r.success) return setError(r.error);
-    setMsg(`${po}: ${r.data.lines} line(s), ${r.data.pcs} pcs / ${r.data.kg} kg sent to Puja for approval (request #${r.data.requestId}).`);
+    setMsg(`${worksOrderNo(oid)}: ${r.data.lines} line(s), ${r.data.pcs} pcs / ${r.data.kg} kg sent to Puja for approval (request #${r.data.requestId}).`);
     router.refresh();
   };
 
@@ -82,7 +83,7 @@ export function OpenStockPage({ data, canEdit, approvalsHref }: { data: OpenStoc
       tags: [a.sourceKind, ...(a.nablOpen ? ['NABL'] : []), ...(a.verificationPending ? ['VERIFY'] : []), `P${a.priorityRank ?? 2}`],
       tone: a.nablOpen ? 'due' : undefined,
       values: {
-        order: `${a.poNumber} (${prio})`,
+        order: `${worksOrderNo(a.orderId)} (${prio})`,
         mark: `${a.partCode ? `${a.partCode} / ` : ''}${a.markNo}`,
         section: a.sectionKey,
         required: `${a.cutLengthMm} mm × ${a.pcs}`,
@@ -96,7 +97,7 @@ export function OpenStockPage({ data, canEdit, approvalsHref }: { data: OpenStoc
       cells: {
         order: (
           <span>
-            <span className="font-semibold">{a.poNumber}</span> <StatusPill status={prio} tone={prio === 'High' ? 'blocked' : prio === 'Low' ? 'neutral' : 'info'} /> <BomChip orderId={a.orderId} />
+            <span className="font-semibold">{worksOrderNo(a.orderId)}</span> <StatusPill status={prio} tone={prio === 'High' ? 'blocked' : prio === 'Low' ? 'neutral' : 'info'} /> <BomChip orderId={a.orderId} />
           </span>
         ),
         mark: (
@@ -144,7 +145,7 @@ export function OpenStockPage({ data, canEdit, approvalsHref }: { data: OpenStoc
           <BlockNote inline text={`Request #${pendingReq.get(a.orderId) ?? '–'} already waiting for Puja`} clears="Puja approves or rejects it" href={approvalsHref} label="Approvals" who="Puja" />
         ) : first && canEdit ? (
           <span className="inline-flex flex-col items-end gap-1">
-            <Button size="sm" variant="outline" onClick={() => void approve(a.orderId, a.poNumber)} title="Sends the whole order's matched lines to Puja">
+            <Button size="sm" variant="outline" onClick={() => void approve(a.orderId)} title="Sends the whole order's matched lines to Puja">
               Approve allocation ({lines})
             </Button>
             <Link href={`/factory/production?stage=CUTTING&order=${a.orderId}`} className="text-xs font-semibold text-blue-700 underline">
@@ -167,7 +168,7 @@ export function OpenStockPage({ data, canEdit, approvalsHref }: { data: OpenStoc
   const pendingRows: TemplateRow[] = data.pending.map((p) => ({
     id: p.id,
     values: {
-      order: p.poNumber,
+      order: worksOrderNo(p.orderId),
       mark: p.markNo,
       pcs: p.pcs,
       kg: p.kg === null ? null : Math.round(p.kg),
@@ -178,7 +179,7 @@ export function OpenStockPage({ data, canEdit, approvalsHref }: { data: OpenStoc
     cells: {
       order: (
         <span>
-          {p.poNumber} <BomChip orderId={p.orderId} />
+          {worksOrderNo(p.orderId)} <BomChip orderId={p.orderId} />
         </span>
       ),
       mark: (

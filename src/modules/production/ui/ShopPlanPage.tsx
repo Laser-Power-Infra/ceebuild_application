@@ -12,6 +12,7 @@ import { errOf, isFresh, okOr } from '@/lib/ui/initial';
 import { PlanResultView } from './PlanResultView';
 import { McTag } from '@/modules/orders/ui/McTag';
 import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
+import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
 
 /** Shop load across all open orders (remaining work) and each order's own bottleneck. */
 export function ShopPlanPage({ initial }: { initial?: Awaited<ReturnType<typeof shopMachinePlanAction>> }) {
@@ -42,8 +43,7 @@ export function ShopPlanPage({ initial }: { initial?: Awaited<ReturnType<typeof 
             <table className="min-w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500">
                 <tr>
-                  <th className="px-4 py-2">PO no</th>
-                  <th className="px-4 py-2">Client</th>
+                  <th className="px-4 py-2">Works order</th>
                   <th className="px-4 py-2 text-right">Pieces left (largest operation)</th>
                   <th className="px-4 py-2">Bottleneck</th>
                   <th className="px-4 py-2 text-right">Working days if run alone</th>
@@ -52,17 +52,16 @@ export function ShopPlanPage({ initial }: { initial?: Awaited<ReturnType<typeof 
               <tbody>
                 {data.orders.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="px-4 py-6 text-center text-slate-500">No open orders with a BOM.</td>
+                    <td colSpan={4} className="px-4 py-6 text-center text-slate-500">No open orders with a BOM.</td>
                   </tr>
                 )}
                 {data.orders.map((o) => (
                   <tr key={o.orderId} className="border-t border-slate-100">
                     <td className="px-4 py-2">
-                      <a href={`/orders/${o.orderId}`} className="font-semibold text-blue-700 hover:underline">{o.poNumber}</a>
+                      <a href={factoryOrderHref(o.orderId)} className="font-semibold text-blue-700 hover:underline">{worksOrderNo(o.orderId)}</a>
                       <div><McTag mc={mc.get(o.orderId)} orderId={o.orderId} /></div>
                       <div className="mt-0.5"><BomChip orderId={o.orderId} /></div>
                     </td>
-                    <td className="px-4 py-2">{o.client ?? '–'}</td>
                     <td className="px-4 py-2 text-right tabular-nums">{fmtNum(o.remainingPieces, 0)}</td>
                     <td className="px-4 py-2">{o.bottleneck ? OPERATION_LABELS[o.bottleneck] : '–'}</td>
                     <td className={`px-4 py-2 text-right tabular-nums ${o.days === null && o.bottleneck ? 'font-semibold text-rose-700' : ''}`}>

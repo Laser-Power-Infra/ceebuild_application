@@ -13,9 +13,17 @@ import { REGISTER_KPIS, REGISTER_LABELS, registerColumns, type RegisterKey, type
 import { RegisterForm } from './RegisterForm';
 import { CopiesCell } from './CopyUpload';
 import { KantaRecordCell } from '@/modules/factory/ui/KantaSlips';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
-/** One register as a server-paged table: per order (orderId) or across all orders. */
-export function RegisterTable({ register, orderId, role, onChanged }: { register: RegisterKey; orderId?: number; role: string; onChanged?: () => void }) {
+/** Cross-order columns that name the client (rule 241): not on the factory / QC registers. */
+const PARTY_COLS = new Set(['client', 'state', 'projectRef']);
+
+/**
+ * One register as a server-paged table: per order (orderId) or across all orders. `factory` (Quality registers – stage
+ * inspection and galvanising, rule 241 Puja 11-12-2026): the order by its works order no. (WO-<id>, link to its QC view),
+ * no client / state / project columns; the inspection / DI / dispatch registers keep the party.
+ */
+export function RegisterTable({ register, orderId, role, onChanged, factory = false }: { register: RegisterKey; orderId?: number; role: string; onChanged?: () => void; factory?: boolean }) {
   const canEdit = canEditRegister(role, register);
   const [adding, setAdding] = useState(false);
   const [reload, setReload] = useState(0);
@@ -28,20 +36,34 @@ export function RegisterTable({ register, orderId, role, onChanged }: { register
   };
 
   const columns = useMemo(() => {
-    const cols: DataColumn<RegisterRow>[] = registerColumns(register, !orderId).map((c) =>
-      c.key === 'poNumber'
-        ? {
-            ...c,
-            // Puja 10-12-2026: BOM status + link under the PO on every register line (dispatch, DI, inspection, galvanising …).
-            render: (r) => (
-              <span className="flex flex-col items-start gap-0.5">
-                <a className="font-bold text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a>
-                <BomChip orderId={r.orderId} />
-              </span>
-            ),
-          }
-        : c,
-    );
+    const cols: DataColumn<RegisterRow>[] = registerColumns(register, !orderId)
+      .filter((c) => !(factory && PARTY_COLS.has(c.key)))
+      .map((c) =>
+        c.key === 'poNumber'
+          ? factory
+            ? {
+                ...c,
+                label: 'Order (WO no.)',
+                filter: false,
+                render: (r: RegisterRow) => (
+                  <span className="flex flex-col items-start gap-0.5">
+                    <a className="font-bold text-blue-700 hover:underline" href={`/factory/qc?order=${r.orderId}`}>{worksOrderNo(r.orderId)}</a>
+                    <BomChip orderId={r.orderId} />
+                  </span>
+                ),
+              }
+            : {
+                ...c,
+                // Puja 10-12-2026: BOM status + link under the PO on every register line (dispatch, DI, inspection, galvanising …).
+                render: (r: RegisterRow) => (
+                  <span className="flex flex-col items-start gap-0.5">
+                    <a className="font-bold text-blue-700 hover:underline" /* party-ok: office / inspection / dispatch registers */ href={`/orders/${r.orderId}`}>{r.poNumber}</a>
+                    <BomChip orderId={r.orderId} />
+                  </span>
+                ),
+              }
+          : c,
+      );
     if (register === 'dispatch' || register === 'invoice' || register === 'galv') {
       // Invoice / dispatch / galvanising challan copies (user 05-12-2026): open, or attach one (OCR read kept on the copy).
       cols.push({ key: '_copies', label: 'Copies', kind: 'text', width: 130, render: (r) => <CopiesCell register={register} entryId={r.id} canAttach={canEdit} /> });
@@ -104,7 +126,7 @@ export function RegisterTable({ register, orderId, role, onChanged }: { register
     }
     return cols;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [register, orderId, role, canEdit]);
+  }, [register, orderId, role, canEdit, factory]);
 
   return (
     <div className="flex flex-col gap-3">

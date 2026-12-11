@@ -3,6 +3,7 @@ import { loadOrderFacts } from '@/modules/satya/server/facts';
 import { qcOverview } from '@/modules/satya/server/qc';
 import { SatyaTabs } from '@/modules/satya/ui/SatyaTabs';
 import { QcPage } from '@/modules/satya/ui/QcPage';
+import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'QC · Factory · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -11,9 +12,10 @@ export const dynamic = 'force-dynamic';
 export default async function Page({ searchParams }: { searchParams: Promise<{ order?: string }> }) {
   const role = await pageRequires('production.view');
   const sp = await searchParams;
-  const orderId = Number(sp.order) || null;
-  const [orders, overview] = await Promise.all([loadOrderFacts().then((l) => l.map((o) => ({ id: o.orderId, poNumber: o.poNumber, party: o.party }))), qcOverview(orderId)]);
-  const label = orders.find((o) => o.id === orderId)?.poNumber ?? null;
+  // Rule 241 (Puja 11-12-2026): the order by its works order no. only (?order=29 or ?order=WO-29) – no PO / party sent.
+  const orderId = parseWorksOrderNo(sp.order) ?? (Number(sp.order) || null);
+  const [orders, overview] = await Promise.all([loadOrderFacts().then((l) => l.map((o) => ({ id: o.orderId }))), qcOverview(orderId)]);
+  const label = orderId && orders.some((o) => o.id === orderId) ? worksOrderNo(orderId) : null;
   return (
     <div className="space-y-4 p-4">
       <SatyaTabs active="qc" orderId={orderId} orderLabel={label} />

@@ -4,6 +4,7 @@ import { LOT_TYPE_LABEL, STAGES, columnsFor, formDef, formNoFor, type QaLotType 
 import { getQaRecord, listInstruments } from '@/modules/qa/server/service';
 import { PrintButton } from '@/app/job-card/[id]/PrintButton';
 import { CalibratedInstrumentsBlock } from '@/modules/factory/ui/CalibratedInstrumentsBlock';
+import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'QA format · Ceebuild' };
@@ -61,16 +62,18 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   let stage = sp.stage ?? null;
   let header: Record<string, string> = {};
   let rows: Record<string, string>[] = [];
-  let meta: { po: string; client: string; lot: string; date: string; reportNo: string; result: string; mark: string; by: string; remarks: string } = {
-    po: '', client: '', lot: '', date: '', reportNo: '', result: '', mark: '', by: '', remarks: '',
+  // Rule 241 (Puja 11-12-2026): these are in-house QC formats (shop-floor blanks and saved records) – the order by its
+  // works order no. only, no client PO / client / project. The QA dossier for the client (/api/qa/dossier) keeps the party.
+  let meta: { wo: string; lot: string; date: string; reportNo: string; result: string; mark: string; by: string; remarks: string } = {
+    wo: '', lot: '', date: '', reportNo: '', result: '', mark: '', by: '', remarks: '',
   };
 
   if (id === 'blank') {
     if (!form) notFound();
-    const orderId = Number(sp.order);
+    const orderId = parseWorksOrderNo(sp.order) ?? Number(sp.order);
     if (Number.isInteger(orderId) && orderId > 0) {
-      const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, project: true } });
-      if (o) meta = { ...meta, po: o.poNumber, client: [o.client, o.project].filter(Boolean).join(' – ') };
+      const o = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true } });
+      if (o) meta = { ...meta, wo: worksOrderNo(o.id) };
     }
     meta.lot = sp.lot ?? '';
   } else {
@@ -84,8 +87,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     header = r.data.header ?? {};
     rows = r.data.rows ?? [];
     meta = {
-      po: r.order?.poNumber ?? '',
-      client: [r.order?.client, r.order?.project].filter(Boolean).join(' – '),
+      wo: r.order ? worksOrderNo(r.order.id) : '',
       lot: `${LOT_TYPE_LABEL[r.lotType as QaLotType] ?? r.lotType}: ${r.lotLabel ?? ''}`,
       date: r.recordDate,
       reportNo: r.reportNo ?? '',
@@ -105,10 +107,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       <table className="mt-2 w-full border-collapse">
         <tbody>
           <tr>
-            <td className={cell}><b>PO / order</b></td>
-            <td className={cell}>{meta.po}</td>
-            <td className={cell}><b>Client / project</b></td>
-            <td className={cell}>{meta.client}</td>
+            <td className={cell}><b>Works order</b></td>
+            <td className={cell} colSpan={3}>{meta.wo}</td>
           </tr>
           <tr>
             <td className={cell}><b>Lot</b></td>

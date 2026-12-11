@@ -11,11 +11,13 @@ import { approvedByLetter } from '@/lib/drawingmap/approvedRef';
 import Link from 'next/link';
 import { AlertTable, type AlertColumn } from '@/components/ui/AlertTable';
 import { AnnexLink } from '@/modules/assembly/ui/AnnexLink';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Production drawing + approved drawing per mark (Puja 01-12-2026, message 7), for Satya's shop floor:
 // angle / channel marks already cut come first (hole making, notching, welding next). Forming items
 // (flats, clamps, bent, large-radius) need a first-off sample: the verified blank length unlocks the
 // batch and becomes the mark's cut length in the daily (cutting) plan.
+// Rule 241 (Puja 11-12-2026): the order is picked / shown by its works order no. WO-<id> only.
 
 const field = 'h-9 rounded border border-slate-300 bg-white px-2 text-sm';
 
@@ -32,7 +34,7 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
     void boardOrdersAction().then((r) => {
       if (!r.success) return setMsg(r.error);
       setOrders(r.data);
-      if (!initialOrderId && r.data.length) setOrderId((r.data.find((o) => /lanarsy/i.test(o.client ?? '')) ?? r.data[0]).id);
+      if (!initialOrderId && r.data.length) setOrderId((r.data.find((o) => /lanarsy/i.test(o.client ?? '')) ?? r.data[0]).id); // party-ok: default pick only, not shown
     });
   }, [initialOrderId]);
 
@@ -67,7 +69,7 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
         <select className={`${field} max-w-md`} value={orderId ?? ''} onChange={(e) => setOrderId(Number(e.target.value) || null)}>
           {orders.map((o) => (
             <option key={o.id} value={o.id}>
-              {o.poNumber} – {o.client ?? ''}
+              {worksOrderNo(o.id)}
             </option>
           ))}
         </select>
@@ -84,7 +86,7 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
           {edit && <button className="mr-2 rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-50" disabled={busy} title="One AI read per approved sheet (cached): holes, slots, notches, bends, welds as the sheet shows them – nothing assumed" onClick={() => { setBusy(true); void captureSheetFeaturesAction(board.orderId).then((r) => { setBusy(false); setMsg(r.success ? r.data.drawings.map((d) => `${d.drawingNo}: ${d.saved} feature(s) saved${d.cached ? ' (cached read)' : ''}${d.note ? ` – ${d.note}` : ''}${d.missing.length ? ` – missing: ${d.missing.slice(0, 6).map((m) => `${m.markNo} (${m.why})`).join(', ')}${d.missing.length > 6 ? ' …' : ''}` : ''}`).join(' | ') : r.error); if (r.success) void load(); }); }}>Capture features from approved sheets</button>}
           {board.missing.length > 0 && edit && <button className="rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-50" disabled={busy} onClick={() => { setBusy(true); void findSheetsInPoDocsAction(board.orderId).then((r) => { setBusy(false); setMsg(r.success ? r.data.message : r.error); if (r.success) void load(); }); }}>Find sheets in PO documents</button>}
           {board.missing.length > 0 && (
-            <MissingApprovedAlert missing={board.missing} poNumber={board.poNumber} />
+            <MissingApprovedAlert missing={board.missing} wo={worksOrderNo(board.orderId)} />
           )}
           <div className="overflow-auto rounded border bg-white">
             <table className="min-w-full text-xs">
@@ -211,7 +213,7 @@ const MISSING_COLS: AlertColumn<MissingRow>[] = [
   },
 ];
 
-function MissingApprovedAlert({ missing: all, poNumber }: { missing: MissingRow[]; poNumber: string }) {
+function MissingApprovedAlert({ missing: all, wo }: { missing: MissingRow[]; wo: string }) {
   // Puja 07-12-2026: drawings approved by the client's letter are approved – listed amber "sheet to upload", not red.
   const letter = all.filter((m) => m.state === 'APPROVED_LETTER');
   const missing = all.filter((m) => m.state !== 'APPROVED_LETTER');
@@ -227,7 +229,7 @@ function MissingApprovedAlert({ missing: all, poNumber }: { missing: MissingRow[
         rows={letter}
         columns={MISSING_COLS}
         defaultSort={{ key: 'drawingNo', dir: 'asc' }}
-        exportName={`approved_sheet_to_upload_${poNumber}`}
+        exportName={`approved_sheet_to_upload_${wo}`}
       />
     )}
     {missing.length > 0 && (
@@ -246,7 +248,7 @@ function MissingApprovedAlert({ missing: all, poNumber }: { missing: MissingRow[
       rows={missing}
       columns={MISSING_COLS}
       defaultSort={{ key: 'drawingNo', dir: 'asc' }}
-      exportName={`approved_drawing_not_available_${poNumber}`}
+      exportName={`approved_drawing_not_available_${wo}`}
     />
     )}
     </>

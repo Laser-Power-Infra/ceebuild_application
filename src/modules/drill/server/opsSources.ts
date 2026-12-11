@@ -18,6 +18,7 @@ import { assetTiles } from '@/lib/factory/assetTiles';
 import { yardBalance } from '@/lib/stores/scrap';
 import { scrapSourceLabel } from '@/lib/production/stageScrap';
 import { istToday } from '@/modules/cockpit/server/cockpit';
+import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 // Drill-down lists of the Factory / Quality / Sales / Assets tiles (Puja 06-12-2026 tile rule). Each list is built by
 // the same function the tile uses (qcOverview, enquiryTileRows, followupLists, assetTiles, the scrap yard), so the list
@@ -30,11 +31,15 @@ const count = (base: Omit<DrillList, 'unit'>): DrillList => ({ ...base, unit: 'c
 
 type QcKey = 'due' | 'done' | 'ncr' | 'flags' | 'hold41' | 'ready';
 
+// Rule 241 (Puja 11-12-2026): the QC tiles are Factory / QC tiles – their lists name the order by its works order no.
+// (WO-<id>) and open the order's QC view, never the client PO / party.
+const qcHref = (orderId: number) => `/factory/qc?order=${orderId}`;
+
 async function qcList(key: QcKey, params: Record<string, string | undefined>): Promise<DrillList> {
-  const orderId = Number(params.order) || null;
+  const orderId = parseWorksOrderNo(params.order) ?? (Number(params.order) || null);
   const qc = await qcOverview(orderId);
   const today = istToday();
-  const scope = orderId ? `order ${qc.summary[0]?.poNumber ?? qc.detail.ncrs[0]?.poNumber ?? `#${orderId}`}` : 'live orders';
+  const scope = orderId ? `order ${worksOrderNo(orderId)}` : 'live orders';
   const asOf = today;
   if (key === 'due' || key === 'done') {
     const rows = qc.summary.filter((s) => (key === 'due' ? s.checked < s.required : s.checked >= s.required));
@@ -50,7 +55,7 @@ async function qcList(key: QcKey, params: Record<string, string | undefined>): P
         { key: 'chk', label: 'Checked', kind: 'num' },
         { key: 'ncr', label: 'NCR', kind: 'num' },
       ],
-      rows: rows.map((s) => ({ href: `/orders/${s.orderId}?tab=qa`, cells: { po: s.poNumber, item: s.item, stage: s.stage, req: s.required, chk: s.checked, ncr: s.ncr }, value: 1, tone: s.ncr ? 'red' : null })),
+      rows: rows.map((s) => ({ href: qcHref(s.orderId), cells: { po: worksOrderNo(s.orderId), item: s.item, stage: s.stage, req: s.required, chk: s.checked, ncr: s.ncr }, value: 1, tone: s.ncr ? 'red' : null })),
       asOf,
       whyZero: key === 'due' ? 'every sampling check line of these orders has its samples (or no order has a QAP with sampling lines).' : 'no sampling check line is complete yet (or no order has a QAP with sampling lines).',
       basis: 'QA sampling per check line and lot (QAP orders), same rows as the QC summary table.',
@@ -70,7 +75,7 @@ async function qcList(key: QcKey, params: Record<string, string | undefined>): P
         { key: 'd', label: 'Raised', kind: 'date' },
         { key: 'defect', label: 'Defect' },
       ],
-      rows: qc.detail.ncrs.map((n) => ({ href: `/orders/${n.orderId}?tab=qa`, cells: { no: n.ncrNo, po: n.poNumber, mark: n.markNo, stage: n.stage, d: n.raisedDate, defect: n.defect }, value: 1, tone: 'red' })),
+      rows: qc.detail.ncrs.map((n) => ({ href: qcHref(n.orderId), cells: { no: n.ncrNo, po: worksOrderNo(n.orderId), mark: n.markNo, stage: n.stage, d: n.raisedDate, defect: n.defect }, value: 1, tone: 'red' })),
       asOf,
       whyZero: 'no NCR is open on a live order (an out-of-limit reading raises one by itself).',
       basis: 'NCR register (F-10), status OPEN, live orders.',
@@ -87,7 +92,7 @@ async function qcList(key: QcKey, params: Record<string, string | undefined>): P
         { key: 'what', label: 'To be arranged' },
         { key: 'detail', label: 'Detail' },
       ],
-      rows: qc.detail.flags.map((f) => ({ href: `/orders/${f.orderId}?tab=qa`, cells: { po: f.poNumber, lot: f.lot, what: f.label, detail: f.detail }, value: 1, tone: 'amber' })),
+      rows: qc.detail.flags.map((f) => ({ href: qcHref(f.orderId), cells: { po: worksOrderNo(f.orderId), lot: f.lot, what: f.label, detail: f.detail }, value: 1, tone: 'amber' })),
       asOf,
       whyZero: 'no TC / NABL report / record / calibration / NCR / sampling item is missing on a live order.',
       basis: 'TO BE ARRANGED flags of each live order (missing record, TC, calibration, open NCR, sampling shortfall). They block the inspection call, never production.',
@@ -104,7 +109,7 @@ async function qcList(key: QcKey, params: Record<string, string | undefined>): P
         { key: 'plan', label: 'Planned', kind: 'date' },
         { key: 'call', label: 'Call status' },
       ],
-      rows: qc.detail.holds41.map((h) => ({ href: `/orders/${h.orderId}?tab=qa`, cells: { po: h.poNumber, title: h.title, plan: h.plannedDate, call: h.callStatus }, value: 1 })),
+      rows: qc.detail.holds41.map((h) => ({ href: qcHref(h.orderId), cells: { po: worksOrderNo(h.orderId), title: h.title, plan: h.plannedDate, call: h.callStatus }, value: 1 })),
       asOf,
       whyZero: 'every QAP of a live order has hold point 4.1 released (or no live order has a QAP).',
       basis: 'QAP checkpoint 4.1 (galvanising OUT) without a release date, one per order QAP.',
@@ -121,7 +126,7 @@ async function qcList(key: QcKey, params: Record<string, string | undefined>): P
       { key: 'st', label: 'Status' },
       { key: 'mt', label: 'Ready MT', kind: 'mt' },
     ],
-    rows: qc.detail.ready.map((n) => ({ href: `/orders/${n.orderId}?tab=dispatch`, cells: { po: n.poNumber, on: n.on, st: n.status === 'WOULD_SEND' ? 'Would send (auto-send off)' : 'Sent', mt: n.readyKg / 1000 }, value: n.readyKg / 1000 })),
+    rows: qc.detail.ready.map((n) => ({ href: qcHref(n.orderId), cells: { po: worksOrderNo(n.orderId), on: n.on, st: n.status === 'WOULD_SEND' ? 'Would send (auto-send off)' : 'Sent', mt: n.readyKg / 1000 }, value: n.readyKg / 1000 })),
     asOf,
     whyZero: 'no live order has an inspection-ready notice (sent or would send) as its latest notice.',
     basis: 'Latest inspection notice per live order with status Sent / Would send; MT = the ready weight on that notice.',

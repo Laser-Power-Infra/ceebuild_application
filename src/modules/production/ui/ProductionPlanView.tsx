@@ -36,6 +36,7 @@ import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 import { cutFilterOn, cutFilterOptions, cutMatch, cutMatchAny, cutSecKey, resolveCutFilter, sectionOnly, shownOf, type CutRow } from '@/lib/factory/cutFilter';
 import { CutFilterBar } from '@/modules/factory/ui/CutFilterBar';
 import { useCutFilter } from '@/modules/factory/ui/useCutFilter';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 const TONE: Record<JobStatus, Tone> = { NOT_STARTED: 'slate', IN_PROGRESS: 'blue', DONE: 'green', ON_HOLD: 'amber' };
 const SRC: Record<JobView['sourceType'], string> = { STOCK: 'Store stock', RECEIPT: 'RM receipt', NEW_RM: 'New RM' };
@@ -65,7 +66,7 @@ function printJobCard(plan: PlanView, jobs: JobView[]) {
         <table><tr><th>Mark / drawing</th><th>Length</th><th>Pcs</th><th>Operations (from drawing)</th><th></th></tr>${lines}</table>`;
     })
     .join('');
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Job card ${esc(plan.poNumber)}</title><style>body{font:12px Arial;margin:16px}table{border-collapse:collapse;width:100%;margin-bottom:12px}td,th{border:1px solid #999;padding:3px 5px;text-align:left;vertical-align:top}h3{margin:14px 0 2px}p{margin:2px 0 6px}</style></head><body><h2>Ceebuild – Job card · PO ${esc(plan.poNumber)}</h2><p>Printed ${new Date().toLocaleString('en-IN')} · sequence: cutting → punching/drilling → notching/bending → welding → numbering</p>${rows || '<p>No job with material in hand.</p>'}<script>window.print()</script></body></html>`);
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Job card ${esc(worksOrderNo(plan.orderId))}</title><style>body{font:12px Arial;margin:16px}table{border-collapse:collapse;width:100%;margin-bottom:12px}td,th{border:1px solid #999;padding:3px 5px;text-align:left;vertical-align:top}h3{margin:14px 0 2px}p{margin:2px 0 6px}</style></head><body><h2>Ceebuild – Job card · ${esc(worksOrderNo(plan.orderId))}</h2><p>Printed ${new Date().toLocaleString('en-IN')} · sequence: cutting → punching/drilling → notching/bending → welding → numbering</p>${rows || '<p>No job with material in hand.</p>'}<script>window.print()</script></body></html>`);
   w.document.close();
 }
 
@@ -571,7 +572,7 @@ function StartProductionCard({ sec, onStarted }: { sec?: string | null; onStarte
             setBusy(false);
             if (!r.success) return setError(r.error);
             for (const c of r.data.cards) window.open(`/job-card/${c.id}`, '_blank');
-            onStarted(`Started: ${r.data.cards.map((c) => `${c.cardNo} (${c.jobNo}, PO ${c.poNumber}, ${c.bars} bars${c.holdLines ? `, ${c.holdLines} line(s) on hold` : ''})`).join('; ')}.`);
+            onStarted(`Started: ${r.data.cards.map((c) => `${c.cardNo} (${c.jobNo}, ${worksOrderNo(c.orderId)}, ${c.bars} bars${c.holdLines ? `, ${c.holdLines} line(s) on hold` : ''})`).join('; ')}.`);
             const o = await startOptionsAction();
             if (o.success) setOpts(o.data);
           }}
@@ -582,11 +583,11 @@ function StartProductionCard({ sec, onStarted }: { sec?: string | null; onStarte
       {opts && opts.length === 0 && <p className="mt-2 text-xs text-slate-600">No reserved bars free to start. Unplanned bars are NOT TO BE CUT.</p>}
       {chosen && (
         <div className="mt-2 text-xs">
-          <p className="mb-1 text-slate-600">Planned use of {chosen.barLengthMm} mm bars (all open orders, oldest PO first):</p>
+          <p className="mb-1 text-slate-600">Planned use of {chosen.barLengthMm} mm bars (all open orders, oldest order first):</p>
           <ul className="list-disc pl-5">
             {chosen.jobs.map((j) => (
               <li key={j.jobId}>
-                <b>{j.jobNo}</b> PO {j.poNumber} · {j.freeBars} bar(s) · {j.pattern.join(' + ')}{j.remnantMm ? ` · remnant ${j.remnantMm}` : ''} · {j.marks.join(', ')}{j.location ? ` · at ${j.location}` : ''}
+                <b>{j.jobNo}</b> {worksOrderNo(j.orderId)} · {j.freeBars} bar(s) · {j.pattern.join(' + ')}{j.remnantMm ? ` · remnant ${j.remnantMm}` : ''} · {j.marks.join(', ')}{j.location ? ` · at ${j.location}` : ''}
               </li>
             ))}
           </ul>
