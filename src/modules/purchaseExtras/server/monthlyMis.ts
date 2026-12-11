@@ -5,6 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import { receiptGapDoc } from '@/lib/finance/steelRecon';
 import { familyOfSection } from '@/lib/fix/genericSteel';
 import { BACKFILL_NO_PREFIX } from '@/lib/inspection/inspectionBackfill';
+import { indentRegisterHref } from '@/lib/rm/indentRegisterFilter';
 import { STEEL_STOCK_FROM_DEFAULT } from '@/lib/satya/stockCheck';
 import {
   MIS_CAT,
@@ -96,9 +97,8 @@ export async function purchaseMonthlyMis(month: string) {
       prisma.rmReceipt.findMany({
         where: { receiptDate: { gte: rFrom, lte: rTo }, NOT: { receiptNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } },
         select: {
-          id: true, orderId: true, receiptNo: true, receiptDate: true, supplier: true, vendorId: true, invoiceNo: true, indentId: true,
-          order: { select: { poNumber: true } },
-          indent: { select: { supplierPromisedDate: true } },
+          id: true, receiptNo: true, receiptDate: true, supplier: true, vendorId: true, invoiceNo: true, indentId: true,
+          indent: { select: { supplierPromisedDate: true, indentNo: true } },
           lots: { select: { id: true, sectionKey: true, sectionLabel: true, nos: true, measuredLengthMm: true, wtKg: true, decision: true, indentLineId: true } },
         },
       }),
@@ -153,13 +153,16 @@ export async function purchaseMonthlyMis(month: string) {
   for (const r of rec) {
     const date = ymd(r.receiptDate)!;
     const supplier = r.supplier ?? (r.vendorId ? vendorName.get(r.vendorId) ?? null : null);
-    const href = `/orders/${r.orderId}?tab=receipt`;
+    // Tracked by the indent no. only (Puja 11-12-2026, rule 240): the receipt opens the RM indent register filtered to its
+    // indent (received lines), never the order page.
+    const indentNo = r.indent?.indentNo ?? null;
+    const href = indentNo ? indentRegisterHref(indentNo) : '/planning/indent';
     const key = `rc:${r.id}`;
     const parts: MisAppReceipt['parts'] = [];
     for (const l of r.lots) {
       const kg = lotKg(l);
       const line = lineOfLot(r, l);
-      grnLots.push({ receiptKey: key, receiptNo: r.receiptNo, date, orderId: r.orderId, poNumber: r.order?.poNumber ?? null, supplier, section: l.sectionLabel ?? l.sectionKey, kg, decision: l.decision, due: ymd(line?.deliveryDate ?? null) ?? ymd(r.indent?.supplierPromisedDate ?? null), href });
+      grnLots.push({ receiptKey: key, receiptNo: r.receiptNo, date, indentNo, supplier, section: l.sectionLabel ?? l.sectionKey, kg, decision: l.decision, due: ymd(line?.deliveryDate ?? null) ?? ymd(r.indent?.supplierPromisedDate ?? null), href });
       if (l.decision === 'REJECTED') continue; // returned – never billed
       parts.push({ category: steelCategory(familyOfSection(l.sectionKey)), kg, value: lineValue({ kg, qty: null, rate: num(line?.orderRate ?? null), rateUnit: 'KG' }) });
     }
@@ -202,7 +205,7 @@ export async function purchaseMonthlyMis(month: string) {
   // ---- POs placed (indent lines with a Tally PO no.) and pending (same list as Purchase orders › Pending as on date)
   const poLines: MisPoLine[] = lines
     .filter((l) => l.ordered && l.poDate)
-    .map((l) => ({ key: l.key, src: l.src, orderId: l.orderId, poNumber: l.poNumber, indentNo: l.indentNo, tallyPo: l.tallyPo, vendor: l.vendorName, poDate: l.poDate, deliveryDate: l.deliveryDate, item: l.item, kg: l.src === 'RM' ? l.orderedQty : l.kg, qty: l.src === 'RM' ? l.qty : l.orderedQty, qtyUnit: l.qtyUnit, rate: l.rate, rateUnit: l.rateUnit, value: l.value, status: l.status, href: l.src === 'RM' ? `/orders/${l.orderId}?tab=indent` : '/purchase/section?v=lines' }));
+    .map((l) => ({ key: l.key, src: l.src, indentNo: l.indentNo, tallyPo: l.tallyPo, vendor: l.vendorName, poDate: l.poDate, deliveryDate: l.deliveryDate, item: l.item, kg: l.src === 'RM' ? l.orderedQty : l.kg, qty: l.src === 'RM' ? l.qty : l.orderedQty, qtyUnit: l.qtyUnit, rate: l.rate, rateUnit: l.rateUnit, value: l.value, status: l.status, href: l.src === 'RM' && l.indentNo ? indentRegisterHref(l.indentNo) : '/purchase/section?v=lines' }));
   const pendAsOf = end < today ? end : today;
   const pend = await safe('Pending POs', pendingAsOn(pendAsOf, lines), [], warnings);
   const pendingRows: MisPendingPo[] = pend.map((p) => {

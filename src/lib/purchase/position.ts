@@ -43,6 +43,8 @@ export interface PosReceived {
   sectionKey: string;
   sectionLabel: string | null;
   kg: number;
+  /** Indent the lots were received against (lot's indent line, else the receipt's indent); null = not known. */
+  indentNo?: string | null;
 }
 
 export interface PosRow {
@@ -180,5 +182,160 @@ export function purchasePosition(lines: PosIndentLine[], bom: PosBomLine[], rece
     rows: rows.map((x) => ({ ...x, requiredKg: r(x.requiredKg), draftKg: r(x.draftKg), orderedKg: r(x.orderedKg), receivedKg: r(x.receivedKg), toOrderKg: r(x.toOrderKg), notIndentedKg: r(x.notIndentedKg), legacyKg: r(x.legacyKg) })),
     sections,
     totals,
+  };
+}
+
+// ------------------------------------------------------------------ by indent (Purchase screens)
+
+/**
+ * One row of the Purchase screens' position list (Puja 11-12-2026, rule 240: "tracking only through indent no against
+ * clients" – no client PO no., party, docket, project or order label on any Purchase screen). Keyed by indent no. +
+ * section; the BOM of orders with no issued indent is one row per section (+ its note) with indentNo null. No order id,
+ * no client field.
+ */
+export interface PosIndentRow {
+  /** IND-… / LG-… as stored on rm_indents; null = "Not indented (BOM, no issued indent)". */
+  indentNo: string | null;
+  /** ISSUED / LEGACY (Draft lines are not in the data since 11-12-2026); null for the not-indented rows. */
+  indentStatus: string | null;
+  sectionKey: string;
+  label: string;
+  requiredKg: number;
+  orderedKg: number;
+  /** Supplier side only: supplier PO no. / "local – …" / supplier name / "from stock". */
+  poRefs: string[];
+  receivedKg: number;
+  toOrderKg: number;
+  notIndentedKg: number;
+  /** "BOM on hold" / "BOM not confirmed" / "Draft indent – not issued" (joined), null = confirmed BOM. */
+  notIndentedNote: string | null;
+  legacyKg: number;
+}
+
+export interface PosIndentSection extends Omit<PosSection, 'orders'> {
+  /** Issued indents with a requirement in the section (not the orders behind them). */
+  indents: number;
+}
+
+/** Natural order of indent nos. (IND-4-2 before IND-4-10). */
+export const byIndentNo = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
+
+/**
+ * The purchase position regrouped by indent no. + section. The figures are the order × section ones of
+ * `purchasePosition` (the Purchase home tiles), split over the indents of that order and section so every total stays
+ * the same (list total = tile):
+ *   required / ordered / legacy = the indent's own lines;
+ *   received = lots received against the indent (lot's indent line, else the receipt's indent); lots without one go to
+ *              the order's issued indents of the section, oldest first up to their required, the rest to the latest;
+ *   to order = the order × section figure, given to each indent up to its own lines not yet ordered, less what was
+ *              received on it beyond its orders, then the order's other receipts of the section from the oldest indent;
+ *   not indented = the BOM of orders without an issued indent, one row per section + note (no order named).
+ */
+export function positionByIndent(lines: PosIndentLine[], bom: PosBomLine[], received: PosReceived[]): { rows: PosIndentRow[]; sections: PosIndentSection[]; totals: PosTotals } {
+  const base = purchasePosition(lines, bom, received);
+  type Part = PosIndentRow & { indentNo: string };
+  type Grp = { sectionKey: string; label: string | null; parts: Map<string, Part>; recFree: number; bomKg: number; notes: Set<string> };
+  const groups = new Map<string, Grp>();
+  const grp = (orderId: number, sectionKey: string, label: string | null): Grp => {
+    const k = `${orderId}|${up(sectionKey)}`;
+    let g = groups.get(k);
+    if (!g) {
+      g = { sectionKey: up(sectionKey), label: null, parts: new Map(), recFree: 0, bomKg: 0, notes: new Set() };
+      groups.set(k, g);
+    }
+    if (!g.label && label) g.label = label;
+    return g;
+  };
+  const part = (g: Grp, indentNo: string, status: string): Part => {
+    let p = g.parts.get(indentNo);
+    if (!p) {
+      p = { indentNo, indentStatus: status, sectionKey: g.sectionKey, label: g.sectionKey, requiredKg: 0, orderedKg: 0, poRefs: [], receivedKg: 0, toOrderKg: 0, notIndentedKg: 0, notIndentedNote: null, legacyKg: 0 };
+      g.parts.set(indentNo, p);
+    }
+    return p;
+  };
+  for (const l of lines) {
+    const p = part(grp(l.orderId, l.sectionKey, l.sectionLabel), l.indentNo, l.indentStatus);
+    if (l.indentStatus === 'LEGACY') {
+      p.legacyKg += l.wtKg;
+      continue;
+    }
+    p.requiredKg += l.wtKg;
+    p.orderedKg += l.orderedKg;
+    if (l.poRef && !p.poRefs.includes(l.poRef)) p.poRefs.push(l.poRef);
+  }
+  for (const b of bom) {
+    const g = grp(b.orderId, b.sectionKey, b.sectionLabel);
+    g.bomKg += b.kg;
+    if (b.note) g.notes.add(b.note);
+  }
+  for (const x of received) {
+    const g = grp(x.orderId, x.sectionKey, x.sectionLabel);
+    const p = x.indentNo ? g.parts.get(x.indentNo) : undefined;
+    if (p) p.receivedKg += x.kg;
+    else g.recFree += x.kg;
+  }
+
+  const rows: PosIndentRow[] = [];
+  const notIndented = new Map<string, PosIndentRow>();
+  for (const g of groups.values()) {
+    const label = g.label || g.sectionKey;
+    const parts = [...g.parts.values()].sort((a, b) => byIndentNo(a.indentNo, b.indentNo));
+    const live = parts.filter((p) => p.indentStatus !== 'LEGACY');
+    // Received without a known indent: the issued indents oldest first up to their required, the rest to the latest
+    // (a legacy-only group keeps it on its legacy indent; no indent at all = the section's not-indented row).
+    let free = g.recFree;
+    const takers = live.length ? live : parts;
+    for (const p of takers) {
+      if (free <= 0) break;
+      const give = Math.min(Math.max(0, p.requiredKg - p.receivedKg), free);
+      p.receivedKg += give;
+      free -= give;
+    }
+    if (free > 0 && takers.length) {
+      takers[takers.length - 1].receivedKg += free;
+      free = 0;
+    }
+    // To order = the order × section figure of purchasePosition, split over the issued indents (never above an indent's
+    // own lines not yet ordered: that figure is never above their sum).
+    const R = live.reduce((t, p) => t + p.requiredKg, 0);
+    const O = live.reduce((t, p) => t + p.orderedKg, 0);
+    const Rc = parts.reduce((t, p) => t + p.receivedKg, 0);
+    const T = Math.max(0, R - Math.max(O, Rc));
+    const open = live.map((p) => Math.max(0, p.requiredKg - p.orderedKg));
+    let cut = Math.max(0, open.reduce((t, u) => t + u, 0) - T);
+    const ded = live.map((p, i) => {
+      const d = Math.min(open[i], Math.max(0, p.receivedKg - p.orderedKg), cut);
+      cut -= d;
+      return d;
+    });
+    for (let i = 0; i < live.length && cut > 0; i++) {
+      const d = Math.min(open[i] - ded[i], cut);
+      ded[i] += d;
+      cut -= d;
+    }
+    live.forEach((p, i) => (p.toOrderKg = open[i] - ded[i]));
+    for (const p of parts) rows.push({ ...p, label });
+    if (g.bomKg > 0 || free > 0) {
+      const note = g.notes.size ? [...g.notes].sort().join(', ') : null;
+      const k = `${g.sectionKey}|${note ?? ''}`;
+      const n = notIndented.get(k) ?? { indentNo: null, indentStatus: null, sectionKey: g.sectionKey, label, requiredKg: 0, orderedKg: 0, poRefs: [], receivedKg: 0, toOrderKg: 0, notIndentedKg: 0, notIndentedNote: note, legacyKg: 0 };
+      n.notIndentedKg += g.bomKg;
+      n.receivedKg += free;
+      notIndented.set(k, n);
+    }
+  }
+  rows.push(...notIndented.values());
+  rows.sort((x, y) => y.toOrderKg - x.toOrderKg || y.notIndentedKg - x.notIndentedKg || y.requiredKg - x.requiredKg || byIndentNo(x.indentNo ?? '~', y.indentNo ?? '~') || x.label.localeCompare(y.label));
+
+  const indentsOf = new Map<string, Set<string>>();
+  for (const x of rows) if (x.indentNo && x.requiredKg > 0) indentsOf.set(x.sectionKey, (indentsOf.get(x.sectionKey) ?? new Set<string>()).add(x.indentNo));
+  return {
+    rows: rows.map((x) => ({ ...x, requiredKg: r(x.requiredKg), orderedKg: r(x.orderedKg), receivedKg: r(x.receivedKg), toOrderKg: r(x.toOrderKg), notIndentedKg: r(x.notIndentedKg), legacyKg: r(x.legacyKg) })),
+    sections: base.sections.map(({ orders, ...s }) => {
+      void orders;
+      return { ...s, indents: indentsOf.get(s.sectionKey)?.size ?? 0 };
+    }),
+    totals: base.totals,
   };
 }

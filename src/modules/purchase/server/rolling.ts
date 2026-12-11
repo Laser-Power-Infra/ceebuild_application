@@ -60,9 +60,16 @@ export async function rollingSettings(): Promise<RollingSettings> {
   return { transitDays: numSetting(s, 'ROLL_TRANSIT_DAYS'), dispatchDays: numSetting(s, 'ROLL_DISPATCH_DAYS'), redDays: numSetting(s, 'ROLL_DELAY_RED_DAYS') };
 }
 
+/** Per order – internal (production forecast `expectedRmByOrder`), never shown on the Purchase screen. */
 export interface RollingOrderView {
   orderId: number;
-  poNumber: string;
+  lines: number;
+  balanceBars: number;
+  balanceKg: number | null;
+}
+/** Per indent no. – what the Rolling screen shows (rule 240: the client side by the indent no. only). */
+export interface RollingIndentView {
+  indentNo: string;
   lines: number;
   balanceBars: number;
   balanceKg: number | null;
@@ -87,6 +94,7 @@ export interface RollingRowView {
   /** Open PO lines this row covers (supplier + section, balance > 0). */
   lineIds: number[];
   orders: RollingOrderView[];
+  indents: RollingIndentView[];
   openKg: number | null;
   updatedBy: string | null;
 }
@@ -117,7 +125,6 @@ export async function listRolling(opts: { all?: boolean } = {}): Promise<{ ready
     return linesByVendor.get(vid)!;
   };
   const used = new Set<number>(); // a line follows the earliest planned row of its supplier + section only
-  const orderIds = new Set<number>();
   const built: (RollingRowView & { _lines: OpenPoLine[] })[] = [];
   for (const r of db) {
     const vid = resolveVendor(r, vendors);
@@ -127,7 +134,6 @@ export async function listRolling(opts: { all?: boolean } = {}): Promise<{ ready
     if (vid && status === 'PLANNED') {
       ls = (await linesOf(vid)).filter((l) => l.orderedBars - l.receivedBars > 0 && !used.has(l.lineId) && (l.sectionKey === key || keyOf(l.sectionLabel, l.sectionKey) === key));
       for (const l of ls) used.add(l.lineId);
-      for (const l of ls) orderIds.add(l.orderId);
     }
     const arrival = ymd(r.arrival_date)!;
     const unloading = ymd(r.unloading_date);
@@ -150,28 +156,36 @@ export async function listRolling(opts: { all?: boolean } = {}): Promise<{ ready
       earliestStart: earliestStart(arrival, unloading),
       lineIds: ls.map((l) => l.lineId),
       orders: [],
+      indents: [],
       openKg: null,
       updatedBy: r.updated_by_name,
       _lines: ls,
     });
   }
-  const pos = orderIds.size ? await prisma.order.findMany({ where: { id: { in: [...orderIds] } }, select: { id: true, poNumber: true } }) : [];
-  const po = new Map(pos.map((o) => [o.id, o.poNumber]));
+  // `orders` (by order id) feeds the production forecast; the screen shows `indents` – tracked by the indent no. only
+  // (Puja 11-12-2026, rule 240: no client PO no. on a Purchase screen).
   const rows: RollingRowView[] = built.map(({ _lines, ...r }) => {
     const by = new Map<number, RollingOrderView>();
+    const byIndent = new Map<string, RollingIndentView>();
     let kg = 0;
     let kgKnown = false;
     for (const l of _lines) {
       const bal = l.orderedBars - l.receivedBars;
       const k = l.kgPerM ? (l.barLengthMm / 1000) * bal * l.kgPerM : null;
       if (k != null) (kg += k), (kgKnown = true);
-      const o = by.get(l.orderId) ?? { orderId: l.orderId, poNumber: po.get(l.orderId) ?? `order ${l.orderId}`, lines: 0, balanceBars: 0, balanceKg: null };
+      const o = by.get(l.orderId) ?? { orderId: l.orderId, lines: 0, balanceBars: 0, balanceKg: null };
       o.lines++;
       o.balanceBars += bal;
       if (k != null) o.balanceKg = Math.round((o.balanceKg ?? 0) + k);
       by.set(l.orderId, o);
+      const i = byIndent.get(l.indentNo) ?? { indentNo: l.indentNo, lines: 0, balanceBars: 0, balanceKg: null };
+      i.lines++;
+      i.balanceBars += bal;
+      if (k != null) i.balanceKg = Math.round((i.balanceKg ?? 0) + k);
+      byIndent.set(l.indentNo, i);
     }
-    return { ...r, orders: [...by.values()], openKg: kgKnown ? Math.round(kg) : null };
+    const indents = [...byIndent.values()].sort((a, b) => a.indentNo.localeCompare(b.indentNo, 'en', { numeric: true }));
+    return { ...r, orders: [...by.values()], indents, openKg: kgKnown ? Math.round(kg) : null };
   });
   return { ready: true, rows, settings, today };
 }

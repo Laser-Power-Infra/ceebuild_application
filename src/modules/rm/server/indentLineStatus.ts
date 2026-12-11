@@ -7,10 +7,9 @@ import { purchaseLines } from '@/modules/purchase/server/section';
 
 export type IndentLineStatus = 'Pending' | 'Overdue' | 'Hold';
 
+/** Purchase screen row – tracked by the indent no. only (Puja 11-12-2026, rule 240): no order id / client PO no. */
 export interface IndentLineRow {
   id: number;
-  orderId: number;
-  poNumber: string;
   indentNo: string | null;
   item: string;
   markNo: string | null;
@@ -43,8 +42,6 @@ export async function indentLineRows(opts: { notOrdered?: boolean } = {}): Promi
     const status: IndentLineStatus = holdReason ? 'Hold' : ordered && l.deliveryDate && l.deliveryDate < today ? 'Overdue' : 'Pending';
     rows.push({
       id: l.id,
-      orderId: l.orderId,
-      poNumber: l.poNumber,
       indentNo: l.indentNo,
       item: l.section,
       markNo: l.markNo,

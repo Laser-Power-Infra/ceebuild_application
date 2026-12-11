@@ -1204,13 +1204,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           )}
           <h4 style={{ margin: '16px 0 6px' }}>{tr(lang, 'Entries done and what the app mapped them to', 'की गई एंट्री और ऐप की मैपिंग')}</h4>
           <Tbl
-            head={[tr(lang, 'GRN', 'GRN'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), tr(lang, 'Mapped to order', 'ऑर्डर पर मैप'), tr(lang, 'Indented length', 'इंडेंट लंबाई'), tr(lang, 'State', 'स्थिति'), tr(lang, 'Last edit', 'आख़िरी बदलाव'), ...(edit ? [''] : [])]}
+            head={[tr(lang, 'GRN', 'GRN'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), tr(lang, 'Mapped to indent', 'इंडेंट पर मैप'), tr(lang, 'Indented length', 'इंडेंट लंबाई'), tr(lang, 'State', 'स्थिति'), tr(lang, 'Last edit', 'आख़िरी बदलाव'), ...(edit ? [''] : [])]}
             rows={recent.slice(0, 20).flatMap((r) => r.lots.map((l, li) => [
               // Rule 218: the GRN's kanta slips (+ attach later) on its first lot row.
               li === 0 ? <span key="g">{r.receiptNo}<br /><KantaRecordCell stage="RM_INWARD" refKind="RM_RECEIPT" refId={r.id} canEdit={edit} title={`Kanta slips – GRN ${r.receiptNo}`} /></span> : r.receiptNo,
               r.supplier ?? '–',
               `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}${l.wtKg !== null ? ` · ${Number(l.wtKg)} kg` : ''}`,
-              r.poNumber,
+              r.indentNo ?? '–',
               l.orderedLengthMm,
               l.state.label,
               // Last edit + editor name (user 05-12-2026), from edit_logs.
@@ -1284,7 +1284,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             )}
           </p>
           <Tbl
-            head={[tr(lang, 'Date', 'तारीख'), tr(lang, 'Tally', 'Tally'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Item (Tally)', 'आइटम (Tally)'), tr(lang, 'Our PO', 'हमारा PO'), 'kg', tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Section from', 'सेक्शन कहाँ से'), tr(lang, 'Order(s)', 'ऑर्डर'), tr(lang, 'TC status', 'TC'), tr(lang, 'App receipt', 'ऐप रसीद')]}
+            head={[tr(lang, 'Date', 'तारीख'), tr(lang, 'Tally', 'Tally'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Item (Tally)', 'आइटम (Tally)'), tr(lang, 'Our PO', 'हमारा PO'), 'kg', tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Section from', 'सेक्शन कहाँ से'), tr(lang, 'Indent(s)', 'इंडेंट'), tr(lang, 'TC status', 'TC'), tr(lang, 'App receipt', 'ऐप रसीद')]}
             rows={incoming.rows.map((r) => [
               r.date,
               `${r.source} ${r.voucherNo ?? ''}`.trim(),

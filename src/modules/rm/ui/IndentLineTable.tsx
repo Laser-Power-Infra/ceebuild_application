@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { indentLineRowsAction } from '@/app/actions/rm';
 import type { IndentLineRow, IndentLineStatus } from '@/modules/rm/server/indentLineStatus';
 import { Badge, type Tone } from './parts';
+import { indentRegisterHref } from '@/lib/rm/indentRegisterFilter';
 
 const TONE: Record<IndentLineStatus, Tone> = { Pending: 'amber', Overdue: 'red', Hold: 'slate' };
 const th = 'px-2 py-1.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500';
@@ -26,7 +27,7 @@ export function IndentLineTable({ notOrdered = false, title, text }: { notOrdere
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
     return (rows ?? []).filter(
-      (r) => (!status || r.status === status) && (!s || [r.item, r.markNo, r.poNumber, r.indentNo, r.orderedTo, r.tallyPo].some((v) => v?.toLowerCase().includes(s))),
+      (r) => (!status || r.status === status) && (!s || [r.item, r.markNo, r.indentNo, r.orderedTo, r.tallyPo].some((v) => v?.toLowerCase().includes(s))),
     );
   }, [rows, q, status]);
   const count = (st: IndentLineStatus) => (rows ?? []).filter((r) => r.status === st).length;
@@ -34,8 +35,9 @@ export function IndentLineTable({ notOrdered = false, title, text }: { notOrdere
 
   async function exportExcel() {
     const XLSX = await import('xlsx');
-    const head = ['Item', 'Mark', 'Qty', 'Unit', 'Kg', 'Length (mm)', 'Order to', 'Order status', 'Hold reason', 'Delivery date', 'Our PO', 'Order (client PO)', 'Indent'];
-    const data = shown.map((r) => [r.item, r.markNo ?? '', r.qty, r.qtyUnit, r.kg ?? '', r.lengthMm ?? '', r.orderedTo, r.status, r.holdReason ?? '', dmy(r.deliveryDate), r.tallyPo ?? '', r.poNumber, r.indentNo ?? '']);
+    // Tracked by the indent no. only (Puja 11-12-2026, rule 240) – no client PO column.
+    const head = ['Indent', 'Item', 'Mark', 'Qty', 'Unit', 'Kg', 'Length (mm)', 'Order to', 'Order status', 'Hold reason', 'Delivery date', 'Our PO'];
+    const data = shown.map((r) => [r.indentNo ?? '', r.item, r.markNo ?? '', r.qty, r.qtyUnit, r.kg ?? '', r.lengthMm ?? '', r.orderedTo, r.status, r.holdReason ?? '', dmy(r.deliveryDate), r.tallyPo ?? '']);
     const ws = XLSX.utils.aoa_to_sheet([head, ...data]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, notOrdered ? 'RM to order' : 'RM indent');
@@ -55,7 +57,7 @@ export function IndentLineTable({ notOrdered = false, title, text }: { notOrdere
         </button>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <input className="w-64 rounded border border-slate-300 px-2 py-1" placeholder="Search item, mark, order, vendor" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="w-64 rounded border border-slate-300 px-2 py-1" placeholder="Search item, mark, indent, vendor" value={q} onChange={(e) => setQ(e.target.value)} />
         {(['', 'Pending', 'Overdue', 'Hold'] as const).map((s) => (
           <button
             key={s || 'all'}
@@ -95,8 +97,7 @@ export function IndentLineTable({ notOrdered = false, title, text }: { notOrdere
                     <div className="font-medium">{r.item}</div>
                     <div className="text-[11px] text-slate-500">
                       {r.markNo ? `${r.markNo} · ` : ''}
-                      <a href={`/orders/${r.orderId}`} className="text-blue-700 hover:underline">{r.poNumber}</a>
-                      {r.indentNo ? ` · ${r.indentNo}` : ''}
+                      {r.indentNo ? <a href={indentRegisterHref(r.indentNo)} className="text-blue-700 hover:underline">{r.indentNo}</a> : 'no indent'}
                     </div>
                   </td>
                   <td className={`${td} text-right`}>

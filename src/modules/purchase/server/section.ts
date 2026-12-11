@@ -755,21 +755,5 @@ export async function addFollowup(input: Record<string, unknown>, user: AuthUser
   });
 }
 
-// ---------------------------------------------------------------- indent <-> client order mapping with cost
-
-export function orderMapping(lines: PLine[]) {
-  const by = new Map<number, { orderId: number; poNumber: string; client: string | null; lines: number; kg: number; orderedKg: number; receivedKg: number; value: number; toOrder: number }>();
-  for (const l of lines) {
-    const c = by.get(l.orderId) ?? { orderId: l.orderId, poNumber: l.poNumber, client: l.client, lines: 0, kg: 0, orderedKg: 0, receivedKg: 0, value: 0, toOrder: 0 };
-    c.lines++;
-    c.kg += l.kg ?? 0;
-    if (l.src === 'RM') {
-      c.orderedKg += l.orderedQty;
-      c.receivedKg += l.receivedQty;
-    }
-    c.value += l.value ?? 0;
-    if (l.status === 'TO_ORDER' || l.status === 'QUOTE_AWAITED') c.toOrder++;
-    by.set(l.orderId, c);
-  }
-  return [...by.values()].map((c) => ({ ...c, kg: r3(c.kg), orderedKg: r3(c.orderedKg), receivedKg: r3(c.receivedKg), value: r2(c.value) })).sort((a, b) => b.kg - a.kg);
-}
+// The indent <-> client order mapping (orderMapping) was replaced by indentMapping (src/lib/purchase/section.ts) –
+// Purchase screens track the client side by the indent no. only (Puja 11-12-2026, rule 240).

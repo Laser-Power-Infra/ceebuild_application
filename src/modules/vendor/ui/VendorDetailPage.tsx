@@ -8,6 +8,7 @@ import { FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { Kpi } from '@/components/ServerTable';
 import { drillHref } from '@/lib/ui/drill';
+import { indentRegisterHref } from '@/lib/rm/indentRegisterFilter';
 import { addRateContractAction, addVendorAliasAction, getVendorAction, saveVendorAction } from '@/app/actions/vendors';
 import { Badge, Card } from '@/modules/rm/ui/parts';
 import { CONTRACT_PROCESSES, RATE_BASES, RATE_BASIS_UNIT } from '@/lib/vendor/contractor';
@@ -237,7 +238,8 @@ export function VendorDetailPage({ role, id }: { role: string; id: number | null
                     <tr key={n.id} className="border-t border-slate-100">
                       <td className="px-1 py-0.5">{n.noticeNo}</td>
                       <td className="px-1">{n.createdAt.slice(0, 10)}</td>
-                      <td className="px-1"><Link className="text-blue-700 underline" href={`/orders/${n.orderId}`}>{n.receiptNo}</Link></td>
+                      {/* The GRN opens its indent on the RM indent register – never the order page (Puja 11-12-2026, rule 240). */}
+                      <td className="px-1">{n.indentNo ? <Link className="text-blue-700 underline" href={indentRegisterHref(n.indentNo)}>{n.receiptNo}</Link> : n.receiptNo}</td>
                       <td className="px-1">{n.decision}</td>
                       <td className="px-1">{n.status}</td>
                       <td className="px-1">{n.outcome ?? ''}</td>

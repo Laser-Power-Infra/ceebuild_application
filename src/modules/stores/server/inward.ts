@@ -62,7 +62,7 @@ export async function openPoLines(vendorId: number): Promise<OpenPoLine[]> {
         : l.orderedByName
           ? `Marked ordered by ${l.orderedByName}`
           : mail
-            ? `Order mail: ${mail.slice(0, 80)}`
+            ? `Order mail naming ${l.indent.indentNo}` // never the mail subject – it can carry client text (rule 240)
             : 'Routed by rule – PO not confirmed';
     return {
       lineId: l.id,
@@ -171,12 +171,14 @@ export async function inwardEmptyReason(vendorId: number): Promise<InwardEmptyRe
   return out;
 }
 
+/** Purchase home row – tracked by the indent no. only (Puja 11-12-2026, rule 240): no order id / client PO no. */
 export interface InwardPendingRow {
   lineId: number;
+  /** The supplier (or "Local purchase – …"), never the client. */
   vendor: string;
   indentNo: string;
-  orderId: number;
-  poRef: string | null;
+  /** Supplier PO no. on the indent line (also in `basis`). */
+  supplierPo: string | null;
   section: string;
   lengthMm: number;
   ordered: number;
@@ -204,8 +206,7 @@ export async function inwardsPending(): Promise<InwardPendingRow[]> {
         lineId: l.lineId,
         vendor: local ? (l.basis ?? 'Local purchase') : v.name,
         indentNo: l.indentNo,
-        orderId: l.orderId,
-        poRef: l.orderRef,
+        supplierPo: l.orderRef,
         section: l.sectionLabel,
         lengthMm: l.barLengthMm,
         ordered: l.orderedBars,
@@ -356,7 +357,7 @@ export async function queueReceiptNote(receiptId: number, byName: string, opts: 
 
 /** Recent receipts with note / complaint / checklist / TC state (inward screen). */
 export async function recentReceipts(limit = 40) {
-  const rs = await prisma.rmReceipt.findMany({ orderBy: { id: 'desc' }, take: limit, include: { lots: { select: { id: true, sectionKey: true, sectionLabel: true, orderedLengthMm: true, measuredLengthMm: true, nos: true, decision: true, heatNo: true, wtKg: true } }, order: { select: { poNumber: true } } } });
+  const rs = await prisma.rmReceipt.findMany({ orderBy: { id: 'desc' }, take: limit, include: { lots: { select: { id: true, sectionKey: true, sectionLabel: true, orderedLengthMm: true, measuredLengthMm: true, nos: true, decision: true, heatNo: true, wtKg: true } }, order: { select: { poNumber: true } }, indent: { select: { indentNo: true } } } });
   const ids = rs.map((r) => r.id);
   const [notes, notices, checks, tcs, reviews] = await Promise.all([
     prisma.waOutbox.findMany({ where: { refTable: 'rm_receipts', refId: { in: ids } }, select: { refId: true, status: true } }),
@@ -372,8 +373,11 @@ export async function recentReceipts(limit = 40) {
     receiptNo: r.receiptNo,
     date: ymd(r.receiptDate),
     supplier: r.supplier,
+    // Factory record page (/factory/rm-inward) only; the Purchase menu's Material inwards pending shows the indent no.
+    // (Puja 11-12-2026, rule 240).
     poNumber: r.order.poNumber,
     orderId: r.orderId,
+    indentNo: r.indent?.indentNo ?? null,
     lots: r.lots.map((l) => ({ ...l, state: factoryLotState(l.decision, rv.get(l.id) ?? null), lastEdit: (edits.get(l.id) ?? null) as { at: Date; by: string | null; field: string; from: string | null; to: string | null } | null })),
     note: notes.find((n) => n.refId === r.id)?.status ?? null,
     complaint: notices.find((n) => n.receiptId === r.id) ?? null,

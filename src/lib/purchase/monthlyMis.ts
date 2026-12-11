@@ -169,8 +169,8 @@ export interface MisGrnLot {
   receiptKey: string;
   receiptNo: string;
   date: string;
-  orderId: number;
-  poNumber: string | null;
+  /** Indent the receipt was entered against – the client side is tracked by the indent no. only (rule 240). */
+  indentNo: string | null;
   supplier: string | null;
   section: string;
   kg: number;
@@ -183,8 +183,7 @@ export interface MisGrnLot {
 export interface MisPoLine {
   key: string;
   src: 'RM' | 'BO';
-  orderId: number;
-  poNumber: string;
+  /** No order / client PO no. on the Purchase screens (rule 240) – the indent no. only (null = bought-out, no indent). */
   indentNo: string | null;
   tallyPo: string | null;
   vendor: string | null;
@@ -344,7 +343,7 @@ export interface MonthlyMis {
     onTimePct: number | null;
     decisions: { decision: string; label: string; lots: number; kg: number; pct: number }[];
     bySupplier: { key: string; supplier: string; receipts: number; lots: number; kg: number; onTimePct: number | null; rejectedLots: number; billPending: number }[];
-    rows: { key: string; receiptNo: string; date: string; supplier: string; orderId: number; poNumber: string | null; lots: number; kg: number; onTimeLots: number; timedLots: number; decisions: string[]; booked: { voucherNo: string | null; href: string; how: string } | null; billPending: boolean; href: string }[];
+    rows: { key: string; receiptNo: string; date: string; supplier: string; indentNo: string | null; lots: number; kg: number; onTimeLots: number; timedLots: number; decisions: string[]; booked: { voucherNo: string | null; href: string; how: string } | null; billPending: boolean; href: string }[];
   };
   open: { asOf: string; pos: number; overdue: number; kg: number; balanceValue: number; noRateLines: number; rows: MisPendingPo[] };
   cash: {
@@ -601,7 +600,7 @@ export function monthlyPurchaseMis(i: MonthlyMisInput): MonthlyMis {
   const recRows = new Map<string, MonthlyMis['grn']['rows'][number]>();
   for (const l of lots) {
     const supplier = display(l.supplier);
-    const r = recRows.get(l.receiptKey) ?? { key: l.receiptKey, receiptNo: l.receiptNo, date: l.date, supplier, orderId: l.orderId, poNumber: l.poNumber, lots: 0, kg: 0, onTimeLots: 0, timedLots: 0, decisions: [], booked: bookedBy.get(l.receiptKey) ?? null, billPending: pendingByKey.has(l.receiptKey), href: l.href };
+    const r = recRows.get(l.receiptKey) ?? { key: l.receiptKey, receiptNo: l.receiptNo, date: l.date, supplier, indentNo: l.indentNo, lots: 0, kg: 0, onTimeLots: 0, timedLots: 0, decisions: [], booked: bookedBy.get(l.receiptKey) ?? null, billPending: pendingByKey.has(l.receiptKey), href: l.href };
     r.lots++;
     r.kg = r1(r.kg + l.kg);
     if (l.due) {

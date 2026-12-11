@@ -7,6 +7,7 @@ import { saveRollingForm, rollingFixForm } from '@/app/actions/rolling';
 import { btn, btnGrey, field, Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 import { FLAG_TEXT, dmy, weekOf } from '@/lib/rm/rolling';
+import { indentRegisterHref } from '@/lib/rm/indentRegisterFilter';
 
 export const metadata = { title: 'Rolling, delivery & unloading plan · Purchase' };
 export const dynamic = 'force-dynamic';
@@ -94,7 +95,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
             )}
           </form>
           <p className="small muted" style={{ margin: '6px 0 0' }}>
-            Blank dates fill themselves: dispatch = rolling + {d.settings.dispatchDays} day(s); arrival = rolling + the supplier&apos;s transit days (else {d.settings.transitDays}); unloading = arrival. The orders waiting on this section get RM expected = arrival and earliest start = the day after unloading.
+            Blank dates fill themselves: dispatch = rolling + {d.settings.dispatchDays} day(s); arrival = rolling + the supplier&apos;s transit days (else {d.settings.transitDays}); unloading = arrival. The indents waiting on this section get RM expected = arrival and earliest start = the day after unloading.
           </p>
         </Card>
       )}
@@ -112,7 +113,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           }
         >
           <Tbl
-            head={['Supplier', 'Section', 'Rolling', 'Dispatch', 'Delivery / arrival', 'Unloading', 'Qty MT', 'Orders waiting (RM expected · earliest start)', 'Status', '']}
+            head={['Supplier', 'Section', 'Rolling', 'Dispatch', 'Delivery / arrival', 'Unloading', 'Qty MT', 'Indents waiting (RM expected · earliest start)', 'Status', '']}
             rows={list.map((r) => row(r, edit, here))}
             empty={filterLabel ? `Nothing ${filterLabel.toLowerCase()}.` : 'No rolling plan yet. Add the mill plan above.'}
           />
@@ -137,11 +138,11 @@ function row(r: RollingRowView, edit: boolean, here: string) {
     r.qtyMt ?? (r.openKg != null ? <span key="q" className="muted" title="open balance of the linked lines">{(r.openKg / 1000).toFixed(1)}</span> : '–'),
     r.status !== 'PLANNED' ? (
       <span key="o" className="muted small">{r.statusReason ?? '–'}</span>
-    ) : r.orders.length ? (
+    ) : r.indents.length ? (
       <span key="o" className="small">
-        {r.orders.map((o) => (
-          <div key={o.orderId}>
-            <Lnk href={`/orders/${o.orderId}`}>{o.poNumber}</Lnk> · {o.balanceBars} bars{o.balanceKg != null ? ` (${(o.balanceKg / 1000).toFixed(1)} MT)` : ''}
+        {r.indents.map((o) => (
+          <div key={o.indentNo}>
+            <Lnk href={indentRegisterHref(o.indentNo)}>{o.indentNo}</Lnk> · {o.balanceBars} bars{o.balanceKg != null ? ` (${(o.balanceKg / 1000).toFixed(1)} MT)` : ''}
           </div>
         ))}
         <div className="muted">RM expected {dmy(r.arrival)} · earliest start {dmy(r.earliestStart)}</div>

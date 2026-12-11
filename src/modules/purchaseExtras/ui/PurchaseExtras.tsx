@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { can } from '@/lib/auth/permissions';
+import { indentRegisterHref } from '@/lib/rm/indentRegisterFilter';
 import { Button } from '@/components/ui/button';
 import { FormError } from '@/components/Modal';
 import {
@@ -140,7 +141,7 @@ function Deliveries({ rows, canEdit, act }: { rows: Data['deliveries']; canEdit:
       <div className="overflow-x-auto">
         <table className="min-w-full">
           <thead>
-            <tr>{['PO', 'Vendor', 'Items', 'Order', 'Required', 'Committed', 'Revised', 'Due', 'Risk', ''].map((h) => <th key={h} className={th}>{h}</th>)}</tr>
+            <tr>{['PO', 'Vendor', 'Items', 'Indent', 'Required', 'Committed', 'Revised', 'Due', 'Risk', ''].map((h) => <th key={h} className={th}>{h}</th>)}</tr>
           </thead>
           <tbody>
             {rows.map((r) => (
@@ -148,7 +149,7 @@ function Deliveries({ rows, canEdit, act }: { rows: Data['deliveries']; canEdit:
                 <td className={td}>{r.proposalNo}</td>
                 <td className={td}>{r.vendorName}</td>
                 <td className={`${td} max-w-xs text-xs`}>{r.items}</td>
-                <td className={`${td} text-xs`}>{r.poNumber ?? '–'}{r.orderDue ? <div className="text-[11px] text-slate-500">due {dmy(r.orderDue)}</div> : null}</td>
+                <td className={`${td} text-xs`}>{r.indentNo ? <a className="text-blue-700 underline" href={indentRegisterHref(r.indentNo.split(', '))}>{r.indentNo}</a> : '–'}{r.orderDue ? <div className="text-[11px] text-slate-500">needed by {dmy(r.orderDue)}</div> : null}</td>
                 <td className={td}>{dmy(r.required)}</td>
                 <td className={td}>{dmy(r.committed)}</td>
                 <td className={td}>{dmy(r.revised)}{r.revisions > 1 ? <div className="text-[11px] text-slate-500">{r.revisions} revisions</div> : null}{r.lastAck?.reason ? <div className="text-[11px] text-slate-500">{r.lastAck.reason}</div> : null}</td>

@@ -186,5 +186,40 @@ export function followUpDue(o: { poDate: string | null; deliveryDate: string | n
   return quiet && pendingState(o.deliveryDate, today, followupDays) !== 'ON_TIME';
 }
 
+/** Row of Purchase orders › "By indent" (rule 240): one per indent no.; bought-out lines without an indent = one row. */
+export interface IndentMapRow {
+  /** IND-… as stored on the line's indent; null = bought-out lines from the BOM (no indent). */
+  indentNo: string | null;
+  lines: number;
+  kg: number;
+  orderedKg: number;
+  receivedKg: number;
+  value: number;
+  toOrder: number;
+}
+
+/**
+ * Purchase lines rolled up per indent no. (Puja 11-12-2026, rule 240: "tracking only through indent no against
+ * clients" – replaces the indent ↔ client order mapping): lines, indent kg, RM ordered / received kg, purchase value at
+ * the Tally PO rate and lines still to order (To order / Quote awaited). No order / client field.
+ */
+export function indentMapping(lines: { src: LineSrc; indentNo: string | null; kg: number | null; orderedQty: number; receivedQty: number; value: number | null; status: string }[]): IndentMapRow[] {
+  const by = new Map<string, IndentMapRow>();
+  for (const l of lines) {
+    const k = l.indentNo ?? '';
+    const c = by.get(k) ?? { indentNo: l.indentNo, lines: 0, kg: 0, orderedKg: 0, receivedKg: 0, value: 0, toOrder: 0 };
+    c.lines++;
+    c.kg += l.kg ?? 0;
+    if (l.src === 'RM') {
+      c.orderedKg += l.orderedQty;
+      c.receivedKg += l.receivedQty;
+    }
+    c.value += l.value ?? 0;
+    if (l.status === 'TO_ORDER' || l.status === 'QUOTE_AWAITED') c.toOrder++;
+    by.set(k, c);
+  }
+  return [...by.values()].map((c) => ({ ...c, kg: r3(c.kg), orderedKg: r3(c.orderedKg), receivedKg: r3(c.receivedKg), value: r2(c.value) })).sort((a, b) => b.kg - a.kg || (a.indentNo ?? '~').localeCompare(b.indentNo ?? '~', 'en', { numeric: true }));
+}
+
 /** Weight of an RM line after an alternate size: same bars and length, new kg/m. */
 export const altWeight = (bars: number, barLengthMm: number, kgPerM: number) => r3((bars * barLengthMm * kgPerM) / 1000);

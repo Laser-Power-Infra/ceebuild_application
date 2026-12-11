@@ -33,6 +33,7 @@ export interface IncomingRow {
   sections: string;
   basis: SectionBasis;
   basisNote: string;
+  /** Indent nos. of the PO's lines (never the client PO no. – rule 240). */
   orders: string;
   tc: TcState;
   receiptNo: string | null;
@@ -80,16 +81,17 @@ export async function tallyIncoming(days = 120): Promise<IncomingView> {
       'Tally purchases (tl_purchase)',
       notes,
     ),
+    // order_no = the INDENT no. the PO line is on (Purchase screen – the client side by the indent no. only, Puja
+    // 11-12-2026, rule 240; never the client PO no.); legacy lines = their old indent no.
     prisma.$queryRaw<{ po: string; section_key: string; kg: number | null; order_no: string | null }[]>(sql`
-      SELECT l.order_ref AS po, l.section_key, l.wt_kg::float AS kg, o.po_number AS order_no
-      FROM rm_indent_lines l JOIN rm_indents ri ON ri.id = l.indent_id LEFT JOIN orders o ON o.id = ri.order_id
+      SELECT l.order_ref AS po, l.section_key, l.wt_kg::float AS kg, ri.indent_no AS order_no
+      FROM rm_indent_lines l JOIN rm_indents ri ON ri.id = l.indent_id
       WHERE l.order_ref IS NOT NULL AND ri.status <> 'CANCELLED'`),
     safe(
       prisma.$queryRaw<{ po: string; section_key: string; kg: number | null; order_no: string | null }[]>(sql`
-        SELECT il.po_no AS po, il.section_key, coalesce(il.rm_order_kg, il.rm_received_kg)::float AS kg, lo.po_no AS order_no
+        SELECT il.po_no AS po, il.section_key, coalesce(il.rm_order_kg, il.rm_received_kg)::float AS kg,
+          CASE WHEN btrim(coalesce(il.indent_raw, '')) <> '' THEN 'old indent ' || btrim(il.indent_raw) END AS order_no
         FROM lg_indent_line il
-        LEFT JOIN lg_planning_line pl ON pl.lg_row_id = il.planning_lg_row_id
-        LEFT JOIN lg_order lo ON lo.id = pl.lg_order_id
         WHERE il.po_no IS NOT NULL AND il.section_key IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM lg_row_flags f WHERE f.lg_row_id = il.planning_lg_row_id AND (f.excluded_reason IS NOT NULL OR f.duplicate_of IS NOT NULL))`),
       [],

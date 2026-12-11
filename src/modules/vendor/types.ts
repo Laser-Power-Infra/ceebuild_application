@@ -100,7 +100,7 @@ export interface VendorDetail extends VendorRow {
   partyTypes: string[];
   source: string | null;
   rateContracts: RateContractView[];
-  notices: { id: number; noticeNo: string; createdAt: string; status: string; decision: string | null; debitAmount: number | null; outcome: string | null; receiptNo: string; orderId: number }[];
+  notices: { id: number; noticeNo: string; createdAt: string; status: string; decision: string | null; debitAmount: number | null; outcome: string | null; receiptNo: string; /** Receipt's indent (rule 240 – no order on the supplier page). */ indentNo: string | null }[];
   money: boolean;
 }
 
