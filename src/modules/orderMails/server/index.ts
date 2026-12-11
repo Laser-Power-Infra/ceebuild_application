@@ -4,6 +4,7 @@ import { orderClientLabel } from '@/lib/orders/clientRef';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getMailThread, mailDbConfigured } from '@/lib/mailDb';
+import { isMcText } from '@/lib/orders/mfgClearance';
 import {
   addressesOf,
   categorize,
@@ -114,6 +115,9 @@ async function upsertOne(orderId: number, t: ArchiveThreadInput, reasons: string
     msgCount: d.msgCount ?? prev?.msgCount ?? null,
   };
   if (!prev) {
+    // Rule 244: a new thread whose subject names an MC ("MC RC26Y-020 …") may bring a new MC – the MCs before it.
+    const mcRel = isMcText(meta.subject) ? await import('@/modules/orders/server/mcRelease') : null;
+    const mcBefore = mcRel ? await mcRel.mcSnapshot(orderId) : null;
     await prisma.orderMailThread.create({
       data: {
         orderId,
@@ -127,6 +131,7 @@ async function upsertOne(orderId: number, t: ArchiveThreadInput, reasons: string
         createdByName: by,
       },
     });
+    mcRel?.mcArrivedLater(orderId, mcBefore, by ?? 'Order mail threads', 'MC named in an order mail thread');
     return 'inserted';
   }
   const why = [...new Set([...(prev.matchReason ?? '').split(',').filter(Boolean), ...reasons])].join(',');

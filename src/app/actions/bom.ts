@@ -56,7 +56,12 @@ export async function updatePieceAction(pieceId: unknown, field: unknown, value:
 }
 
 export async function confirmBomAction(uploadId: unknown, note: unknown) {
-  return write((user) => confirmBom(toId(uploadId, 'BOM'), String(note ?? ''), user), { roles: rolesWith('bom.validate') });
+  return write(async (user) => {
+    const r = await confirmBom(toId(uploadId, 'BOM'), String(note ?? ''), user);
+    // Rule 244: an MC of the order waiting for a ✓ Correct BOM – indent / production order re-tried (background).
+    (await import('@/modules/orders/server/mcRelease')).retryMcReleaseLater({ bomUploadId: r.id, why: 'BOM ✓ Correct' });
+    return r;
+  }, { roles: rolesWith('bom.validate') });
 }
 
 export async function reopenBomAction(uploadId: unknown) {

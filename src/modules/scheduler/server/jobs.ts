@@ -25,7 +25,13 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'wc-snapshot': async () => (await import('@/modules/tmpl/server/wc')).captureWcSnapshot(BY), // r3 template partials
   'production-triggers': async () => (await import('@/modules/satya/server/triggers')).runInspectionTriggers(BY),
   'approval-escalations': async () => (await import('@/modules/controls/server/approvalQueue')).runEscalations({ dryRun: false }),
-  'indent-auto-approve': async () => (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove(),
+  // Rule 244 (Puja 11-12-2026): after the lines are auto-approved, every MC still waiting for its indent / production
+  // order is re-tried through the gates (catches blockers cleared elsewhere – R96 approval, drawings, BOM confirm).
+  'indent-auto-approve': async () => {
+    const r = await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove();
+    const mc = await (await import('@/modules/orders/server/mcRelease')).retryMcRelease({ why: 'hourly re-try (indent auto-approve job)' }).catch((e: Error) => ({ error: e.message }));
+    return { ...r, mcRelease: mc };
+  },
   'vendor-reminders': async () => (await import('@/modules/vendor/server/notices')).runVendorReminders(),
   'wa-outbox': async () => {
     const r = await (await import('@/modules/stores/server/common')).flushOutbox(20);

@@ -129,6 +129,9 @@ export async function saveOrderMailStatus(p: { orderId?: unknown; threads?: unkn
   if (!Number.isInteger(orderId) || orderId <= 0) throw new UserError('orderId is missing.');
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true } });
   if (!order) throw new UserError('Order not found.');
+  // Rule 244: the order's MCs before this reading – an MC the mails now name is new (indent + production order released).
+  const { mcArrivedLater, mcSnapshot } = await import('./mcRelease');
+  const mcBefore = await mcSnapshot(orderId);
   const meta = { model: String(p.model ?? getGeminiLiteModel()).slice(0, 80), at: new Date().toISOString(), threads: Number(p.threads) || 0 };
   const status: OrderMailStatus = p.gemini ? normaliseMailStatus(parseGeminiAnswer<unknown>(Number(p.gemini.status) || 0, String(p.gemini.text ?? ''), 'order_mail_n8n', meta.model), meta) : normaliseMailStatus({}, meta);
   // Fingerprint of the threads read, so the next run skips the AI when no new mail came (not after a failed reading).
@@ -141,6 +144,7 @@ export async function saveOrderMailStatus(p: { orderId?: unknown; threads?: unkn
   // MC + approved drawing now in the mails: release a drawing / MC hold and continue BOM -> indent (Puja 05-12-2026).
   const { continueOrderJob } = await import('@/modules/poIntake/server/job');
   const job = await continueOrderJob(orderId, 'order mail check');
+  mcArrivedLater(orderId, mcBefore, 'Order mail check (n8n)', 'MC from the order mail check');
   return { orderId, saved: true, job: job ? job.status : null };
 }
 

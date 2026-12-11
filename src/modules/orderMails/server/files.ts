@@ -5,6 +5,8 @@ import { prisma } from '@/lib/prisma';
 import { numSetting } from '@/lib/orderExec/settings';
 import { execSettings } from '@/modules/orderExec/server/common';
 import { orderMcEntries } from '@/modules/orders/server/mfgClearance';
+import { isMcText } from '@/lib/orders/mfgClearance';
+import { recordedMcKeys } from '@/lib/orders/mcRelease';
 import { cmpRev, drawingKey, norm, parseDrawingFileName } from '@/lib/drawingmap/mapping';
 import { classifyMailFile, MAIL_FILE_KINDS, orderDocKindOf, type MailFileKind } from '@/lib/orders/mailSync';
 import { syncTableReady } from './sync';
@@ -99,7 +101,10 @@ export async function fileThreadAttachments(orderId: number, threadIds?: string[
       : sql`SELECT thread_id FROM order_mail_threads WHERE order_id = ${orderId} AND NOT removed AND (files_checked_at IS NULL OR last_date IS NULL OR last_date > files_checked_at)`,
   );
   if (!threads.length) return out;
-  const mcNos = ((await orderMcEntries([orderId]).catch(() => new Map())).get(orderId) ?? []).map((e: { mcNo: string | null }) => e.mcNo).filter((x: string | null): x is string => !!x);
+  const mcNow = (await orderMcEntries([orderId]).catch(() => null))?.get(orderId) ?? null;
+  const mcNos = (mcNow ?? []).map((e: { mcNo: string | null }) => e.mcNo).filter((x: string | null): x is string => !!x);
+  // Rule 244: the MCs before filing – an attachment filed as a new MC releases the indent + production order.
+  const mcBefore = mcNow ? recordedMcKeys(mcNow) : null;
   const done = new Set(
     (await prisma.$queryRaw<{ thread_id: string; file_name: string; status: string }[]>(sql`SELECT thread_id, file_name, status FROM order_mail_files WHERE order_id = ${orderId}`))
       .filter((r) => r.status !== 'FAILED')
@@ -200,6 +205,7 @@ export async function fileThreadAttachments(orderId: number, threadIds?: string[
     await import('@/modules/poIntake/server/job')
       .then(({ continueOrderJob }) => continueOrderJob(orderId, 'mail attachments filed'))
       .catch(() => undefined);
+    if (out.filed.some((f) => f.kind === 'MC' || isMcText(f.file))) (await import('@/modules/orders/server/mcRelease')).mcArrivedLater(orderId, mcBefore, by, 'MC filed from an order mail');
   }
   return out;
 }

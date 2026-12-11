@@ -385,7 +385,7 @@ export async function indentCheckFor(indentId: number): Promise<{ misses: Indent
   return { ...r, indentNo: ind.indentNo, orderId: ind.orderId };
 }
 
-export async function issueIndent(id: number, user: AuthUser, opts: { override?: string } = {}): Promise<{ id: number; metFromStock: string | null }> {
+export async function issueIndent(id: number, user: AuthUser, opts: { override?: string; skipPlan?: boolean } = {}): Promise<{ id: number; metFromStock: string | null }> {
   // Rule 237 (Puja 11-12-2026): the stock the draft would be met from is allocated by rule on Issue (never for a draft) –
   // after the cheap checks (no stock moves for a draft that cannot be issued), before R96 (which nets approved stock).
   const pre = await prisma.rmIndent.findUnique({ where: { id }, select: { orderId: true, status: true, kind: true, indentNo: true, bomUploadId: true } });
@@ -429,6 +429,8 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
     return { id };
   }, PLAN_TX);
   autoPartDrawingsOnEvent({ kind: 'INDENT_ISSUED', orderId }); // backlog 1.9: after the commit, in the background
+  // Rule 244 (new MC): the caller plans production itself right after (same planning, capped to the MC quantity).
+  if (opts.skipPlan) return { ...out, metFromStock: allocated || null };
   // Rule 237: the pieces met from stock (allocated stock, the indent's store bars reserved just now, received bars given
   // to the order) go on production planning – cutting jobs + cards, released only through the gates. Never fails the issue.
   const { planMetFromStock, planReportText } = await import('@/modules/production/server/metFromStock');

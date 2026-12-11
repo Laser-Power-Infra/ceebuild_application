@@ -353,6 +353,24 @@ export async function listActions(
         source: 'ERP indent',
       })),
     ),
+    // Rule 244 (Puja 11-12-2026): a new MC whose indent / production order is not released yet (gate reasons; the task
+    // is on Satya's My tasks and closes by itself once released).
+    safe('MC received – not released', warnings, async () => {
+      const rows = await prisma.adminTask.findMany({ where: { status: 'OPEN', source: { in: ['MC_INDENT_RELEASE', 'MC_PROD_RELEASE'] }, refTable: 'orders' }, select: { id: true, source: true, title: true, details: true, refId: true, assignedToName: true, createdAt: true } });
+      const po = new Map((await prisma.order.findMany({ where: { id: { in: rows.map((r) => r.refId!).filter(Boolean) } }, select: { id: true, poNumber: true } })).map((o) => [o.id, o.poNumber]));
+      return rows.map<Base>((r) => ({
+        key: `mcrel:${r.id}`,
+        orderId: r.refId,
+        order: po.get(r.refId!) ?? '–',
+        client: null,
+        action: r.source === 'MC_INDENT_RELEASE' ? 'MC received – release the indent (clear the gate)' : 'MC received – validate / release production cards',
+        detail: `${r.title} · owner ${r.assignedToName ?? 'Satya'}`,
+        due: ymd(r.createdAt),
+        href: r.source === 'MC_INDENT_RELEASE' ? orderHref(r.refId!, 'indent') : '/factory/production-plan',
+        button: 'Open',
+        source: 'MC received',
+      }));
+    }),
     // Production card lines on hold (missing approved drawing / route): override from Puja.
     safe('Production card holds', warnings, async () => {
       const rows = await prisma.$queryRaw<{ id: number; card_no: string; order_id: number; po: string; mark_no: string; route_hold: string; card_date: Date }[]>(sql`

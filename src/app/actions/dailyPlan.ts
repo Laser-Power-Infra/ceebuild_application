@@ -100,6 +100,8 @@ export async function validateCardAction(cardId: unknown, undo?: unknown, note?:
       if (undo === true) return r;
       // Rule 237: a met-from-stock plan is released through the normal release path once every gate passes (never overridden).
       const released = await (await import('@/modules/production/server/metFromStock')).releaseAfterValidation(id).catch(() => null);
+      // Rule 244: an MC waiting for these cards – production order state re-tried (background).
+      (await import('@/modules/orders/server/mcRelease')).retryMcReleaseLater({ cardId: id, why: 'card validated by Satya' });
       return { ...r, released };
     },
     { roles: rolesWith('production.edit'), fallback: 'Could not validate the card' },

@@ -12,7 +12,7 @@ import { offerAutoSendOn } from '@/modules/offer/server/send';
 import { ApprovedNotSentPanel } from '@/modules/enquiry/ui/OfferQueuePanels';
 
 /** admin_tasks sources that are factory to-dos without a login (shown to Factory / Admin). */
-const FACTORY_TASK_SOURCES = ['AIL1340_COUNT', 'BOM_VALIDATE', 'PART_DRAWING_VALIDATE', 'ASSEMBLY_DRAWING_VALIDATE'] as const;
+const FACTORY_TASK_SOURCES = ['AIL1340_COUNT', 'BOM_VALIDATE', 'PART_DRAWING_VALIDATE', 'ASSEMBLY_DRAWING_VALIDATE', 'MC_INDENT_RELEASE', 'MC_PROD_RELEASE'] as const;
 
 /**
  * Where a to-do task is done: the order's BOM tab for a BOM task, the order's part drawings to validate for a part
@@ -22,6 +22,9 @@ const FACTORY_TASK_SOURCES = ['AIL1340_COUNT', 'BOM_VALIDATE', 'PART_DRAWING_VAL
 function taskHref(t: { refTable: string | null; refId: number | null; source: string | null }): string | null {
   if (t.refTable === 'orders' && t.refId && t.source === 'PART_DRAWING_VALIDATE') return `/factory/drawing-validation?order=${t.refId}`;
   if (t.refTable === 'orders' && t.refId && t.source === 'ASSEMBLY_DRAWING_VALIDATE') return `/orders/${t.refId}?tab=mapping`;
+  // Rule 244 (new MC): indent not released = the order's RM Indent tab; production order waiting = the cards to validate.
+  if (t.refTable === 'orders' && t.refId && t.source === 'MC_INDENT_RELEASE') return `/orders/${t.refId}?tab=indent`;
+  if (t.source === 'MC_PROD_RELEASE') return '/factory/production-plan';
   if (t.refTable === 'orders' && t.refId) return t.source === 'BOM_VALIDATE' ? `/orders/${t.refId}?tab=bom` : `/orders/${t.refId}`;
   if (t.refTable === 'rm_receipt_lots') return '/factory/rm-inward?tab=receipts';
   return null;
