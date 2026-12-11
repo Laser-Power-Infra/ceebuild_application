@@ -180,7 +180,8 @@ export async function runLccR2(ctx: JobCtx): Promise<JobReport> {
     const fileName = a.file ?? `CB_${DOCKET}_PD_R2_changes_templates.pdf`;
     const key = `drawing-files/order-${order.id}/${tag}${a.key}_${fileName}`;
     await putObject(key, bytes, 'application/pdf');
-    await saveDrawingFile({ kind: 'ASSEMBLY', orderId: order.id, approvedDrawingId: null, drawingNo: a.drawingNo, basisDrawingNo: 'CV-23-2/7-2026', revision: '2', sheet: null, marks: [], fileName, s3Key: key, mimeType: 'application/pdf', sizeBytes: bytes.length, source: 'UPLOAD', orderDocumentId: null }, authUser);
+    // Stored as kind ASSEMBLY (run #98 applied 11-12-2026); the file Kind union does not list it.
+    await saveDrawingFile({ kind: 'ASSEMBLY' as never, orderId: order.id, approvedDrawingId: null, drawingNo: a.drawingNo, basisDrawingNo: 'CV-23-2/7-2026', revision: '2', sheet: null, marks: [], fileName, s3Key: key, mimeType: 'application/pdf', sizeBytes: bytes.length, source: 'UPLOAD', orderDocumentId: null }, authUser);
   }
   summary.push({ item: 'Drawings filed', value: `${filed} part drawings + ${asm.length} assembly drawings` });
 
