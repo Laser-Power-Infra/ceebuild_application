@@ -153,6 +153,8 @@ export function HourlyEntryPage({
     if (e?.status === 'RUNNING') return <button type="button" onClick={() => open(m, s.hour)} className={`${base} bg-emerald-100 text-emerald-800`}>{e.pieces ? `${e.pieces} pcs` : 'Running'}</button>;
     if (e) return <button type="button" title={e.reasonText ?? ''} onClick={() => open(m, s.hour)} className={`${base} bg-amber-100 text-amber-900`}>Idle · {grid?.reasons.find((r) => r.code === e.idleReason)?.label.split(' ')[0] ?? e.idleReason}</button>;
     if (s.due) return <button type="button" onClick={() => open(m, s.hour)} className={`${base} bg-rose-100 text-rose-700`}>Missing</button>;
+    // The server refuses an hour that has not started yet: shown greyed, not clickable.
+    if (grid && date === grid.today && grid.nowHour !== null && grid.nowHour !== undefined && s.hour > grid.nowHour) return <span title="Hour not started yet – enter it once the hour begins" className={`${base} inline-flex cursor-not-allowed items-center justify-center bg-slate-50 text-slate-300`}>later</span>;
     return <button type="button" onClick={() => open(m, s.hour)} className={`${base} border border-dashed border-slate-200 text-slate-400`}>–</button>;
   };
 

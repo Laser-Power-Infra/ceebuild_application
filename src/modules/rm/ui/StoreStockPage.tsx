@@ -15,7 +15,7 @@ const EMPTY = { section: '', lengthMm: '', qty: '', kind: 'OFFCUT', forPieceLeng
  * Rev 2 §10: store stock used before new bars are ordered. A new indent plan takes the active rows of
  * its sections (OFFCUT USED sheet of the Excel indent); the rows are deducted when the indent is issued.
  */
-export function StoreStockPage({ canEdit, initial }: { canEdit: boolean; initial?: Awaited<ReturnType<typeof listStoreStockAction>> }) {
+export function StoreStockPage({ canEdit, admin = false, initial }: { canEdit: boolean; admin?: boolean; initial?: Awaited<ReturnType<typeof listStoreStockAction>> }) {
   const [data, setData] = useState<StoreStockList | null>(okOr(initial, null));
   const rows = data?.rows ?? null;
   const [form, setForm] = useState<typeof EMPTY & { id?: number }>(EMPTY);
@@ -128,7 +128,7 @@ export function StoreStockPage({ canEdit, initial }: { canEdit: boolean; initial
                 <td className={td}>{r.note ?? '–'}</td>
                 <td className={td}>
                   {r.active ? <Badge tone="green">In store</Badge> : <Badge tone="slate">Used / off</Badge>}
-                  {r.nablFlag && <div className="mt-1"><span className="whitespace-nowrap rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">NABL TEST TO BE ARRANGED</span></div>}
+                  {r.nablFlag && <div className="mt-1"><span className="whitespace-nowrap rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">NABL TEST TO BE ARRANGED</span><div className="text-[11px] text-amber-900">No traceable mill TC – <a className="font-semibold text-blue-700 underline" href={`/quality/tc?view=store#lot-${r.id}`}>upload the NABL report on this lot →</a></div></div>}
                   {r.notToCut && <div className="mt-1"><Badge tone="red">Not to be cut</Badge><div className="text-[11px] text-rose-800">{r.notToCut}</div></div>}
                   {r.reservedIndentNo && <div className="text-[11px] text-slate-700">last used: {r.reservedLabel ?? r.reservedIndentNo}</div>}
                 </td>
@@ -143,9 +143,16 @@ export function StoreStockPage({ canEdit, initial }: { canEdit: boolean; initial
                       >
                         Edit
                       </button>
-                      <button className="text-xs text-blue-800 hover:underline" onClick={() => void toggle(r.id, !r.active)}>
-                        {r.active ? 'Take off' : 'Put back'}
-                      </button>
+                      {/* Only Admin takes stock off; the factory marks scrap / not available and HO approves (storeStock.ts). */}
+                      {r.active && !admin ? (
+                        <a href="/receive?home=stock&stage=out" className="text-xs text-blue-800 hover:underline" title="Only Admin takes stock off – mark it scrap / not available, Head Office approves">
+                          Mark scrap / not available →
+                        </a>
+                      ) : (
+                        <button className="text-xs text-blue-800 hover:underline" onClick={() => void toggle(r.id, !r.active)}>
+                          {r.active ? 'Take off' : 'Put back'}
+                        </button>
+                      )}
                     </div>
                   )}
                   <EntryDeleteCell kind="STORE_STOCK" id={r.id} st={del.states?.rows[r.id]} ready={del.states?.ready ?? true} label={`${r.section} ${r.lengthMm} mm × ${r.qty}`} refresh={() => (load(), del.reload())} />

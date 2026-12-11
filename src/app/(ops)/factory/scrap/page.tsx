@@ -162,7 +162,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
             </div>
             <input name="date" type="date" defaultValue={todayIst()} className={field} required />
             <input name="buyer" placeholder="Buyer" className={`${field} w-40`} required />
-            <input name="kg" type="number" step="0.001" placeholder="kg" className={`${field} w-24`} required />
+            <input name="kg" type="number" step="0.001" max={y.yardKg} placeholder={`kg (≤ ${kg(y.yardKg)})`} title="Sale cannot exceed the scrap booked in the yard – book older cuts first" className={`${field} w-28`} required />
             {money && <input name="rate" type="number" step="0.01" placeholder="Rs/kg" className={`${field} w-24`} />}
             <input name="challanNo" placeholder="Challan" className={`${field} w-28`} />
             <input name="weighbridgeSlip" placeholder="Weighbridge slip" className={`${field} w-32`} />

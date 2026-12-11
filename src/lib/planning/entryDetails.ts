@@ -62,12 +62,18 @@ export const labourLabel = (labourBy: string | null | undefined, contractor?: st
  * Date (default today, back-entry allowed up to `maxBackDays`, never in the future), shift A / B / C,
  * operator name, material source. Throws Error with the message to show.
  */
-export function parseEntryHeader(i: Record<string, unknown>, today: string, maxBackDays = 60): EntryHeader {
+/** Earliest production date an entry may carry (`min` of the date box, so the 60-day refusal shows before Save). */
+export const ENTRY_MAX_BACK_DAYS = 60;
+export function entryMinDate(today: string, maxBackDays = ENTRY_MAX_BACK_DAYS): string {
+  return new Date(Date.parse(today) - maxBackDays * 86_400_000).toISOString().slice(0, 10);
+}
+
+export function parseEntryHeader(i: Record<string, unknown>, today: string, maxBackDays = ENTRY_MAX_BACK_DAYS): EntryHeader {
   const raw = typeof i.date === 'string' && i.date.trim() ? i.date.trim() : today;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(raw))) throw new Error('Invalid production date.');
   if (raw > today) throw new Error('Production date cannot be in the future.');
   const back = (Date.parse(today) - Date.parse(raw)) / 86_400_000;
-  if (back > maxBackDays) throw new Error(`Production date more than ${maxBackDays} days back – ask Puja.`);
+  if (back > maxBackDays) throw new Error(`Production date more than ${maxBackDays} days back – send it as a late entry request (Stage entry › Late entry, with proof).`);
   const shift = String(i.shift ?? 'A').trim().toUpperCase() || 'A';
   if (!(SHIFT_CODES as readonly string[]).includes(shift)) throw new Error('Shift must be A, B or C.');
   const operatorName = String(i.operatorName ?? '').trim().replace(/\s+/g, ' ').slice(0, 100) || null;

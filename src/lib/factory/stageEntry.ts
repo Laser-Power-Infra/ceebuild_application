@@ -48,6 +48,14 @@ export function pickStage(key: string | null | undefined): EntryStage {
   return ENTRY_STAGES.find((s) => s.key === key && !s.href) ?? ENTRY_STAGES[0];
 }
 
+/** Link of the stage that books plan-card operation `op` (PUNCHING -> Holing / punching), else the Stage entry screen. */
+export function stageHrefOfOp(op: string | null | undefined): string {
+  // `op` is an operation key (PUNCHING) or its label (Punching / Cutting).
+  const k = String(op ?? '').trim().toUpperCase();
+  const s = ENTRY_STAGES.find((x) => x.ops.includes(k) || x.en.toUpperCase() === k);
+  return s ? stageHref(s) : STAGE_ENTRY_HREF;
+}
+
 /** Stages entered lot by lot on the Stage entry screen (with plan-card operations). */
 export const LOT_STAGES = ENTRY_STAGES.filter((s) => s.ops.length > 0);
 

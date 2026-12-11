@@ -1,3 +1,4 @@
+import { entryMinDate } from '@/lib/planning/entryDetails';
 import type { EntryLine } from '@/modules/production/dailyPlanTypes';
 import { BomChip } from '@/components/BomChip';
 import { saveCardEntryForm } from '@/app/actions/stores';
@@ -7,6 +8,8 @@ import { sortRows } from '@/lib/factory/stageSort';
 import type { CheckLine } from '@/lib/qa/limits';
 import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 import { LineEntryList, type UndoCtx } from './LineEntryList';
+import { stageHrefOfOp } from '@/lib/factory/stageEntry';
+import Link from 'next/link';
 
 /**
  * Later stages (holing / punching, notching, bending, welding, marking …) after cutting (backlog 3.4, Puja 08/09-12-2026):
@@ -110,7 +113,7 @@ export function LineItemTable({
                   <td style={cell} className="small muted">
                     {l.cardNo}
                   </td>
-                  <td style={cell}>{finished ? <b style={{ color: '#15803d' }}>Done ✓</b> : can ? <span className="small muted">▼ below</span> : <span className="small muted">waiting</span>}</td>
+                  <td style={cell}>{finished ? <b style={{ color: '#15803d' }}>Done ✓</b> : can ? <span className="small muted">▼ below</span> : <Waiting line={l} canEntry={canEntry} />}</td>
                 </tr>,
                 can ? (
                   <tr key={`e${l.cardLineId}-${l.operation}`}>
@@ -160,7 +163,7 @@ export function LineItemTable({
                             <label className="small">
                               Date
                               <br />
-                              <input name="date" type="date" defaultValue={today} max={today} style={box} />
+                              <input name="date" type="date" defaultValue={today} max={today} min={entryMinDate(today)} title="Back-entry up to 60 days – older: Stage entry › Late entry (with proof, Puja approves)" style={box} />
                             </label>
                             <label className="small">
                               Shift
@@ -330,5 +333,27 @@ function Route({ line }: { line: EntryLine }) {
       ))}
       {line.routeSource && line.routeSource !== 'DRAWING' ? <span className="muted"> ({line.routeSource === 'EDITED' ? 'edited' : line.routeSource === 'REGISTER' ? 'register' : 'cutting only – no route on record'})</span> : null}
     </div>
+  );
+}
+
+/** Why a line cannot be entered yet and where that is cleared (factory block reasons, 11-12-2026). */
+function Waiting({ line: l, canEntry }: { line: EntryLine; canEntry: boolean }) {
+  const lnk = { color: '#1d4ed8', textDecoration: 'underline', fontWeight: 600 } as const;
+  if (l.ready > 0 && !canEntry) return <span className="small muted">view only – Factory enters</span>;
+  // Threading etc. at G.M. Dalui: later stages take only pieces back from the party and checked.
+  if (l.outside && !l.isCut) {
+    return (
+      <span className="small" style={{ color: '#6d28d9' }}>
+        At outside job work ({l.outside.label}){l.outside.cards.length ? ` · card ${l.outside.cards.join(', ')}` : ' · no card yet'} · {l.outside.cleared} back &amp; {l.outside.checkLabel.toLowerCase()}
+        <br />
+        <Link href="/production/outside" style={lnk}>Outside job work →</Link>
+      </span>
+    );
+  }
+  return (
+    <span className="small muted">
+      waiting{l.prevOp ? ' for ' : ''}
+      {l.prevOp ? <Link href={stageHrefOfOp(l.prevOp)} style={lnk}>{l.prevOp.toLowerCase()} →</Link> : null}
+    </span>
   );
 }

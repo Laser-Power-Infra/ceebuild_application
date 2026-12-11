@@ -128,6 +128,8 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
             <input className={`${field} w-36`} placeholder="Vehicle no. (optional)" value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} />
             <input className={field} placeholder="Remarks" value={h.remarks} onChange={(e) => setH({ ...h, remarks: e.target.value })} />
           </div>
+          {/* Non-Admin lists only galvanisers with a GI rate contract (galvOptionSplit) – say so instead of a silent gap. */}
+          <p className="text-[11px] text-slate-500">Only galvanisers with a galvanising rate contract are listed. Galvaniser missing? Its rate contract is added on the vendor master (Purchase / Admin: Vendors › vendor › Rate contracts).</p>
           <KantaSlips stage="GALV_OUT" moveKey={moveKey} onChange={setMv} />
           {pv && <OutWeights pv={pv} basis={basis} setBasis={setBasis} />}
           <div className="flex flex-wrap items-center gap-2">

@@ -62,7 +62,7 @@ const LOG_COLS: TColumn[] = [
   { key: 'message', label: 'Message', filter: false },
 ];
 
-export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: { mt: number; orders: number; kg: number } | null }) {
+export function SummaryPage({ data, startNow, approvalsHref = null }: { data: SummaryData; startNow?: { mt: number; orders: number; kg: number } | null; approvalsHref?: string | null }) {
   const router = useRouter();
   const [group, setGroup] = useState<StockGroup | null>(null);
   const [party, setParty] = useState<string | null>(null);
@@ -156,7 +156,7 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
           </button>
         )}
         {data.canEdit && r.stockSource && r.sourceId !== null && (r.scrapRequestId ? (
-          <span className="text-[11px] text-amber-800">Scrap request #{r.scrapRequestId} with Puja</span>
+          <span className="text-[11px] text-amber-800">Scrap request #{r.scrapRequestId} with Puja{approvalsHref ? <> – <a className="font-semibold text-blue-700 underline" href={approvalsHref}>Approvals →</a></> : null}</span>
         ) : r.keyway ? (
           <span className="text-[11px] text-slate-500" title="Square bar pieces are never scrap">Keyway bin (G.M. Dalui)</span>
         ) : (
@@ -242,7 +242,7 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
       {data.settingsPending.length > 0 && (
         <p className="text-xs text-amber-700">
           Interim settings pending Puja&apos;s confirmation: {data.settingsPending.join(' · ')}. &quot;Ready&quot; = {data.readyDefinition === 'GALVANISED' ? 'back from the galvaniser' : 'galvanised and post-galvanising checks passed'}
-          {money ? `; stock valued at ${data.valuation === 'RM_RATE' ? 'RM purchase rate only' : 'RM rate + processing cost to date'}` : ''}.
+          {money ? `; stock valued at ${data.valuation === 'RM_RATE' ? 'RM purchase rate only' : 'RM rate + processing cost to date'}` : ''}. <a className="font-semibold text-blue-700 underline" href="/admin/interim-values">Interim values (Admin) →</a>
         </p>
       )}
       {data.cutAged.rows > 0 && (

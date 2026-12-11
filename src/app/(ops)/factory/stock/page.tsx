@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { BomChip } from '@/components/BomChip';
 import { currentRole } from '@/lib/useCanEdit';
@@ -19,6 +20,7 @@ import { tr } from '@/lib/ui/hub';
 import { mt } from '@/lib/ui/format';
 import { FilterHead } from '@/components/hub/FilterHead';
 import { Screen, PageHead, Card, Chip, Tbl, Lnk } from '@/components/hub/ui';
+import { fixHref } from '@/lib/ui/fixHref';
 import { STOCK_FILTERS, STOCK_PAGE, rowsOfFilter, stockFilterHref, stockFilterOf, stockTotals } from '@/lib/factory/stockFilter';
 
 export const metadata = { title: 'Stock · Ceebuild' };
@@ -53,6 +55,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   const cutIds = list.slice(0, 300).filter((r) => r.key.startsWith('CUTPIECE|') && r.sourceId).map((r) => r.sourceId!);
   const refs = storeIds.length || cutIds.length ? await stockRowRefs(storeIds, cutIds).catch(() => null) : null;
   const refsOf = (r: SectionListRow) => (r.sourceId ? (refs?.get(`${r.key.startsWith('STORE|') ? 'STORE' : 'CUTPIECE'}|${r.sourceId}`) ?? []) : []);
+  const approvalsHref = fixHref(role, '/approvals');
   const delCell = (r: SectionListRow) =>
     delStates && r.key.startsWith('STORE|') && r.sourceId ? (
       <EntryDeleteCell kind="STORE_STOCK" id={r.sourceId} st={delStates.rows[r.sourceId]} ready={delStates.ready} label={`${r.section} ${r.lengthMm ?? ''} mm × ${r.pcs}`} />
@@ -63,12 +66,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
     return d ? <span className="flex flex-col gap-1">{a}{d}</span> : a;
   };
   const baseAction = (r: SectionListRow) => {
-    if (r.hold) return <Chip s="red">{r.hold}</Chip>;
+    // Where each hold is cleared: not-to-be-cut = Edit on the store rows; the rest are approvals (Puja / Admin).
+    if (r.hold) {
+      const href = /not to be cut/i.test(r.hold) ? fixHref(role, '/factory/stock?f=store') : approvalsHref;
+      return <span className="flex flex-col gap-1"><Chip s="red">{r.hold}</Chip>{href ? <Lnk href={href}>{/not to be cut/i.test(r.hold) ? 'Edit store row →' : 'Approvals →'}</Lnk> : <span className="muted">with Puja / Admin</span>}</span>;
+    }
     const assign = r.key.startsWith('STORE|') && r.sourceId ? <Lnk href={`/stock/assign?id=${r.sourceId}`}>{tr(lang, 'Assign to order', 'ऑर्डर पर दें')}</Lnk> : null;
     // Store bars reserved to an order (Puja 09-12-2026): reassign to another order goes through Puja's approval.
     if (r.group === 'UNCUT_ASSIGNED' && r.key.startsWith('STORE|') && r.sourceId) return <span className="flex flex-col gap-1"><span className="muted">{r.status}</span><Lnk href={`/stock/assign?id=${r.sourceId}`}>{tr(lang, 'Reassign (Puja approves)', 'दूसरे ऑर्डर पर (पूजा जी)')}</Lnk></span>;
     if (r.group === 'UNCUT_FREE') return <span className="flex gap-3">{assign}<Lnk href="/production/plan">{tr(lang, "Add to today's cutting", 'आज की कटिंग में')}</Lnk></span>;
-    if (r.group === 'CUT_NOT_ASSIGNED') return r.scrapRequestId ? <Chip s="amber">{tr(lang, 'Scrap – with Puja', 'स्क्रैप – पूजा जी')}</Chip> : <span className="flex gap-3">{assign}<Lnk href="/receive?home=stock&stage=out">{tr(lang, 'Scrap', 'स्क्रैप')}</Lnk></span>;
+    if (r.group === 'CUT_NOT_ASSIGNED') return r.scrapRequestId ? <span className="flex flex-col gap-1"><Chip s="amber">{tr(lang, 'Scrap – with Puja', 'स्क्रैप – पूजा जी')} #{r.scrapRequestId}</Chip>{approvalsHref && <Lnk href={approvalsHref}>Approvals →</Lnk>}</span> : <span className="flex gap-3">{assign}<Lnk href="/receive?home=stock&stage=out">{tr(lang, 'Scrap', 'स्क्रैप')}</Lnk></span>;
     if (r.divertiblePcs > 0 && r.canGoTo.length) return <Lnk href={`/factory/summary?order=${r.orderId ?? ''}`}>{tr(lang, 'Reassign (Puja approves)', 'दूसरे ऑर्डर पर (पूजा जी)')}</Lnk>;
     return <span className="muted">{r.status}</span>;
   };
@@ -91,7 +98,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
 
   return (
     <Screen>
-      <PageHead eyebrow={tr(lang, 'Factory · Stock', 'फैक्ट्री · स्टॉक')} title={tr(lang, 'Stock', 'स्टॉक')} action={<Link className="secondary" href="/stock/assign?auto=1">{tr(lang, 'Auto-assign free stock', 'फ्री स्टॉक ऑटो-असाइन')}</Link>} />
+      <PageHead eyebrow={tr(lang, 'Factory · Stock', 'फैक्ट्री · स्टॉक')} title={tr(lang, 'Stock', 'स्टॉक')} action={<span className="flex gap-2"><Link className="secondary" href="/stock/assign?auto=1">{tr(lang, 'Auto-assign free stock', 'फ्री स्टॉक ऑटो-असाइन')}</Link><Link className="secondary" href="/factory/stock/deleted">{tr(lang, 'Deleted entries', 'हटाई गई एंट्री')}</Link></span>} />
       <Msg msg={sp.msg} />
       {pop && <StorePopups sections={pop.sections} lines={pop.lines} back={back} />}
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(170px,1fr))', gap: 10, marginBottom: 14 }}>
@@ -104,7 +111,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
           <div className="flex flex-col gap-2 pt-2">
             <StockPending />
           </div>
-          <StoreStockPage canEdit={can(role, 'stock.edit')} initial={await listStoreStockAction()} />
+          <StoreStockPage canEdit={can(role, 'stock.edit')} admin={isAdminRole(role)} initial={await listStoreStockAction()} />
         </Card>
       ) : (
         <Card id="stock-list" title={`${sel ? tr(lang, sel.en, sel.hi) : tr(lang, 'All stock', 'पूरा स्टॉक')} · ${mt(tot.kg)}`} icon="stock">

@@ -68,7 +68,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
                 <button className="h-11 rounded bg-blue-600 px-4 font-semibold text-white">Receive →</button>
               </form>
             ) : (
-              <p className="mt-2 text-xs text-amber-700">No IN challan from this galvaniser yet – enter the IN challan in the order&apos;s galvanising register first.</p>
+              <p className="mt-2 text-xs text-amber-700">No IN challan from this galvaniser yet – enter the IN challan in the order&apos;s galvanising register first. <a href="/factory/galvanising" className="font-semibold text-blue-700 underline">Galvanising OUT / IN →</a></p>
             )}
           </li>
         ))}

@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS', 'ENTRY_DELETE', 'FIRST_OFF_BLANK', 'CUTTING_REVIEW'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS', 'ENTRY_DELETE', 'FIRST_OFF_BLANK', 'CUTTING_REVIEW', 'LATE_ENTRY', 'SUPPLY_RELEASE', 'ENTRY_RESTORE'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -38,6 +38,10 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   FIRST_OFF_BLANK: 'First-off sample: blank length for the batch',
   // Backlog 3.7 (Puja 08-12-2026): the 6 am cutting review proposes, Puja decides – remnant fill / drawing-tolerance fill per card.
   CUTTING_REVIEW: '6 am cutting review: remnant / drawing-tolerance fill',
+  // Exceptions to clear (management 11-12-2026): the resolution paths of blocks that had no screen.
+  LATE_ENTRY: 'Late production entry (older than 60 days, with proof)',
+  SUPPLY_RELEASE: 'Release held (DISCLAIMER) lines – client confirmation',
+  ENTRY_RESTORE: 'Restore a deleted stock entry',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -50,7 +54,7 @@ const txt = (v: unknown) => String(v ?? '').trim();
 
 /** Problem with a request's payload, or null. Every type that changes an order needs orderId. */
 export function payloadProblem(type: RequestType, p: P, orderId: number | null): string | null {
-  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD' && type !== 'INSTRUMENT_CALIBRATION' && type !== 'INSTRUMENT_SPEC' && type !== 'STOCK_SCRAP' && type !== 'ENTRY_MAPPING' && type !== 'PLAN_EXTRA_ORDERS' && type !== 'ENTRY_DELETE' && type !== 'CUTTING_REVIEW';
+  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD' && type !== 'INSTRUMENT_CALIBRATION' && type !== 'INSTRUMENT_SPEC' && type !== 'STOCK_SCRAP' && type !== 'ENTRY_MAPPING' && type !== 'PLAN_EXTRA_ORDERS' && type !== 'ENTRY_DELETE' && type !== 'CUTTING_REVIEW' && type !== 'ENTRY_RESTORE';
   if (needOrder && !orderId) return 'The order is missing.';
   switch (type) {
     case 'LOT_DECISION':
@@ -129,6 +133,19 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
       if (p.kind === 'REMNANT_FILL' && (!Array.isArray(p.changes) || !p.changes.length)) return 'No piece to add.';
       if (p.kind === 'TOLERANCE_FILL' && (!Array.isArray(p.tolerance) || !p.tolerance.length)) return 'No mark to lengthen.';
       return null;
+    case 'LATE_ENTRY':
+      if (!posInt(p.cardLineId) || !txt(p.operation) || !posInt(p.qty) || !txt(p.date)) return 'The card line, operation, pieces and date are missing.';
+      if (!txt(p.proofKey)) return 'Attach the proof (kanta slip / challan / invoice).';
+      return null;
+    case 'SUPPLY_RELEASE': {
+      const lines = Array.isArray(p.lines) ? (p.lines as P[]) : [];
+      if (!lines.length || lines.some((l) => !posInt(l.pieceId) || !(Number(l.qty) > 0))) return 'Pick the held lines and the qty released.';
+      if (!txt(p.confirmRef) && !txt(p.fileKey) && !txt(p.mailThread)) return "Record the client's confirmation: upload it or link the mail thread.";
+      return null;
+    }
+    case 'ENTRY_RESTORE':
+      if (!posInt(p.deleteId) || !posInt(p.refId)) return 'The deleted entry is missing.';
+      return null;
   }
 }
 
@@ -182,6 +199,14 @@ export function requestSummary(type: RequestType, p: P): string {
     }
     case 'FIRST_OFF_BLANK':
       return `${txt(p.markNo)}: first-off sample blank ${txt(p.blankMm)} mm (BOM ${txt(p.bomLengthMm) || '–'} mm) by ${txt(p.sampleBy) || 'factory'} – approve = cut length for the batch`.slice(0, 300);
+    case 'LATE_ENTRY':
+      return `${txt(p.cardNo)} · ${txt(p.poNumber)} ${txt(p.markNo)} · ${txt(p.operation).toLowerCase()} ${txt(p.qty)} pcs on ${txt(p.date)} – proof: ${txt(p.proofKind).replace('_', ' ').toLowerCase()}`.slice(0, 300);
+    case 'SUPPLY_RELEASE': {
+      const lines = Array.isArray(p.lines) ? (p.lines as P[]) : [];
+      return `Release ${lines.map((l) => `${txt(l.markNo)} ${txt(l.qty)}${l.of ? `/${txt(l.of)}` : ''}`).slice(0, 4).join(', ')}${lines.length > 4 ? ' …' : ''} – client: ${txt(p.confirmRef) || (txt(p.mailThread) ? 'mail thread' : 'upload')}`.slice(0, 300);
+    }
+    case 'ENTRY_RESTORE':
+      return `Restore stock #${txt(p.refId)} – ${txt(p.details)}`.slice(0, 300);
     case 'ENTRY_DELETE':
       return `Delete #${txt(p.refId)} – ${txt(p.details)} · ${txt(p.uses) || 'not used anywhere (checked at request)'}`.slice(0, 300);
     case 'CUTTING_REVIEW': {

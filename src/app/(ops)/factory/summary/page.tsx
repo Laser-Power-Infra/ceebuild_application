@@ -8,6 +8,7 @@ import { SatyaTabs } from '@/modules/satya/ui/SatyaTabs';
 import { SummaryPage } from '@/modules/satya/ui/SummaryPage';
 import { TemplateHeader } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
+import { fixHref } from '@/lib/ui/fixHref';
 
 export const metadata = { title: 'Factory Summary · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -26,7 +27,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
     <div className="space-y-4 p-3 sm:p-4">
       <SatyaTabs active="summary" orderId={orderId} orderLabel={order?.poNumber ?? null} />
       <TemplateHeader screen={S.id} title={S.title} sub="Stock tile tree → section list · order progress · inspection triggers" help={S.help} />
-      <SummaryPage data={data} startNow={startNow} />
+      <SummaryPage data={data} startNow={startNow} approvalsHref={fixHref(role, '/approvals')} />
     </div>
   );
 }

@@ -37,10 +37,12 @@ import { approvalQueue } from '@/modules/drawingmap/server/validation';
 import { productionEntryLog } from '@/modules/production/server/entryList';
 import { deleteTrialReceiptForm, editReceiptLotForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
+import { fixHref } from '@/lib/ui/fixHref';
+import { isSquareBar } from '@/lib/outsideJob/rules';
 import { PrintSectionButton } from '@/components/hub/PrintSectionButton';
 import { FOUND_STAGES } from '@/lib/stores/foundStock';
 import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
-import { ENTRY_STAGES, MAINTENANCE_HREF, emptyStageHelp, pickStage } from '@/lib/factory/stageEntry';
+import { ENTRY_STAGES, MAINTENANCE_HREF, emptyStageHelp, pickStage, stageHrefOfOp } from '@/lib/factory/stageEntry';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
 import { CardEntryTable } from '@/modules/factory/ui/CardEntryTable';
 import { LineItemTable } from '@/modules/factory/ui/LineItemTable';
@@ -82,6 +84,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const mgmt = hubRole !== 'production';
   const isAdmin = isAdminRole(user?.role);
   const myRole = await currentRole();
+  const approvalsHref = fixHref(myRole, '/approvals');
   const edit = can(myRole, 'receipt.edit');
   // Production entries: shop floor only, never at office level (user 05-12-2026).
   const canEntry = can(myRole, 'productionEntry.edit');
@@ -595,10 +598,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               ) : (
                 <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} tests={stageTestLines} undo={undoCtx} msg={sp.msg ?? null} openLine={sp.ln ?? null} />
               )}
+              <p className="small muted" style={{ margin: '6px 0 0' }}>{tr(lang, 'Work older than 60 days?', '60 दिन से पुराना काम?')} <Lnk href="/production/late-entry">{tr(lang, 'Late entry with proof – Puja approves →', 'लेट एंट्री (प्रूफ के साथ) →')}</Lnk></p>
               {sCards.machines.length > 0 && (
                 <p className="small" style={{ margin: '6px 0 0' }}>{tr(lang, 'Job card per machine (print):', 'मशीन जॉब कार्ड (प्रिंट):')} {sCards.machines.map((m) => <Link key={m.id} className="lnk" style={{ marginRight: 10 }} href={`/machine-card?m=${m.id}`} target="_blank">{m.code}</Link>)}</p>
               )}
-              {sCards.machines.length === 0 && <p className="small" style={{ color: 'var(--bad)', margin: '6px 0 0' }}>{tr(lang, 'No working machine for this stage in the machine master – add one so cards get a machine.', 'इस स्टेज की कोई मशीन मास्टर में नहीं।')}</p>}
+              {sCards.machines.length === 0 && <p className="small" style={{ color: 'var(--bad)', margin: '6px 0 0' }}>{tr(lang, 'No working machine for this stage in the machine master – add one so cards get a machine.', 'इस स्टेज की कोई मशीन मास्टर में नहीं।')} {fixHref(myRole, '/admin/machines') ? <Lnk href="/admin/machines">{tr(lang, 'Machine master →', 'मशीन मास्टर →')}</Lnk> : tr(lang, '(Admin)', '(Admin)')}</p>}
             </Card>
           )}
           {stage.view === 'galvReady' && (
@@ -688,7 +692,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                     <button className={btn}>{tr(lang, 'Save', 'सेव')}</button>
                   </form>
                 ) : (
-                  <span key="f" className="small muted">{l.prevOp ? tr(lang, `waiting for ${l.prevOp}`, `${l.prevOp} बाकी`) : '–'}</span>
+                  l.outside && !l.isCut ? (
+                    <span key="f" className="small" style={{ color: '#6d28d9' }}>{tr(lang, `At outside job work (${l.outside.label}) · ${l.outside.cleared} back & checked`, `बाहर जॉब वर्क (${l.outside.label})`)} <Lnk href="/production/outside">→</Lnk></span>
+                  ) : (
+                    <span key="f" className="small muted">{l.prevOp ? <Lnk href={stageHrefOfOp(l.prevOp)}>{tr(lang, `waiting for ${l.prevOp} →`, `${l.prevOp} बाकी →`)}</Lnk> : '–'}</span>
+                  )
                 ),
               ])}
               empty={cutOn && todayLines.length ? tr(lang, 'No line for this section / cut length – Clear the filter.', 'इस सेक्शन / लंबाई की कोई लाइन नहीं।') : emptyHelp ? tr(lang, `Nothing released for this stage – ${emptyHelp.text}`, 'इस स्टेज के लिए कुछ नहीं – किसी मार्क के रूट में यह स्टेज नहीं।') : tr(lang, 'Nothing released for this stage.', 'इस स्टेज के लिए कुछ नहीं।')}
@@ -742,7 +750,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                         !isPhysical(g) ? (
                           <span key="x" className="small muted">{g === 'AT_PARTY' ? tr(lang, 'Challan balance – confirm with the party statement', 'चालान बैलेंस') : g === 'SCRAP' ? tr(lang, 'Scrap entries − sales', 'स्क्रैप एंट्री − बिक्री') : tr(lang, 'From production entries', 'प्रोडक्शन एंट्री से')}</span>
                         ) : r.pendingOut ? (
-                          <Chip key="x" s="amber">{tr(lang, 'Short – with Head Office', 'कम – HO के पास')}</Chip>
+                          <span key="x" className="flex flex-col gap-1"><Chip s="amber">{tr(lang, 'Short – with Head Office', 'कम – HO के पास')}</Chip>{approvalsHref && <Lnk href={approvalsHref}>{tr(lang, 'Approvals →', 'अप्रूवल →')}</Lnk>}</span>
                         ) : r.verified ? (
                           <Chip key="x" s="green">{tr(lang, 'Verified', 'जाँचा')}</Chip>
                         ) : (
@@ -751,6 +759,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                             <input type="hidden" name="key" value={r.key} />
                             <input name="foundQty" type="number" min={0} max={r.pcs} required placeholder={tr(lang, 'found pcs', 'मिले पीस')} className={`${field} w-24`} />
                             <button className={btn}>OK</button>
+                            {/* More than the book is refused here – the extra goes in as found stock. */}
+                            <Lnk href="/receive?home=stock&stage=found" title={tr(lang, 'Found more than the book? Add the extra as found stock', 'ज़्यादा मिला? मिला स्टॉक जोड़ें')}>{tr(lang, 'more?', 'ज़्यादा?')}</Lnk>
                           </form>
                         ),
                       ])}
@@ -769,6 +779,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 rows={barUse.map((b) => [b.cardNo, `${b.section} × ${b.barLengthMm}`, b.source, b.piecesCut, b.piecesPerBar || '–', <b key="u">{b.barsUsed}</b>, b.bookBefore != null ? `${b.bookBefore} → ${b.bookAfter}` : '–', b.done ? <Chip key="d" s="green">{tr(lang, 'Marked used', 'लगा दिया')}</Chip> : <span key="d" className="small">{b.note ?? tr(lang, 'to mark', 'बाकी')}</span>])}
                 empty={tr(lang, 'No cutting entry from old stock / offcuts since 01-12.', 'कोई एंट्री नहीं।')}
               />
+              {hubRole !== 'admin' && barUse.some((b) => !b.done && b.stockId && b.barsUsed > 0) && <p className="small" style={{ margin: '8px 0 0', color: '#b45309' }}>{tr(lang, 'Marking these bars used is done by Admin.', 'बार लगा देना Admin करेंगे।')}</p>}
               {hubRole === 'admin' && barUse.some((b) => !b.done && b.stockId && b.barsUsed > 0) && (
                 <form action={barsUsedForm} style={{ marginTop: 8 }}>
                   <input type="hidden" name="_back" value="/receive?home=stock&stage=used" />
@@ -824,7 +835,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   r.lengthMm,
                   r.bookQty,
                   r.outPending ? (
-                    <Chip key="x" s="amber">{tr(lang, 'With HO for approval', 'HO के पास')}</Chip>
+                    <span key="x" className="flex flex-col gap-1"><Chip s="amber">{tr(lang, 'With HO for approval', 'HO के पास')}</Chip>{approvalsHref && <Lnk href={approvalsHref}>{tr(lang, 'Approvals →', 'अप्रूवल →')}</Lnk>}</span>
+                  ) : isSquareBar(r.sectionKey) ? (
+                    <span key="x" className="flex flex-col gap-1">
+                      <Chip s="amber">{tr(lang, 'Square bar – never scrap', 'स्क्वेयर बार – स्क्रैप नहीं')}</Chip>
+                      <Lnk href="/production/outside">{tr(lang, 'Keyway bin → G.M. Dalui challan', 'कीवे बिन → चालान')}</Lnk>
+                    </span>
                   ) : (
                     <form key="x" action={stockOutForm} className="flex flex-wrap gap-1">
                       <input type="hidden" name="_back" value="/receive?home=stock&stage=out" />
@@ -844,7 +860,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 ])}
                 empty={tr(lang, 'No free stock.', 'कोई फ्री स्टॉक नहीं।')}
               />
-              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Stock leaves only after Head Office approves. Assigned stock is released by Puja first.', 'HO के अप्रूव करने पर ही स्टॉक हटेगा।')}</p>
+              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Stock leaves only after Head Office approves. Assigned stock is released by Puja first.', 'HO के अप्रूव करने पर ही स्टॉक हटेगा।')} <Lnk href="/factory/stock?f=as">{tr(lang, 'Assigned stock – Reassign →', 'असाइन स्टॉक →')}</Lnk></p>
             </Card>
           )}
         </>

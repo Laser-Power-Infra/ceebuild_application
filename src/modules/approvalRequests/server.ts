@@ -63,8 +63,8 @@ export async function createApprovalRequest(input: Record<string, unknown>, user
   const summary = requestSummary(type, payload);
   const open = await prisma.approvalRequest.findFirst({ where: { type, orderId, status: 'PENDING', summary } });
   if (open) throw new UserError(`The same request is already pending (#${open.id}).`);
-  const refId = type === 'LOT_DECISION' ? Number(payload.lotId) : type === 'STOCK_SCRAP' || type === 'STOCK_ASSIGN' ? Number(payload.stockId) : type === 'ENTRY_DELETE' ? Number(payload.refId) : type === 'CUTTING_REVIEW' ? Number(payload.cardId) : null;
-  const refTable = type === 'ENTRY_DELETE' ? String(payload.refTable ?? '') || null : type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'STOCK_ASSIGN' ? 'rm_store_stock' : type === 'STOCK_SCRAP' ? (payload.source === 'CUT_PIECE' ? 'cut_piece_stock' : 'rm_store_stock') : type === 'PLAN_SETTINGS' ? 'plan_settings' : type === 'STOCK_ALLOCATION' ? 'stock_allocations' : type === 'PLAN_EXTRA_ORDERS' ? 'daily_plan' : type === 'CUTTING_REVIEW' ? 'production_card' : orderId ? 'orders' : null;
+  const refId = type === 'LOT_DECISION' ? Number(payload.lotId) : type === 'STOCK_SCRAP' || type === 'STOCK_ASSIGN' ? Number(payload.stockId) : type === 'ENTRY_DELETE' || type === 'ENTRY_RESTORE' ? Number(payload.refId) : type === 'CUTTING_REVIEW' ? Number(payload.cardId) : type === 'LATE_ENTRY' ? Number(payload.cardLineId) : null;
+  const refTable = type === 'ENTRY_DELETE' ? String(payload.refTable ?? '') || null : type === 'ENTRY_RESTORE' ? 'rm_store_stock' : type === 'LATE_ENTRY' ? 'production_card_line' : type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'STOCK_ASSIGN' ? 'rm_store_stock' : type === 'STOCK_SCRAP' ? (payload.source === 'CUT_PIECE' ? 'cut_piece_stock' : 'rm_store_stock') : type === 'PLAN_SETTINGS' ? 'plan_settings' : type === 'STOCK_ALLOCATION' ? 'stock_allocations' : type === 'PLAN_EXTRA_ORDERS' ? 'daily_plan' : type === 'CUTTING_REVIEW' ? 'production_card' : orderId ? 'orders' : null;
   // Puja 07-12-2026: an entry waiting for delete approval is on hold – no other request on it meanwhile.
   if (type !== 'ENTRY_DELETE' && refTable && refId) {
     const del = await prisma.approvalRequest.findFirst({ where: { type: 'ENTRY_DELETE', status: { in: ['PENDING', 'APPLYING'] }, refTable, refId }, select: { id: true } });
@@ -216,6 +216,18 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       // Puja 07-12-2026: soft delete of a stores / production entry (used check again, stock reversed, logged).
       const { applyEntryDelete } = await import('@/modules/stores/server/entryDelete');
       return applyEntryDelete(p, remark, admin, requestId);
+    }
+    case 'LATE_ENTRY': {
+      const { applyLateEntry } = await import('@/modules/exceptions/server/lateEntry');
+      return applyLateEntry(p, remark, admin, requestId);
+    }
+    case 'SUPPLY_RELEASE': {
+      const { applySupplyRelease } = await import('@/modules/exceptions/server/supplyHold');
+      return applySupplyRelease(oid, p, remark, admin, requestId);
+    }
+    case 'ENTRY_RESTORE': {
+      const { restoreStoreEntry } = await import('@/modules/exceptions/server/restore');
+      return restoreStoreEntry(Number(p.deleteId), `${String(p.reason ?? '')} · approved: ${remark}`, admin, requestId);
     }
     case 'CUTTING_REVIEW': {
       // Backlog 3.7: a 6 am cutting review proposal goes on the card (re-checked on the current card first).

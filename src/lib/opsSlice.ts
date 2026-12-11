@@ -59,7 +59,9 @@ export type OrderTab =
   | 'execplan'
   | 'inspplan'
   | 'logistics'
-  | 'ldcredit';
+  | 'ldcredit'
+  // Exceptions to clear (management 11-12-2026): held (DISCLAIMER) lines + client confirmation release.
+  | 'holds';
 
 interface OpsState {
   tables: Record<string, TableState>;

@@ -328,6 +328,11 @@ function AddRecordModal({
                     })}
                   </select>
                   {!view.instruments.length && <span className="text-xs text-rose-700">F-09 register is empty – add the instruments first.</span>}
+                  {view.instruments.some((i) => !instrumentUsable(i, v.recordDate)) && (
+                    <span className="text-xs text-amber-800">
+                      Instruments marked NOT IN CALIBRATION cannot be picked until calibrated and approved – <a href="/quality/lab" className="font-semibold text-blue-700 underline">Instruments &amp; calibration →</a>
+                    </span>
+                  )}
                 </label>
               ) : (
                 <label key={h.key}>

@@ -68,7 +68,12 @@ export async function getJobCard(dateRaw?: string) {
   const code = new Map(machines.map((m) => [m.id, m.code]));
   const s = await getFactorySettings();
   // R109: the machine pick-list for "Currently working on which machine?" (asked before the card is made).
-  if (!card) return { date, card: null, maintenancePerson: s.maintenancePerson, machines: machines.filter((m) => m.active).map((m) => ({ id: m.id, label: `${m.code} – ${m.name}` })) };
+  if (!card) {
+    // Machines already under work by someone (refused for another person when the card is made): named in the list.
+    const running = await prisma.maintenanceJobLine.findMany({ where: { startedAt: { not: null }, finishedAt: null, done: false, machineId: { not: null }, card: { deletedAt: null } }, select: { machineId: true, card: { select: { assignee: true } } } });
+    const busy = new Map(running.map((r) => [r.machineId!, r.card.assignee]));
+    return { date, card: null, maintenancePerson: s.maintenancePerson, machines: machines.filter((m) => m.active).map((m) => ({ id: m.id, label: `${m.code} – ${m.name}${busy.has(m.id) ? ` (under work by ${busy.get(m.id)})` : ''}`, busyBy: busy.get(m.id) ?? null })) };
+  }
   // Template FAC-04: Not done + remark, photo per line (maintenance_line_outcomes).
   const outcomes = new Map((await prisma.maintenanceLineOutcome.findMany({ where: { lineId: { in: card.lines.map((l) => l.id) } } })).map((o) => [o.lineId, o]));
   return {

@@ -11,6 +11,7 @@ import { DrawingLink, StatusPill, TemplateTable, type TemplateRow } from '@/comp
 import type { TColumn, TileDef } from '@/lib/ui/templateF';
 import { addCutPieceAction, requestAllocationAction, verifyCutPieceAction } from '@/app/actions/satya';
 import type { OpenStockData } from '../types';
+import { BlockNote } from '@/components/hub/BlockNote';
 
 const kgf = (kg: number | null) => (kg === null ? '–' : `${Math.round(kg).toLocaleString('en-IN')} kg`);
 const PRIORITY: Record<number, string> = { 1: 'High', 2: 'Normal', 3: 'Low' };
@@ -51,7 +52,7 @@ const CUT_COLS: TColumn[] = [
 ];
 
 /** Can start now from stock (template SAT-05, spec 7D): matches, Puja's approval per order, unassigned cut pieces. */
-export function OpenStockPage({ data, canEdit }: { data: OpenStockData; canEdit: boolean }) {
+export function OpenStockPage({ data, canEdit, approvalsHref }: { data: OpenStockData; canEdit: boolean; approvalsHref?: string | null }) {
   const router = useRouter();
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -68,6 +69,8 @@ export function OpenStockPage({ data, canEdit }: { data: OpenStockData; canEdit:
     router.refresh();
   };
 
+  // A second request for an order already with Puja is refused by the server: say so instead of the button.
+  const pendingReq = new Map(data.pending.filter((p) => p.status === 'PENDING').map((p) => [p.orderId, p.requestId]));
   const matchRows: TemplateRow[] = data.allocations.map((a, i) => {
     const prio = PRIORITY[a.priorityRank ?? 2] ?? 'Normal';
     const perBar = piecesPerBar(a.pcs, a.bars);
@@ -129,10 +132,17 @@ export function OpenStockPage({ data, canEdit }: { data: OpenStockData; canEdit:
             )}
           </span>
         ),
-        tc: a.nablOpen ? <StatusPill status="NABL TEST TO BE ARRANGED" tone="due" /> : <StatusPill status="OK" tone="ok" />,
+        tc: a.nablOpen ? (
+          <span className="inline-flex flex-col gap-1">
+            <StatusPill status="NABL TEST TO BE ARRANGED" tone="due" />
+            <Link href={`/orders/${a.orderId}?tab=qa`} className="text-xs font-semibold text-blue-700 underline">Attach NABL report →</Link>
+          </span>
+        ) : <StatusPill status="OK" tone="ok" />,
       },
       action:
-        first && canEdit ? (
+        first && canEdit && pendingReq.has(a.orderId) ? (
+          <BlockNote inline text={`Request #${pendingReq.get(a.orderId) ?? '–'} already waiting for Puja`} clears="Puja approves or rejects it" href={approvalsHref} label="Approvals" who="Puja" />
+        ) : first && canEdit ? (
           <span className="inline-flex flex-col items-end gap-1">
             <Button size="sm" variant="outline" onClick={() => void approve(a.orderId, a.poNumber)} title="Sends the whole order's matched lines to Puja">
               Approve allocation ({lines})
@@ -177,7 +187,12 @@ export function OpenStockPage({ data, canEdit }: { data: OpenStockData; canEdit:
         </span>
       ),
       kg: kgf(p.kg),
-      status: <StatusPill status={p.status === 'PENDING' ? `waiting for Puja (#${p.requestId ?? '–'})` : 'approved – From stock'} tone={p.status === 'APPROVED' ? 'ok' : 'due'} />,
+      status: (
+        <span className="inline-flex flex-col gap-1">
+          <StatusPill status={p.status === 'PENDING' ? `waiting for Puja (#${p.requestId ?? '–'})` : 'approved – From stock'} tone={p.status === 'APPROVED' ? 'ok' : 'due'} />
+          {p.status === 'PENDING' && approvalsHref && <Link href={approvalsHref} className="text-xs font-semibold text-blue-700 underline">Approvals →</Link>}
+        </span>
+      ),
     },
   }));
 
@@ -208,7 +223,7 @@ export function OpenStockPage({ data, canEdit }: { data: OpenStockData; canEdit:
           Mark physically verified
         </button>
       ) : (
-        <StatusPill status="verification pending" tone="due" />
+        <BlockNote inline text="Verification pending" clears="Stores marks it physically verified here" who="stock editor" />
       )
     ) : (
       <StatusPill status="verified" tone="ok" />
