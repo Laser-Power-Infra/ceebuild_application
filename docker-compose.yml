@@ -1,0 +1,34 @@
+services:
+  ceebuild-dashboard:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    # Replaced 'build:' with the GHCR image pushed by .github/workflows/deploy.yml
+    image: ghcr.io/laser-power-infra/ceebuild-dashboard:${APP_VERSION:-latest}
+
+    container_name: ceebuild-dashboard
+    ports:
+      - "6011:6011"
+
+    # DATABASE_URL, AUTH_SECRET, NEXTAUTH_URL, GROQ_API_KEY, GEMINI_API_KEY, N8N_*, MAIL_API_URL, GMAIL_*, S3_*, ALERTS_API_KEY
+    # live in .env.production next to this file on the server (never committed).
+    env_file:
+      - .env.production
+
+    environment:
+      NODE_ENV: production
+      PORT: 6011
+      HOSTNAME: 0.0.0.0
+      NEXT_TELEMETRY_DISABLED: 1
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    restart: unless-stopped
+
+    networks:
+      - infra
+
+networks:
+  infra:
+    external: true
