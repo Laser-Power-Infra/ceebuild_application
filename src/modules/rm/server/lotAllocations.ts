@@ -283,8 +283,10 @@ export async function allocateAndReserve(lotIds: number[], user: AuthUser, skipR
 /**
  * Manual re-allocation of one lot (Admin / Production): bars per order + Free, total = the lot's bars, reason required.
  * Replaces every active row of the lot by MANUAL rows (auto allocation leaves them alone from then on).
+ * `opts.quiet` (inspection backfill, rule 225): no part-drawing event and no reservation re-run – the bars are used up
+ * for pieces already made, so the orders' plans must not change.
  */
-export async function reallocateLot(lotId: number, sharesIn: { orderId: number | null; bars: number }[], reasonIn: unknown, user: AuthUser) {
+export async function reallocateLot(lotId: number, sharesIn: { orderId: number | null; bars: number }[], reasonIn: unknown, user: AuthUser, opts: { quiet?: boolean } = {}) {
   if (!hasAnyRole(user.role, ['Admin', 'Production'])) throw new UserError('Only Admin or Factory can re-allocate a lot.');
   const reason = String(reasonIn ?? '').trim().slice(0, 500);
   if (!reason) throw new UserError('Give the reason for the re-allocation.');
@@ -334,6 +336,7 @@ export async function reallocateLot(lotId: number, sharesIn: { orderId: number |
     });
   });
   const touched = [...was.map((x) => x.orderId), ...ids].filter((x): x is number => x !== null);
+  if (opts.quiet) return { lotId, note: null };
   autoPartDrawingsOnEvent({ kind: 'LOT_ALLOCATED', shares }); // backlog 1.9
   const notes = await reserveOrders(touched, user);
   return { lotId, note: notes.length ? `Re-allocated; reservation not updated for ${notes.join('; ')}` : null };

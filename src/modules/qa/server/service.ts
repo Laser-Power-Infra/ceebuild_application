@@ -11,6 +11,7 @@ import { DISPATCH_CHECKPOINT, GALV_RELEASE_CHECKPOINT } from '@/lib/qap/rules';
 import { evaluateRecord } from '@/lib/qa/limits';
 import { getFabReleases, listNcrs, loadCheckLines, phase2Flags, raiseAutoNcrs, raiseEventNcr, voidNcrsOfRecord } from './phase2';
 import { addInspectionEvent, getOrderParams, paramFlags } from '@/modules/qap/server/params';
+import { BACKFILL_NO_PREFIX, backfillNoSql } from '@/lib/inspection/inspectionBackfill';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 const sql = Prisma.sql;
@@ -45,12 +46,14 @@ export async function orderLots(db: Db, orderId: number) {
       SELECT l.id, r.receipt_no AS "receiptNo", coalesce(l.section_label, l.section_key) AS section, l.measured_length_mm AS len, l.nos,
              l.heat_no AS "heatNo", (r.mill_tc_key IS NOT NULL) AS "hasTc"
       FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id
-      WHERE r.order_id = ${orderId} AND l.decision <> 'REJECTED' ORDER BY l.id`),
+      WHERE r.order_id = ${orderId} AND l.decision <> 'REJECTED' AND NOT (${Prisma.raw(backfillNoSql('r.receipt_no'))}) ORDER BY l.id`),
     db.productionJob.findMany({
       where: { orderId, sourceType: { in: ['STOCK', 'RECEIPT'] }, sourceId: { not: null } },
       select: { sourceType: true, sourceId: true, lines: { select: { markNo: true } } },
     }),
-    db.galvChallan.findMany({ where: { orderId }, orderBy: { id: 'asc' }, select: { id: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, lines: { select: { markNo: true, pieces: true } } } }),
+    // Rule 225: inspection-backfill receipts / galvanising lots (BF-IC…) are not QA lots – the client inspected and passed
+    // those pieces before; no TC / process / Preece record is chased for them.
+    db.galvChallan.findMany({ where: { orderId, NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, orderBy: { id: 'asc' }, select: { id: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, lines: { select: { markNo: true, pieces: true } } } }),
     db.dispatch.findMany({ where: { orderId }, orderBy: { id: 'asc' }, select: { id: true, dispatchDate: true, invoiceNo: true, vehicleNo: true, pieces: true } }),
   ]);
   const marksOf = (type: string, id: number) => [...new Set(jobs.filter((j) => j.sourceType === type && j.sourceId === id).flatMap((j) => j.lines.map((l) => up(l.markNo))))];

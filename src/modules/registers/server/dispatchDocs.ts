@@ -11,6 +11,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { GEMINI_MAX_INLINE_BYTES, geminiConfigured, geminiJson, geminiVia, N8N_MAX_INLINE_BYTES } from '@/lib/gemini';
 import { aiReadPlan, checkUpload, readFailNote, withTimeLimit } from '@/lib/factory/uploadFile';
 import { ACCEPTED_DECISIONS, lotKg } from '@/lib/costing/poProgress';
+import { BACKFILL_NO_PREFIX } from '@/lib/inspection/inspectionBackfill';
 import { execGap, sectionLinesOf, traceBack, validateLineWeights, type DocExtract, type ExecMapRow, type SectionLine, type TraceLine, type WeightRef } from '@/lib/registers/dispatchTrace';
 
 const sql = Prisma.sql;
@@ -385,7 +386,8 @@ export async function recordsWithoutCopy(orderId: number, from: string): Promise
   const [dis, inv, galv, outs, lg, has] = await Promise.all([
     prisma.dispatch.findMany({ where: { orderId, dispatchDate: { gte: since } }, select: { id: true, invoiceNo: true, dispatchDate: true, wtKg: true } }),
     prisma.invoice.findMany({ where: { orderId, invoiceDate: { gte: since } }, select: { id: true, invoiceNo: true, invoiceDate: true } }),
-    prisma.galvChallan.findMany({ where: { orderId, challanDate: { gte: since } }, select: { id: true, challanNo: true, direction: true, challanDate: true } }),
+    // Rule 225: inspection-backfill lots (BF-IC…) have no paper challan to upload.
+    prisma.galvChallan.findMany({ where: { orderId, challanDate: { gte: since }, NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, select: { id: true, challanNo: true, direction: true, challanDate: true } }),
     prisma.outsideChallan.findMany({ where: { challanDate: { gte: since }, lines: { some: { card: { orderId } } } }, select: { id: true, challanNo: true, direction: true, challanDate: true, partyName: true } }),
     prisma.$queryRaw<{ id: number; no: string | null; d: Date | null; kg: number | null }[]>(sql`SELECT lg_row_id::int AS id, challan_no AS no, dispatch_date AS d, coalesce(kg_std, kg_legacy)::float AS kg FROM lg_v_dispatch WHERE eff_order_id = ${orderId} AND dispatch_date >= ${from}::date AND lg_row_active(lg_row_id)`).catch(() => []),
     prisma.$queryRaw<{ ref_table: string; ref_id: number }[]>(sql`SELECT DISTINCT ref_table, ref_id FROM order_documents WHERE ref_table IS NOT NULL AND (order_id = ${orderId} OR order_id IS NULL)`).catch(() => []),

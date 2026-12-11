@@ -18,6 +18,7 @@ import { movementsByRef } from '@/modules/factory/server/kantaSlips';
 import { kantaBrief } from '@/lib/factory/kantaSlip';
 import { BlockNote } from '@/components/hub/BlockNote';
 import { fixHref } from '@/lib/ui/fixHref';
+import { isBackfillNo } from '@/lib/inspection/inspectionBackfill';
 
 const S = FACTORY_SCREENS['FAC-02'];
 /** Rules of the UI template FAC-02, shown on the page. */
@@ -212,7 +213,8 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
         const nablText = nb?.openMarket ? (nb.nablStatus === 'ATTACHED' ? `NABL TC attached (${nb.nablRef ?? ''})` : nb.nablStatus === 'NOT_NEEDED' ? 'Open market – NABL not needed' : 'Open market – NABL TC TO BE ARRANGED') : 'Mill purchase';
         return {
           id: r.id,
-          tags: [...(puja ? ['PUJA'] : []), ...(!r.tcs.length ? ['NO_TC'] : []), ...(!r.checks ? ['CHECK_OPEN'] : []), ...(r.complaint ? ['COMPLAINT'] : []), ...(nb?.openMarket && nb.nablStatus === 'TO_BE_ARRANGED' ? ['NABL'] : []), ...(noHeat ? ['NO_HEAT'] : [])],
+          // Rule 225: an inspection-backfill receipt (BF-IC…) has no TC / heat / incoming check to chase – no due tags.
+          tags: isBackfillNo(r.receiptNo) ? [] : [...(puja ? ['PUJA'] : []), ...(!r.tcs.length ? ['NO_TC'] : []), ...(!r.checks ? ['CHECK_OPEN'] : []), ...(r.complaint ? ['COMPLAINT'] : []), ...(nb?.openMarket && nb.nablStatus === 'TO_BE_ARRANGED' ? ['NABL'] : []), ...(noHeat ? ['NO_HEAT'] : [])],
           tone: puja ? ('due' as const) : undefined,
           values: {
             receipt: r.receiptNo,

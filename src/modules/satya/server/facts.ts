@@ -5,6 +5,7 @@ import { normaliseClientName, orderClientLabel } from '@/lib/orders/clientRef';
 import { refId } from '@/lib/planning/partCodes';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { CUT_OPS, type MarkFacts } from '@/lib/satya/stock';
+import { backfillNoSql } from '@/lib/inspection/inspectionBackfill';
 
 // Facts per open order and mark for Satya's Summary / Production tabs (spec 7A), read from the existing
 // registers: BOM (latest "✓ Correct" upload), production entries, production card routes, stage
@@ -65,8 +66,10 @@ export async function loadOrderFacts(orderIds?: number[]): Promise<OrderFacts[]>
     prisma.$queryRaw<{ orderId: number; mark: string; rejected: number }[]>(sql`
       SELECT DISTINCT ON (order_id, upper(btrim(mark_no))) order_id AS "orderId", upper(btrim(mark_no)) AS mark, pieces_rejected AS rejected
       FROM stage_inspections WHERE order_id IN (${Prisma.join(liveIds)}) AND mark_no IS NOT NULL ORDER BY order_id, upper(btrim(mark_no)), inspection_date DESC, id DESC`),
-    prisma.$queryRaw<{ orderId: number; mark: string; dir: string; pcs: number }[]>(sql`
-      SELECT c.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, c.direction AS dir, coalesce(sum(l.pieces), 0)::int AS pcs
+    // bf = pieces of inspection-backfill lots (rule 225, BF-IC…): the client inspected them – post-galv checks done.
+    prisma.$queryRaw<{ orderId: number; mark: string; dir: string; pcs: number; bf: number }[]>(sql`
+      SELECT c.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, c.direction AS dir, coalesce(sum(l.pieces), 0)::int AS pcs,
+        coalesce(sum(l.pieces) FILTER (WHERE ${Prisma.raw(backfillNoSql('c.challan_no'))}), 0)::int AS bf
       FROM galv_challan_lines l JOIN galv_challans c ON c.id = l.challan_id WHERE c.order_id IN (${Prisma.join(liveIds)}) GROUP BY 1, 2, 3`),
     prisma.$queryRaw<{ orderId: number; mark: string; pcs: number }[]>(sql`
       SELECT l.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, coalesce(sum(e.qty), 0)::int AS pcs
@@ -101,15 +104,20 @@ export async function loadOrderFacts(orderIds?: number[]): Promise<OrderFacts[]>
   }
   const routeBy = new Map(routes.map((r) => [key(r.orderId, r.mark), (Array.isArray(r.route) ? (r.route as { op?: string }[]) : []).map((x) => String(x.op ?? '')).filter(Boolean)]));
   const rejBy = new Map(stage.map((r) => [key(r.orderId, r.mark), r.rejected]));
-  const galvBy = new Map<string, { out: number; inn: number }>();
+  const galvBy = new Map<string, { out: number; inn: number; bfIn: number }>();
   for (const g of galv) {
     const k = key(g.orderId, g.mark);
-    const v = galvBy.get(k) ?? { out: 0, inn: 0 };
+    const v = galvBy.get(k) ?? { out: 0, inn: 0, bfIn: 0 };
     if (g.dir === 'OUT') v.out += g.pcs;
-    else v.inn += g.pcs;
+    else {
+      v.inn += g.pcs;
+      v.bfIn += g.bf ?? 0;
+    }
     galvBy.set(k, v);
   }
   const postBy = new Map(post.map((r) => [key(r.orderId, r.mark), r.pcs]));
+  // Rule 225: backfilled galvanising IN pieces were inspected by the client – they count as post-galv checked.
+  for (const [k, v] of galvBy) if (v.bfIn > 0) postBy.set(k, (postBy.get(k) ?? 0) + v.bfIn);
   const offBy = new Map(offered.map((r) => [key(r.orderId, r.mark), r.pcs]));
   const dispBy = new Map(disp.map((d) => [d.orderId, d.kg]));
   const lotsBy = new Map(lots.map((l) => [l.orderId, l]));

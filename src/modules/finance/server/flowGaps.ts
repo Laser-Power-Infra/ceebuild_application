@@ -6,6 +6,7 @@ import { twoWay, compareStock, type GapSide, type TwoWay } from '@/lib/factory/t
 import { isSteelItem, lineKg, sectionFromItem } from '@/lib/stores/tallyIncoming';
 import { reconSettings } from '@/modules/finance/server/reconcile';
 import { partyResolver } from '@/modules/accounts/server/partyMap';
+import { BACKFILL_NO_PREFIX } from '@/lib/inspection/inspectionBackfill';
 
 // Tally vs app over the whole process flow, both ways (Puja 05-12-2026: "both way mapping krna h"; "gap page separate
 // ni chahie – koi missing entry reflect as a pending entry under the respective sections"; "jo entries yha h wo tally
@@ -106,13 +107,15 @@ async function appSide(key: FlowKey): Promise<GapSide[]> {
       return [...out, ...[...byPo.values()].filter((x) => x.date)];
     }
     case 'grn': {
-      const rs = await prisma.rmReceipt.findMany({ select: { id: true, receiptNo: true, receiptDate: true, supplier: true, invoiceNo: true, vehicleNo: true, lots: { select: { sectionKey: true, wtKg: true } } } });
+      // Rule 225: inspection-backfill receipts (BF-IC…) record RM used long ago – no Tally GRN to match.
+      const rs = await prisma.rmReceipt.findMany({ where: { NOT: { receiptNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, select: { id: true, receiptNo: true, receiptDate: true, supplier: true, invoiceNo: true, vehicleNo: true, lots: { select: { sectionKey: true, wtKg: true } } } });
       return rs.map((r) => ({ key: `R${r.id}`, date: ymd(r.receiptDate), party: r.supplier, docs: [r.invoiceNo], kg: r.lots.some((l) => l.wtKg !== null) ? Math.round(r.lots.reduce((s, l) => s + (n(l.wtKg) ?? 0), 0)) : null, label: `Receipt ${r.receiptNo}`, detail: [...new Set(r.lots.map((l) => l.sectionKey))].join(', ') }));
     }
     case 'jwout':
     case 'jwbill': {
       const [g, o] = await Promise.all([
-        prisma.galvChallan.findMany({ where: { direction: 'OUT' }, select: { id: true, challanNo: true, challanDate: true, jobWorker: true, blackWtKg: true, order: { select: { poNumber: true } } } }),
+        // Rule 225: inspection-backfill galvanising lots (BF-IC…) – the real job-work OUT is Tally's own.
+        prisma.galvChallan.findMany({ where: { direction: 'OUT', NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, select: { id: true, challanNo: true, challanDate: true, jobWorker: true, blackWtKg: true, order: { select: { poNumber: true } } } }),
         prisma.outsideChallan.findMany({ where: { direction: 'OUT', kind: 'JOB_WORK' }, select: { id: true, challanNo: true, challanDate: true, partyName: true, lines: { select: { weightKg: true } } } }),
       ]);
       return [

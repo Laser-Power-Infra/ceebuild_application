@@ -10,7 +10,7 @@ import { cutStep, cutsPerBar, FEATURE_KINDS, machineFor, splitMark, stepsFromFea
 import { getPlanSettings } from '@/modules/settings/server';
 import { audit, loadPlanningInput, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { lotInputs } from '@/modules/rm/server/receipts';
-import { lotShares } from '@/modules/rm/server/lotAllocationRead';
+import { consumedBars, consumedOf, lotShares } from '@/modules/rm/server/lotAllocationRead';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { refId } from '@/lib/planning/partCodes';
@@ -115,7 +115,9 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     };
     const usableAll = await tx.rmReceiptLot.findMany({ where: lotWhere, select: { id: true } });
     const shares = await lotShares(usableAll.map((l) => l.id));
-    const myBars = new Map(usableAll.map((l) => [l.id, (shares.get(l.id) ?? []).filter((s) => s.orderId === orderId).reduce((a, s) => a + s.bars, 0)]));
+    // Rule 225: bars used up by an inspection backfill (cut for pieces inspected before) are never planned again.
+    const usedUp = await consumedBars(usableAll.map((l) => l.id));
+    const myBars = new Map(usableAll.map((l) => [l.id, Math.max(0, (shares.get(l.id) ?? []).filter((s) => s.orderId === orderId).reduce((a, s) => a + s.bars, 0) - (usedUp.get(l.id)?.get(orderId) ?? 0))]));
     const usableLotIds = new Set(usableAll.filter((l) => (myBars.get(l.id) ?? 0) > 0).map((l) => l.id));
     const stockNow = new Map((await tx.rmStoreStock.findMany({ where: { id: { in: existing.filter((j) => j.sourceType === 'STOCK' && j.sourceId).map((j) => j.sourceId!) } }, select: { id: true, qty: true, active: true, notToCut: true } })).map((s) => [s.id, s]));
     const busy = (j: (typeof existing)[number]) => j.cards.length > 0 || j.lines.some((l) => l._count.bookings > 0);
@@ -691,12 +693,14 @@ export async function notToBeCutList(sectionKeys?: string[]): Promise<NotToBeCut
     prisma.productionJob.findMany({ where: { sourceType: 'RECEIPT', ...where }, select: { sourceId: true, bars: true } }),
   ]);
   const out: NotToBeCut[] = [];
+  // Rule 225: bars used up by an inspection backfill are gone (cut for pieces inspected before).
+  const usedUp = await consumedBars(lots.map((l) => l.id));
   for (const s of stock) {
     const reserved = stockJobs.filter((j) => j.sourceId === s.id).reduce((a, j) => a + j.bars - j.barsPulled, 0);
     if (s.qty - reserved > 0) out.push({ source: `Store stock #${s.id}`, sectionKey: s.sectionKey, section: s.section, lengthMm: s.lengthMm, nos: s.qty - reserved, location: s.location, reason: s.notToCut ?? 'No planned job' });
   }
   for (const l of lots) {
-    const reserved = lotJobs.filter((j) => j.sourceId === l.id).reduce((a, j) => a + j.bars, 0);
+    const reserved = lotJobs.filter((j) => j.sourceId === l.id).reduce((a, j) => a + j.bars, 0) + consumedOf(usedUp, l.id);
     if (l.nos - reserved > 0) out.push({ source: `GRN ${l.receipt.receiptNo} (PO ${l.receipt.order.poNumber})`, sectionKey: l.sectionKey, section: l.sectionLabel ?? l.sectionKey, lengthMm: l.measuredLengthMm, nos: l.nos - reserved, location: null, reason: 'No planned job' });
   }
   return out;
