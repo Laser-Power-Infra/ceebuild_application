@@ -121,7 +121,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
       )}
       {v && tab === 'NOT_MAPPED' && v.notMappedByOrder.length > 0 && (
         <div className="rounded-lg border border-rose-200 bg-rose-50/50 px-3 py-2 text-xs">
-          <b>Not mapped by order and reason</b> <span className="text-slate-500">(auto-map by drawing no. / sheet / mark: Admin › Maintenance MAP_UNMAPPED_1012; the rest is tagged by hand – Fix line on Indent lines to approve)</span>
+          <b>Not mapped by order and reason</b> <span className="text-slate-500">(auto-map by drawing no. / sheet / mark: Admin › Maintenance MAP_UNMAPPED_1012; the rest is tagged by hand – Fix line on the order&apos;s RM Indent tab, Lines to approve)</span>
           <ul className="mt-1 list-disc pl-5">
             {v.notMappedByOrder.map((o) => <li key={o.order}><b>{o.order}</b> – {o.marks} mark(s): {o.text}</li>)}
           </ul>
@@ -195,7 +195,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
                               <div className="flex flex-wrap gap-1">
                                 {!r.partDrawing && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => dvGeneratePartDrawingsAction(g.orderId))}>Generate</Button>}
                                 {!r.approvedDrawing && <a className="inline-flex h-8 items-center rounded-md border border-slate-300 px-2 text-xs font-semibold" href="/admin/drawings" target="_blank" rel="noreferrer">Add to master</a>}
-                                {!r.approvedDrawing && (r.notMapped?.reason === 'NO_DRAWING_NO' || r.notMapped?.reason === 'MARK_NOT_ON_SHEET' || r.notMapped?.reason === 'NOT_IN_LIBRARY') && <a className="inline-flex h-8 items-center rounded-md border border-slate-300 px-2 text-xs font-semibold" href="/planning/indent/approve" target="_blank" rel="noreferrer">Tag (Fix line)</a>}
+                                {!r.approvedDrawing && (r.notMapped?.reason === 'NO_DRAWING_NO' || r.notMapped?.reason === 'MARK_NOT_ON_SHEET' || r.notMapped?.reason === 'NOT_IN_LIBRARY') && <a className="inline-flex h-8 items-center rounded-md border border-slate-300 px-2 text-xs font-semibold" href={`/orders/${g.orderId}?tab=indent#validate-lines`} target="_blank" rel="noreferrer" title="Fix line on the order's draft indent (RM Indent › Lines to approve)">Tag (Fix line)</a>}
                               </div>
                             )
                           ) : (

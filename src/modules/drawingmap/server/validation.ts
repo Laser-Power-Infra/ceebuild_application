@@ -5,6 +5,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { can } from '@/lib/auth/permissions';
 import { issueBlockers } from '@/lib/drawingmap/mapping';
+import { canApproveLine, draftToApprove } from '@/lib/drawingmap/approvalScope';
 import { loadMapping } from './load';
 import type { ValidationQueueRow } from '../types';
 import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
@@ -313,51 +314,51 @@ export interface ApprovalLine {
 }
 
 /**
- * One approval queue (user 05-12-2026, R97): every part-list line still to approve on the draft primary indents, with
- * the drawing flags and the free stock of its section; sections with stock first, then due date. Approved in the
- * table itself (Accept / Correction) – no separate page.
+ * Lines to approve of ONE order's draft primary indent (Puja 11-12-2026, rule 230): a draft is not on "Indent lines to
+ * approve" any more – its lines are approved on the order's own RM Indent tab before the issue (the issue needs every
+ * line approved; an issued indent is never changed, so that page lists issued indents only and has no line to approve).
+ * Same lines, drawing flags, free stock of the section and auto-approve reasons as the old cross-order queue (user
+ * 05-12-2026, R97); sections with stock first. Read only – the draft is never changed or issued here.
  */
-export async function approvalQueue(): Promise<{ lines: ApprovalLine[]; orders: number }> {
-  const qs = await validationQueue();
-  const [orders, stock] = await Promise.all([
-    prisma.order.findMany({ where: { id: { in: qs.map((q) => q.orderId) } }, select: { id: true, deliveryDue: true } }),
-    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: null, notToCut: null }, select: { sectionKey: true, lengthMm: true, qty: true } }),
+export async function orderApprovalLines(orderId: number): Promise<{ indentId: number | null; indentNo: string | null; lines: ApprovalLine[] }> {
+  const [order, indents] = await Promise.all([
+    prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, deliveryDue: true, cancelStatus: true } }),
+    prisma.rmIndent.findMany({ where: { orderId, kind: 'PRIMARY' }, select: { id: true, kind: true, status: true, bomUploadId: true, indentNo: true } }),
   ]);
-  const due = new Map(orders.map((o) => [o.id, o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null]));
-  const out: ApprovalLine[] = [];
+  const draft = order ? draftToApprove(indents, { cancelled: !!order.cancelStatus }) : null;
+  if (!order || !draft) return { indentId: null, indentNo: null, lines: [] };
   const { autoContext, checkRows } = await import('./autoApprove');
-  const actx = await autoContext().catch(() => null);
-  for (const q of qs) {
-    const m = await loadMapping(q.orderId, { sync: false }).catch(() => null);
-    if (!m) continue;
-    const auto = actx ? checkRows(m.rows, q.poNumber, actx) : new Map();
-    for (const r of m.rows) {
-      if (r.validationState === 'ACCEPTED' || r.validationState === 'CORRECTED') continue;
-      const bars = r.sectionKey ? stock.filter((s) => s.sectionKey.toUpperCase() === r.sectionKey!.toUpperCase() && (!r.lengthMm || s.lengthMm >= r.lengthMm)).reduce((t, s) => t + s.qty, 0) : 0;
-      out.push({
-        orderId: q.orderId,
-        poNumber: q.poNumber,
-        client: q.client,
-        indentNo: q.indentNo ?? '–',
-        deliveryDue: due.get(q.orderId) ?? null,
-        pieceId: r.pieceId,
-        markNo: r.markNo,
-        partCode: r.partCode ?? null,
-        item: r.itemLabel,
-        section: r.section ?? r.sectionKey ?? '–',
-        sectionKey: r.sectionKey,
-        lengthMm: r.lengthMm,
-        totalQty: r.totalQty,
-        totalWtKg: r.totalWtKg,
-        state: r.validationState === 'RECHECK' ? 'RECHECK' : 'PENDING',
-        flags: r.flags.map((f) => f.text),
-        blocking: r.blocking,
-        approvedNo: r.approvedNo,
-        stockBars: bars,
-        autoReasons: auto.get(r.pieceId)?.reasons ?? (actx ? [] : ['Auto-approve rules could not be read']),
-      });
-    }
-  }
-  out.sort((a, b) => Number(b.stockBars > 0) - Number(a.stockBars > 0) || (a.deliveryDue ?? '9999').localeCompare(b.deliveryDue ?? '9999') || a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
-  return { lines: out, orders: qs.length };
+  const [m, stock, actx] = await Promise.all([
+    loadMapping(orderId, { sync: false }),
+    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: null, notToCut: null }, select: { sectionKey: true, lengthMm: true, qty: true } }),
+    autoContext().catch(() => null),
+  ]);
+  const due = order.deliveryDue ? order.deliveryDue.toISOString().slice(0, 10) : null;
+  const auto: Map<number, { reasons: string[] }> = actx ? checkRows(m.rows, order.poNumber, actx) : new Map();
+  const lines: ApprovalLine[] = m.rows
+    .filter((r) => canApproveLine(draft, r.validationState))
+    .map((r) => ({
+      orderId,
+      poNumber: order.poNumber,
+      client: null,
+      indentNo: draft.indentNo,
+      deliveryDue: due,
+      pieceId: r.pieceId,
+      markNo: r.markNo,
+      partCode: r.partCode ?? null,
+      item: r.itemLabel,
+      section: r.section ?? r.sectionKey ?? '–',
+      sectionKey: r.sectionKey,
+      lengthMm: r.lengthMm,
+      totalQty: r.totalQty,
+      totalWtKg: r.totalWtKg,
+      state: r.validationState === 'RECHECK' ? 'RECHECK' : 'PENDING',
+      flags: r.flags.map((f) => f.text),
+      blocking: r.blocking,
+      approvedNo: r.approvedNo,
+      stockBars: r.sectionKey ? stock.filter((s) => s.sectionKey.toUpperCase() === r.sectionKey!.toUpperCase() && (!r.lengthMm || s.lengthMm >= r.lengthMm)).reduce((t, s) => t + s.qty, 0) : 0,
+      autoReasons: auto.get(r.pieceId)?.reasons ?? (actx ? [] : ['Auto-approve rules could not be read']),
+    }));
+  lines.sort((a, b) => Number(b.stockBars > 0) - Number(a.stockBars > 0) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
+  return { indentId: draft.id, indentNo: draft.indentNo, lines };
 }

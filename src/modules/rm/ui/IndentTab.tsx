@@ -23,6 +23,7 @@ import { IndentSplitPanel } from './IndentSplitPanel';
 import { ProvisionalTag } from '@/modules/orders/ui/ProvisionalTag';
 import { isPoAwaitedNo } from '@/lib/orders/poAwaited';
 import { IndentDrawingPanel } from '@/modules/drawingmap/ui/IndentDrawingPanel';
+import { DraftLinesToApprove, VALIDATE_LINES_ID } from '@/modules/drawingmap/ui/DraftLinesToApprove';
 
 export const STATUS_TONE: Record<string, Tone> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'slate', LEGACY: 'slate' };
 /** Status words of the order's indent list (Puja 11-12-2026: a draft reads "Draft – not issued" – it is on no other list). */
@@ -81,7 +82,9 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
     setVersion((v) => v + 1);
     if (r.success) {
       setIndents(r.data);
-      setSelected((cur) => (cur && r.data.some((i) => i.id === cur) ? cur : (r.data.find((i) => i.status !== 'CANCELLED') ?? r.data[0])?.id ?? null));
+      // Opened with #validate-lines (/plan "Approve", My tasks): the draft primary indent whose lines are to approve.
+      const wantDraft = typeof window !== 'undefined' && window.location.hash === `#${VALIDATE_LINES_ID}` ? r.data.find((i) => i.kind === 'PRIMARY' && i.status === 'DRAFT') : undefined;
+      setSelected((cur) => (cur && r.data.some((i) => i.id === cur) ? cur : (wantDraft ?? r.data.find((i) => i.status !== 'CANCELLED') ?? r.data[0])?.id ?? null));
     } else setError(r.error);
     if (s.success) setSettings(s.data);
   }, [orderId]);
@@ -244,9 +247,18 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
                 <Download /> Supplier copy
               </Button>
             )}
-            {ind.status === 'DRAFT' && (
-              // Validation of the draft's lines before issue (Puja 06-12-2026 queue; drafts are validated there).
-              <a href="/planning/indent/approve" className="inline-flex h-9 items-center rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50" title="Indent lines to approve: accept / correct the draft's lines before it is issued">
+            {ind.kind === 'PRIMARY' && ind.status === 'DRAFT' && (
+              // Puja 11-12-2026 (rule 230): a draft is not on "Indent lines to approve" – its lines are approved right
+              // here ("Lines to approve" below), before the issue.
+              <a
+                href={`#${VALIDATE_LINES_ID}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  document.getElementById(VALIDATE_LINES_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className="inline-flex h-9 items-center rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                title="Lines to approve (below): accept / fix the draft's lines before it is issued"
+              >
                 Validate lines
               </a>
             )}
@@ -285,7 +297,9 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             )}
           </div>
 
-          {ind.kind === 'PRIMARY' && ind.status !== 'CANCELLED' && <IndentDrawingPanel key={`${ind.id}-${ind.status}`} orderId={orderId} indentId={ind.id} role={role} onIssued={() => void load().then(() => onChanged?.())} />}
+          {/* reloadKey: "X of Y lines confirmed" follows an accept / fix in Lines to approve below. */}
+          {ind.kind === 'PRIMARY' && ind.status !== 'CANCELLED' && <IndentDrawingPanel key={`${ind.id}-${ind.status}`} orderId={orderId} indentId={ind.id} role={role} reloadKey={version} onIssued={() => void load().then(() => onChanged?.())} />}
+          {ind.kind === 'PRIMARY' && ind.status === 'DRAFT' && <DraftLinesToApprove orderId={orderId} indentId={ind.id} role={role} reloadKey={version} onChanged={() => void load().then(() => onChanged?.())} />}
           {!ind.settings.confirmed && <Notice tone="amber">Made with planning settings not yet confirmed by the plant (end allowance, buffer %). Regenerate once they are confirmed.</Notice>}
           {ind.warnings.length > 0 && (
             <Notice tone="amber">

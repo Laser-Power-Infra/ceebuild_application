@@ -32,8 +32,7 @@ import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 import { EntryLog } from '@/components/hub/EntryLog';
 import { entryDeleteStates } from '@/modules/stores/server/entryDelete';
 import { EntryDeleteCell } from '@/modules/stores/ui/EntryDelete';
-import { ApprovalQueue } from '@/modules/drawingmap/ui/ApprovalQueue';
-import { approvalQueue } from '@/modules/drawingmap/server/validation';
+import { ApprovePageNote } from '@/modules/drawingmap/ui/ApprovePageNote';
 import { productionEntryLog } from '@/modules/production/server/entryList';
 import { deleteTrialReceiptForm, editReceiptLotForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
@@ -88,7 +87,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const edit = can(myRole, 'receipt.edit');
   // Production entries: shop floor only, never at office level (user 05-12-2026).
   const canEntry = can(myRole, 'productionEntry.edit');
-  const canParts = can(myRole, 'indent.approve');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
   const home = sp.home === 'audit' ? 'audit' : sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'indent' ? 'indent' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'production'; // user 04-12-2026: Production entry is function 1
@@ -140,7 +138,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const cutQs = cutFilterQs(cutF);
   const stageBack = `/receive?home=production&stage=${stage.key}${cutQs}`;
   const cutCount = `${shownLines.length} ${tr(lang, 'of', 'में से')} ${todayLines.length} ${tr(lang, 'lines', 'लाइन')} · ${shownCards.filter((c) => !c.completed).length} ${tr(lang, 'of', 'में से')} ${sCards.cards.filter((c) => !c.completed).length} ${tr(lang, 'bar cards', 'बार कार्ड')}`;
-  const aq = home === 'indent' ? await approvalQueue().catch(() => ({ lines: [], orders: 0 })) : { lines: [], orders: 0 };
   const stageLog = home === 'production' && stage.ops.length ? await productionEntryLog(stage.ops).catch(() => []) : [];
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
   // Orders in hand date sort (user 05-12-2026): due (default) / PO / MC received / indent / production start; blanks last.
@@ -196,7 +193,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       <div className="tabs cb-pagetabs" style={{ marginBottom: 8 }}>
         <Link aria-selected={group === 'production'} href="/receive?home=production">1 · {tr(lang, 'Stage entry', 'स्टेज एंट्री')}</Link>
         {/* Puja 06-12-2026: indent lines are released from HO (Purchase / Office) – not a Factory tab. */}
-        {mgmt && <Link aria-selected={group === 'approve'} href="/receive?home=indent">2 · {tr(lang, 'Approve', 'अप्रूव')} <span className="small">({indents.length})</span></Link>}
+        {/* No draft count here (Puja 11-12-2026, rule 230): drafts are approved on their order's RM Indent tab. */}
+        {mgmt && <Link aria-selected={group === 'approve'} href="/receive?home=indent">2 · {tr(lang, 'Approve', 'अप्रूव')}</Link>}
         <Link aria-selected={group === 'purchase'} href="/receive?home=purchase">3 · {tr(lang, 'Material in', 'माल आया')} <span className="small">({vendors.reduce((t, v) => t + v.sections.length, 0)})</span></Link>
         <Link aria-selected={group === 'stock'} href="/receive?home=stock">4 · {tr(lang, 'Stock', 'स्टॉक')}</Link>
         <Link aria-selected={group === 'maint'} href="/receive?home=maint">5 · {tr(lang, 'Machines', 'मशीनें')}</Link>
@@ -204,7 +202,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       </div>
       {group === 'approve' && (
         <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>
-          <Link aria-selected href="/receive?home=indent">{tr(lang, 'Indent lines', 'इंडेंट लाइन')} ({indents.length})</Link>
+          <Link aria-selected href="/receive?home=indent">{tr(lang, 'Indent lines', 'इंडेंट लाइन')}</Link>
           <Link href="/factory/drawing-validation">{tr(lang, 'Production drawings', 'पार्ट ड्रॉइंग')}</Link>
         </div>
       )}
@@ -415,10 +413,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         </>
       )}
       {home === 'indent' && (
-        // User 05-12-2026 (R97): one approval queue – every pending line in one table, approved here (no separate page).
-        <Card title={`${tr(lang, 'Approve indent lines', 'इंडेंट लाइन अप्रूव')} · ${aq.lines.length} ${tr(lang, 'line(s) on', 'लाइन,')} ${aq.orders} ${tr(lang, 'draft indent(s)', 'ड्राफ्ट इंडेंट')}`} icon="purchase">
-          <ApprovalQueue lines={aq.lines} canApprove={canParts} />
-          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Accept, or Correction with a remark (length / qty, logged). Sections with free stock come first so their cards can be released. The indent is issued only when every line is approved; a line with a drawing flag is fixed first.', 'Accept या Correction; स्टॉक वाले सेक्शन पहले।')}</p>
+        // Same as Indent lines to approve (Puja 11-12-2026, rule 230): issued indents only – a draft's lines are approved
+        // on its order's RM Indent tab before the issue, never listed here (was the R97 queue of every draft line).
+        <Card title={tr(lang, 'Approve indent lines · issued indents only', 'इंडेंट लाइन अप्रूव · केवल जारी इंडेंट')} icon="purchase">
+          <ApprovePageNote lang={lang} />
         </Card>
       )}
       {home === 'production' && (
@@ -1120,7 +1118,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             rows={summary.map((x) => [x.label, x.openLines, x.planned, x.made, x.ready, <b key="t">{x.today}</b>])}
             empty={tr(lang, 'Nothing released.', 'कुछ जारी नहीं।')}
           />
-          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, `Also pending: ${indents.length} indent(s) to approve · ${tcPending.length} TC(s) pending · stock gap ${phys?.gapRows ?? '–'} row(s).`, `बाकी: ${indents.length} इंडेंट · ${tcPending.length} TC · स्टॉक अंतर ${phys?.gapRows ?? '–'}`)}</p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, `Also pending: ${indents.length} draft indent(s) to validate on the order's RM Indent tab ·${tcPending.length} TC(s) pending · stock gap ${phys?.gapRows ?? '–'} row(s).`, `बाकी: ${indents.length} इंडेंट · ${tcPending.length} TC · स्टॉक अंतर ${phys?.gapRows ?? '–'}`)}</p>
         </Card>
       )}
       {home === 'purchase' && (<>

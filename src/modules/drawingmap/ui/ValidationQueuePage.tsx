@@ -10,7 +10,8 @@ import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 
 /**
  * /planning/validation – production's (Satya's) list: orders whose part list waits for validation
- * before the draft indent can be issued. Each opens the order's "Drawings & mapping" tab.
+ * before the draft indent can be issued. Each opens the order's RM Indent tab, Lines to approve (Puja 11-12-2026,
+ * rule 230: drafts are approved there, not on "Indent lines to approve").
  */
 export function ValidationQueuePage() {
   const [rows, setRows] = useState<ValidationQueueRow[] | null>(null);
@@ -47,7 +48,7 @@ export function ValidationQueuePage() {
               {rows.map((r) => (
                 <tr key={r.orderId} className="border-t border-slate-100">
                   <td className="px-3 py-2">
-                    <a href={`/orders/${r.orderId}?tab=mapping`} className="font-semibold text-blue-700 hover:underline">
+                    <a href={`/orders/${r.orderId}?tab=indent#validate-lines`} className="font-semibold text-blue-700 hover:underline" title="Lines to approve on the order's RM Indent tab">
                       {r.poNumber}
                     </a>
                     <div><McTag mc={mc.get(r.orderId)} orderId={r.orderId} /></div>
