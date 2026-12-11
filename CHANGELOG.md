@@ -42,6 +42,14 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Test: `npm test` (tests/blockReasons.test.ts); by hand with the Factory login and Admin – e.g. a draft plan with an unvalidated mark shows the red chip before Release; Stage entry › Bending "waiting for Punching →" opens Holing / punching; Hourly entry shows "later" for hours not started.
 
 
+### Accounts ↔ Tally: receipts Rs 7.93 cr short, daily Tally load never ran on the server (11-12-2026)
+- Check (`scratch/acccmp.ts`, read-only): every tl_* voucher report vs the sync DB by GUID – sales, purchase, job work, payments, notes, GRN, DN, SO / PO lines, scrap, e-way equal; receivables / payables / stock / PO-SO outstanding snapshots equal. Only receipts differed.
+- T09 receipts: 19 vouchers (loans, suspense, misc. income, RAMDIHA on-account Rs 2.82 L) came from the old SQLite file without an amount and kept it (same ALTERID) – app Rs 30.90 cr vs Tally Rs 38.82 cr. T09 now has `fillCols` (amount / TDS / bill ref filled when empty); reloaded: 19 updated, totals equal.
+- 271 old SQLite contra lines (bank / Factory Cash / TDS ledger, no amount) are no longer in Tally's receipt export: kept, but left out of the receipt lists (`REAL_RECEIPT_LINE` – receipts map, Tally drill, accounts mapping, banking).
+- Daily job `tally-sync-load` logged "OK – skipped: TALLY_SYNC_DB_URL not set" every day (key never set on 190), so the app stayed on the last hand load (08-12) and receipts were never linked to orders. The URL now falls back to DATABASE_URL with database TALLY_SYNC_DB_NAME (default ceebuild_tally_data – same server, the app login reads it); not configured = job FAILS instead of OK. Receipt auto-link run once by hand: 397 receipt lines -> app collections (Rs 21.63 cr; no typed collections existed, nothing doubled).
+- Screens: Accounts dashboard / receipts map / Home Collected / order collections. Test: tests/tallySyncMap.test.ts; after deploy Admin › Scheduler `tally-sync-load` shows inserted / updated counts, not "skipped".
+
+
 ### Welding job: marks Puja names (V cross arms) – name= in the WELD_ROUTE_1012 box (10-12-2026, Puja)
 - Request: "all" (the 14 to-confirm marks) + "V cross arms in order" – the V-cross arm (ISMC 75x40 1476, HT-007A/R04-1476) has no weld wording, so the job could not take it.
 - `name=<PO>#<mark>|<PO or *>#desc:<words>` (`parseWeldNames` / `weldNameMatch`, `src/lib/planning/weldRoute.ts`): a named mark gets source "Named by Puja (job box)" and welding on its route; desc = the BOM description starts with the words, so "BACK CLAMP FOR V CROSS ARM" is never taken.

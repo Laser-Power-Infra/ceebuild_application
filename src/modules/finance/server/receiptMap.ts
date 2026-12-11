@@ -7,6 +7,7 @@ import { buildRefIndex, orderRefKeys, type SmOrder } from '@/lib/finance/salesOr
 import { sameParty } from '@/lib/stores/tallyIncoming';
 import { RCPT_AUTO_LABEL, RCPT_RULE_LABEL, matchReceipts, sameInvoiceNo, type RcptInvoice, type RcptMatch, type RcptReceipt } from '@/lib/finance/receiptMatch';
 import { accSettings, dec, sNum, ymd } from '@/modules/accounts/server/common';
+import { REAL_RECEIPT_LINE } from '@/lib/finance/tally';
 
 // Tally receipts (T09) -> app orders (Puja 06-12-2026). Rules: src/lib/finance/receiptMatch.ts. A link is one row of
 // tl_receipt_links (+ tl_order_links 'tl_receipts' for the finance matching) and ONE app collection
@@ -57,7 +58,7 @@ export async function loadReceiptData(): Promise<RcptData> {
   const settings = { amountTolRs: sNum(s, 'RCPT_AMOUNT_TOL_RS', 1) ?? 1, windowDays: sNum(s, 'RCPT_MATCH_DAYS', 180) ?? 180 };
   let migrationMissing = false;
   const [receipts, links, fixes, orders, lgOrders, aliases, sales, saleLinks, appInv, madeCols] = await Promise.all([
-    prisma.tlReceipt.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
+    prisma.tlReceipt.findMany({ where: REAL_RECEIPT_LINE, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
     prisma.$queryRaw<LinkRow[]>(sql`SELECT tl_row_id, state, order_id, invoice_id, collection_id, rule, note, linked_by_name FROM tl_receipt_links`).catch(() => {
       migrationMissing = true;
       return [] as LinkRow[];

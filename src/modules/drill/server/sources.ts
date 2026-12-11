@@ -22,6 +22,7 @@ import { AWAITING_APPROVAL_DAYS } from '@/lib/fabdrawing/approvalStatus';
 import { toBill } from '@/modules/accounts/server/dashboard';
 import { MONEY_DRILL_SOURCES } from './moneySources';
 import { OPS_DRILL_SOURCES } from './opsSources';
+import { REAL_RECEIPT_LINE } from '@/lib/finance/tally';
 
 // Drill-down lists behind the tiles (Puja 06-12-2026 tile rule). Each source returns the rows that make up the tile's
 // figure (value per row) – the tile and the list read the same rows, so the list total is the tile figure. Where the
@@ -352,7 +353,7 @@ async function collected(ctx: DrillCtx): Promise<DrillList> {
       basis: 'App collections incl. on-account receipts; Tally T09 not loaded.',
     };
   }
-  const rows = await prisma.tlReceipt.findMany({ orderBy: [{ voucherDate: 'desc' }, { id: 'desc' }] });
+  const rows = await prisma.tlReceipt.findMany({ where: REAL_RECEIPT_LINE, orderBy: [{ voucherDate: 'desc' }, { id: 'desc' }] });
   const amt = (x: { toNumber(): number } | null) => (x ? x.toNumber() : 0);
   return {
     tile: 'Collected (₹)',

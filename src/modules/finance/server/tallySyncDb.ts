@@ -1,6 +1,6 @@
 import 'server-only';
 import { Pool, types } from 'pg';
-import { SYNC_MAP, lastSyncDate, mapSyncRows, type SyncRow } from '@/lib/finance/tallySyncMap';
+import { SYNC_MAP, lastSyncDate, mapSyncRows, tallySyncUrl, type SyncRow } from '@/lib/finance/tallySyncMap';
 
 // Tally sync PostgreSQL (user 05-12-2026): the Tally sync tool now writes to the database `ceebuild_tally_data` on
 // 192.168.1.190 (same tables as its old SQLite file). This reads it READ-ONLY and loads every report into the app's
@@ -8,7 +8,7 @@ import { SYNC_MAP, lastSyncDate, mapSyncRows, type SyncRow } from '@/lib/finance
 // each report logged in tl_load_run). URL in TALLY_SYNC_DB_URL (server .env.production – never in the repo).
 // Daily job 'tally-sync-load'; by hand: scripts/tally_from_syncdb.ts [--apply].
 
-const url = () => (process.env.TALLY_SYNC_DB_URL || '').replace(/^["']|["']$/g, '').trim().replace(/^postgresql\+psycopg2:/, 'postgresql:');
+const url = () => tallySyncUrl();
 export const tallySyncDbConfigured = () => !!url();
 
 export interface SyncDbReport {
@@ -23,7 +23,7 @@ export interface SyncDbReport {
 }
 
 export async function loadFromTallySyncDb(opts: { apply: boolean; only?: Set<string> | null; byName?: string }): Promise<{ syncDate: string | null; reports: SyncDbReport[] }> {
-  if (!url()) throw new Error('TALLY_SYNC_DB_URL is not set (Tally sync PostgreSQL, ceebuild_tally_data on 192.168.1.190).');
+  if (!url()) throw new Error('Tally sync DB not configured: set TALLY_SYNC_DB_URL (or DATABASE_URL on the same server).');
   // Dates / timestamps as text, like the old SQLite file (the importer parses text dates).
   const asText = (v: string) => v;
   const pool = new Pool({ connectionString: url(), max: 2, statement_timeout: 120_000, types: { getTypeParser: (oid: number, fmt?: 'text' | 'binary') => ([1082, 1114, 1184].includes(oid) ? asText : types.getTypeParser(oid, fmt as 'text')) } as never });
@@ -65,7 +65,8 @@ export async function loadFromTallySyncDb(opts: { apply: boolean; only?: Set<str
 
 /** Daily job: load everything new from the Tally sync DB. */
 export async function tallySyncLoadJob() {
-  if (!tallySyncDbConfigured()) return { skipped: 'TALLY_SYNC_DB_URL not set' };
+  // Not configured = the job FAILS (it used to report OK with "skipped" and the app silently stayed on old Tally data).
+  if (!tallySyncDbConfigured()) throw new Error('Tally sync DB not configured (TALLY_SYNC_DB_URL / DATABASE_URL) – Tally data not loaded.');
   const r = await loadFromTallySyncDb({ apply: true, byName: 'job: tally-sync-load' });
   // After the load (fix list 6 / 10): sales map (rules only, saved links kept), then receipts -> orders = app collections.
   const { N8N_USER } = await import('@/lib/n8n');

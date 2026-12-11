@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TALLY_REPORTS, mapTallyRow, mapTallyRows, reportKeys } from '../src/lib/finance/tally';
-import { RAW_ONLY_KEYS, SYNC_MAP, lastSyncDate, mapSyncRows } from '../src/lib/finance/tallySyncMap';
+import { RAW_ONLY_KEYS, SYNC_MAP, lastSyncDate, mapSyncRows, tallySyncUrl } from '../src/lib/finance/tallySyncMap';
 import { coverageOf } from '../src/lib/finance/tallyCoverage';
 
 const by = (code: string) => SYNC_MAP.find((m) => m.code === code)!;
@@ -115,4 +115,15 @@ test('coverage: missing with reason, partial before 01-04-2026, ok', () => {
   assert.equal(coverageOf({ code: 'T05', spec: 'T01', kind: 'VOUCHER', rows: 5, from: '2025-04-03', to: '2026-11-30', lastRun: null }, notes).state, 'OK');
   assert.equal(coverageOf({ code: 'T13', spec: 'T13', kind: 'SNAPSHOT', rows: 786, from: '2026-12-02', to: '2026-12-02', lastRun: null }, notes).state, 'OK');
   assert.equal(coverageOf({ code: 'T16', spec: 'T16', kind: 'MASTER', rows: 472, from: null, to: null, lastRun: null }, notes).state, 'OK');
+});
+
+test('sync DB url: own key first, else the app DB on the same server with the sync DB name', () => {
+  assert.equal(tallySyncUrl({ TALLY_SYNC_DB_URL: '"postgresql://a:b@h:5432/x"', DATABASE_URL: 'postgresql://u:p@h:5432/app' }), 'postgresql://a:b@h:5432/x');
+  assert.equal(tallySyncUrl({ DATABASE_URL: '"postgresql://u:p@192.168.1.190:5432/ceebuild-items?schema=public"' }), 'postgresql://u:p@192.168.1.190:5432/ceebuild_tally_data');
+  assert.equal(tallySyncUrl({ DATABASE_URL: 'postgresql://u:p@h:5432/app', TALLY_SYNC_DB_NAME: 'other' }), 'postgresql://u:p@h:5432/other');
+  assert.equal(tallySyncUrl({}), '');
+});
+
+test('T09 receipts: an amount missing from an earlier load is filled on the same ALTERID', () => {
+  assert.deepEqual(TALLY_REPORTS.T09.fillCols, ['amount', 'tds_amount', 'bill_ref']);
 });

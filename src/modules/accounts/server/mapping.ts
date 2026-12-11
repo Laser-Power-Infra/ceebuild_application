@@ -8,6 +8,7 @@ import { getPoProgressMany } from '@/modules/poIntake/server/poProgress';
 import { matchContext, tallyHref, type Alloc } from '@/modules/finance/server/tally';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 import { accSettings, asDate, dec, Form, logCreate, logEdit, orderIdFromPo, sText, ymd } from './common';
+import { REAL_RECEIPT_LINE } from '@/lib/finance/tally';
 
 // Accounts → Order mapping (Puja 01-12-2026, mail E): opening cost as on 01-12-2026 per open order (from the
 // app's own cost items: indent -> PO -> inward, galvanising lots, contractor work, freight), Tally cost centre
@@ -163,7 +164,7 @@ export async function voucherTagView(filter: { state?: string | null; table?: st
     prisma.tlPurchase.findMany({ where: { voucherDate: { gte: from } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
     prisma.tlJobwork.findMany({ where: { voucherDate: { gte: from } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
     prisma.tlSales.findMany({ where: { voucherDate: { gte: from } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
-    prisma.tlReceipt.findMany({ where: { voucherDate: { gte: from } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
+    prisma.tlReceipt.findMany({ where: { voucherDate: { gte: from }, ...REAL_RECEIPT_LINE }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
   ]);
   const po = new Map(ctx.orders.map((o) => [o.id, o.poNumber]));
   const one = (id: number | null | undefined): Alloc[] => (id ? [{ orderId: id, share: 1 }] : []);

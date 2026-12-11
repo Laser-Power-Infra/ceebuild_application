@@ -344,3 +344,24 @@ export function lastSyncDate(log: { status?: unknown; finished_at?: unknown }[])
   const ok = log.filter((l) => String(l.status ?? '').toLowerCase() === 'ok' && l.finished_at).map((l) => String(l.finished_at).slice(0, 10));
   return ok.length ? ok.sort().at(-1)! : null;
 }
+
+const clean = (s: string | undefined) => (s || '').replace(/^["']|["']$/g, '').trim().replace(/^postgresql\+psycopg2:/, 'postgresql:');
+/**
+ * TALLY_SYNC_DB_URL, else (11-12-2026: the key was never set on the server, so the daily job skipped since 05-12)
+ * the app's own DATABASE_URL with the database TALLY_SYNC_DB_NAME (default ceebuild_tally_data) – the sync DB sits on
+ * the same PostgreSQL server and the app login can read it. Read-only either way.
+ */
+export function tallySyncUrl(env: Record<string, string | undefined> = process.env): string {
+  const own = clean(env.TALLY_SYNC_DB_URL);
+  if (own) return own;
+  const app = clean(env.DATABASE_URL);
+  if (!app) return '';
+  try {
+    const u = new URL(app);
+    u.pathname = `/${clean(env.TALLY_SYNC_DB_NAME) || 'ceebuild_tally_data'}`;
+    u.search = '';
+    return u.toString();
+  } catch {
+    return '';
+  }
+}

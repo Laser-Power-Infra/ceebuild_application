@@ -8,6 +8,7 @@ import type { BankChargeRow } from '@/lib/finance/profit';
 import { matchStatement, parseStatement, type BookEntry } from '@/lib/accounts/matching';
 import { BANK_ACCOUNT_KINDS, BOE_STATUSES, CHARGE_KINDS, CLOSED_STATUSES, INSTRUMENT_KINDS, INSTRUMENT_STATUSES, expiryAlert, looksLikeAccountNo } from '@/lib/accounts/registers';
 import { accSettings, dec, Form, logCreate, logEdit, orderIdFromPo, orderLabels, sNum, today, ymd } from './common';
+import { REAL_RECEIPT_LINE } from '@/lib/finance/tally';
 
 // Banking (spec §2): bank position, limits / loans, BG / PBG / LC / BOE / discounting register with expiry alerts,
 // bank charges allocated to orders, bank reconciliation. No account numbers are stored (names are checked).
@@ -271,7 +272,7 @@ export async function autoMatch(user: AuthUser) {
   if (!lines.length) return 0;
   const min = new Date(Math.min(...lines.map((l) => l.txnDate.getTime())) - 30 * 86_400_000);
   const [receipts, paid, used, payVch] = await Promise.all([
-    prisma.tlReceipt.findMany({ where: { voucherDate: { gte: min } }, select: { id: true, voucherDate: true, amount: true, billRef: true, voucherNo: true, partyName: true } }),
+    prisma.tlReceipt.findMany({ where: { voucherDate: { gte: min }, ...REAL_RECEIPT_LINE }, select: { id: true, voucherDate: true, amount: true, billRef: true, voucherNo: true, partyName: true } }),
     prisma.accPaymentPlanLine.findMany({ where: { deletedAt: null, paidDate: { gte: min }, paidAmount: { not: null } }, select: { id: true, paidDate: true, paidAmount: true, billRef: true, party: true } }),
     prisma.accBankStatementLine.findMany({ where: { deletedAt: null, status: 'MATCHED' }, select: { matchedKind: true, matchedRef: true } }),
     tallyBankPayments(min, new Date(Date.now() + 86_400_000)),
@@ -326,7 +327,7 @@ export async function bankGaps() {
   const lo = new Date(from.getTime() - tol * 86_400_000);
   const hi = new Date(to.getTime() + tol * 86_400_000);
   const [receipts, paid, payList] = await Promise.all([
-    prisma.tlReceipt.findMany({ where: { voucherDate: { gte: lo, lte: hi } }, select: { id: true, voucherDate: true, amount: true, billRef: true, voucherNo: true, partyName: true, mode: true } }).catch(() => []),
+    prisma.tlReceipt.findMany({ where: { voucherDate: { gte: lo, lte: hi }, ...REAL_RECEIPT_LINE }, select: { id: true, voucherDate: true, amount: true, billRef: true, voucherNo: true, partyName: true, mode: true } }).catch(() => []),
     prisma.accPaymentPlanLine.findMany({ where: { deletedAt: null, paidDate: { gte: lo, lte: hi }, paidAmount: { not: null } }, select: { id: true, paidDate: true, paidAmount: true, billRef: true, party: true } }),
     tallyBankPayments(lo, hi),
   ]);

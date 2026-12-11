@@ -5,6 +5,7 @@ import { normRef, purchaseHead, refMatches, weightedAvgRate, type PurchaseHead }
 import { orderRefKeys } from '@/lib/finance/salesOrderMatch';
 import { poNoKey } from '@/lib/orders/poNumber';
 import type { DrillItem } from '../types';
+import { REAL_RECEIPT_LINE } from '@/lib/finance/tally';
 
 // Tally rows matched to orders (finance module). Everything is read once per request and matched in
 // memory: a manual link (tl_order_links) wins; else
@@ -90,7 +91,7 @@ const one = (orderId: number | null | undefined): Alloc[] => (orderId ? [{ order
 export async function allocateTally(ctx: MatchContext): Promise<Map<number, OrderTally>> {
   const [sales, receipts, purchase, jobwork, stock] = await Promise.all([
     prisma.tlSales.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
-    prisma.tlReceipt.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
+    prisma.tlReceipt.findMany({ where: REAL_RECEIPT_LINE, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
     prisma.tlPurchase.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
     prisma.tlJobwork.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
     prisma.tlStockJournal.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),

@@ -136,6 +136,9 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
     table: 'tl_receipts',
     label: 'Receipts',
     kind: 'VOUCHER',
+    // 11-12-2026: 19 receipts (loans, suspense, misc. income, RAMDIHA on-account) came from the old SQLite file without
+    // an amount and kept it empty (same ALTERID) – Rs 7.93 cr short of Tally. Fill them from the sync DB.
+    fillCols: ['amount', 'tds_amount', 'bill_ref'],
     cols: [
       ...VOUCHER_HEAD,
       c('party_name', 'text', ['party', 'party name', 'party ledger', 'particulars', 'received from']),
@@ -502,6 +505,13 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
 };
 
 export const TALLY_CODES = Object.keys(TALLY_REPORTS);
+
+/**
+ * Receipt lines that are receipts in Tally (11-12-2026). The old SQLite load (02-12) also stored the contra lines of
+ * each receipt (bank / Factory Cash / TDS ledger, no amount); Tally's receipt export no longer has them, so they are
+ * left out of every receipt list (never deleted). A line whose amount Tally gives is always kept.
+ */
+export const REAL_RECEIPT_LINE = { amount: { not: null } } as const;
 export const tableToCode = (table: string) => Object.values(TALLY_REPORTS).find((r) => r.table === table)?.code ?? null;
 
 /** Reports that must never be imported (Puja's rule) – recognised by name so a wrong file is refused. */
