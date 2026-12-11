@@ -67,9 +67,40 @@ Rules:
 const TEXT_MODELS = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'];
 const VISION_MODELS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
 
+/**
+ * 11-12-2026 ("AI extraction failed" – Groq down): Claude reads first, inside the USD per-run cap
+ * (src/lib/ai/runBudget.ts); Groq only when Claude is not configured or fails.
+ */
+async function claudeFirst(text: string | null, images: string[], fileName: string): Promise<string | null> {
+  const { claudeConfigured, claudeJson, claudeRunSettings } = await import('@/lib/ai/claudeRead');
+  if (!claudeConfigured()) return null;
+  const { RunBudget } = await import('@/lib/ai/runBudget');
+  const st = await claudeRunSettings();
+  try {
+    const files = images.map((u, i) => {
+      const m = /^data:(image\/(?:png|jpeg));base64,(.*)$/.exec(u)!;
+      return { mimeType: m[1], data: Buffer.from(m[2], 'base64'), name: `${fileName} page ${i + 1}` };
+    });
+    const r = await claudeJson<unknown>({
+      files,
+      system: SYSTEM,
+      prompt: text ? `Drawing file: ${fileName}\nText extracted from the drawing (layout may be broken; rows of the BOM table are usually on one line):\n\n${text}` : `Read the bill of materials / piece list on this drawing (${fileName}).`,
+      budget: new RunBudget(st.capUsd),
+      model: st.model,
+      purpose: 'costing_bom_extract',
+      effort: 'low',
+    });
+    return JSON.stringify(r.data);
+  } catch (e) {
+    console.warn(`[costing] Claude extraction failed: ${(e as Error).message?.slice(0, 300)}`);
+    if (e instanceof UserError && /per-run limit|cut off/.test(e.message)) throw e;
+    return null;
+  }
+}
+
 async function groq(models: string[], user: unknown): Promise<string> {
   const key = getGroqApiKey();
-  if (!key) throw new UserError('AI is not configured (GROQ_API_KEY missing on the server). Upload the BOM as xlsx or enter the lines.');
+  if (!key) throw new UserError('AI is not configured (CLAUDE_API_KEY / GROQ_API_KEY missing on the server). Upload the BOM as xlsx or enter the lines.');
   const r = await groqChat({ purpose: 'costing_bom_extract', models, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], temperature: 0, maxTokens: 6000, timeoutMs: 90_000 });
   if (r.ok) return r.text;
   console.warn(`[costing] Groq failed: ${r.error.slice(0, 300)}`);
@@ -85,7 +116,13 @@ export async function extractWithAi(input: { text?: string; images?: string[]; f
   if (images.some((s) => s.length > 4_500_000)) throw new UserError('Page image too large.');
   let reply: string;
   let how: string;
-  if (text.replace(/\s/g, '').length >= 40) {
+  const fileName = input.fileName ?? 'drawing';
+  const hasText = text.replace(/\s/g, '').length >= 40;
+  const viaClaude = hasText || images.length ? await claudeFirst(hasText ? text : null, hasText ? [] : images, fileName) : null;
+  if (viaClaude) {
+    reply = viaClaude;
+    how = hasText ? 'from the PDF text (Claude)' : `from ${images.length} page image(s) (Claude)`;
+  } else if (hasText) {
     reply = await groq(TEXT_MODELS, `Drawing file: ${input.fileName ?? 'drawing'}\nText extracted from the drawing (layout may be broken; rows of the BOM table are usually on one line):\n\n${text}`);
     how = 'from the PDF text';
   } else if (images.length) {
