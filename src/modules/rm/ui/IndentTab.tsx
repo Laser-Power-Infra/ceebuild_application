@@ -16,6 +16,7 @@ import { SupplierComparative } from './SupplierComparative';
 import { Badge, Card, ComparisonTable, LINE_TYPE_LABEL, Notice, PatternTable, SettingsNote, SimpleTable, type Tone } from './parts';
 import { can } from '@/lib/auth/permissions';
 import { IndentSummaryView } from './IndentSummary';
+import { IndentRegisterTable } from './IndentRegister';
 import { IndentLinesTable } from './IndentLinesTable';
 import { ErpIndentPanel } from './ErpIndentPanel';
 import { IndentSplitPanel } from './IndentSplitPanel';
@@ -70,9 +71,12 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
   const [preview, setPreview] = useState<StockFirstPreview | null>(null);
   const [previewErr, setPreviewErr] = useState('');
   const [notice, setNotice] = useState<{ text: string; tone: 'green' | 'amber' } | null>(null);
+  // Bumped on every reload: the "every line – from stock / to buy" register below re-reads with it.
+  const [version, setVersion] = useState(0);
 
   const load = useCallback(async () => {
     const [r, s] = await Promise.all([listOrderIndentsAction(orderId), getPlanSettingsAction()]);
+    setVersion((v) => v + 1);
     if (r.success) {
       setIndents(r.data);
       setSelected((cur) => (cur && r.data.some((i) => i.id === cur) ? cur : (r.data.find((i) => i.status !== 'CANCELLED') ?? r.data[0])?.id ?? null));
@@ -183,6 +187,14 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
         )}
         {indents.length === 0 && <p className="mt-3 text-sm text-slate-600">No indent yet for this order.</p>}
       </Card>
+
+      {indents.some((i) => i.status !== 'CANCELLED') && (
+        // Puja 11-12-2026: the same register as RM Indent (/planning/indent) for this order – every line of the current
+        // indent + supplementary indents, required = from stock + to buy, stock lots used, hold.
+        <Card title="Every indent line – required, from stock, to buy (current indent + supplementary)">
+          <IndentRegisterTable orderId={orderId} reloadKey={version} />
+        </Card>
+      )}
 
       {ind && (
         <>

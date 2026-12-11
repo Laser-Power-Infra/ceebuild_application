@@ -10,6 +10,7 @@ import { FilterTable, type FtCol } from './FilterTable';
 const mt = (kg: number) => fmtNum(kg / 1000, 3);
 const rs = (v: number | null) => (v === null ? '–' : `₹ ${fmtNum(v, 0)}`);
 export const ORDER_STATUS_TONE: Record<OrderStatus, Tone> = { NOT_ORDERED: 'red', ORDERED: 'blue', PARTLY_RECEIVED: 'amber', RECEIVED: 'green', FROM_STOCK: 'slate' };
+const STOCK_KIND_LABEL: Record<IndentSummary['stockUsed'][number]['kind'], string> = { FULL: 'Full bar', OFFCUT: 'Offcut', RECEIVED: 'Received bars', ALLOCATED: 'Approved allocation (pieces)' };
 
 /**
  * First view of the RM indent (Puja 28-11): item-wise tonnage at the top (required / from stock / to
@@ -80,7 +81,7 @@ export function IndentSummaryView({ summary, money, rule }: { summary: IndentSum
                 head={['Stock line', 'Section', 'Length (mm)', 'Kind', 'Bars used', 'Pieces', 'kg']}
                 align={['left', 'left', 'right', 'left', 'right', 'right', 'right']}
                 empty="No store stock used."
-                rows={summary.stockUsed.map((s) => [s.ref, s.sectionLabel, fmtNum(s.lengthMm, 0), s.kind === 'FULL' ? 'Full bar' : 'Offcut', fmtNum(s.barsUsed, 0), fmtNum(s.pieces, 0), fmtNum(s.kg, 1)])}
+                rows={summary.stockUsed.map((s) => [s.ref, s.sectionLabel, fmtNum(s.lengthMm, 0), STOCK_KIND_LABEL[s.kind], fmtNum(s.barsUsed, 0), fmtNum(s.pieces, 0), fmtNum(s.kg, 1)])}
               />
             </div>
           </div>

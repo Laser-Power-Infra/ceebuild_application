@@ -409,29 +409,69 @@ function orderedOf(l: { orderedToKind: string; orderedToName: string | null; ord
  * against each line's supplier order. `money` false (Production): rates and values are left out.
  */
 export async function listOrderIndents(orderId: number, money = true): Promise<IndentDetail[]> {
-  const [rows, order, settings, receipts] = await Promise.all([
-    prisma.rmIndent.findMany({ where: { orderId }, orderBy: { id: 'desc' }, include: { lines: { orderBy: { id: 'asc' } } } }),
-    prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } } }),
+  return (await indentDetailsByOrder([orderId], money)).get(orderId) ?? [];
+}
+
+/**
+ * listOrderIndents for several orders in one go (the RM indent register, Puja 11-12-2026): the same detail and summary
+ * per order (one calculation), the reads batched. `indentIds` = only these indents (they must include each order's
+ * current primary – receipts without an indent go against it).
+ */
+export async function indentDetailsByOrder(orderIds: number[], money = true, opts: { indentIds?: number[] } = {}): Promise<Map<number, IndentDetail[]>> {
+  const out = new Map<number, IndentDetail[]>();
+  if (!orderIds.length) return out;
+  const [allRows, orders, settings, allReceipts] = await Promise.all([
+    prisma.rmIndent.findMany({ where: { orderId: { in: orderIds }, ...(opts.indentIds ? { id: { in: opts.indentIds } } : {}) }, orderBy: { id: 'desc' }, include: { lines: { orderBy: { id: 'asc' } } } }),
+    prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } } }),
     getPlanSettings(),
-    prisma.rmReceipt.findMany({ where: { orderId }, select: { indentId: true, supplier: true, lots: { select: { id: true, sectionKey: true, orderedLengthMm: true, nos: true, wtKg: true, decision: true } } } }),
+    prisma.rmReceipt.findMany({ where: { orderId: { in: orderIds } }, select: { orderId: true, indentId: true, supplier: true, lots: { select: { id: true, sectionKey: true, orderedLengthMm: true, nos: true, wtKg: true, decision: true } } } }),
   ]);
-  const orderRef = { orderId, poNumber: order?.poNumber ?? String(orderId), client: order ? orderClientLabel(order) : null };
   const rule: SupplierRule = { stepMm: settings.supplierStepMm, maxBarMm: settings.supplierMaxBarMm };
+  const plans = new Map(allRows.map((r) => [r.id, (r.plan ?? { patterns: [], warnings: [] }) as unknown as StoredPlan]));
+  const allPlans = [...plans.values()];
+  const stockIds = [...new Set(allPlans.flatMap((p) => (p.stock ?? []).map((s) => Number(String(s.note ?? '').match(STORE_TAG)?.[1]))).filter((x) => x > 0))];
+  const sectionKeys = [
+    ...new Set(
+      allRows
+        .flatMap((r) => r.lines.map((l) => l.sectionKey))
+        .concat(allPlans.flatMap((p) => [...(p.stock ?? []).map((s) => s.sectionKey), ...(p.received ?? []).map((u) => u.sectionKey), ...(p.fromStock ?? []).flatMap((f) => (f.sectionKey ? [f.sectionKey] : []))])),
+    ),
+  ];
+  const [stockRows, masters] = await Promise.all([
+    stockIds.length ? prisma.rmStoreStock.findMany({ where: { id: { in: stockIds } }, select: { id: true, kind: true } }) : [],
+    sectionKeys.length ? prisma.sectionMaster.findMany({ where: { sectionKey: { in: sectionKeys } }, select: { sectionKey: true, kgPerM: true } }) : [],
+  ]);
+  const stockKind = new Map(stockRows.map((s) => [s.id, s.kind === 'FULL' ? ('FULL' as const) : ('OFFCUT' as const)]));
+  const kgmAll: Record<string, { kgPerM: number }> = Object.fromEntries(masters.map((m) => [m.sectionKey, { kgPerM: m.kgPerM.toNumber() }]));
+  for (const orderId of orderIds) {
+    const order = orders.find((o) => o.id === orderId);
+    const rows = allRows.filter((r) => r.orderId === orderId);
+    const receipts = allReceipts.filter((x) => x.orderId === orderId);
+    out.set(orderId, orderIndentDetails(orderId, order ? { poNumber: order.poNumber, client: orderClientLabel(order) } : null, rows, receipts, plans, stockKind, { ...kgmAll }, rule, money));
+  }
+  return out;
+}
+
+type IndentWithLines = Prisma.RmIndentGetPayload<{ include: { lines: true } }>;
+type ReceiptLots = { indentId: number | null; supplier: string | null; lots: { id: number; sectionKey: string; orderedLengthMm: number; nos: number; wtKg: Prisma.Decimal | null; decision: string }[] };
+
+function orderIndentDetails(
+  orderId: number,
+  order: { poNumber: string; client: string | null } | null,
+  rows: IndentWithLines[],
+  receipts: ReceiptLots[],
+  plans: Map<number, StoredPlan>,
+  stockKind: Map<number, 'FULL' | 'OFFCUT'>,
+  kgm: Record<string, { kgPerM: number }>,
+  rule: SupplierRule,
+  money: boolean,
+): IndentDetail[] {
+  const orderRef = { orderId, poNumber: order?.poNumber ?? String(orderId), client: order?.client ?? null };
   // Receipts with no indent go against the current primary indent (issued, else the latest draft).
   const current = rows.find((r) => r.kind === 'PRIMARY' && r.status === 'ISSUED') ?? rows.find((r) => r.kind === 'PRIMARY' && r.status === 'DRAFT');
 
-  const allPlans = rows.map((r) => (r.plan ?? { patterns: [], warnings: [] }) as unknown as StoredPlan);
-  const stockIds = [...new Set(allPlans.flatMap((p) => (p.stock ?? []).map((s) => Number(String(s.note ?? '').match(STORE_TAG)?.[1]))).filter((x) => x > 0))];
-  const sectionKeys = [...new Set(rows.flatMap((r) => r.lines.map((l) => l.sectionKey)).concat(allPlans.flatMap((p) => (p.stock ?? []).map((s) => s.sectionKey))))];
-  const [stockRows, masters] = await Promise.all([
-    stockIds.length ? prisma.rmStoreStock.findMany({ where: { id: { in: stockIds } }, select: { id: true, kind: true } }) : [],
-    prisma.sectionMaster.findMany({ where: { sectionKey: { in: sectionKeys } }, select: { sectionKey: true, kgPerM: true } }),
-  ]);
-  const stockKind = new Map(stockRows.map((s) => [s.id, s.kind === 'FULL' ? ('FULL' as const) : ('OFFCUT' as const)]));
-  const kgm: Record<string, { kgPerM: number }> = Object.fromEntries(masters.map((m) => [m.sectionKey, { kgPerM: m.kgPerM.toNumber() }]));
-
-  return rows.map((r, idx) => {
-    const stored = allPlans[idx];
+  return rows.map((r) => {
+    const stored = plans.get(r.id) ?? { patterns: [], warnings: [] };
     for (const l of r.lines) if (!kgm[l.sectionKey] && l.kgPerM) kgm[l.sectionKey] = { kgPerM: l.kgPerM.toNumber() };
     const lots = receipts.filter((x) => x.indentId === r.id || (x.indentId === null && current?.id === r.id)).flatMap((x) => x.lots.map((l) => ({ ...l, supplier: x.supplier })));
     const base = r.lines.map((l) => {
@@ -496,6 +536,9 @@ export async function listOrderIndents(orderId: number, money = true): Promise<I
       }),
       sections: kgm,
       rule,
+      // Puja 11-12-2026: approved allocations and received bars netted off this indent are "from stock" too.
+      fromStock: stored.fromStock ?? [],
+      received: stored.received ?? [],
     });
     if (!money) {
       for (const sec of summary.sections) {
