@@ -98,6 +98,18 @@ export async function indentLineRowsAction(notOrdered?: unknown) {
     return indentLineRows({ notOrdered: notOrdered === true });
   });
 }
+/**
+ * RM indent register (Puja 11-12-2026): every line of the current indents – required / from stock / to buy, status, stock
+ * lots used, hold reason. No order = all live orders (/planning/indent, indent.view); an order = its RM indent tab.
+ */
+export async function indentRegisterAction(orderId?: unknown) {
+  return read(async () => {
+    const id = orderId === undefined || orderId === null || orderId === '' ? null : toId(orderId, 'order');
+    if (id === null && !(await currentCan('indent.view'))) throw new UserError('Not allowed');
+    const { indentRegister } = await import('@/modules/rm/server/indentRegister');
+    return indentRegister(id === null ? {} : { orderId: id });
+  });
+}
 export async function listIndentsFacetAction(key: unknown, query: unknown) {
   return read(() => listIndentsFacet(String(key), cleanQuery(query)));
 }

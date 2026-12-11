@@ -322,7 +322,7 @@ export function applySupplierRule(plan: IndentPlan, rule: SupplierRule, sections
 
 // ------------------------------------------------------------- section-wise / item-wise summary
 
-export const LENGTH_TYPES = ['CUSTOM', 'STANDARD_6M', 'STANDARD_12M', 'STANDARD', 'FULL_LENGTH', 'STORE_STOCK', 'OFFCUT'] as const;
+export const LENGTH_TYPES = ['CUSTOM', 'STANDARD_6M', 'STANDARD_12M', 'STANDARD', 'FULL_LENGTH', 'STORE_STOCK', 'OFFCUT', 'RECEIVED', 'ALLOCATED'] as const;
 export type LengthType = (typeof LENGTH_TYPES)[number];
 export const LENGTH_TYPE_LABEL: Record<LengthType, string> = {
   CUSTOM: 'Custom cut length',
@@ -332,6 +332,9 @@ export const LENGTH_TYPE_LABEL: Record<LengthType, string> = {
   FULL_LENGTH: 'Full length (> max bar) – single piece',
   STORE_STOCK: 'Store stock length',
   OFFCUT: 'Offcut',
+  // Puja 11-12-2026 (every indent line, met from stock too): stock netted off before the planner.
+  RECEIVED: 'Received bars (given to the order)',
+  ALLOCATED: 'Approved stock allocation (pieces)',
 };
 
 export function lengthTypeOf(lineType: LineType, barLengthMm: number, stockKind?: 'FULL' | 'OFFCUT', fullLengthMm = FULL_LENGTH_MM): LengthType {
@@ -362,6 +365,29 @@ export interface SummaryStock extends StockUse {
   kind: 'FULL' | 'OFFCUT';
 }
 
+/** Pieces netted off the indent as approved stock allocations (stored plan `fromStock`). */
+export interface SummaryFromStock {
+  markNo: string;
+  /** Cut (piece) length, mm. */
+  lengthMm: number;
+  pcs: number;
+  sectionKey: string | null;
+  /** Business words of the source, e.g. "Store row #12 FL50X6 2400 mm (offcut)". */
+  source: string | null;
+}
+
+/** Received bars given to the order by the lot allocation and the pieces nested on them (stored plan `received`). */
+export interface SummaryReceived {
+  lotId: number;
+  source: string;
+  sectionKey: string;
+  sectionLabel: string;
+  lengthMm: number;
+  bars: number;
+  barsUsed: number;
+  pieces: { markNo: string; lengthMm: number; pcs: number }[];
+}
+
 export interface SummaryInput {
   order: { orderId: number; poNumber: string; client: string | null };
   lines: SummaryLine[];
@@ -369,6 +395,45 @@ export interface SummaryInput {
   stock: SummaryStock[];
   sections: Record<string, { kgPerM: number }>;
   rule: SupplierRule;
+  /** Puja 11-12-2026: approved stock allocations and received bars netted off the indent count as "from stock" too. */
+  fromStock?: SummaryFromStock[];
+  received?: SummaryReceived[];
+}
+
+/** Kind of stock behind a "from stock" row: store row (bars / offcuts), received lot, approved allocation (pieces). */
+export type StockRefKind = 'STORE' | 'RECEIVED' | 'ALLOCATED';
+
+/** One stock lot used against the order (shown on the RM indent register with who / when assigned). */
+export interface StockRef {
+  kind: StockRefKind;
+  /** Business words: "Store row #23", "Received lot – Aanchal 04-12-2026, …", the allocation's source. */
+  ref: string;
+  /** rm_store_stock id (STORE), null when not known. */
+  stockId: number | null;
+  /** rm_receipt_lots id (RECEIVED). */
+  lotId: number | null;
+  lengthMm: number;
+  bars: number;
+  pcs: number;
+  kg: number;
+  /** ALLOCATED / split line: the mark the pieces are for. */
+  markNo: string | null;
+  /** STORE: bars assigned to the order by Puja (IND-<order>-STOCK / line split) – an approved assign, not picked by the planner. */
+  assigned: boolean;
+}
+
+/** Kg of an indent line met from stock: a line set "From stock" (approved stock assign, line split) – the rest is to buy. */
+export function lineStockKg(l: { wtKg: number; ordered: { kind: OrderedToKind } }): number {
+  return l.ordered.kind === 'STOCK' ? l.wtKg : 0;
+}
+
+const STOCK_ID_RE = /#(\d+)/;
+
+/** Stock lot of a line set From stock: its ref ("Store row #12 (IND-26-STOCK)"), bars, pieces. */
+export function splitLineRef(l: { barLengthMm: number; bars: number; bufferBars: number; piecesPerBar: number | null; wtKg: number; forMark: string | null; ordered: OrderedTo }): StockRef {
+  const ref = l.ordered.ref?.trim() || 'From stock';
+  const bars = orderedBarsOf(l);
+  return { kind: 'STORE', ref, stockId: Number(STOCK_ID_RE.exec(ref)?.[1]) || null, lotId: null, lengthMm: l.barLengthMm, bars, pcs: l.piecesPerBar ? bars * l.piecesPerBar : 0, kg: r3(l.wtKg), markNo: l.forMark, assigned: true };
 }
 
 export interface MarkRef {
@@ -389,6 +454,11 @@ export interface LengthRow {
   pcs: number;
   bars: number;
   kg: number;
+  /** Of kg: met from stock (store / received / allocated rows, lines set From stock) and to buy (Puja 11-12-2026). */
+  stockKg: number;
+  buyKg: number;
+  /** Stock lots behind the from-stock part. */
+  stockRefs: StockRef[];
   /** Pieces per bar (one value) or the average (mixed nesting). */
   piecesPerBar: number | null;
   scrapKg: number;
@@ -452,7 +522,7 @@ export interface StockUsedRow {
   sectionKey: string;
   sectionLabel: string;
   lengthMm: number;
-  kind: 'FULL' | 'OFFCUT';
+  kind: 'FULL' | 'OFFCUT' | 'RECEIVED' | 'ALLOCATED';
   barsUsed: number;
   pieces: number;
   kg: number;
@@ -527,6 +597,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
     const perBar = new Set(ps.map((p) => p.cuts.length));
     const cutBars = ps.reduce((a, p) => a + p.count, 0);
     const kg = ls.reduce((a, l) => a + l.wtKg, 0);
+    const stockKg = ls.reduce((a, l) => a + lineStockKg(l), 0);
     const scrap = scrapOf(ps, k1);
     const priced = ls.filter((l) => l.ordered.rate !== null && l.ordered.kind !== 'STOCK');
     const sl = supplierLength(f.barLengthMm, f.lineType, rule);
@@ -540,6 +611,9 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       pcs,
       bars,
       kg: r3(kg),
+      stockKg: r3(stockKg),
+      buyKg: r3(kg - stockKg),
+      stockRefs: ls.filter((l) => l.ordered.kind === 'STOCK').map((l) => splitLineRef(l)),
       piecesPerBar: perBar.size === 1 ? [...perBar][0] : cutBars > 0 ? r1(pcs / cutBars) : (f.piecesPerBar ?? null),
       scrapKg: r3(scrap),
       scrapPct: kg > 0 ? r1((scrap / kg) * 100) : 0,
@@ -586,6 +660,20 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       pcs,
       bars,
       kg: r3(kg),
+      stockKg: r3(kg),
+      buyKg: 0,
+      stockRefs: ss.map((s) => ({
+        kind: 'STORE' as const,
+        ref: s.stockId ? `Store row #${s.stockId}` : s.note?.trim() || 'Store stock',
+        stockId: s.stockId,
+        lotId: null,
+        lengthMm: s.lengthMm,
+        bars: s.barsUsed,
+        pcs: s.pieces,
+        kg: r3(kgOf(s.lengthMm, k1) * s.barsUsed),
+        markNo: null,
+        assigned: !!s.assigned,
+      })),
       piecesPerBar: bars > 0 ? r1(pcs / bars) : null,
       scrapKg: r3(scrap),
       scrapPct: kg > 0 ? r1((scrap / kg) * 100) : 0,
@@ -601,6 +689,96 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
     });
   }
 
+  // Received bars given to the order (lot allocation) and approved stock allocations are netted off before the planner,
+  // so they are not in the patterns: one "from stock" row per section + length (Puja 11-12-2026: every indent line,
+  // met from stock too – the order's summary and the RM indent register show the same split).
+  const label = new Map<string, string>([...input.lines.map((l) => [l.sectionKey, l.sectionLabel] as const), ...input.stock.map((s) => [s.sectionKey, s.sectionLabel] as const)]);
+  const recGroups = new Map<string, SummaryReceived[]>();
+  for (const u of input.received ?? []) {
+    if (!(u.barsUsed > 0)) continue;
+    const k = `${u.sectionKey}|${u.lengthMm}`;
+    recGroups.set(k, [...(recGroups.get(k) ?? []), u]);
+    if (!label.has(u.sectionKey)) label.set(u.sectionKey, u.sectionLabel);
+  }
+  const allocGroups = new Map<string, SummaryFromStock[]>();
+  for (const a of input.fromStock ?? []) {
+    if (!(a.pcs > 0)) continue;
+    const k = `${a.sectionKey ?? ''}|${a.lengthMm}`;
+    allocGroups.set(k, [...(allocGroups.get(k) ?? []), a]);
+  }
+  const labelOf = (sectionKey: string) => label.get(sectionKey) ?? (sectionKey || '–');
+  const piecesOf = (ps: { markNo: string; lengthMm: number; pcs: number }[]): MarkRef[] => {
+    const m = new Map<string, MarkRef>();
+    for (const p of ps) {
+      const k = `${p.markNo}|${p.lengthMm}`;
+      const cur = m.get(k) ?? { orderLabel, markNo: p.markNo, item: itemOfMark(p.markNo), pieceLengthMm: p.lengthMm, pcs: 0 };
+      cur.pcs += p.pcs;
+      m.set(k, cur);
+    }
+    return [...m.values()].sort((a, b) => b.pcs - a.pcs || a.markNo.localeCompare(b.markNo));
+  };
+  const stockRow = (r: Pick<LengthRow, 'key' | 'sectionKey' | 'barLengthMm' | 'lengthType' | 'pcs' | 'bars' | 'kg' | 'stockRefs' | 'piecesPerBar' | 'orderedTo' | 'suppliers' | 'marks'>): LengthRow => ({
+    ...r,
+    sectionLabel: labelOf(r.sectionKey),
+    source: 'STOCK',
+    stockKg: r.kg,
+    buyKg: 0,
+    scrapKg: 0,
+    scrapPct: 0,
+    statuses: ['FROM_STOCK'],
+    orderValue: null,
+    lineIds: [],
+    supplierLengthMm: null,
+    overMax: false,
+    fullLength: false,
+  });
+  for (const [k, us] of recGroups) {
+    const f = us[0];
+    const k1 = kgm(f.sectionKey);
+    const bars = us.reduce((a, u) => a + u.barsUsed, 0);
+    const pieces = us.flatMap((u) => u.pieces);
+    const pcs = pieces.reduce((a, p) => a + p.pcs, 0);
+    rows.push(
+      stockRow({
+        key: `R|${k}`,
+        sectionKey: f.sectionKey,
+        barLengthMm: f.lengthMm,
+        lengthType: 'RECEIVED',
+        pcs,
+        bars,
+        kg: r3(kgOf(f.lengthMm, k1) * bars),
+        stockRefs: us.map((u) => ({ kind: 'RECEIVED' as const, ref: u.source, stockId: null, lotId: u.lotId, lengthMm: u.lengthMm, bars: u.barsUsed, pcs: u.pieces.reduce((a, p) => a + p.pcs, 0), kg: r3(kgOf(u.lengthMm, k1) * u.barsUsed), markNo: null, assigned: false })),
+        piecesPerBar: bars > 0 ? r1(pcs / bars) : null,
+        orderedTo: [...new Set(us.map((u) => u.source))],
+        suppliers: ['Received bars'],
+        marks: piecesOf(pieces),
+      }),
+    );
+  }
+  for (const [k, as] of allocGroups) {
+    const f = as[0];
+    const sk = f.sectionKey ?? '';
+    const k1 = kgm(sk);
+    const pcs = as.reduce((a, x) => a + x.pcs, 0);
+    const src = (x: SummaryFromStock) => x.source?.trim() || 'Approved stock allocation';
+    rows.push(
+      stockRow({
+        key: `A|${k}`,
+        sectionKey: sk,
+        barLengthMm: f.lengthMm,
+        lengthType: 'ALLOCATED',
+        pcs,
+        bars: 0,
+        kg: r3(kgOf(f.lengthMm, k1) * pcs),
+        stockRefs: as.map((x) => ({ kind: 'ALLOCATED' as const, ref: src(x), stockId: null, lotId: null, lengthMm: x.lengthMm, bars: 0, pcs: x.pcs, kg: r3(kgOf(x.lengthMm, k1) * x.pcs), markNo: x.markNo, assigned: false })),
+        piecesPerBar: null,
+        orderedTo: [...new Set(as.map(src))],
+        suppliers: ['Approved stock allocation'],
+        marks: piecesOf(as),
+      }),
+    );
+  }
+
   // Section blocks.
   const sectionMap = new Map<string, SectionBlock>();
   for (const r of rows) {
@@ -609,8 +787,9 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
     b.pcs += r.pcs;
     b.bars += r.bars;
     b.kg += r.kg;
-    if (r.source === 'STOCK') b.stockKg += r.kg;
-    else b.newKg += r.kg;
+    // Puja 11-12-2026: a line set From stock (split by an approved stock assign) is stock, not to buy.
+    b.stockKg += r.stockKg;
+    b.newKg += r.buyKg;
     b.scrapKg += r.scrapKg;
     b.orderValue += r.orderValue ?? 0;
     sectionMap.set(r.sectionKey, b);
@@ -637,7 +816,6 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
 
   // Item-wise split (pieces) from the patterns.
   const items = new Map<string, ItemRow>();
-  const label = new Map<string, string>([...input.lines.map((l) => [l.sectionKey, l.sectionLabel] as const), ...input.stock.map((s) => [s.sectionKey, s.sectionLabel] as const)]);
   for (const p of input.patterns) {
     const k1 = kgm(p.sectionKey);
     for (const c of p.cuts) {
@@ -659,6 +837,19 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       items.set(key, it);
     }
   }
+  // Pieces cut from received bars / approved allocations: from stock as well.
+  const stockPiece = (sectionKey: string, markNo: string, lengthMm: number, pcs: number) => {
+    const item = itemOfMark(markNo);
+    const key = `${sectionKey}|${item}`;
+    const it = items.get(key) ?? { sectionKey, sectionLabel: labelOf(sectionKey), item, pcsCustom: 0, pcsStandard: 0, pcsStock: 0, customPerBar: [], netKg: 0, stockNetKg: 0, buyNetKg: 0 };
+    const kg = kgOf(lengthMm, kgm(sectionKey)) * pcs;
+    it.pcsStock += pcs;
+    it.stockNetKg += kg;
+    it.netKg += kg;
+    items.set(key, it);
+  };
+  for (const us of recGroups.values()) for (const u of us) for (const p of u.pieces) stockPiece(u.sectionKey, p.markNo, p.lengthMm, p.pcs);
+  for (const as of allocGroups.values()) for (const a of as) stockPiece(a.sectionKey ?? '', a.markNo, a.lengthMm, a.pcs);
   const itemRows = [...items.values()]
     .map((i) => ({ ...i, netKg: r3(i.netKg), stockNetKg: r3(i.stockNetKg), buyNetKg: r3(i.buyNetKg), customPerBar: i.customPerBar.sort((a, b) => b - a) }))
     .sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel) || a.item.localeCompare(b.item));
@@ -671,7 +862,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
 
   const stockUsed: StockUsedRow[] = input.stock
     .filter((s) => s.barsUsed > 0)
-    .map((s) => ({
+    .map((s): StockUsedRow => ({
       stockId: s.stockId,
       ref: `${s.stockId ? `Store #${s.stockId}` : (s.note ?? '–')}${s.assigned ? ' – assigned to this order' : ''}`,
       sectionKey: s.sectionKey,
@@ -682,6 +873,30 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       pieces: s.pieces,
       kg: r3(kgOf(s.lengthMm, kgm(s.sectionKey)) * s.barsUsed),
     }))
+    .concat(
+      [...recGroups.values()].flat().map((u) => ({
+        stockId: null,
+        ref: u.source,
+        sectionKey: u.sectionKey,
+        sectionLabel: labelOf(u.sectionKey),
+        lengthMm: u.lengthMm,
+        kind: 'RECEIVED' as const,
+        barsUsed: u.barsUsed,
+        pieces: u.pieces.reduce((a, p) => a + p.pcs, 0),
+        kg: r3(kgOf(u.lengthMm, kgm(u.sectionKey)) * u.barsUsed),
+      })),
+      [...allocGroups.values()].flat().map((a) => ({
+        stockId: null,
+        ref: `${a.source?.trim() || 'Approved stock allocation'} → ${a.markNo}`,
+        sectionKey: a.sectionKey ?? '',
+        sectionLabel: labelOf(a.sectionKey ?? ''),
+        lengthMm: a.lengthMm,
+        kind: 'ALLOCATED' as const,
+        barsUsed: 0,
+        pieces: a.pcs,
+        kg: r3(kgOf(a.lengthMm, kgm(a.sectionKey ?? '')) * a.pcs),
+      })),
+    )
     .sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel) || b.lengthMm - a.lengthMm);
 
   // Ordered value per supplier.
