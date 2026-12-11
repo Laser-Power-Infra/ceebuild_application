@@ -171,9 +171,9 @@ export async function getVendor(id: number, money: boolean): Promise<VendorDetai
   const [perf, s, notices] = await Promise.all([
     vendorPerformance([id]),
     getNotifySettings(),
-    prisma.$queryRaw<{ id: number; noticeNo: string; createdAt: Date; status: string; decision: string | null; debitAmount: Prisma.Decimal | null; outcome: string | null; receiptNo: string; orderId: number }[]>(sql`
-      SELECT n.id, n.notice_no AS "noticeNo", n.created_at AS "createdAt", n.status, n.decision, n.debit_amount AS "debitAmount", n.outcome, r.receipt_no AS "receiptNo", n.order_id AS "orderId"
-      FROM vendor_notices n JOIN rm_receipts r ON r.id = n.receipt_id WHERE n.vendor_id = ${id} ORDER BY n.id DESC LIMIT 200`),
+    prisma.$queryRaw<{ id: number; noticeNo: string; createdAt: Date; status: string; decision: string | null; debitAmount: Prisma.Decimal | null; outcome: string | null; receiptNo: string; indentNo: string | null }[]>(sql`
+      SELECT n.id, n.notice_no AS "noticeNo", n.created_at AS "createdAt", n.status, n.decision, n.debit_amount AS "debitAmount", n.outcome, r.receipt_no AS "receiptNo", ri.indent_no AS "indentNo"
+      FROM vendor_notices n JOIN rm_receipts r ON r.id = n.receipt_id LEFT JOIN rm_indents ri ON ri.id = r.indent_id WHERE n.vendor_id = ${id} ORDER BY n.id DESC LIMIT 200`),
   ]);
   const p = perf.get(id) ?? EMPTY_PERF;
   return {

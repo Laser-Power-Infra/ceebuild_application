@@ -338,7 +338,7 @@ function PoTable({ m }: { m: Mis }) {
                 <tr className="bg-slate-50">
                   <td className={td} colSpan={6}>
                     <table className="min-w-full">
-                      <thead><tr>{['Tally PO', 'PO date', 'Order', 'Item', 'Qty', 'kg', 'Rate', 'Value', 'Delivery', 'Status'].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+                      <thead><tr>{['Tally PO', 'PO date', 'Indent', 'Item', 'Qty', 'kg', 'Rate', 'Value', 'Delivery', 'Status'].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
                       <tbody>
                         {m.pos.rows
                           .filter((l) => l.supplierKey === s.key)
@@ -346,7 +346,7 @@ function PoTable({ m }: { m: Mis }) {
                             <tr key={l.key} className="border-t border-slate-100">
                               <td className={td}>{l.tallyPo ?? '–'}</td>
                               <td className={td}>{dmy(l.poDate)}</td>
-                              <td className={td}><Lnk href={l.href}>{l.poNumber}</Lnk>{l.indentNo ? <span className="text-[11px] text-slate-500"> · {l.indentNo}</span> : null}</td>
+                              <td className={td}><Lnk href={l.href}>{l.indentNo ?? 'Bought-out (no indent)'}</Lnk></td>
                               <td className={td}>{l.item}</td>
                               <td className={td}>{l.qty} {l.qtyUnit}</td>
                               <td className={td}>{l.kg === null ? '–' : Math.round(l.kg).toLocaleString('en-IN')}</td>
@@ -394,14 +394,14 @@ function GrnTables({ m }: { m: Mis }) {
         <details>
           <summary className="cursor-pointer text-xs text-blue-700">Receipts ({m.grn.rows.length})</summary>
           <table className="min-w-full">
-            <thead><tr>{['Receipt', 'Date', 'Supplier', 'Order', 'Lots', 'MT', 'On time', 'Decisions', 'Tally'].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+            <thead><tr>{['Receipt', 'Date', 'Supplier', 'Indent', 'Lots', 'MT', 'On time', 'Decisions', 'Tally'].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
             <tbody>
               {m.grn.rows.map((r) => (
                 <tr key={r.key} className="border-t border-slate-100">
                   <td className={td}><Lnk href={r.href}>{r.receiptNo}</Lnk></td>
                   <td className={td}>{dmy(r.date)}</td>
                   <td className={td}>{r.supplier}</td>
-                  <td className={td}>{r.poNumber ?? '–'}</td>
+                  <td className={td}>{r.indentNo ?? '–'}</td>
                   <td className={td}>{r.lots}</td>
                   <td className={td}>{mt(r.kg)}</td>
                   <td className={td}>{r.timedLots ? `${r.onTimeLots} / ${r.timedLots}` : 'no date'}</td>

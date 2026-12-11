@@ -252,8 +252,8 @@ export interface DeliveryRow {
   vendorName: string;
   category: string;
   items: string;
-  orderId: number | null;
-  poNumber: string | null;
+  /** Indent the PO is for (the proposal's indent, else the order's issued indents) – never the client PO no. (rule 240). */
+  indentNo: string | null;
   required: string | null;
   committed: string | null;
   revised: string | null;
@@ -269,11 +269,20 @@ export interface DeliveryRow {
 export async function deliveries(): Promise<DeliveryRow[]> {
   const s = await extraSettings();
   const props = await prisma.purchaseProposal.findMany({ where: { deletedAt: null, status: { in: ['APPROVED', 'RECEIVED', 'PROPOSED'] } }, orderBy: { id: 'desc' }, take: 300 });
-  const [acks, orders] = await Promise.all([
+  const orderIds = props.map((p) => p.orderId).filter((x): x is number => !!x);
+  const [acks, orders, indents] = await Promise.all([
     prisma.purchaseVendorAck.findMany({ where: { proposalId: { in: props.map((p) => p.id) } }, orderBy: { id: 'asc' } }),
-    prisma.order.findMany({ where: { id: { in: props.map((p) => p.orderId).filter((x): x is number => !!x) } }, select: { id: true, poNumber: true, deliveryDue: true } }),
+    prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, deliveryDue: true } }),
+    // Tracked by the indent no. only (Puja 11-12-2026, rule 240): the proposal's indent, else the order's issued indents.
+    prisma.rmIndent.findMany({ where: { OR: [{ id: { in: props.map((p) => p.rmIndentId).filter((x): x is number => !!x) } }, { orderId: { in: orderIds }, status: 'ISSUED' }] }, select: { id: true, orderId: true, indentNo: true, status: true } }),
   ]);
   const O = new Map(orders.map((o) => [o.id, o]));
+  const indentText = (p: { rmIndentId: number | null; orderId: number | null }): string | null => {
+    const own = p.rmIndentId ? indents.find((i) => i.id === p.rmIndentId) : undefined;
+    if (own) return own.indentNo;
+    const nos = indents.filter((i) => p.orderId && i.orderId === p.orderId && i.status === 'ISSUED').map((i) => i.indentNo).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    return nos.length ? nos.join(', ') : null;
+  };
   const today = istToday();
   return props
     .filter((p) => p.status !== 'RECEIVED' || (ymd(p.receivedDate) ?? '') >= `${today.slice(0, 8)}01`)
@@ -290,8 +299,7 @@ export async function deliveries(): Promise<DeliveryRow[]> {
         vendorName: p.vendorName,
         category: p.category,
         items: p.items,
-        orderId: p.orderId,
-        poNumber: o?.poNumber ?? null,
+        indentNo: indentText(p),
         required: ymd(p.promisedDate),
         committed: d.committed,
         revised: d.revised,

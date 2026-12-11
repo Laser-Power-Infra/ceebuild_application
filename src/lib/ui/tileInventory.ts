@@ -103,8 +103,9 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Indents to place', '/purchase/section?v=lines&s=toorder', 'list', 'own list page with Back (same count)'],
     ['Open POs', '/purchase/section?v=pending', 'list', 'own list page with Back (same count)'],
     ['Inwards pending', '/purchase/home#inwards-pending', 'filter', 'table on the same page lists the same lines (Fix 19)'],
-    ['Raw material on indents (MT)', '/purchase#pend-ind', 'list', 'purchase position card: section roll-up + order × section rows, totals row = tile (Puja 06-12-2026)'],
-    ['RM to order (MT)', '/purchase?pos=toorder#pend-ind-orders', 'list', 'order × section rows with To order; heading shows the list total next to the tile figure'],
+    // Puja 11-12-2026 (rule 240): Purchase screens track the client side by the indent no. only – rows by indent + section.
+    ['Raw material on indents (MT)', '/purchase#pend-ind', 'list', 'purchase position card: section roll-up + indent × section rows (not indented = one row per section), totals row = tile (Puja 06-12-2026 / 11-12-2026)'],
+    ['RM to order (MT)', '/purchase?pos=toorder#pend-ind-orders', 'list', 'indent × section rows with To order (the order × section figure split over its indents); heading shows the list total next to the tile figure'],
   ]),
   // Monthly purchase MIS (Puja 11-12-2026): Tally T05 basis + app receipts not yet booked (bill pending).
   ...T('/planning/purchase?x=mis', 'Monthly purchase MIS', 'src/modules/purchaseExtras/ui/PurchaseMis.tsx', [
@@ -112,8 +113,8 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Bill pending – not yet booked', '#mis-bill-pending', 'filter', 'bill-pending list (app receipts / cash buys with no Tally voucher) – list total = tile'],
     ['Total (booked + bill pending)', '#mis-category', 'filter', 'category table below, Total row = tile'],
     ['Lines without a qty', '#mis-category', 'filter', 'category rows open their lines (kg "–")'],
-    ['POs placed / RM ordered / Bought-out ordered', '#mis-pos-list', 'filter', 'supplier rows open the PO lines (order indent tab)'],
-    ['Received / On time / lot decisions', '#mis-grn-list', 'filter', 'supplier table + receipts list (receipt on the order)'],
+    ['POs placed / RM ordered / Bought-out ordered', '#mis-pos-list', 'filter', 'supplier rows open the PO lines (indent no. → RM indent register, rule 240)'],
+    ['Received / On time / lot decisions', '#mis-grn-list', 'filter', 'supplier table + receipts list (receipt → its indent on the RM indent register, rule 240)'],
     ['POs pending / Overdue / Balance value', '/purchase/section?v=pending&asOf=<date>', 'list', 'same function (pendingAsOn) as Purchase orders › Pending as on date'],
     ['Emergency / Small cash / Bill pending', '#mis-cash', 'filter', 'cash buy list of the month'],
   ]),

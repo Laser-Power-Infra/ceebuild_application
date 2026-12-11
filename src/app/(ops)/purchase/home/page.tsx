@@ -8,7 +8,8 @@ import { can } from '@/lib/auth/permissions';
 import { rmEnquiryPanel } from '@/modules/costing/server/rmEnquiry';
 import { SteelRatePanel } from '@/modules/costing/ui/SteelRatePanel';
 import { Msg } from '@/modules/stores/ui/kit';
-import { purchasePositionData } from '@/modules/orderExec/server/purchase';
+import { purchasePositionByIndent } from '@/modules/orderExec/server/purchase';
+import { indentRegisterHref } from '@/lib/rm/indentRegisterFilter';
 
 export const metadata = { title: 'Purchase · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -25,10 +26,12 @@ const todayYmd = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const today = todayYmd();
-  const [lines, pending, user, pos] = await Promise.all([ps.purchaseLines().catch(() => null), ps.pendingAsOn(today).catch(() => null), getSessionUser().catch(() => null), purchasePositionData().catch(() => null)]);
+  const [lines, pending, user, pos] = await Promise.all([ps.purchaseLines().catch(() => null), ps.pendingAsOn(today).catch(() => null), getSessionUser().catch(() => null), purchasePositionByIndent().catch(() => null)]);
   // Purchase position: required = Issued indents only (Puja 11-12-2026: "indents not issued, still in Draft, are not to
   // appear under RM indents" – 06-12-2026 Draft counted); an order whose indent is still a draft shows under Not indented
-  // ("Draft indent – not issued"); legacy record only; the /purchase card's totals row shows the same figures.
+  // ("Draft indent – not issued"); legacy record only; the /purchase card's totals row shows the same figures (same call).
+  // Purchase screens track the client side by the indent no. only (Puja 11-12-2026, rule 240): no client PO no. / party /
+  // order column or link here – an indent no. opens the RM indent register filtered to it.
   const rm = pos?.totals ?? null;
   const f = purchaseHomeFigures(lines, pending);
   // Inwards pending (Fix 19, Puja 06-12-2026): issued indent lines ordered to a party with bars still to receive.
@@ -81,7 +84,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           asOf={today}
           today={today}
           src={rm ? 'RM indent lines of Issued indents of live orders' : 'Indent lines not loaded'}
-          info={<>Steel required on the issued RM indents of live orders (a Draft – not issued – indent is not counted, Puja 11-12-2026; it stays on its order&apos;s RM Indent tab). Ordered includes POs placed by mail; received = lots not rejected at standard kg. Legacy indents (old closed contracts) are shown apart as a record, never pending. The card it opens shows the same totals by section and by order.</>}
+          info={<>Steel required on the issued RM indents of live orders (a Draft – not issued – indent is not counted, Puja 11-12-2026; it stays on its order&apos;s RM Indent tab). Ordered includes POs placed by mail; received = lots not rejected at standard kg. Legacy indents (old closed contracts) are shown apart as a record, never pending. The card it opens shows the same totals by section and by indent no.</>}
         >
           {rm && <span className="delta">ordered {mtx(rm.orderedKg)} · received {mtx(rm.receivedKg)} · legacy {mtx(rm.legacyKg)} (record)</span>}
         </Tile>
@@ -91,8 +94,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           href="/purchase?pos=toorder#pend-ind-orders"
           asOf={today}
           today={today}
-          src={rm ? 'Required (Issued indents) − ordered, per order and section' : 'Indent lines not loaded'}
-          info={<>Steel still to be ordered: per order and section, required (Issued indents) less ordered (PO no. / supplier / local purchase / stock, mail POs included) – never negative. Not indented = the BOM of live orders with no issued indent yet (a Draft indent waiting = &quot;Draft indent – not issued&quot;), shown apart. The list it opens shows only the rows with To order; their total is this figure.</>}
+          src={rm ? 'Required (Issued indents) − ordered, per indent and section' : 'Indent lines not loaded'}
+          info={<>Steel still to be ordered: per indent and section, required (Issued indents) less ordered (PO no. / supplier / local purchase / stock, mail POs included) – never negative. Not indented = the BOM with no issued indent yet (a Draft indent waiting = &quot;Draft indent – not issued&quot;), shown apart. The list it opens shows only the rows with To order, by indent no.; their total is this figure.</>}
         >
           {rm && <span className="delta">not indented {mtx(rm.notIndentedKg)}{rm.notIndentedOnHoldKg ? ` (BOM on hold ${mtx(rm.notIndentedOnHoldKg)})` : ''}</span>}
         </Tile>
@@ -120,8 +123,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       {inw && (
         <Card id="inwards-pending" title={`Inwards pending · ${inw.length} line(s) · ${kg(inwKg)} kg`} right={<Lnk href="/receive?home=purchase&tab=enter">Material inwards pending →</Lnk>}>
           <Tbl
-            head={['Party', 'Indent', 'Order PO', 'Section', 'Bar mm', 'Ordered', 'Received', 'Balance', 'Balance kg', 'Order placed (basis)', 'Status']}
-            rows={inw.map((r) => [r.vendor, r.indentNo, <Lnk key="o" href={`/orders/${r.orderId}?tab=indent`}>{r.poRef ?? 'order'}</Lnk>, r.section, r.lengthMm, r.ordered, r.received, <b key="b">{r.balance}</b>, r.balanceKg === null ? '–' : kg(r.balanceKg), <span key="s" className="small">{r.basis}</span>, r.expected ? <Lnk key="e" href="/purchase/rolling">Expected on {r.expected.split('-').reverse().join('-')}</Lnk> : <span key="e" className="muted">Pending</span>])}
+            head={['Supplier', 'Indent', 'Section', 'Bar mm', 'Ordered', 'Received', 'Balance', 'Balance kg', 'Order placed (basis)', 'Status']}
+            rows={inw.map((r) => [r.vendor, <Lnk key="i" href={indentRegisterHref(r.indentNo)}>{r.indentNo}</Lnk>, r.section, r.lengthMm, r.ordered, r.received, <b key="b">{r.balance}</b>, r.balanceKg === null ? '–' : kg(r.balanceKg), <span key="s" className="small">{r.basis}</span>, r.expected ? <Lnk key="e" href="/purchase/rolling">Expected on {r.expected.split('-').reverse().join('-')}</Lnk> : <span key="e" className="muted">Pending</span>])}
             empty="Nothing pending to receive."
           />
         </Card>
@@ -130,8 +133,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
         <Card id="draft-receipts" title={`Receipts on Draft indents · ${draftRcpts.length}`}>
           <p className="small muted" style={{ margin: '0 0 8px' }}>Material entered against an indent that is still a Draft. New receipts on a Draft indent are refused (&quot;Issue the indent first&quot;). Issue the indent, or keep the receipt with a reason (Admin decides). Nothing is deleted.</p>
           <Tbl
-            head={['Receipt', 'Date', 'Supplier', 'Order', 'Draft indent', 'Lots', 'Kg', 'State', '']}
-            rows={draftRcpts.map((r) => [r.receiptNo, r.date, r.supplier ?? '–', <Lnk key="o" href={`/orders/${r.orderId}?tab=indent`}>{r.poNumber}</Lnk>, r.indents.join(', '), r.lots, kg(r.kg), r.state ? <Chip key="s" s="green">{r.state}</Chip> : <Chip key="s" s="red">Issue the indent</Chip>, <Lnk key="f" href={r.fixHref}>Fix</Lnk>])}
+            head={['Receipt', 'Date', 'Supplier', 'Draft indent', 'Lots', 'Kg', 'State', '']}
+            rows={draftRcpts.map((r) => [r.receiptNo, r.date, r.supplier ?? '–', r.indents.join(', '), r.lots, kg(r.kg), r.state ? <Chip key="s" s="green">{r.state}</Chip> : <Chip key="s" s="red">Issue the indent</Chip>, <Lnk key="f" href={r.fixHref}>Fix</Lnk>])}
           />
         </Card>
       )}

@@ -3,7 +3,8 @@ import type { ReactNode } from 'react';
 import { Screen, PageHead, Card, Chip, Tbl, Lnk, type Status } from '@/components/hub/ui';
 import { Msg } from '@/modules/stores/ui/kit';
 import { can } from '@/lib/auth/permissions';
-import { PURCHASE_GROUPS, PURCHASE_GROUP_LABELS, CLOSE_LABELS, type PurchaseGroup } from '@/lib/purchase/section';
+import { PURCHASE_GROUPS, PURCHASE_GROUP_LABELS, CLOSE_LABELS, indentMapping, type PurchaseGroup } from '@/lib/purchase/section';
+import { indentRegisterHref } from '@/lib/rm/indentRegisterFilter';
 import * as ps from '@/modules/purchase/server/section';
 import * as act from '@/app/actions/purchaseSection';
 import { BackButton } from '@/components/hub/BackButton';
@@ -11,7 +12,9 @@ import { isToPlace } from '@/lib/purchase/homeTiles';
 
 // Purchase section (Puja 05-12-2026): left panel of functions (like Production), the work on the right. The purchase
 // side of the indents – not the sale orders: what to buy, enquiries + quotes + comparative, Tally PO no. + PO annexure,
-// pending as on date + follow-up, alternate sizes, close / short-close, indent <-> client order mapping.
+// pending as on date + follow-up, alternate sizes, close / short-close, purchase per indent. Tracked by the indent no.
+// only (Puja 11-12-2026, rule 240: "tracking only through indent no against clients"): no client PO no. / client name /
+// order link on any view – an indent no. opens the RM indent register filtered to it.
 
 const VIEWS = [
   ['lines', 'Indent lines to buy'],
@@ -20,9 +23,11 @@ const VIEWS = [
   ['pending', 'Pending as on date'],
   ['alternate', 'Alternate sizes'],
   ['close', 'Close / short-close'],
-  ['mapping', 'Indent ↔ client order'],
+  ['mapping', 'Purchase by indent'],
   ['settings', 'Settings'],
 ] as const;
+/** Bought-out lines come from the BOM, not an RM indent. */
+const NO_INDENT_BO = 'Bought-out (no indent)';
 type View = (typeof VIEWS)[number][0];
 
 const STATUS_CHIP: Record<string, [Status, string]> = {
@@ -113,7 +118,7 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
         <form>
           {hidden}
           <Tbl
-            head={['', 'Item (as the supplier sees it)', g === 'BOUGHT_OUT' ? 'Qty' : 'Bars', 'kg', 'Client order (internal)', 'Status', 'Supplier · Tally PO', money ? 'Rate' : '', 'Delivery', 'Received / balance']}
+            head={['', 'Item (as the supplier sees it)', g === 'BOUGHT_OUT' ? 'Qty' : 'Bars', 'kg', 'Indent', 'Status', 'Supplier · Tally PO', money ? 'Rate' : '', 'Delivery', 'Received / balance']}
             rows={shown.map((l) => {
               const [s, t] = STATUS_CHIP[l.status] ?? ['grey', l.status];
               return [
@@ -121,7 +126,7 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
                 <span key="i"><b>{l.item}</b>{l.markNo ? <span className="small muted"> · {l.markNo}</span> : null}{l.superseded ? <> <Chip s="amber">BOM changed</Chip></> : null}{l.state.alt?.status === 'PROPOSED' ? <> <Chip s="amber">Alt. {l.state.alt.section} proposed</Chip></> : null}{l.state.closeReq ? <> <Chip s="amber">Close asked</Chip></> : null}</span>,
                 `${l.qty.toLocaleString('en-IN')}${l.src === 'BO' ? ` ${l.qtyUnit}` : ''}`,
                 kg(l.kg),
-                <span key="o" className="small"><Lnk href={`/orders/${l.orderId}`}>{l.poNumber}</Lnk>{l.indentNo ? <span className="muted"> · {l.indentNo}</span> : null}{l.orderCancelled ? <> <Chip s="grey">order closed</Chip></> : null}</span>,
+                <span key="o" className="small">{l.indentNo ? <Lnk href={indentRegisterHref(l.indentNo)}>{l.indentNo}</Lnk> : <span className="muted">{NO_INDENT_BO}</span>}{l.orderCancelled ? <> <Chip s="grey">order closed</Chip></> : null}</span>,
                 <Chip key="s" s={s}>{t}</Chip>,
                 l.tallyPo ? <span key="p" className="small">{l.vendorName} · <b>{l.tallyPo}</b> {dmy(l.poDate)}</span> : <span className="small muted">{l.vendorName ?? '–'}</span>,
                 money ? (l.rate != null ? `${l.rate}/${l.rateUnit === 'KG' ? 'kg' : 'no.'}` : '–') : '',
@@ -356,7 +361,7 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
           rows={props.map((l) => {
             const a = l.state.alt!;
             return [
-              <span key="l" className="small">{l.indentNo} · <Lnk href={`/orders/${l.orderId}`}>{l.poNumber}</Lnk></span>,
+              <span key="l" className="small">{l.indentNo ? <Lnk href={indentRegisterHref(l.indentNo)}>{l.indentNo}</Lnk> : NO_INDENT_BO}</span>,
               a.status === 'APPROVED' ? (a.oldSection ?? '–') : l.section, <b key="a">{a.section}</b>, a.kgPerM ?? '–', a.reason ?? '', a.by ?? '',
               <span key="s"><Chip s={a.status === 'APPROVED' ? 'green' : a.status === 'REJECTED' ? 'grey' : 'amber'}>{a.status}</Chip>{a.remark ? <span className="small muted"> {a.remark}</span> : null}</span>,
               admin && a.status === 'PROPOSED' ? (
@@ -412,18 +417,20 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
     );
   }
 
-  // ------------------------------------------------------------ indent <-> client order
+  // ------------------------------------------------------------ purchase by indent
+  // Puja 11-12-2026 (rule 240, "tracking only through indent no against clients"): per indent no., no client order /
+  // client name (was "Indent ↔ client order"; ?v=mapping still opens it).
   async function mappingView() {
     const lines = await ps.purchaseLines({ includeClosed: true });
-    const m = ps.orderMapping(lines);
+    const m = indentMapping(lines);
     return (
       <>
         <Tbl
-          head={['Client order', 'Client', 'Lines', 'Indent kg', 'Ordered kg', 'Received kg', money ? 'Purchase value' : '', 'To order']}
-          rows={m.map((o) => [<Lnk key="o" href={`/orders/${o.orderId}`}>{o.poNumber}</Lnk>, o.client ?? '–', o.lines, kg(o.kg), kg(o.orderedKg), kg(o.receivedKg), money ? rs(o.value) : '', o.toOrder ? <Chip key="t" s="red">{o.toOrder}</Chip> : <Chip key="t" s="green">0</Chip>])}
+          head={['Indent', 'Lines', 'Indent kg', 'Ordered kg', 'Received kg', money ? 'Purchase value' : '', 'To order']}
+          rows={m.map((o) => [o.indentNo ? <Lnk key="o" href={indentRegisterHref(o.indentNo)}>{o.indentNo}</Lnk> : <span key="o" className="muted">{NO_INDENT_BO}</span>, o.lines, kg(o.kg), kg(o.orderedKg), kg(o.receivedKg), money ? rs(o.value) : '', o.toOrder ? <Chip key="t" s="red">{o.toOrder}</Chip> : <Chip key="t" s="green">0</Chip>])}
           empty="No indent lines."
         />
-        <p className="small muted">Internal view: each purchase line is booked to the client order it was indented for, at its Tally PO rate. Client names never go on vendor documents.</p>
+        <p className="small muted">Each purchase line is booked to the indent it was raised on, at its Tally PO rate – tracked by the indent no. only. Bought-out lines from the BOM have no indent and are one row.</p>
       </>
     );
   }

@@ -120,31 +120,29 @@ export async function addFoundStock(input: Record<string, unknown>, user: AuthUs
   }
 }
 
-/** Stock value traced back to its order (IND-<order>-… reservation), at the section's Costing Master RM rate of today. */
-export async function stockValueByOrder(): Promise<{ rows: { orderId: number | null; poNumber: string; kg: number; value: number | null; rateNote: string }[]; totalKg: number; totalValue: number }> {
+/**
+ * Stock value by the indent it is kept for (the store row's IND-… reservation as stored; null = free), at the section's
+ * Costing Master RM rate of today. Purchase screen (/purchase): tracked by the indent no. only – no order / client
+ * (Puja 11-12-2026, rule 240).
+ */
+export async function stockValueByIndent(): Promise<{ rows: { indentNo: string | null; kg: number; value: number | null; rateNote: string }[]; totalKg: number; totalValue: number }> {
   const [stock, rates] = await Promise.all([prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 } } }), allRates()]);
   const kgm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(stock.map((s) => s.sectionKey))] } }, select: { sectionKey: true, kgPerM: true } })).map((m) => [m.sectionKey, m.kgPerM.toNumber()]));
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
-  const orderIdOf = (ind: string | null) => {
-    const n = Number(String(ind ?? '').split('-')[1]);
-    return Number.isInteger(n) && n > 0 ? n : null;
-  };
-  const by = new Map<number | null, { kg: number; value: number; unpriced: boolean }>();
+  const by = new Map<string | null, { kg: number; value: number; unpriced: boolean }>();
   for (const s of stock) {
     const kg = ((s.lengthMm / 1000) * s.qty * (kgm.get(s.sectionKey) ?? 0));
     const fam = familyOf(s.sectionKey);
     const rate = fam ? pickRate(rates, 'RM_RATE', fam, today, false) : null;
-    const k = orderIdOf(s.reservedIndentNo);
+    const k = (s.reservedIndentNo ?? '').trim() || null;
     const c = by.get(k) ?? { kg: 0, value: 0, unpriced: false };
     c.kg += kg;
     if (rate) c.value += kg * rate.value;
     else c.unpriced = true;
     by.set(k, c);
   }
-  const ids = [...by.keys()].filter((x): x is number => x !== null);
-  const orders = new Map((await prisma.order.findMany({ where: { id: { in: ids } }, select: { id: true, poNumber: true } })).map((o) => [o.id, o.poNumber]));
   const rows = [...by.entries()]
-    .map(([orderId, c]) => ({ orderId, poNumber: orderId ? (orders.get(orderId) ?? `Order #${orderId}`) : 'Free (no order)', kg: Math.round(c.kg * 10) / 10, value: c.value ? Math.round(c.value) : null, rateNote: c.unpriced ? 'some sections have no RM rate in the Costing Master' : 'Costing Master RM rate (no PO rate on old stock)' }))
+    .map(([indentNo, c]) => ({ indentNo, kg: Math.round(c.kg * 10) / 10, value: c.value ? Math.round(c.value) : null, rateNote: c.unpriced ? 'some sections have no RM rate in the Costing Master' : 'Costing Master RM rate (no PO rate on old stock)' }))
     .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
   return { rows, totalKg: Math.round(rows.reduce((t, r) => t + r.kg, 0) * 10) / 10, totalValue: rows.reduce((t, r) => t + (r.value ?? 0), 0) };
 }

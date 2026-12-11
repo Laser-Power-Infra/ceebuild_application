@@ -6,6 +6,7 @@ import { COMPLAINT_SOURCES, STORE_CATEGORIES } from '@/lib/stores/storesMaster';
 import { complaints, machineChoices, openCardChoices, recentMoves, reorder, storeItems } from '@/modules/stores/server/storesMaster';
 import { getStoresSettings, listOutbox, todayIst, ymd } from '@/modules/stores/server/common';
 import { orderChoices } from '@/modules/rework/server/items';
+import { indentNosOfOrders } from '@/modules/orderExec/server/purchase';
 import {
   addComplaintForm,
   decideMinForm,
@@ -233,6 +234,10 @@ async function Issue({ edit, back }: { edit: boolean; back: string }) {
 
 async function Inward({ edit, money, back }: { edit: boolean; money: boolean; back: string }) {
   const [items, moves, orders, machines] = await Promise.all([storeItems(), recentMoves(), orderChoices(), machineChoices()]);
+  // Purchase menu screen ("Purchase / fasteners inward"): the order is picked by its indent no. – never the client PO no.
+  // (Puja 11-12-2026, rule 240); an order without an issued indent cannot be named here (left out of the choice).
+  const indentNos = await indentNosOfOrders(orders.map((o) => o.id)).catch(() => new Map<number, string[]>());
+  const indentChoices = orders.filter((o) => indentNos.has(o.id)).map((o) => ({ id: o.id, label: indentNos.get(o.id)!.join(', ') }));
   return (
     <>
       {edit && (
@@ -256,8 +261,8 @@ async function Inward({ edit, money, back }: { edit: boolean; money: boolean; ba
           <input name="fastenerGrade" placeholder="Grade (4.6 / 8.8)" className={`${field} w-28`} />
           <input name="lotNo" placeholder="Lot / heat" className={`${field} w-28`} />
           <select name="orderId" className={field} defaultValue="">
-            <option value="">For order (optional)</option>
-            {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
+            <option value="">For indent (optional)</option>
+            {indentChoices.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
           <button className={btn}>Receive</button>
         </form>

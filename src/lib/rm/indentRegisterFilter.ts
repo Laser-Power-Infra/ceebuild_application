@@ -196,6 +196,11 @@ export function withRegisterFilter(href: string, f: RegisterFilter, extra: Recor
   return `${u.pathname}${qs ? `?${qs}` : ''}${u.hash}`;
 }
 
+/** The RM indent register (/planning/indent) filtered to one indent – how every Purchase screen opens an indent no.
+ *  (Puja 11-12-2026, rule 240: "tracking only through indent no against clients", never the order page). */
+export const indentRegisterHref = (indentNo: string | readonly string[]): string =>
+  withRegisterFilter('/planning/indent', { ...NO_REGISTER_FILTER, ind: (typeof indentNo === 'string' ? [indentNo] : [...indentNo]).filter(Boolean) });
+
 // ------------------------------------------------------------- filtering
 
 const markKey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');

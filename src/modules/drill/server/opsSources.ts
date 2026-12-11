@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { vendorPerformance } from '@/modules/vendor/server/master';
 import type { DrillList, DrillRow } from '@/lib/ui/drill';
 import type { DrillSource } from './sources';
+import { indentRegisterHref } from '@/lib/rm/indentRegisterFilter';
 import { qcOverview } from '@/modules/satya/server/qc';
 import { enquiryTracker } from '@/modules/enquiry/server/intake';
 import { ENQUIRY_TILES, enquiryTileRows, type EnquiryTileKey } from '@/lib/enquiry/tiles';
@@ -445,7 +446,7 @@ async function vendorList(key: VendorKey, params: Record<string, string | undefi
   const perf = v ? ((await vendorPerformance([v.id])).get(v.id) ?? null) : null;
   const today = istToday();
   if (key === 'receipts') {
-    const rows = v ? await prisma.rmReceipt.findMany({ where: { vendorId: v.id }, orderBy: { receiptDate: 'desc' }, select: { id: true, orderId: true, receiptNo: true, receiptDate: true, invoiceNo: true, vehicleNo: true, order: { select: { poNumber: true } } } }) : [];
+    const rows = v ? await prisma.rmReceipt.findMany({ where: { vendorId: v.id }, orderBy: { receiptDate: 'desc' }, select: { id: true, receiptNo: true, receiptDate: true, invoiceNo: true, vehicleNo: true, indent: { select: { indentNo: true } } } }) : [];
     return count({
       tile: 'Receipts',
       filter: who,
@@ -453,11 +454,11 @@ async function vendorList(key: VendorKey, params: Record<string, string | undefi
       cols: [
         { key: 'no', label: 'Receipt' },
         { key: 'd', label: 'Date', kind: 'date' },
-        { key: 'po', label: 'Order' },
+        { key: 'ind', label: 'Indent' },
         { key: 'inv', label: 'Invoice' },
         { key: 'veh', label: 'Vehicle' },
       ],
-      rows: rows.map((r) => ({ href: `/orders/${r.orderId}?tab=receipt`, cells: { no: r.receiptNo, d: ymd(r.receiptDate), po: r.order.poNumber, inv: r.invoiceNo, veh: r.vehicleNo }, value: 1 })),
+      rows: rows.map((r) => ({ href: r.indent ? indentRegisterHref(r.indent.indentNo) : null, cells: { no: r.receiptNo, d: ymd(r.receiptDate), ind: r.indent?.indentNo ?? null, inv: r.invoiceNo, veh: r.vehicleNo }, value: 1 })),
       asOf: today,
       whyZero: 'no RM receipt (GRN) in the app names this vendor.',
       basis: 'RM receipts (app) with this vendor – the vendor performance counts the same receipts.',
@@ -466,7 +467,7 @@ async function vendorList(key: VendorKey, params: Record<string, string | undefi
   }
   if (key === 'rejected') {
     const rows = v
-      ? await prisma.rmReceiptLot.findMany({ where: { decision: 'REJECTED', receipt: { vendorId: v.id } }, orderBy: { id: 'desc' }, select: { id: true, sectionLabel: true, sectionKey: true, nos: true, measuredLengthMm: true, decisionReason: true, receipt: { select: { orderId: true, receiptNo: true, receiptDate: true } } } })
+      ? await prisma.rmReceiptLot.findMany({ where: { decision: 'REJECTED', receipt: { vendorId: v.id } }, orderBy: { id: 'desc' }, select: { id: true, sectionLabel: true, sectionKey: true, nos: true, measuredLengthMm: true, decisionReason: true, receipt: { select: { receiptNo: true, receiptDate: true, indent: { select: { indentNo: true } } } } } })
       : [];
     return count({
       tile: 'Lots rejected',
@@ -480,7 +481,7 @@ async function vendorList(key: VendorKey, params: Record<string, string | undefi
         { key: 'nos', label: 'Nos', kind: 'num' },
         { key: 'why', label: 'Reason' },
       ],
-      rows: rows.map((l) => ({ href: `/orders/${l.receipt.orderId}?tab=receipt`, cells: { no: l.receipt.receiptNo, d: ymd(l.receipt.receiptDate), sec: l.sectionLabel ?? l.sectionKey, len: l.measuredLengthMm, nos: l.nos, why: l.decisionReason }, value: 1, tone: 'red' })),
+      rows: rows.map((l) => ({ href: l.receipt.indent ? indentRegisterHref(l.receipt.indent.indentNo) : null, cells: { no: l.receipt.receiptNo, d: ymd(l.receipt.receiptDate), sec: l.sectionLabel ?? l.sectionKey, len: l.measuredLengthMm, nos: l.nos, why: l.decisionReason }, value: 1, tone: 'red' })),
       asOf: today,
       whyZero: 'no lot of this vendor was rejected.',
       basis: 'RM receipt lots of this vendor with the decision Rejected (rejection is per size lot).',
@@ -489,10 +490,10 @@ async function vendorList(key: VendorKey, params: Record<string, string | undefi
   }
   // Discrepancy notices (receipts with at least one discrepancy item) / debit value of the notices.
   const notices = v
-    ? await prisma.$queryRaw<{ id: number; notice_no: string; order_id: number; receipt_no: string; d: Date; status: string; decision: string | null; outcome: string | null; debit: number | null; items: number }[]>(Prisma.sql`
-        SELECT n.id, n.notice_no, n.order_id, r.receipt_no, r.receipt_date AS d, n.status, n.decision, n.outcome, n.debit_amount::float AS debit,
+    ? await prisma.$queryRaw<{ id: number; notice_no: string; indent_no: string | null; receipt_no: string; d: Date; status: string; decision: string | null; outcome: string | null; debit: number | null; items: number }[]>(Prisma.sql`
+        SELECT n.id, n.notice_no, ri.indent_no, r.receipt_no, r.receipt_date AS d, n.status, n.decision, n.outcome, n.debit_amount::float AS debit,
           (SELECT count(*)::int FROM vendor_notice_items i WHERE i.notice_id = n.id) AS items
-        FROM vendor_notices n JOIN rm_receipts r ON r.id = n.receipt_id
+        FROM vendor_notices n JOIN rm_receipts r ON r.id = n.receipt_id LEFT JOIN rm_indents ri ON ri.id = r.indent_id
         WHERE n.vendor_id = ${v.id} AND r.vendor_id = ${v.id} ORDER BY r.receipt_date DESC, n.id DESC`)
     : [];
   const disc = key === 'disc';
@@ -511,7 +512,7 @@ async function vendorList(key: VendorKey, params: Record<string, string | undefi
       { key: 'st', label: 'Status' },
       { key: 'debit', label: 'Debit (₹)', kind: 'inr', money: true },
     ],
-    rows: list.map((n) => ({ href: `/orders/${n.order_id}?tab=receipt`, cells: { no: n.notice_no, rec: n.receipt_no, d: ymd(n.d), items: n.items, dec: n.decision, st: n.outcome ?? n.status, debit: ctx.money ? n.debit : null }, value: disc ? 1 : (n.debit ?? 0) })),
+    rows: list.map((n) => ({ href: n.indent_no ? indentRegisterHref(n.indent_no) : null, cells: { no: n.notice_no, rec: n.receipt_no, d: ymd(n.d), items: n.items, dec: n.decision, st: n.outcome ?? n.status, debit: ctx.money ? n.debit : null }, value: disc ? 1 : (n.debit ?? 0) })),
     asOf: today,
     whyZero: disc ? 'no receipt of this vendor had a discrepancy notice with an item.' : 'no debit was raised on a notice of this vendor.',
     basis: disc ? 'Vendor notices on this vendor’s receipts that list at least one discrepancy item.' : 'Debit amount of the vendor notices on this vendor’s receipts.',

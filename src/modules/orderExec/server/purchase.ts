@@ -5,7 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { PURCHASE_CATEGORIES, categoriesOfVendor, checklistMissing, deliveryFollowUp, isCategory, vendorRating, type SectionTile, type VendorRating } from '@/lib/orderExec/purchase';
 import { numSetting } from '@/lib/orderExec/settings';
-import { purchasePosition } from '@/lib/purchase/position';
+import { byIndentNo, positionByIndent, purchasePosition, type PosBomLine, type PosIndentLine, type PosReceived } from '@/lib/purchase/position';
 import { assertVendorApprovedForPo } from '@/modules/admin/server/masters';
 import { execSettings, istToday, logEdit, num, optDate, optNum, optText, txt, ymd } from './common';
 
@@ -20,6 +20,39 @@ const sql = Prisma.sql;
  * lines no longer count in Required / To order (06-12-2026 they did); its order's BOM shows under Not indented instead.
  */
 export async function purchasePositionData(orderId?: number): Promise<ReturnType<typeof purchasePosition>> {
+  const inp = await positionInputs(orderId);
+  return purchasePosition(inp.lines, inp.bom, inp.received);
+}
+
+/**
+ * The Purchase screens' position (Puja 11-12-2026, rule 240 – "tracking only through indent no against clients"): the
+ * same figures by indent no. + section, no order / client field; the totals are those of `purchasePositionData` (the
+ * Purchase home tiles), so list total = tile.
+ */
+export async function purchasePositionByIndent(): Promise<ReturnType<typeof positionByIndent>> {
+  const inp = await positionInputs();
+  return positionByIndent(inp.lines, inp.bom, inp.received);
+}
+
+/**
+ * Indent nos. that stand for each order on the Purchase screens (rule 240): its Issued indents (primary +
+ * supplementary, natural order), else its Legacy ones; an order without either is left out (shown as "no issued indent").
+ */
+export async function indentNosOfOrders(orderIds: number[]): Promise<Map<number, string[]>> {
+  const ids = [...new Set(orderIds.filter((x) => Number.isInteger(x) && x > 0))];
+  const out = new Map<number, string[]>();
+  if (!ids.length) return out;
+  const rows = await prisma.rmIndent.findMany({ where: { orderId: { in: ids }, status: { in: ['ISSUED', 'LEGACY'] } }, select: { orderId: true, indentNo: true, status: true } });
+  for (const id of ids) {
+    const mine = rows.filter((r) => r.orderId === id);
+    const issued = mine.filter((r) => r.status === 'ISSUED');
+    const nos = (issued.length ? issued : mine).map((r) => r.indentNo).sort(byIndentNo);
+    if (nos.length) out.set(id, nos);
+  }
+  return out;
+}
+
+async function positionInputs(orderId?: number): Promise<{ lines: PosIndentLine[]; bom: PosBomLine[]; received: PosReceived[] }> {
   const live = orderId ? sql`o.id = ${orderId}` : sql`o.cancel_status IS NULL`;
   const legacyScope = orderId ? sql`ri.order_id = ${orderId}` : sql`TRUE`;
   const [lines, rec, bom] = await Promise.all([
@@ -31,12 +64,15 @@ export async function purchasePositionData(orderId?: number): Promise<ReturnType
       FROM rm_indent_lines l JOIN rm_indents ri ON ri.id = l.indent_id JOIN orders o ON o.id = ri.order_id
       WHERE l.line_type <> 'STOCK' AND ((ri.status = 'ISSUED' AND ${live}) OR (ri.status = 'LEGACY' AND ${legacyScope}))`),
     // Lot kg = standard kg (measured length × nos × section master kg/m), whatever was typed (Puja 06-12-2026).
-    prisma.$queryRaw<{ order_id: number; po_number: string; section_key: string; label: string | null; kg: number | null }[]>(sql`
-      SELECT r.order_id, o.po_number, upper(l.section_key) AS section_key, max(coalesce(sm.label, l.section_label)) AS label,
+    // indent_no = the indent the lot was received against (lot's indent line, else the receipt's indent) – the
+    // order × section figures ignore it, the by-indent view (Purchase screens) uses it.
+    prisma.$queryRaw<{ order_id: number; po_number: string; section_key: string; indent_no: string | null; label: string | null; kg: number | null }[]>(sql`
+      SELECT r.order_id, o.po_number, upper(l.section_key) AS section_key, coalesce(li.indent_no, ri.indent_no) AS indent_no, max(coalesce(sm.label, l.section_label)) AS label,
         sum(CASE WHEN sm.kg_per_m > 0 THEN l.measured_length_mm / 1000.0 * l.nos * sm.kg_per_m ELSE coalesce(l.wt_kg, 0) END)::float AS kg
       FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id JOIN orders o ON o.id = r.order_id LEFT JOIN section_master sm ON sm.section_key = l.section_key
+        LEFT JOIN rm_indent_lines il ON il.id = l.indent_line_id LEFT JOIN rm_indents li ON li.id = il.indent_id LEFT JOIN rm_indents ri ON ri.id = r.indent_id
       WHERE l.decision <> 'REJECTED' AND ${live}
-      GROUP BY 1, 2, 3`),
+      GROUP BY 1, 2, 3, 4`),
     // Live orders whose BOM has no issued indent yet (no Issued / Legacy indent; a Draft does not count – Puja 11-12-2026):
     // BOM kg by steel section (raw material only).
     prisma.$queryRaw<{ order_id: number; po_number: string; section_key: string; label: string | null; kg: number | null; note: string | null }[]>(sql`
@@ -48,11 +84,11 @@ export async function purchasePositionData(orderId?: number): Promise<ReturnType
       WHERE ${live} AND NOT EXISTS (SELECT 1 FROM rm_indents ri WHERE ri.order_id = o.id AND ri.status IN ('ISSUED', 'LEGACY'))
       GROUP BY 1, 2, 3, 6`),
   ]);
-  return purchasePosition(
-    lines.map((l) => ({ orderId: l.order_id, poNumber: l.po_number, indentNo: l.indent_no, indentStatus: l.status, sectionKey: l.section_key, sectionLabel: l.section_label, wtKg: l.wt ?? 0, orderedKg: l.ordered ?? 0, poRef: l.po_ref })),
-    bom.filter((b) => (b.kg ?? 0) > 0).map((b) => ({ orderId: b.order_id, poNumber: b.po_number, sectionKey: b.section_key, sectionLabel: b.label, kg: b.kg ?? 0, note: b.note })),
-    rec.map((x) => ({ orderId: x.order_id, poNumber: x.po_number, sectionKey: x.section_key, sectionLabel: x.label, kg: x.kg ?? 0 })),
-  );
+  return {
+    lines: lines.map((l) => ({ orderId: l.order_id, poNumber: l.po_number, indentNo: l.indent_no, indentStatus: l.status, sectionKey: l.section_key, sectionLabel: l.section_label, wtKg: l.wt ?? 0, orderedKg: l.ordered ?? 0, poRef: l.po_ref })),
+    bom: bom.filter((b) => (b.kg ?? 0) > 0).map((b) => ({ orderId: b.order_id, poNumber: b.po_number, sectionKey: b.section_key, sectionLabel: b.label, kg: b.kg ?? 0, note: b.note })),
+    received: rec.map((x) => ({ orderId: x.order_id, poNumber: x.po_number, sectionKey: x.section_key, sectionLabel: x.label, kg: x.kg ?? 0, indentNo: x.indent_no })),
+  };
 }
 
 /** Section roll-up of the purchase position (the /purchase card, Purchase home tile, order Purchase tab). */

@@ -169,18 +169,39 @@ export async function recordMailPoForm(f: Record<string, unknown>, who: Who): Pr
     const bars = String(f[`bars${k}`] ?? '').trim();
     const ord = Number(f[`order${k}`] ?? 0) || null;
     if (!sec && !len && !bars) continue;
-    if (!ord) throw new UserError(`Line ${k + 1}: pick the order.`);
+    if (!ord) throw new UserError(`Line ${k + 1}: pick the indent.`);
     lines.push({ orderId: ord, section: sec, lengthMm: n(len), bars: n(bars), forMark: String(f[`mark${k}`] ?? '').trim() || null });
   }
   const rateText = String(f.rate ?? '').replace(/,/g, '').trim();
   const rate = rateText ? Number(rateText) : null;
   if (rate !== null && (!Number.isFinite(rate) || rate <= 0)) throw new UserError('Rate must be Rs per kg (a positive number).');
   const r = await recordMailPo({ poNo: String(f.poNo ?? ''), vendorId: Number(f.vendorId) || null, poDate: String(f.poDate ?? ''), rate, tolText: String(f.tolText ?? '').trim().slice(0, 100) || null, lines }, who, { apply: true });
-  const bad = r.rows.filter((x) => x.action === 'ERROR' || x.action === 'CONFLICT');
-  const done = r.rows.filter((x) => x.action !== 'ERROR' && x.action !== 'CONFLICT');
-  const head = `Mail PO ${String(f.poNo ?? '').trim().toUpperCase()} – ${r.vendor}: ${done.length} line(s) booked (${done.map((x) => `${x.order} ${x.section} ${x.lengthMm} mm × ${x.bars}: ${x.note}`).join('; ')}).`;
-  if (bad.length) throw new UserError(`${done.length ? `${head} ` : ''}Not booked: ${bad.map((x) => `${x.order || 'order?'} ${x.section} ${x.lengthMm} mm – ${x.note}`).join('; ')}`);
+  // Purchase screen message: the line no. + the indent no. in the note – never the client PO no. (Puja 11-12-2026, rule 240).
+  const rows = r.rows.map((x, i) => ({ ...x, n: i + 1 }));
+  const bad = rows.filter((x) => x.action === 'ERROR' || x.action === 'CONFLICT');
+  const done = rows.filter((x) => x.action !== 'ERROR' && x.action !== 'CONFLICT');
+  const head = `Mail PO ${String(f.poNo ?? '').trim().toUpperCase()} – ${r.vendor}: ${done.length} line(s) booked (${done.map((x) => `line ${x.n} ${x.section} ${x.lengthMm} mm × ${x.bars}: ${x.note}`).join('; ')}).`;
+  if (bad.length) throw new UserError(`${done.length ? `${head} ` : ''}Not booked: ${bad.map((x) => `line ${x.n} ${x.section} ${x.lengthMm} mm – ${x.note}`).join('; ')}`);
   return head;
+}
+
+/**
+ * Choices of the "Indent" select on /purchase/mail-po (Puja 11-12-2026, rule 240 – the client side by the indent no.
+ * only): each live order with an indent, labelled by its indent nos. (issued, else draft, else any other with its
+ * status); the value stays the order id (the line lands on that order's indent line). An order without any indent
+ * cannot be named on a Purchase screen – its indent is raised first (RM indent).
+ */
+export async function mailPoIndentChoices(limit = 400): Promise<{ orderId: number; label: string }[]> {
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, orderBy: { id: 'desc' }, take: limit, select: { id: true, rmIndents: { select: { indentNo: true, status: true } } } });
+  const out: { orderId: number; label: string }[] = [];
+  for (const o of orders) {
+    const nat = (a: { indentNo: string }, b: { indentNo: string }) => a.indentNo.localeCompare(b.indentNo, 'en', { numeric: true });
+    const issued = o.rmIndents.filter((i) => i.status === 'ISSUED').sort(nat);
+    const draft = o.rmIndents.filter((i) => i.status === 'DRAFT').sort(nat);
+    const pick = issued.length ? issued.map((i) => i.indentNo) : draft.length ? draft.map((i) => `${i.indentNo} (Draft)`) : [...o.rmIndents].sort(nat).map((i) => `${i.indentNo} (${i.status.toLowerCase()})`);
+    if (pick.length) out.push({ orderId: o.id, label: pick.join(', ') });
+  }
+  return out;
 }
 
 /** Indent lines booked from mail POs (order_note "Mail PO …"), newest first. */
@@ -189,11 +210,12 @@ export async function listMailPoLines(limit = 200) {
     where: { orderNote: { startsWith: 'Mail PO' } },
     orderBy: { id: 'desc' },
     take: limit,
-    select: { id: true, orderRef: true, orderedToName: true, orderDate: true, orderRate: true, sectionLabel: true, sectionKey: true, barLengthMm: true, orderedBars: true, bars: true, wtKg: true, orderNote: true, forMark: true, indent: { select: { indentNo: true, status: true, orderId: true, order: { select: { poNumber: true } } } } },
+    select: { id: true, orderRef: true, orderedToName: true, orderDate: true, orderRate: true, sectionLabel: true, sectionKey: true, barLengthMm: true, orderedBars: true, bars: true, wtKg: true, orderNote: true, forMark: true, indent: { select: { indentNo: true, status: true } } },
   });
+  // Purchase screen rows: tracked by the indent no. only (Puja 11-12-2026, rule 240) – no order id / client PO no.
   return rows.map((l) => ({
     id: l.id, poNo: l.orderRef, vendor: l.orderedToName, date: l.orderDate ? l.orderDate.toISOString().slice(0, 10) : null, rate: l.orderRate === null ? null : Number(l.orderRate),
-    order: l.indent.order.poNumber, orderId: l.indent.orderId, indent: `${l.indent.indentNo} (${l.indent.status})`, section: l.sectionLabel ?? l.sectionKey, lengthMm: l.barLengthMm, bars: l.orderedBars ?? l.bars, mark: l.forMark, kg: l.wtKg === null ? null : Number(l.wtKg), note: l.orderNote,
+    indentNo: l.indent.indentNo, indentStatus: l.indent.status, indent: `${l.indent.indentNo} (${l.indent.status})`, section: l.sectionLabel ?? l.sectionKey, lengthMm: l.barLengthMm, bars: l.orderedBars ?? l.bars, mark: l.forMark, kg: l.wtKg === null ? null : Number(l.wtKg), note: l.orderNote,
   }));
 }
 

@@ -1,8 +1,8 @@
-import { prisma } from '@/lib/prisma';
 import { Screen, PageHead, Card, Tbl, Lnk } from '@/components/hub/ui';
 import { Msg } from '@/modules/stores/ui/kit';
 import { vendorOptions } from '@/modules/purchase/server/section';
-import { listMailPoLines } from '@/modules/purchase/server/mailPo';
+import { listMailPoLines, mailPoIndentChoices } from '@/modules/purchase/server/mailPo';
+import { indentRegisterHref } from '@/lib/rm/indentRegisterFilter';
 import { mailPoAction } from '@/app/actions/purchaseSection';
 
 export const metadata = { title: 'PO placed by mail · Ceebuild' };
@@ -19,9 +19,11 @@ const dmy = (s: string | null) => (s ? s.split('-').reverse().join('-') : '–')
  */
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const [vendors, orders, done] = await Promise.all([
+  // Tracked by the indent no. only (Puja 11-12-2026, rule 240): the line picks its indent (value = the order the indent
+  // belongs to), the booked lines show the indent no. – no client PO no. / client name / state / order link.
+  const [vendors, choices, done] = await Promise.all([
     vendorOptions().catch(() => []),
-    prisma.order.findMany({ where: { cancelStatus: null }, orderBy: { id: 'desc' }, take: 400, select: { id: true, poNumber: true, client: true, state: true } }).catch(() => []),
+    mailPoIndentChoices().catch(() => []),
     listMailPoLines().catch(() => []),
   ]);
   const inp = { style: { border: '1px solid #CBD5E1', borderRadius: 6, padding: '4px 8px', fontSize: 13, background: '#fff', width: '100%' } as React.CSSProperties };
@@ -31,9 +33,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       <Msg msg={sp.msg ? sp.msg : sp.err ? `ERR:${sp.err}` : undefined} />
       <Card title="Record a PO placed by mail">
         <p className="small muted" style={{ margin: '0 0 8px' }}>
-          For POs ordered by mail (not made from the indent screen). Each line goes on the order&apos;s indent line of the same section and length (or the
+          For POs ordered by mail (not made from the indent screen). Pick the indent; each line goes on its indent line of the same section and length (or the
           length rounded up to the supplier step), Draft indents too; a line already on another PO is never taken over. No such line = an extra indent line
-          is made on the order&apos;s open indent (else a new issued indent &quot;by mail&quot;). Every change is logged.
+          is made on the open indent (else a new issued indent &quot;by mail&quot;). Tracked by the indent no. only – raise the indent first if it is not listed. Every change is logged.
         </p>
         <form action={mailPoAction}>
           <input type="hidden" name="back" value="/purchase/mail-po" />
@@ -50,7 +52,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
             <label className="small">Tolerance<input name="tolText" placeholder="+20/+30 mm" {...inp} /></label>
           </div>
           <table className="tbl">
-            <thead><tr><th>#</th><th>Order</th><th>Section</th><th>Length mm</th><th>Bars</th><th>Mark (optional)</th></tr></thead>
+            <thead><tr><th>#</th><th>Indent</th><th>Section</th><th>Length mm</th><th>Bars</th><th>Mark (optional)</th></tr></thead>
             <tbody>
               {Array.from({ length: ROWS }, (_, k) => (
                 <tr key={k}>
@@ -58,7 +60,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
                   <td>
                     <select name={`order${k}`} {...inp}>
                       <option value="">–</option>
-                      {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}{o.client ? ` · ${o.client}` : ''}{o.state ? ` (${o.state})` : ''}</option>)}
+                      {choices.map((c) => <option key={c.orderId} value={c.orderId}>{c.label}</option>)}
                     </select>
                   </td>
                   <td><input name={`section${k}`} placeholder="ISA 75x75x6" {...inp} /></td>
@@ -74,8 +76,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       </Card>
       <Card title={`Lines booked from mail POs · ${done.length}`} style={{ marginTop: 14 }}>
         <Tbl
-          head={['PO', 'Supplier', 'Date', 'Rs/kg', 'Order', 'Indent', 'Section', 'Length mm', 'Bars', 'kg', 'Mark', 'Note']}
-          rows={done.map((l) => [l.poNo ?? '–', l.vendor ?? '–', dmy(l.date), l.rate ?? '–', <Lnk key="o" href={`/orders/${l.orderId}?tab=indent`}>{l.order}</Lnk>, l.indent, l.section, l.lengthMm, l.bars, l.kg === null ? '–' : Math.round(l.kg).toLocaleString('en-IN'), l.mark ?? '–', <span key="n" className="small">{l.note}</span>])}
+          head={['PO', 'Supplier', 'Date', 'Rs/kg', 'Indent', 'Section', 'Length mm', 'Bars', 'kg', 'Mark', 'Note']}
+          rows={done.map((l) => [l.poNo ?? '–', l.vendor ?? '–', dmy(l.date), l.rate ?? '–', l.indentStatus === 'ISSUED' ? <Lnk key="o" href={indentRegisterHref(l.indentNo)}>{l.indent}</Lnk> : l.indent, l.section, l.lengthMm, l.bars, l.kg === null ? '–' : Math.round(l.kg).toLocaleString('en-IN'), l.mark ?? '–', <span key="n" className="small">{l.note}</span>])}
           empty="No mail PO recorded yet."
         />
       </Card>
