@@ -1,10 +1,11 @@
 // RM indent as an Excel workbook (Rev 2 §10), after docs/m14-rev2-reference/indent_excel_rev3_offcut_reference.py.txt.
-// Sheets: INDENT, SECTION SUMMARY, CHANGES-HOLD, OFFCUT USED, NOTES.
+// Sheets: INDENT, SECTION SUMMARY, CHANGES-HOLD, OFFCUT USED, LINE BALANCE, NOTES.
 // buildIndentWorkbook is pure (rows + totals); writeIndentXlsx turns it into an .xlsx with SheetJS.
 // SheetJS community does not write cell styles, so the workbook is plain: number formats, column
 // widths and live formulas (bars to order, weights, totals) with their values cached.
 import * as XLSX from 'xlsx';
 import type { BarPattern, CutSettings, IndentLine, SectionInfo, StockUse } from './cutting';
+import { BALANCE_EXCEL_HEAD, balanceExcelRow, balanceTotals, pieceBalance, type AlreadyCutLine } from '@/lib/rm/alreadyCut';
 
 export type XCell = string | number | null | { v: string | number; f?: string; z?: string };
 
@@ -52,6 +53,8 @@ export interface IndentExcelInput {
     fromStock?: { markNo: string; lengthMm: number; pcs: number; sectionKey: string | null; source: string | null }[];
     /** Received bars given to the order by the lot allocation (Puja 11-12-2026), pieces netted before planning. */
     received?: { source: string; sectionKey: string; sectionLabel: string; lengthMm: number; bars: number; barsUsed: number; pieces: { markNo: string; lengthMm: number; pcs: number }[] }[];
+    /** Pieces already cut for the order (Puja 11-12-2026), netted before planning – OFFCUT USED + LINE BALANCE. */
+    alreadyCut?: AlreadyCutLine[];
   };
   /** Same BOM planned without store stock: gives "bars before" on OFFCUT USED. */
   planBeforeStock?: { lines: IndentLine[] } | null;
@@ -315,7 +318,33 @@ export function buildIndentWorkbook(input: IndentExcelInput): IndentWorkbook {
     for (const r of received)
       for (const p of r.pieces) offcut.push([r.sectionKey, `${p.markNo} ${p.lengthMm} mm`, `${r.source} – ${r.barsUsed} of ${r.bars} bar${r.bars === 1 ? '' : 's'}`, { v: p.pcs, z: '#,##0' }, null, null, null]);
   }
-  if (!stock.length && !fromStock.length && !received.length) offcut.push(['No store offcuts or stock deducted in this indent.']);
+  // Already cut (Puja 11-12-2026): pieces cut for the order already (cutting entries), netted off before planning.
+  const alreadyCut = (plan.alreadyCut ?? []).filter((c) => c.pcs > 0);
+  if (alreadyCut.length) {
+    if (stock.length || fromStock.length || received.length) offcut.push([]);
+    offcut.push(['ALREADY CUT (pieces cut for this order – cutting entries booked to the order and mark; pieces under From stock / received bars counted once – netted off this indent before planning)']);
+    for (const c of alreadyCut) offcut.push([c.sectionKey, `${c.markNo} ${c.lengthMm} mm`, `already cut – ${r3(c.kg)} kg`, { v: c.pcs, z: '#,##0' }, null, null, null]);
+  }
+  if (!stock.length && !fromStock.length && !received.length && !alreadyCut.length) offcut.push(['No store offcuts or stock deducted in this indent.']);
+
+  // ---------------------------------------------------------------- LINE BALANCE
+  // Section + cut length: required (BOM pieces) = from stock + already cut + to buy (Puja 11-12-2026).
+  const bal = pieceBalance({
+    patterns: plan.patterns,
+    fromStock: plan.fromStock ?? [],
+    received,
+    alreadyCut,
+    kgPerM: Object.fromEntries([...new Set([...plan.patterns.map((p) => p.sectionKey), ...alreadyCut.map((c) => c.sectionKey), ...received.map((r) => r.sectionKey), ...(plan.fromStock ?? []).flatMap((f) => (f.sectionKey ? [f.sectionKey] : []))])].map((k) => [k, kgm(k)])),
+    labels: Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v.label])),
+  });
+  const bt = balanceTotals(bal);
+  const balanceRows: XCell[][] = [
+    [...BALANCE_EXCEL_HEAD],
+    ...bal.map((r) => balanceExcelRow(r) as XCell[]),
+    ['TOTAL', null, null, bt.requiredPcs, bt.fromStockPcs, bt.alreadyCutPcs, bt.toBuyPcs, bt.requiredKg, bt.fromStockKg, bt.alreadyCutKg, bt.toBuyKg],
+    [],
+    ['Required = BOM pieces of the plan = from stock (approved allocations, received bars, store stock) + already cut (cutting entries of the order) + to buy (pieces on new bars). kg = piece weight.'],
+  ];
 
   // ---------------------------------------------------------------- NOTES
   const notes = input.notes ?? defaultIndentNotes(settings);
@@ -327,6 +356,7 @@ export function buildIndentWorkbook(input: IndentExcelInput): IndentWorkbook {
       { name: 'SECTION SUMMARY', rows: summary, widths: [14, 16, 16, 14, 14, 12, 58] },
       { name: 'CHANGES-HOLD', rows: changes, widths: [16, 12, 34, 9, 11, 12, 46, 50, 40] },
       { name: 'OFFCUT USED', rows: offcut, widths: [13, 22, 34, 14, 11, 10, 11] },
+      { name: 'LINE BALANCE', rows: balanceRows, widths: [24, 12, 30, 12, 12, 12, 12, 12, 12, 12, 12] },
       { name: 'NOTES', rows: notesRows, widths: [130] },
     ],
     totals: { bars: totBars, wtKg: r3(totKg), mt: r3(totKg / 1000) },

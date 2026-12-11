@@ -221,7 +221,7 @@ export const TILE_INVENTORY: TileEntry[] = [
   ...T('/orders/:id', 'Order production entries', 'src/modules/production/ui/EntriesTable.tsx', [['Entries / Pieces / MT cut', null, 'filter', 'totals of the table below']]),
   // Puja 11-12-2026 (rule 230): every indent line of every order; the tab chips switch the one table below.
   ...T('/planning/indent', 'RM indent – every line (all orders)', 'src/modules/rm/ui/IndentRegister.tsx', [
-    ['All / To buy / Ordered / Received / Met from stock / Part from stock / Hold', null, 'filter', 'tab counts = rows of the table below; required = from stock + to buy of the rows shown'],
+    ['All / To buy / Ordered / Received / Met from stock / Part from stock / Already cut / Hold', null, 'filter', 'tab counts = rows of the table below; required = from stock + already cut + to buy of the rows shown (rule 232)'],
   ]),
   ...T('/orders/:id', 'Order registers (billing tab)', 'src/modules/registers/ui/RegisterTable.tsx', [['Entries / register totals', null, 'filter', 'totals of the table below']]),
   ...T('/admin/vendors', 'Vendors', 'src/modules/vendor/ui/VendorsPage.tsx', [['Vendors / per type / On hold / Missing mobile / WhatsApp / GSTIN', '?type=…', 'filter', 'filters the vendor list (URL), heading tile + count']]),

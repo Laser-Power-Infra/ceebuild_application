@@ -15,7 +15,7 @@ import type { IndentDetail } from '../columns';
 import { SupplierComparative } from './SupplierComparative';
 import { Badge, Card, ComparisonTable, LINE_TYPE_LABEL, Notice, PatternTable, SettingsNote, SimpleTable, type Tone } from './parts';
 import { can } from '@/lib/auth/permissions';
-import { IndentSummaryView } from './IndentSummary';
+import { BalanceTable, IndentSummaryView } from './IndentSummary';
 import { IndentRegisterTable } from './IndentRegister';
 import { IndentLinesTable } from './IndentLinesTable';
 import { ErpIndentPanel } from './ErpIndentPanel';
@@ -190,8 +190,8 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
 
       {indents.some((i) => i.status !== 'CANCELLED') && (
         // Puja 11-12-2026: the same register as RM Indent (/planning/indent) for this order – every line of the current
-        // indent + supplementary indents, required = from stock + to buy, stock lots used, hold.
-        <Card title="Every indent line – required, from stock, to buy (current indent + supplementary)">
+        // indent + supplementary indents, required = from stock + already cut + to buy, stock lots used, hold.
+        <Card title="Every indent line – required, from stock, already cut, to buy (current indent + supplementary)">
           <IndentRegisterTable orderId={orderId} reloadKey={version} />
         </Card>
       )}
@@ -487,8 +487,18 @@ function StockFirstStepView({ preview: p, error, strategy }: { preview: StockFir
           {p.indentAfter && (
             <p className="text-xs text-slate-600">
               Then to buy ({strategy === 'MIXED' ? 'Mixed' : '6 m only'}
-              {p.receivedBars.some((r) => (r.barsUsed ?? 0) > 0) ? ', after the received bars given to this order' : ''}): {fmtNum(p.indentAfter.bars, 0)} bars / {fmtNum(p.indentAfter.mt, 3)} MT.
+              {p.receivedBars.some((r) => (r.barsUsed ?? 0) > 0) ? ', after the received bars given to this order' : ''}
+              {p.balance?.some((r) => r.alreadyCutPcs > 0) ? ', after the pieces already cut' : ''}): {fmtNum(p.indentAfter.bars, 0)} bars / {fmtNum(p.indentAfter.mt, 3)} MT.
             </p>
+          )}
+          {p.balance && p.balance.length > 0 && (
+            // Puja 11-12-2026 (OZ26D08-001): line-wise – section, length, required, from stock, already cut, to buy.
+            <>
+              <p className="text-xs text-slate-700">
+                <strong>Line-wise</strong> – required (BOM pieces) = from stock + already cut (cutting entries booked to this order; pieces already under from stock counted once) + to buy:
+              </p>
+              <BalanceTable rows={p.balance} fileName={`indent-line-balance-${p.poNumber.replace(/[^A-Za-z0-9-]+/g, '_')}`} />
+            </>
           )}
           {p.planNote && <p className="text-xs font-medium text-amber-800">{p.planNote}</p>}
         </>

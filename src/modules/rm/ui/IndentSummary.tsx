@@ -4,12 +4,75 @@ import { Fragment, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { fmtNum } from '@/components/ServerTable';
 import { LENGTH_TYPE_LABEL, ORDER_STATUS_LABEL, type IndentSummary, type LengthRow, type OrderStatus, type SupplierRule, fullLengthFlag } from '@/lib/planning/indentView';
+import { BALANCE_EXCEL_HEAD, balanceExcelRow, balanceTotals, type BalanceRow } from '@/lib/rm/alreadyCut';
 import { Badge, Card, SimpleTable, type Tone } from './parts';
 import { FilterTable, type FtCol } from './FilterTable';
 
 const mt = (kg: number) => fmtNum(kg / 1000, 3);
 const rs = (v: number | null) => (v === null ? '–' : `₹ ${fmtNum(v, 0)}`);
-export const ORDER_STATUS_TONE: Record<OrderStatus, Tone> = { NOT_ORDERED: 'red', ORDERED: 'blue', PARTLY_RECEIVED: 'amber', RECEIVED: 'green', FROM_STOCK: 'slate' };
+export const ORDER_STATUS_TONE: Record<OrderStatus, Tone> = { NOT_ORDERED: 'red', ORDERED: 'blue', PARTLY_RECEIVED: 'amber', RECEIVED: 'green', FROM_STOCK: 'slate', ALREADY_CUT: 'green' };
+type Source = LengthRow['source'];
+const SOURCE_BADGE: Record<Source, [Tone, string]> = { NEW: ['blue', 'New purchase'], STOCK: ['slate', 'Old stock'], CUT: ['green', 'Already cut'] };
+
+/**
+ * Line-wise balance of an indent (Puja 11-12-2026, OZ26D08-001): section + cut length – required (BOM pieces) = from
+ * stock + already cut + to buy, pieces and MT, with an Excel export (src/lib/rm/alreadyCut.ts pieceBalance).
+ */
+export function BalanceTable({ rows, fileName }: { rows: BalanceRow[]; fileName?: string }) {
+  const t = balanceTotals(rows);
+  const cell = (pcs: number, kg: number) => (pcs > 0 ? `${fmtNum(pcs, 0)} pcs · ${mt(kg)}` : '–');
+  async function exportExcel() {
+    const XLSX = await import('xlsx');
+    const ws = XLSX.utils.aoa_to_sheet([[...BALANCE_EXCEL_HEAD], ...rows.map(balanceExcelRow)]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Line balance');
+    XLSX.writeFile(wb, `${fileName ?? 'indent-line-balance'}.xlsx`);
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <SimpleTable
+        head={['Section', 'Cut length (mm)', 'Marks', 'Required (pcs · MT)', 'From stock', 'Already cut', 'To buy']}
+        align={['left', 'right', 'left', 'right', 'right', 'right', 'right']}
+        empty="No pieces."
+        rows={[
+          ...rows.map((r) => [
+            r.sectionLabel,
+            fmtNum(r.lengthMm, 0),
+            <span key="m" className="text-xs">
+              {r.marks.slice(0, 4).join(', ')}
+              {r.marks.length > 4 ? ` +${r.marks.length - 4}` : ''}
+            </span>,
+            cell(r.requiredPcs, r.requiredKg),
+            cell(r.fromStockPcs, r.fromStockKg),
+            cell(r.alreadyCutPcs, r.alreadyCutKg),
+            cell(r.toBuyPcs, r.toBuyKg),
+          ]),
+          ...(rows.length
+            ? [
+                [
+                  <strong key="t">Total</strong>,
+                  '',
+                  '',
+                  <strong key="r">{cell(t.requiredPcs, t.requiredKg)}</strong>,
+                  <strong key="s">{cell(t.fromStockPcs, t.fromStockKg)}</strong>,
+                  <strong key="c">{cell(t.alreadyCutPcs, t.alreadyCutKg)}</strong>,
+                  <strong key="b">{cell(t.toBuyPcs, t.toBuyKg)}</strong>,
+                ],
+              ]
+            : []),
+        ]}
+      />
+      {rows.length > 0 && (
+        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+          <span>Required = BOM pieces = from stock (approved allocations, received bars, store stock) + already cut (cutting entries of the order) + to buy (new bars). MT = piece weight.</span>
+          <button type="button" onClick={exportExcel} className="shrink-0 rounded border border-emerald-600 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800 hover:bg-emerald-100">
+            Excel
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 const STOCK_KIND_LABEL: Record<IndentSummary['stockUsed'][number]['kind'], string> = { FULL: 'Full bar', OFFCUT: 'Offcut', RECEIVED: 'Received bars', ALLOCATED: 'Approved allocation (pieces)' };
 
 /**
@@ -19,7 +82,7 @@ const STOCK_KIND_LABEL: Record<IndentSummary['stockUsed'][number]['kind'], strin
  */
 export function IndentSummaryView({ summary, money, rule }: { summary: IndentSummary; money: boolean; rule: SupplierRule }) {
   const [section, setSection] = useState('');
-  const [source, setSource] = useState<'' | 'NEW' | 'STOCK'>('');
+  const [source, setSource] = useState<'' | Source>('');
   const [open, setOpen] = useState<Set<string>>(new Set());
   const blocks = useMemo(
     () =>
@@ -44,23 +107,32 @@ export function IndentSummaryView({ summary, money, rule }: { summary: IndentSum
     { key: 'perBar', label: 'Custom pcs / bar', value: (r) => r.customPerBar.join(', ') || null },
     { key: 'pcsStandard', label: 'Pcs standard length', value: (r) => r.pcsStandard, align: 'right', total: true },
     { key: 'pcsStock', label: 'Pcs from store stock', value: (r) => r.pcsStock, align: 'right', total: true },
+    { key: 'pcsCut', label: 'Pcs already cut', value: (r) => r.pcsCut, align: 'right', total: true },
     { key: 'netMt', label: 'MT required (pieces)', value: (r) => r.netKg / 1000, align: 'right', total: true, decimals: 3 },
     { key: 'stockMt', label: 'MT from stock', value: (r) => r.stockNetKg / 1000, align: 'right', total: true, decimals: 3 },
+    { key: 'cutMt', label: 'MT already cut', value: (r) => r.cutNetKg / 1000, align: 'right', total: true, decimals: 3 },
     { key: 'buyMt', label: 'MT to buy', value: (r) => r.buyNetKg / 1000, align: 'right', total: true, decimals: 3 },
   ];
 
   return (
     <div className="flex flex-col gap-4">
-      <Card title="Summary – MT required, from stock, to buy">
+      <Card title="Summary – MT required, from stock, already cut, to buy">
         <div className="grid gap-4 xl:grid-cols-2">
           <div>
             <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Section-wise (bars)</h4>
             <SimpleTable
-              head={['Section', 'MT required', 'MT from stock', 'MT to buy', 'Pieces MT']}
-              align={['left', 'right', 'right', 'right', 'right']}
+              head={['Section', 'MT required', 'MT from stock', 'MT already cut', 'MT to buy', 'Pieces MT']}
+              align={['left', 'right', 'right', 'right', 'right', 'right']}
               rows={[
-                ...summary.tonnage.map((t) => [t.sectionLabel, mt(t.requiredKg), mt(t.stockKg), mt(t.buyKg), mt(t.netKg)]),
-                [<strong key="t">Total</strong>, <strong key="r">{mt(summary.totals.requiredKg)}</strong>, <strong key="s">{mt(summary.totals.stockKg)}</strong>, <strong key="b">{mt(summary.totals.buyKg)}</strong>, mt(summary.totals.netKg)],
+                ...summary.tonnage.map((t) => [t.sectionLabel, mt(t.requiredKg), mt(t.stockKg), mt(t.cutKg), mt(t.buyKg), mt(t.netKg)]),
+                [
+                  <strong key="t">Total</strong>,
+                  <strong key="r">{mt(summary.totals.requiredKg)}</strong>,
+                  <strong key="s">{mt(summary.totals.stockKg)}</strong>,
+                  <strong key="c">{mt(summary.totals.cutKg)}</strong>,
+                  <strong key="b">{mt(summary.totals.buyKg)}</strong>,
+                  mt(summary.totals.netKg),
+                ],
               ]}
             />
           </div>
@@ -86,7 +158,9 @@ export function IndentSummaryView({ summary, money, rule }: { summary: IndentSum
             </div>
           </div>
         </div>
-        <h4 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">Item-wise split (pieces: custom / standard / store stock)</h4>
+        <h4 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">Line-wise – section, cut length: required, from stock, already cut, to buy (pieces)</h4>
+        <BalanceTable rows={summary.balance} fileName="indent-line-balance-INTERNAL" />
+        <h4 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">Item-wise split (pieces: custom / standard / store stock / already cut)</h4>
         <FilterTable rows={summary.items} cols={itemCols} rowKey={(r) => `${r.sectionKey}|${r.item}`} fileName="indent-item-wise-INTERNAL" />
       </Card>
 
@@ -102,10 +176,11 @@ export function IndentSummaryView({ summary, money, rule }: { summary: IndentSum
                 </option>
               ))}
             </select>
-            <select aria-label="Source" className="h-8 rounded border border-slate-300 px-1" value={source} onChange={(e) => setSource(e.target.value as '' | 'NEW' | 'STOCK')}>
-              <option value="">New purchase + old stock</option>
+            <select aria-label="Source" className="h-8 rounded border border-slate-300 px-1" value={source} onChange={(e) => setSource(e.target.value as '' | Source)}>
+              <option value="">New purchase + old stock + already cut</option>
               <option value="NEW">New purchase</option>
               <option value="STOCK">Old stock</option>
+              <option value="CUT">Already cut</option>
             </select>
           </div>
         }
@@ -126,6 +201,7 @@ export function IndentSummaryView({ summary, money, rule }: { summary: IndentSum
                 </span>
                 <span>new {mt(b.newKg)} MT</span>
                 <span>old stock {mt(b.stockKg)} MT</span>
+                {b.cutKg > 0 && <span>already cut {mt(b.cutKg)} MT</span>}
                 <span>scrap {mt(b.scrapKg)} MT</span>
                 {b.notOrderedKg > 0 && <Badge tone="red">not ordered {mt(b.notOrderedKg)} MT</Badge>}
                 {money && b.orderValue > 0 && <span>ordered value {rs(b.orderValue)}</span>}
@@ -194,7 +270,9 @@ function LengthTr({ r, money, rule, open, onToggle }: { r: LengthRow; money: boo
       </td>
       <td className="px-3 py-2 text-right tabular-nums">{fmtNum(r.barLengthMm, 0)}</td>
       <td className="px-3 py-2">{LENGTH_TYPE_LABEL[r.lengthType]}</td>
-      <td className="px-3 py-2">{r.source === 'STOCK' ? <Badge tone="slate">Old stock</Badge> : <Badge tone="blue">New purchase</Badge>}</td>
+      <td className="px-3 py-2">
+        <Badge tone={SOURCE_BADGE[r.source][0]}>{SOURCE_BADGE[r.source][1]}</Badge>
+      </td>
       <td className="px-3 py-2 text-right tabular-nums">{fmtNum(r.pcs, 0)}</td>
       <td className="px-3 py-2 text-right tabular-nums">{fmtNum(r.bars, 0)}</td>
       <td className="px-3 py-2 text-right tabular-nums">{mt(r.kg)}</td>

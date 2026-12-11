@@ -6,6 +6,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { matchOpenStock, startNowSummary, type Allocation, type StockSource, type UncoveredNeed } from '@/lib/satya/openStock';
 import { cutStep } from '@/lib/planning/jobSteps';
 import { openDemand } from '@/modules/production/server/dailyPlan';
+import { cutPiecesByMark } from '@/modules/production/server/cutSoFar';
 import { orderPriorities } from '@/modules/production/server/priority';
 import { createApprovalRequest } from '@/modules/approvalRequests/server';
 import { nablOpenLots } from '@/modules/qa/server/service';
@@ -69,16 +70,15 @@ async function loadNeeds(): Promise<UncoveredNeed[]> {
       SELECT j.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, l.length_mm AS len, coalesce(sum(l.pieces_planned), 0)::int AS pcs
       FROM production_job_lines l JOIN production_jobs j ON j.id = l.job_id
       WHERE j.source_type IN ('STOCK', 'RECEIPT') AND j.order_id IN (${Prisma.join(ids)}) GROUP BY 1, 2, 3`),
-    prisma.$queryRaw<{ orderId: number; mark: string; pcs: number }[]>(sql`
-      SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pcs FROM production_entries
-      WHERE operation IN ('CROPPING', 'SHEARING') AND order_id IN (${Prisma.join(ids)}) GROUP BY 1, 2`),
+    // Cut so far per order + mark (the daily plan's count, shared).
+    cutPiecesByMark(prisma, ids),
     // An approved cut-piece / finished-part allocation is already a "from stock" cutting entry, so openDemand has taken
     // it off – counted once (Puja 09-12-2026, finished parts of planning 65).
     prisma.stockAllocation.groupBy({ by: ['orderId', 'bomPieceId'], where: { status: { in: TAKEN }, orderId: { in: ids }, NOT: { status: 'APPROVED', sourceKind: 'CUT_PIECE' } }, _sum: { pcs: true } }),
     prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(lines.map((l) => l.sectionKey))] } }, select: { sectionKey: true, grade: true } }),
   ]);
   // Reserved bars still to be cut, per order + mark (planned on reserved bars - already cut).
-  const cutBy = new Map(cut.map((c) => [`${c.orderId}|${c.mark}`, c.pcs]));
+  const cutBy = new Map(cut.map((c) => [`${c.orderId}|${c.mark}`, c.pieces]));
   const resLeft = new Map<string, number>();
   for (const r of reserved) {
     const k = `${r.orderId}|${r.mark}`;
