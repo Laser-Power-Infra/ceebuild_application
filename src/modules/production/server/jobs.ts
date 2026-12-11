@@ -25,6 +25,8 @@ import { holesFromSteps, jobCardBarGroups, nextStep, pickHoles, type JobLineLite
 import { plannedRoute } from '@/lib/planning/prodStages';
 import { routeFromRegister } from '@/lib/planning/dailyPlan';
 import { holeKey, markHoleSources } from './cutHoles';
+import { suppliedBeyondCutByMark } from './suppliedSoFar';
+import { netSupplied } from '@/lib/satya/openNeed';
 import type { FeatureInput, JobCardPrint, JobLineView, JobStatus, JobView, NotToBeCut, PlanSummary, ProductionPlanView, StartOption, StepProgress } from '../jobTypes';
 
 // Stock-based production plan (Puja 28-11-2026): store stock first, then accepted receipt lots,
@@ -136,16 +138,27 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     const stockPcs = new Map<string, number>();
     for (const a of await tx.stockAllocation.groupBy({ by: ['markNo', 'cutLengthMm'], where: { orderId, status: 'APPROVED', sourceKind: 'CUT_PIECE' }, _sum: { pcs: true } }))
       stockPcs.set(`${a.markNo.trim().toUpperCase()}|${a.cutLengthMm}`, (stockPcs.get(`${a.markNo.trim().toUpperCase()}|${a.cutLengthMm}`) ?? 0) + (a._sum.pcs ?? 0));
-    let demand: Record<string, DemandPiece[]> = {};
-    for (const p of input.pieces) {
+    // Rule 235 extended (Puja 11-12-2026, OZ26826-003): pieces supplied without a cutting entry (order_mark_supply SUPPLIED,
+    // dispatch packing lists, supplied_trace; pro rata to the dispatched / Tally kg when no mark-wise record) need no
+    // cutting – netted per mark in BOM order after the kept jobs and the stock pieces (pieces cut in the app are in the
+    // kept jobs). SHORT_SUPPLY marks stay open. An order without supply records = as before.
+    const beyond = await suppliedBeyondCutByMark(tx, [orderId]);
+    const afterJobs = input.pieces.map((p) => {
       const k = `${p.markNo}|${p.lengthMm}`;
       const used = Math.min(p.qty, kept.get(k) ?? 0);
       kept.set(k, (kept.get(k) ?? 0) - used);
       const sk = `${p.markNo.trim().toUpperCase()}|${p.lengthMm}`;
       const stocked = Math.min(p.qty - used, stockPcs.get(sk) ?? 0);
       stockPcs.set(sk, (stockPcs.get(sk) ?? 0) - stocked);
-      if (p.qty - used - stocked > 0) (demand[p.sectionKey] ??= []).push({ orderId, poNumber: order?.poNumber ?? '', markNo: p.markNo, lengthMm: p.lengthMm, qty: p.qty - used - stocked, sectionKey: p.sectionKey });
-    }
+      return { orderId, markNo: p.markNo, qty: p.qty - used - stocked };
+    });
+    const net = netSupplied(afterJobs, beyond);
+    let demand: Record<string, DemandPiece[]> = {};
+    let suppliedPcs = 0;
+    input.pieces.forEach((p, i) => {
+      suppliedPcs += net[i].supplied;
+      if (net[i].open > 0) (demand[p.sectionKey] ??= []).push({ orderId, poNumber: order?.poNumber ?? '', markNo: p.markNo, lengthMm: p.lengthMm, qty: net[i].open, sectionKey: p.sectionKey });
+    });
     const regroup = (pieces: DemandPiece[]) => {
       const d: Record<string, DemandPiece[]> = {};
       for (const p of pieces) (d[p.sectionKey!] ??= []).push(p);
@@ -324,8 +337,8 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
         },
       });
     }
-    await audit(tx, user, 'production_jobs', orderId, 'PLAN GENERATED', `${existing.length} job(s), ${keep.length} kept (booked)`, { fromStock, fromReceipts, pendingNewRm: pendingNew });
-    return { fromStock, fromReceipts, pendingNewRm: pendingNew, kept: keep.length };
+    await audit(tx, user, 'production_jobs', orderId, 'PLAN GENERATED', `${existing.length} job(s), ${keep.length} kept (booked)`, { fromStock, fromReceipts, pendingNewRm: pendingNew, ...(suppliedPcs ? { suppliedNotPlanned: suppliedPcs } : {}) });
+    return { fromStock, fromReceipts, pendingNewRm: pendingNew, kept: keep.length, suppliedPcs };
   }, PLAN_TX);
 }
 

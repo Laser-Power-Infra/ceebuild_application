@@ -49,13 +49,14 @@ import { parseReceiptMarker, tagsOf } from '@/lib/planning/receiptPlan';
 import { readyAfterPendingDeletes } from '@/lib/stores/entryDelete';
 import type { StageScrapIn } from './stageScrap';
 import { cutPiecesByMark } from './cutSoFar';
+import { suppliedBeyondCutByMark } from './suppliedSoFar';
 import type { BarStock, BomIssueRow, CardLineView, CardView, DayReport, DraftBomInfo, EntryLine, EntryMachine, ExceptionRow, MarkStageRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
 
 // Daily Plan -> production card -> entry per machine (Puja's build guide 01-12-2026).
 // Pure rules (priority, first-fit-decreasing pattern, entry checks): src/lib/planning/dailyPlan.ts.
 //
-// Open BOM balance = pieces of the validated ("✓ Correct") BOMs of open orders, less pieces made at
-// cutting (production_entries of the cutting operations) and less pieces still to cut on open cards.
+// Open BOM balance = pieces of the validated ("✓ Correct") BOMs of open orders, less pieces made (the higher of the
+// cutting entries and the pieces supplied – rule 235, madeByOrderMark) and less pieces still to cut on open cards.
 
 const sql = Prisma.sql;
 type Db = Tx | typeof prisma;
@@ -140,6 +141,12 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
   const markPrio = await markPriorityMap(ids, db);
   const cutLeft = new Map(cut.map((c) => [`${c.orderId}|${c.mark}`, c.pieces]));
   const cutTotal = new Map(cutLeft);
+  // Rule 235 extended (Puja 11-12-2026, OZ26826-003): pieces supplied without a cutting entry (order_mark_supply SUPPLIED,
+  // dispatch packing lists, supplied_trace; pro rata to the dispatched / Tally kg when no mark-wise record) are made too –
+  // made = max(cut, supplied), the same count as Assign to order. SHORT_SUPPLY marks stay open. No supply = as before.
+  const upOrder = new Map(live.map((o) => [upBy.get(o.id)!.id, o.id]));
+  const withPieces = [...new Set(pieces.map((p) => upOrder.get(p.uploadId)).filter((x): x is number => x !== undefined))];
+  for (const [k, n] of await suppliedBeyondCutByMark(db, withPieces, cut)) cutLeft.set(k, (cutLeft.get(k) ?? 0) + n);
   // First-off sample gate (forming items): one sample until the verified blank length is entered.
   const orderOfUpload = new Map(live.map((o) => [upBy.get(o.id)!.id, o.id]));
   const firstOff = await firstOffFor(pieces.filter((p) => p.markNo?.trim()).map((p) => ({ orderId: orderOfUpload.get(p.uploadId)!, markNo: p.markNo!, sectionKey: p.sectionKey, section: p.section, description: p.description })), db);

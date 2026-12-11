@@ -87,6 +87,15 @@ export interface ForecastResult {
   steps: StageStep[];
 }
 
+/**
+ * Balance kg still to cut / fabricate: ordered − the higher of cut kg, dispatched kg (app / Tally) and – for an order with
+ * a mark-wise supply record – kg made per mark (max(cut, supplied) × unit kg, rule 235 extended 11-12-2026: supplied
+ * marks are never planned again, short-supply marks stay open). `madeKg` null / absent = as before.
+ */
+export function fabBalanceKgOf(orderedKg: number, cutKg: number, dispKg: number, madeKg?: number | null): number {
+  return Math.max(0, orderedKg - Math.max(cutKg, dispKg, Number(madeKg) || 0));
+}
+
 const DAY = 86400000;
 const toDate = (s: string) => new Date(`${s.slice(0, 10)}T00:00:00Z`);
 export const ymd = (d: Date) => d.toISOString().slice(0, 10);

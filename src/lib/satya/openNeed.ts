@@ -133,6 +133,71 @@ export function madeByMark(cut: Map<string, number>, supplied: Map<string, numbe
   return out;
 }
 
+// ------------------------------------------------------------------ supplied, for every planning consumer
+// Rule 235 extended (Puja 11-12-2026, OZ26826-003: 13 marks recorded SUPPLIED in order_mark_supply, M1 / M2 / A1-KIT /
+// A1-KIT2 / K1 SHORT_SUPPLY): the production plan (cutting jobs), the daily plan / draft cards, the receipt plan and the
+// cutting optimizer input (openDemand), the machine plan, the RM lot AUTO allocation, stock first (plan reduce) and the
+// RM indent all net the pieces already supplied – the same total as Assign to order (madeByMark: made = max(cut,
+// supplied)). Each consumer already subtracts the pieces cut in the app its own way (cutting entries, kept jobs,
+// reserved bars), so what it nets on top is the supplied pieces the cutting entries do not account for. SHORT_SUPPLY
+// rows are never supplied – owed pieces stay open. An order without supply records nets nothing (unchanged).
+
+/** Supplied pieces not accounted for by the app's cutting entries, per order + mark (orderMarkKey): made − cut, > 0 only. */
+export function suppliedBeyondCut(made: Map<string, MadeOfMark>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [k, m] of made) {
+    const n = Math.max(0, Math.floor(m.made) - Math.floor(m.cut));
+    if (n > 0) out.set(k, n);
+  }
+  return out;
+}
+
+export interface SupplyLineIn {
+  orderId: number;
+  markNo: string | null | undefined;
+  /** Pieces still open on the line before supply (BOM qty, or what the consumer's earlier counts left). */
+  qty: number;
+}
+
+/**
+ * THE open quantity after supply: a mark's supplied pieces (suppliedBeyondCut) go against its BOM lines in the given
+ * (BOM) order, never above a line's qty and never below 0. One { supplied, open } per line, same order as `lines`.
+ */
+export function netSupplied(lines: SupplyLineIn[], beyond: Map<string, number>): { supplied: number; open: number }[] {
+  const left = new Map(beyond);
+  return lines.map((l) => {
+    const qty = Math.max(0, Math.floor(Number(l.qty) || 0));
+    const k = orderMarkKey(l.orderId, l.markNo);
+    const supplied = Math.min(qty, Math.max(0, left.get(k) ?? 0));
+    if (supplied) left.set(k, (left.get(k) ?? 0) - supplied);
+    return { supplied, open: qty - supplied };
+  });
+}
+
+/** Pieces supplied per order + mark as one number (madeByMark's supplied, pro rata included) – the machine plan's count. */
+export function suppliedOfMarks(made: Map<string, MadeOfMark>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [k, m] of made) if (m.supplied > 0) out.set(k, m.supplied);
+  return out;
+}
+
+/**
+ * Pieces made per order + mark in kg for orders with a mark-wise supply record (cockpit forecast): Σ min(BOM qty,
+ * max(cut, supplied)) × unit kg of the mark. Orders without such a record are not in the result (their balance stays the
+ * order-level BOM kg − max(cut kg, dispatched kg)).
+ */
+export function madeKgOfOrders(made: Map<string, MadeOfMark>, markWise: Set<number>, bom: Map<string, { qty: number; kg: number }>): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const id of markWise) out.set(id, 0);
+  for (const [k, b] of bom) {
+    const id = Number(k.split('|')[0]);
+    if (!markWise.has(id) || !(b.qty > 0)) continue;
+    const m = made.get(k)?.made ?? 0;
+    out.set(id, r3((out.get(id) ?? 0) + Math.min(b.qty, m) * (b.kg / b.qty)));
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ bars
 
 export interface NeedBar {

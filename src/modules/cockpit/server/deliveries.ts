@@ -1,7 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { forecastCompletion, ymd, addDays, type ForecastSettings } from '@/lib/cockpit/forecast';
+import { fabBalanceKgOf, forecastCompletion, ymd, addDays, type ForecastSettings } from '@/lib/cockpit/forecast';
 import { CLIENT_LABEL_SQL, ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
 import { ORDER_METRICS } from '@/modules/overview/server/query';
 import { CLOSED_STATUSES } from '@/modules/orders/columns';
@@ -80,6 +80,9 @@ export async function deliveriesAtRisk(
     : [];
 
   const rolling = await import('@/modules/purchase/server/rolling').then((m) => m.expectedRmByOrder()).catch(() => new Map<number, { arrival: string; earliestStart: string; sections: string[] }>());
+  // Rule 235 extended (Puja 11-12-2026): orders with a mark-wise supply record (order_mark_supply, dispatch packing lists,
+  // supplied_trace) – kg made per mark = max(cut, supplied); the others keep the order-level max(cut, dispatched).
+  const madeKg = ids.length ? await import('@/modules/production/server/suppliedSoFar').then((m) => m.madeKgByOrder(prisma, ids)).catch(() => new Map<number, number>()) : new Map<number, number>();
   const out: DeliveryRisk[] = [];
   let noDueDate = 0;
   for (const r of rows) {
@@ -87,7 +90,7 @@ export async function deliveriesAtRisk(
     const cut = Math.min(ordered, r.cut_kg ?? 0);
     const disp = r.disp_kg ?? 0;
     const balance = Math.max(0, ordered - disp);
-    const fabBal = Math.max(0, ordered - Math.max(cut, disp));
+    const fabBal = fabBalanceKgOf(ordered, cut, disp, madeKg.get(r.id));
     const galvBal = r.galv ? Math.max(0, ordered - Math.max(r.galv_kg ?? 0, disp)) : 0;
     const inspBal = r.insp_required ? Math.max(0, ordered - Math.max(r.insp_kg ?? 0, disp)) : 0;
     // RM still to come: issued indent less received; no indent, nothing received and nothing cut or

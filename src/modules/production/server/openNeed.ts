@@ -3,13 +3,13 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { CLOSED_STATUSES } from '@/modules/orders/columns';
 import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
-import { combineSupplied, emptyFacts, madeByMark, needMarkKey, netOpenNeeds, orderEligibility, orderMarkKey, proRataShare, type NeedBar, type NeedBreakdown, type NeedFacts, type MadeOfMark } from '@/lib/satya/openNeed';
+import { combineSupplied, emptyFacts, needMarkKey, netOpenNeeds, orderEligibility, orderMarkKey, proRataShare, type NeedBar, type NeedBreakdown, type NeedFacts, type MadeOfMark } from '@/lib/satya/openNeed';
 import { reservationOrderId } from '@/lib/stores/stockReservation';
 import { indentLinePieces, type PatternIn } from '@/lib/rm/stockToIndents';
 import { parseEarmarkSetting, type EarmarkOrder, type EarmarkSetting } from '@/lib/stores/earmark';
 import { getPlanSettings } from '@/modules/settings/server';
 import { cutPiecesByMark } from './cutSoFar';
-import { suppliedSourcesByMark } from './suppliedSoFar';
+import { madeByOrderMark, suppliedSourcesByMark } from './suppliedSoFar';
 import { openDemand, type Demand } from './dailyPlan';
 import type { OrderPriority } from './priority';
 
@@ -212,23 +212,8 @@ export async function openNeeds(opts: OpenNeedOpts = {}): Promise<OpenNeedResult
  * Safe inside the indent transaction (optional tables looked up first).
  */
 export async function madePiecesByMark(db: Db, orderId: number): Promise<Map<string, MadeOfMark>> {
-  const [cut, supplied] = await Promise.all([cutPiecesByMark(db, [orderId]), suppliedSourcesByMark(db, [orderId])]);
-  const cutMap = new Map(cut.map((c) => [`${orderId}|${needMarkKey(c.mark)}`, c.pieces]));
-  const sup = combineSupplied(supplied);
-  const proRata = new Map<number, number>();
-  const bomOfMark = new Map<string, number>();
-  if (!sup.markWise.has(orderId)) {
-    const [kg] = await db.$queryRaw<{ disp: number | null; bom: number | null }[]>(sql`SELECT s.disp_wt::float AS disp, s.bom_wt::float AS bom FROM orders o ${ORDER_STATS} WHERE o.id = ${orderId}`);
-    const share = proRataShare(kg?.disp, kg?.bom);
-    if (share !== null) {
-      proRata.set(orderId, share);
-      const marks = await db.$queryRaw<{ mark: string; qty: number }[]>(sql`
-        SELECT upper(btrim(p.mark_no)) AS mark, floor(coalesce(sum(p.total_qty), 0))::int AS qty FROM bom_pieces p
-        WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${orderId}) AND NOT p.scope_removed AND NOT p.client_supply AND p.mark_no IS NOT NULL GROUP BY 1`);
-      for (const m of marks) bomOfMark.set(`${orderId}|${needMarkKey(m.mark)}`, Number(m.qty) || 0);
-    }
-  }
-  const made = madeByMark(cutMap, sup.byMark, proRata, bomOfMark);
+  // The one "made" count of every planning consumer (madeByOrderMark, src/modules/production/server/suppliedSoFar.ts).
+  const made = await madeByOrderMark(db, [orderId]);
   // Keyed by mark only (the indent's cut count key).
   return new Map([...made].map(([k, v]) => [k.slice(k.indexOf('|') + 1), v]));
 }
