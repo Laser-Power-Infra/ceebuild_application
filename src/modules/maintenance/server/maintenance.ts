@@ -61,6 +61,7 @@ import { LOT_REMAP_INPUT_HELP, LOT_REMAP_LABEL, runLotRemap1112, undoLotRemap } 
 import { GALV_REUSE_FILES, GALV_REUSE_INPUT_HELP, GALV_REUSE_LABEL, runGalvReuse1112, undoGalvReuse } from './jobGalvReuse1112';
 import { ORDER9_SPLIT_INPUT_HELP, ORDER9_SPLIT_LABEL, runOrder9Split1112, undoOrder9Split } from './jobOrder9Split1112';
 import { MET_FROM_STOCK_LABEL, runMetFromStock1112, undoMetFromStock1112 } from './jobMetFromStock1112';
+import { INDENT_ALL_OPEN_INPUT_HELP, INDENT_ALL_OPEN_LABEL, runIndentAllOpen1112, undoIndentAllOpen1112 } from './jobIndentAllOpen1112';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -249,6 +250,17 @@ export const JOBS = {
     run: runMetFromStock1112,
     tag: 'met-from-stock-1112',
     backup: ['stock_allocations', 'approval_requests', 'rm_store_stock', 'cut_piece_stock', 'production_jobs', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'exec_plan_log'],
+  },
+  // Puja 11-12-2026 "populate indent against all open orders": DRAFT primary indent per open order without one, through
+  // the RM Indent tab's Generate (stock first, already cut, never issued); refresh=yes regenerates untouched drafts.
+  // part_validations: lines the indent auto-approve accepts after the Generate (as the button does).
+  INDENT_ALL_OPEN_1112: {
+    label: INDENT_ALL_OPEN_LABEL,
+    files: [] as string[],
+    run: runIndentAllOpen1112,
+    tag: 'indent-all-open-1112',
+    input: INDENT_ALL_OPEN_INPUT_HELP,
+    backup: ['rm_indents', 'rm_indent_lines', 'stock_allocations', 'approval_requests', 'part_validations'],
   },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -992,6 +1004,9 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // Rule 236: supply rows of the run deleted, BOM / PO / order lines and the remark back from the copy.
       if (r.job === 'ORDER9_SPLIT_1112') done.push(await undoOrder9Split(c, r.run_user, bk));
       if (r.job === 'LCC_R2_1112') done.push(await undoLccR2(c, r.run_user, bk));
+      // Indent against every open order (INDENT_ALL_OPEN_1112): refused if one of its drafts was issued since; else its
+      // drafts go, the drafts a refresh replaced come back from the copy, purchase-split releases back to Held.
+      if (r.job === 'INDENT_ALL_OPEN_1112') done.push(await undoIndentAllOpen1112(c, r.run_user, bk));
       // Stage entry re-booking (STAGE_REBOOK_1012): its correction entries + scrap re-split rows go (their order / mark
       // bookings with the production_entries delete below); line / card status and OVERRUN flags back from the run's copy.
       if (r.job === 'STAGE_REBOOK_1012') {

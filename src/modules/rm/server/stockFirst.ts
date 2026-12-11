@@ -23,7 +23,7 @@ import {
 import { MFS_RULE, proposedPieces } from '@/lib/rm/metFromStock';
 import { receivedBarRows, type ReceivedUse } from '@/lib/rm/receivedBars';
 import { pieceBalance, type AlreadyCutLine, type BalanceRow } from '@/lib/rm/alreadyCut';
-import type { BarPattern, SectionInfo } from '@/lib/planning/cutting';
+import type { BarPattern, IndentPlan, SectionInfo } from '@/lib/planning/cutting';
 import { getPlanSettings } from '@/modules/settings/server';
 import type { Tx } from './common';
 import { receivedBarsForOrder } from './receivedBars';
@@ -99,6 +99,18 @@ const allocView = (a: { approvalRequestId: number | null; markNo: string; cutLen
 
 /** Step 1 of the Generate RM indent window: what free stock goes to this order before the indent is planned. */
 export async function stockFirstPreview(orderId: number, strategyIn: unknown, user: Pick<AuthUser, 'role'> | null): Promise<StockFirstPreview> {
+  return (await previewWithPlan(orderId, strategyIn, user)).preview;
+}
+
+/**
+ * Dry run of Generate (Maintenance INDENT_ALL_OPEN_1112, Puja 11-12-2026): the same step 1 as stockFirstPreview plus the
+ * bar lines the draft would get (`plan` null = it cannot be planned / everything covered – `allFromStock`). Nothing saved.
+ */
+export async function stockFirstDryRun(orderId: number, strategyIn: unknown, user: Pick<AuthUser, 'role'> | null): Promise<{ preview: StockFirstPreview; plan: IndentPlan | null; allFromStock: boolean }> {
+  return previewWithPlan(orderId, strategyIn, user);
+}
+
+async function previewWithPlan(orderId: number, strategyIn: unknown, user: Pick<AuthUser, 'role'> | null): Promise<{ preview: StockFirstPreview; plan: IndentPlan | null; allFromStock: boolean }> {
   const strategy = strategyOf(strategyIn ?? 'MIXED');
   const isAdmin = isAdminRole(user?.role);
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } });
@@ -116,7 +128,7 @@ export async function stockFirstPreview(orderId: number, strategyIn: unknown, us
   const after = await planAfterStock(orderId, strategy, mine);
   // Received bars given to the order (lot allocation): from the plan when it ran, else the bars given (not planned).
   const receivedBars = after.received ? receivedBarRows(after.received) : receivedBarRows(null, await receivedBarsForOrder(prisma, orderId).catch(() => []));
-  return {
+  const preview: StockFirstPreview = {
     poNumber: order.poNumber,
     isAdmin,
     step: stockFirstStep({ pending: pendingRows.length, matched: mine.length, isAdmin }),
@@ -134,6 +146,7 @@ export async function stockFirstPreview(orderId: number, strategyIn: unknown, us
     issuedIndent: issued?.indentNo ?? null,
     minYieldPct: ps.stockMinYieldPct,
   };
+  return { preview, plan: after.plan, allFromStock: after.allFromStock };
 }
 
 /**
