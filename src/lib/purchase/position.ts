@@ -3,7 +3,9 @@
  * order" – only issued indents counted, Draft indents (Lanarsy IND-2-2 / 2-3, AKS IND-1-2) and orders without an
  * indent were left out, and mail POs such as Aanchal R-PO-138 were never recorded). Pure module.
  *
- *  Required      = indent lines of Issued + Draft indents (kg).
+ *  Required      = indent lines of Issued indents (kg). Since Puja 11-12-2026 ("indents not issued, still in Draft, are
+ *                  not to appear under RM indents") the data (purchasePositionData) brings no Draft line: the draft
+ *                  fields below stay 0 and an order whose indent is still a draft is Not indented.
  *  Ordered       = lines with a PO ref / ordered to a supplier / local purchase / from stock (Draft too), at
  *                  wt × ordered bars / bars; mail POs are booked on indent lines, so they count here.
  *  Received      = receipt lots not rejected, by order + section (lot kg = standard kg).

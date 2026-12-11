@@ -1,9 +1,9 @@
 import 'server-only';
-import { clientLabel, isLaserClient, projectRef } from '@/lib/orders/clientRef';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { BarPattern, IndentLine, SectionInfo, StockUse } from '@/lib/planning/cutting';
-import { buildIndentWorkbook, defaultIndentNotes, writeIndentXlsx } from '@/lib/planning/indentExcel';
+import { buildIndentWorkbook, defaultIndentNotes, internalIndentLine, writeIndentXlsx } from '@/lib/planning/indentExcel';
+import { withoutPartyPo } from '@/lib/rm/indentRegister';
 import type { IndentSettingsSnapshot } from '../columns';
 import type { FromStockLine } from './indents';
 import type { ReceivedUse } from '@/lib/rm/receivedBars';
@@ -16,19 +16,25 @@ const num = (v: { toNumber(): number } | null) => (v === null ? 0 : v.toNumber()
 
 /**
  * One indent as the Rev 2 Excel workbook (INDENT, SECTION SUMMARY, CHANGES-HOLD, OFFCUT USED, NOTES).
- * INTERNAL: it carries the client / PO / project. Suppliers get exportIndentSupplierCopy.
+ * INTERNAL (ordered-to / stock working, not for suppliers – they get exportIndentSupplierCopy). Tracked by the indent no.
+ * only (Puja 11-12-2026: "party PO no not reqd on the RM indent sheet" / "tracking only through indent no against
+ * clients"): no party name, party PO no., docket no. or project; the PO no. in stored lot words is taken out too.
  */
 export async function exportIndentExcel(id: number): Promise<{ fileName: string; base64: string }> {
   const ind = await prisma.rmIndent.findUnique({
     where: { id },
-    include: {
-      lines: { orderBy: { id: 'asc' } },
-      order: { select: { poNumber: true, poDate: true, client: true, state: true, project: true, endClient: true, scheme: true, docket: { select: { partyName: true } } } },
-    },
+    include: { lines: { orderBy: { id: 'asc' } } },
   });
   if (!ind) throw new UserError('Indent not found.');
   const settings = ind.settings as unknown as IndentSettingsSnapshot;
-  const stored = (ind.plan ?? {}) as { patterns?: BarPattern[]; warnings?: string[]; stock?: StockUse[]; fromStock?: FromStockLine[]; received?: ReceivedUse[]; alreadyCut?: AlreadyCutLine[] };
+  const raw = (ind.plan ?? {}) as { patterns?: BarPattern[]; warnings?: string[]; stock?: StockUse[]; fromStock?: FromStockLine[]; received?: ReceivedUse[]; alreadyCut?: AlreadyCutLine[] };
+  // Lot words saved on the draft read "…, indent IND-4-1 (PO <party PO>), …": the party PO no. is not printed.
+  const stored = {
+    ...raw,
+    warnings: raw.warnings?.map((w) => withoutPartyPo(w)),
+    fromStock: raw.fromStock?.map((f) => ({ ...f, source: withoutPartyPo(f.source) })),
+    received: raw.received?.map((r) => ({ ...r, source: withoutPartyPo(r.source) })),
+  };
 
   const lines: IndentLine[] = ind.lines.map((l) => ({
     sectionKey: l.sectionKey,
@@ -61,10 +67,6 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
   // Section / specification column: GTP label with its grade.
   for (const m of masters) sections[m.sectionKey] = { label: m.grade ? `${m.label} (${m.grade})` : m.label, kgPerM: sections[m.sectionKey]?.kgPerM ?? m.kgPerM.toNumber(), maxBarMm: m.maxBarMm };
 
-  // Client with the project ref. and State (Puja 28-11): Laser POs read "LASER POWER & INFRA LIMITED (State – ref)".
-  const o = { ...ind.order, client: ind.order.client?.trim() || ind.order.docket.partyName || '' };
-  const party = clientLabel(o);
-  const ref = isLaserClient(o.client) ? '' : [o.state ? `State: ${o.state}` : 'State missing', projectRef(o) ? `Project: ${projectRef(o)}` : null].filter(Boolean).join(' · ');
   const status =
     ind.status === 'CANCELLED' ? 'CANCELLED – superseded, do not order' : ind.status === 'ISSUED' ? `Issued ${ind.issuedAt ? ddmmyyyy(ind.issuedAt) : ''}`.trim() : 'DRAFT – not issued';
   const revisionLine = [
@@ -83,7 +85,7 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
   ];
 
   const book = buildIndentWorkbook({
-    orderLine: `INTERNAL – not for suppliers (send the Supplier copy) · Order: ${party} PO No. ${ind.order.poNumber} dt ${ddmmyyyy(ind.order.poDate)}${ref ? ` · ${ref}` : ''}`,
+    orderLine: internalIndentLine(ind.indentNo),
     revisionLine,
     plan: { lines, patterns: stored.patterns ?? [], stock: stored.stock, fromStock: stored.fromStock, received: stored.received, alreadyCut: stored.alreadyCut },
     settings,
@@ -108,6 +110,8 @@ export async function exportIndentSupplierCopy(id: number): Promise<{ fileName: 
   });
   if (!ind) throw new UserError('Indent not found.');
   if (ind.status === 'CANCELLED') throw new UserError(`Indent ${ind.indentNo} is cancelled: nothing to send.`);
+  // Issued indents only (Puja 11-12-2026): a draft's requirement is not sent to a supplier – issue it first.
+  if (ind.status !== 'ISSUED') throw new UserError(`Indent ${ind.indentNo} is ${ind.status === 'DRAFT' ? 'a draft (not issued): issue it first –' : `${ind.status.toLowerCase()}:`} the supplier copy is made from issued indents only.`);
   const settings = ind.settings as unknown as IndentSettingsSnapshot;
   const ps = await getPlanSettings();
   const lines: IndentLine[] = ind.lines.map((l) => ({

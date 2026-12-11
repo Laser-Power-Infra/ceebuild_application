@@ -104,7 +104,7 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Open POs', '/purchase/section?v=pending', 'list', 'own list page with Back (same count)'],
     ['Inwards pending', '/purchase/home#inwards-pending', 'filter', 'table on the same page lists the same lines (Fix 19)'],
     ['Raw material on indents (MT)', '/purchase#pend-ind', 'list', 'purchase position card: section roll-up + order × section rows, totals row = tile (Puja 06-12-2026)'],
-    ['RM to order (MT, incl. Draft)', '/purchase?pos=toorder#pend-ind-orders', 'list', 'order × section rows with To order; heading shows the list total next to the tile figure'],
+    ['RM to order (MT)', '/purchase?pos=toorder#pend-ind-orders', 'list', 'order × section rows with To order; heading shows the list total next to the tile figure'],
   ]),
   ...T('/factory/summary', 'Factory summary', 'src/modules/satya/ui/SummaryPage.tsx', [['Stock tile tree (total → group → party → order)', null, 'filter', 'filters the stock list below']]),
   ...T('/factory/production-plan', 'Production plan & machines', 'src/modules/production/ui/MachineTypeBoard.tsx', [['Machine type tiles (machines · production orders · pcs open · load next 5 days)', '/factory/production-plan?tab=orders&type=<type>#machine-types', 'filter', 'lists the open card lines of the type below the tiles']]),

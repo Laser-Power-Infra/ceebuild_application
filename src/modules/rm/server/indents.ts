@@ -734,8 +734,9 @@ const AGG = sql`count(*)::int AS total,
   coalesce(sum(r.total_wt_kg) FILTER (WHERE r.status = 'ISSUED'), 0)::float / 1000 AS "issuedMt",
   count(*) FILTER (WHERE r.status = 'DRAFT')::int AS drafts`;
 
-export async function listIndents(query: TableQuery): Promise<TablePage<IndentRow, IndentsMeta>> {
-  const { rows, agg } = await fetchPage<IndentRow, IndentsMeta & { total: number }>(SPEC, query, AGG);
+/** `noDrafts`: leave Draft (not issued) indents out – the /purchase Indents card (Puja 11-12-2026: drafts only on their order's tab). */
+export async function listIndents(query: TableQuery, opts: { noDrafts?: boolean } = {}): Promise<TablePage<IndentRow, IndentsMeta>> {
+  const { rows, agg } = await fetchPage<IndentRow, IndentsMeta & { total: number }>(SPEC, query, AGG, opts.noDrafts ? [sql`r.status <> 'DRAFT'`] : []);
   const { total, ...meta } = agg;
   return { rows: plain(rows), total, meta };
 }

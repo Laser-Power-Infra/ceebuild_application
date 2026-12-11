@@ -2,8 +2,9 @@
 // including lines met fully or partly from stock"). Pure part – tests/indentRegister.test.ts; the data side is
 // src/modules/rm/server/indentRegister.ts, the screen src/modules/rm/ui/IndentRegister.tsx (/planning/indent and
 // Order › RM indent).
-//  - One current indent per order (the issued primary, else the latest draft primary) + its supplementary indents (issued
-//    or draft). Cancelled / legacy indents stay out. A draft shows "Draft – not issued".
+//  - ISSUED indents only (Puja 11-12-2026: "indents not issued, still in Draft, are not to appear under RM indents"): per
+//    order the latest issued primary + its issued supplementary indents. Drafts, cancelled and legacy indents stay out
+//    (a draft is generated / issued on the order's own RM Indent tab, which keeps listing it).
 //  - Required / from stock / to buy come from the order's indent summary (summariseIndent – one calculation, the order's
 //    "Summary – MT required, from stock, to buy"): bar lines one row per indent line (section + bar length + type + mark,
 //    the parts of a line split by an approved stock assign put back together), a part set From stock = from stock;
@@ -16,6 +17,9 @@
 //  - Who / when a stock lot was given to the order comes from the audit trail (stock allocation approval, edit_logs of the
 //    store row, lot allocation row, the split line); a store bar only picked by the planner = "Planned on <indent>".
 //  - Purchase lists are unchanged: the RM purchase plan / purchase section read their own open lines, never this.
+//  - Tracked by the indent no. only (Puja 11-12-2026: "party PO no not reqd on the RM indent sheet" / "tracking only
+//    through indent no against clients"): no party name, party PO no. or docket no. in the rows, the screen or the Excel;
+//    the indent no. (IND-<order>-<n>) opens the order inside the app. Filters: src/lib/rm/indentRegisterFilter.ts.
 
 import type { LineType } from '@/lib/planning/cutting';
 import { LENGTH_TYPE_LABEL, lengthTypeOf, lineStockKg, orderedToLabel, splitLineRef, type LengthRow, type OrderStatus, type OrderedTo, type StockRef } from '@/lib/planning/indentView';
@@ -27,7 +31,8 @@ export type SupplyStatus = Exclude<RegisterStatus, 'Hold'>;
 /** "Ordered to" set by a rule only (supplier routing / purchase split): the PO is still to be placed. */
 export const RULE_ORDERED_BY: readonly string[] = ['Supplier routing rule', 'Purchase split rule'];
 
-export const DRAFT_LABEL = 'Draft – not issued';
+/** Indent type words (screen + Excel). */
+export const INDENT_KIND_LABEL = { PRIMARY: 'Primary', SUPPLEMENTARY: 'Supplementary' } as const;
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -40,16 +45,15 @@ export interface IndentHead {
   status: string;
 }
 
-/** Per order: the issued primary, else the latest draft primary; plus every issued / draft supplementary indent. */
+/** Per order: the latest issued primary + every issued supplementary indent. A draft is never on the register (Puja 11-12-2026). */
 export function currentIndentIds(heads: IndentHead[]): number[] {
   const byOrder = new Map<number, IndentHead[]>();
-  for (const h of heads) byOrder.set(h.orderId, [...(byOrder.get(h.orderId) ?? []), h]);
+  for (const h of heads) if (h.status === 'ISSUED') byOrder.set(h.orderId, [...(byOrder.get(h.orderId) ?? []), h]);
   const out: number[] = [];
   for (const hs of byOrder.values()) {
-    const latest = (kind: string, status: string) => hs.filter((h) => h.kind === kind && h.status === status).sort((a, b) => b.id - a.id)[0];
-    const primary = latest('PRIMARY', 'ISSUED') ?? latest('PRIMARY', 'DRAFT');
+    const primary = hs.filter((h) => h.kind === 'PRIMARY').sort((a, b) => b.id - a.id)[0];
     if (primary) out.push(primary.id);
-    for (const h of hs) if (h.kind === 'SUPPLEMENTARY' && (h.status === 'ISSUED' || h.status === 'DRAFT')) out.push(h.id);
+    for (const h of hs) if (h.kind === 'SUPPLEMENTARY') out.push(h.id);
   }
   return out.sort((a, b) => a - b);
 }
@@ -84,8 +88,8 @@ export interface RegisterLineIn {
 }
 
 export interface RegisterIndentIn {
+  /** Internal link to the order only (never shown – the line is tracked by the indent no.). */
   orderId: number;
-  poNumber: string;
   indentId: number;
   indentNo: string;
   kind: 'PRIMARY' | 'SUPPLEMENTARY';
@@ -127,14 +131,14 @@ export interface LotUsed {
 
 export interface RegisterRow {
   key: string;
+  /** Internal link to the order only (never shown: no party name / PO no. / docket no. on the register). */
   orderId: number;
-  poNumber: string;
   indentId: number;
   indentNo: string;
   indentKind: 'PRIMARY' | 'SUPPLEMENTARY';
-  indentStatus: 'DRAFT' | 'ISSUED';
-  /** "Issued" / "Draft – not issued" */
-  indentStatusLabel: string;
+  /** Always issued: a draft indent is never on the register (Puja 11-12-2026). */
+  indentStatus: 'ISSUED';
+  indentStatusLabel: 'Issued';
   sectionKey: string;
   sectionLabel: string;
   lengthMm: number;
@@ -157,12 +161,42 @@ export interface RegisterRow {
   supplyStatus: SupplyStatus;
   status: RegisterStatus;
   orderedTo: string;
+  /** "Ordered to" filter choices of the row (orderedToKey): supplier name, Local purchase – …, Not yet ordered, From stock … */
+  orderedToKeys: string[];
   /** PO no. of the supplier order (Tally PO / mail PO). */
   poRef: string | null;
   deliveryDate: string | null;
   lots: LotUsed[];
   holdReason: string | null;
   lineIds: number[];
+}
+
+// ------------------------------------------------------------- ordered to (filter)
+
+export const OT_NOT_ORDERED = 'Not yet ordered';
+export const OT_FROM_STOCK = 'From stock';
+export const OT_ALREADY_CUT = 'Already cut';
+
+/**
+ * One "Ordered to" choice per line for the register filter: the supplier's name (ordered, or routed by rule), "Quote
+ * awaited – <supplier>", "Local purchase – <purchaser>", "Held – below 2 MT", "From stock", "Not yet ordered".
+ */
+export function orderedToKey(o: Pick<OrderedTo, 'kind' | 'name'>): string {
+  const name = o.name?.trim() || null;
+  switch (o.kind) {
+    case 'SUPPLIER':
+      return name ?? 'Supplier not named';
+    case 'QUOTE_AWAITED':
+      return `Quote awaited${name ? ` – ${name}` : ''}`;
+    case 'LOCAL_PURCHASE':
+      return `Local purchase${name ? ` – ${name}` : ''}`;
+    case 'HELD':
+      return 'Held – below 2 MT';
+    case 'STOCK':
+      return OT_FROM_STOCK;
+    default:
+      return OT_NOT_ORDERED;
+  }
 }
 
 // ------------------------------------------------------------- status
@@ -190,9 +224,25 @@ function splitAudit(l: RegisterLineIn): LotAudit {
   return { at: ymd(l.orderedAt), by: l.orderedByName, basis: l.ordered.note?.trim() || 'From stock (approved)' };
 }
 
+/**
+ * The party PO no. taken out of a stock-lot / note text (Puja 11-12-2026, tracking only through the indent no.): "Received
+ * lot – Aanchal 04-12-2026, indent IND-31-1 (PO 112), Flat 50x6 6000 mm" → "…, indent IND-31-1, Flat 50x6 6000 mm"; a lot
+ * known only by the PO ("Received lot – PO X1, Angle …") loses the PO part. Supplier PO refs on the line (poRef) stay.
+ */
+export function withoutPartyPo(text: string): string;
+export function withoutPartyPo(text: string | null): string | null;
+export function withoutPartyPo(text: string | null): string | null {
+  if (text == null) return text;
+  return text
+    .replace(/\s*\(PO [^()]*\)/g, '')
+    .replace(/(Received lot – (?:[^,]*, )?)PO [^,]+, /g, '$1')
+    .replace(/(Received lot – )PO [^,]+$/g, '$1')
+    .replace(/\s{2,}/g, ' ');
+}
+
 const lotOf = (ref: StockRef, a: LotAudit | null): LotUsed => ({
   kind: ref.kind,
-  lot: ref.ref,
+  lot: withoutPartyPo(ref.ref),
   lengthMm: ref.lengthMm,
   bars: ref.bars,
   pcs: ref.pcs,
@@ -207,16 +257,19 @@ const uniq = <T>(xs: T[]) => [...new Set(xs)];
 
 // ------------------------------------------------------------- rows
 
-/** Every line of one indent: bar lines (to buy / ordered / received / part from stock) and the from-stock rows. */
+/**
+ * Every line of one issued indent: bar lines (to buy / ordered / received / part from stock) and the from-stock rows. A
+ * draft indent gives no row (Puja 11-12-2026: "indents not issued, still in Draft, are not to appear under RM indents").
+ */
 export function registerRows(ind: RegisterIndentIn, auditOf?: AuditOf): RegisterRow[] {
+  if (ind.status !== 'ISSUED') return [];
   const head = {
     orderId: ind.orderId,
-    poNumber: ind.poNumber,
     indentId: ind.indentId,
     indentNo: ind.indentNo,
     indentKind: ind.kind,
-    indentStatus: ind.status,
-    indentStatusLabel: ind.status === 'DRAFT' ? DRAFT_LABEL : 'Issued',
+    indentStatus: 'ISSUED' as const,
+    indentStatusLabel: 'Issued' as const,
   };
   const rows: RegisterRow[] = [];
   // Bar lines: one row per indent line; the parts of a line split by an approved stock assign go back together.
@@ -257,6 +310,7 @@ export function registerRows(ind: RegisterIndentIn, auditOf?: AuditOf): Register
       supplyStatus: supply,
       status: hold ? 'Hold' : supply,
       orderedTo: uniq(named.map((l) => orderedToLabel(l.ordered) + (l.closed ? ` – purchase ${l.closed.toLowerCase().replace('_', '-')}` : ''))).join('; '),
+      orderedToKeys: uniq(ls.map((l) => orderedToKey(l.ordered))),
       poRef: uniq(buy.map((l) => l.ordered.ref?.trim()).filter((x): x is string => !!x)).join(', ') || null,
       deliveryDate: dates[0] ?? null,
       lots: stock.map((l) => lotOf(splitLineRef(l), splitAudit(l))),
@@ -292,7 +346,8 @@ export function registerRows(ind: RegisterIndentIn, auditOf?: AuditOf): Register
       receivedKg: 0,
       supplyStatus: supply,
       status: ind.orderHold ? 'Hold' : supply,
-      orderedTo: r.orderedTo.join('; '),
+      orderedTo: withoutPartyPo(r.orderedTo.join('; ')),
+      orderedToKeys: [cut ? OT_ALREADY_CUT : OT_FROM_STOCK],
       poRef: null,
       deliveryDate: null,
       lots: r.stockRefs.map((s) => lotOf(s, auditOf?.(s, ind) ?? null)),
@@ -304,9 +359,9 @@ export function registerRows(ind: RegisterIndentIn, auditOf?: AuditOf): Register
   return rows.sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel) || stockLast(a) - stockLast(b) || b.lengthMm - a.lengthMm || a.key.localeCompare(b.key));
 }
 
-/** Rows of several indents: orders by PO no., the primary before its supplementary indents. */
+/** Rows of several indents: by indent no. (IND-<order>-<n>: the order, then the primary before its supplementary indents). */
 export function sortRegister(rows: RegisterRow[]): RegisterRow[] {
-  return [...rows].sort((a, b) => a.poNumber.localeCompare(b.poNumber) || a.orderId - b.orderId || Number(a.indentKind === 'SUPPLEMENTARY') - Number(b.indentKind === 'SUPPLEMENTARY') || a.indentId - b.indentId);
+  return [...rows].sort((a, b) => a.orderId - b.orderId || Number(a.indentKind === 'SUPPLEMENTARY') - Number(b.indentKind === 'SUPPLEMENTARY') || a.indentId - b.indentId);
 }
 
 /** Count per status (tab chips) + All. */
@@ -413,9 +468,8 @@ export function lotAudit(ref: StockRef, ind: Pick<RegisterIndentIn, 'orderId' | 
 // ------------------------------------------------------------- Excel
 
 export const REGISTER_EXCEL_HEAD = [
-  'Order (client PO)',
   'Indent',
-  'Indent status',
+  'Indent type',
   'Section',
   'Length (mm)',
   'Length type',
@@ -447,9 +501,8 @@ const dmy = (d: string | null) => (d ? d.split('-').reverse().join('-') : '');
 export function registerExcelRow(r: RegisterRow): (string | number)[] {
   const lots = (f: (l: LotUsed) => string) => r.lots.map(f).join('; ');
   return [
-    r.poNumber,
     r.indentNo,
-    r.indentStatusLabel,
+    INDENT_KIND_LABEL[r.indentKind],
     r.sectionLabel,
     r.lengthMm,
     r.lengthType,

@@ -7,8 +7,9 @@ const mt = (kg: number) => (kg ? (kg / 1000).toFixed(2) : '–');
 const MT = (kg: number) => `${(kg / 1000).toFixed(2)} MT`;
 
 /**
- * Purchase position (Puja 06-12-2026): section roll-up + order × section rows – required (Issued + Draft), ordered
- * (with PO refs, mail POs included), received, to order (Draft counts), not indented (BOM of orders without an indent)
+ * Purchase position (Puja 06-12-2026): section roll-up + order × section rows – required (Issued indents only since Puja
+ * 11-12-2026: a Draft is not counted, its order shows under Not indented "Draft indent – not issued"), ordered
+ * (with PO refs, mail POs included), received, to order, not indented (BOM of orders without an issued indent)
  * and legacy (record only). Totals row = the Purchase home tiles.
  */
 export function PurchasePositionCard({ p, focus }: { p: { rows: PosRow[]; sections: PosSection[]; totals: PosTotals } | null; focus?: string }) {
@@ -23,17 +24,17 @@ export function PurchasePositionCard({ p, focus }: { p: { rows: PosRow[]; sectio
       right={<span className="flex gap-3"><Link className="lnk small" href="/purchase/mail-po">PO placed by mail →</Link><Link className="lnk small" href="/purchase/section">Purchase orders →</Link></span>}
     >
       <p className="small muted" style={{ margin: '0 0 8px' }}>
-        Required = Issued + Draft indents · Ordered = lines with a PO (mail POs included) / supplier / local purchase / stock · Received = lots not rejected, standard kg ·
-        To order = required − ordered (never negative, Draft counts) · Not indented = BOM of live orders with no indent yet · Legacy = old indents of closed contracts, record only.
+        Required = Issued indents (a Draft – not issued – is not counted) · Ordered = lines with a PO (mail POs included) / supplier / local purchase / stock · Received = lots not rejected, standard kg ·
+        To order = required − ordered (never negative) · Not indented = BOM of live orders with no issued indent yet · Legacy = old indents of closed contracts, record only.
       </p>
       <Tbl
-        head={['Section', 'Required (MT)', 'of it Draft', 'Ordered', 'Received', 'To order', 'Not indented', 'Legacy (record)', 'Orders', 'PO refs']}
+        head={['Section', 'Required (MT)', 'Ordered', 'Received', 'To order', 'Not indented', 'Legacy (record)', 'Orders', 'PO refs']}
         rows={[
           ...p.sections.map((s) => [
-            <span key="s"><SectionIcon section={s.label} />{s.label}</span>, mt(s.requiredKg), s.draftKg ? mt(s.draftKg) : '–', mt(s.orderedKg), mt(s.receivedKg), toOrder(s.toOrderKg),
+            <span key="s"><SectionIcon section={s.label} />{s.label}</span>, mt(s.requiredKg), mt(s.orderedKg), mt(s.receivedKg), toOrder(s.toOrderKg),
             s.notIndentedKg ? <Chip key="n" s="red">{mt(s.notIndentedKg)}</Chip> : '–', s.legacyKg ? <span key="l" className="muted">{mt(s.legacyKg)}</span> : '–', s.orders, <span key="p" className="small">{s.poRefs.slice(0, 4).join(', ') || '–'}</span>,
           ]),
-          [<b key="t">Total</b>, <b key="r">{mt(t.requiredKg)}</b>, mt(t.draftKg), <b key="o">{mt(t.orderedKg)}</b>, <b key="rc">{mt(t.receivedKg)}</b>, <b key="to">{mt(t.toOrderKg)}</b>, <b key="ni">{mt(t.notIndentedKg)}</b>, <span key="lg" className="muted">{mt(t.legacyKg)}</span>, '', ''],
+          [<b key="t">Total</b>, <b key="r">{mt(t.requiredKg)}</b>, <b key="o">{mt(t.orderedKg)}</b>, <b key="rc">{mt(t.receivedKg)}</b>, <b key="to">{mt(t.toOrderKg)}</b>, <b key="ni">{mt(t.notIndentedKg)}</b>, <span key="lg" className="muted">{mt(t.legacyKg)}</span>, '', ''],
         ]}
         empty="No indent lines and no BOM without an indent."
       />
@@ -52,7 +53,7 @@ export function PurchasePositionCard({ p, focus }: { p: { rows: PosRow[]; sectio
         empty="Nothing for this filter."
       />
       <p className="small muted" style={{ margin: '8px 0 0' }}>
-        List totals: required {MT(t.requiredKg)} (Draft {MT(t.draftKg)}) · ordered {MT(t.orderedKg)} · received {MT(t.receivedKg)} · to order {MT(t.toOrderKg)} (on Draft indents {MT(t.draftToOrderKg)}) ·
+        List totals: required {MT(t.requiredKg)} · ordered {MT(t.orderedKg)} · received {MT(t.receivedKg)} · to order {MT(t.toOrderKg)} ·
         not indented {MT(t.notIndentedKg)} (BOM on hold {MT(t.notIndentedOnHoldKg)}) · legacy {MT(t.legacyKg)} – the same figures as the Purchase home tiles.
       </p>
     </Card>

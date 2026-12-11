@@ -13,7 +13,8 @@ export interface FilterToggle<T> {
 }
 
 export interface FilterState {
-  selects: Record<string, string>;
+  /** One value per column, or several (any of them – e.g. the RM indent register's section multi-select); '' / [] = off. */
+  selects: Record<string, string | string[]>;
   ranges: Record<string, { min: string; max: string }>;
   toggles: Record<string, boolean>;
   search: string;
@@ -25,9 +26,10 @@ export function applyFilters<T>(rows: T[], cols: FilterCol<T>[], state: FilterSt
   return rows.filter((r) => {
     for (const c of cols) {
       const sel = state.selects[c.key];
-      if (sel) {
+      const want = Array.isArray(sel) ? sel : sel ? [sel] : [];
+      if (want.length) {
         const vals = c.values ? c.values(r) : [String(c.value(r) ?? '')];
-        if (!vals.includes(sel)) return false;
+        if (!want.some((w) => vals.includes(w))) return false;
       }
       const rg = state.ranges[c.key];
       if (rg && (rg.min !== '' || rg.max !== '')) {

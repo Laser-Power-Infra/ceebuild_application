@@ -6,9 +6,10 @@ import { indentDetailsByOrder } from './indents';
 import { currentIndentIds, lotAudit, registerRows, sortRegister, type AuditFacts, type RegisterIndentIn, type RegisterRow } from '@/lib/rm/indentRegister';
 import type { IndentDetail } from '../columns';
 
-// RM indent register (Puja 11-12-2026): every line of every order's current indent (+ supplementary indents), drafts,
-// lines met from stock and hold lines included – /planning/indent and Order › RM indent. Pure rules in
+// RM indent register (Puja 11-12-2026): every line of every order's issued indent (+ issued supplementary indents; drafts
+// never), lines met from stock and hold lines included – /planning/indent and Order › RM indent. Pure rules in
 // src/lib/rm/indentRegister.ts. Read only: nothing is assigned or ordered from here; purchase lists are unchanged.
+// Rows carry the indent no. and the internal order id only – never the party name, party PO no. or docket no.
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 const dmy = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10).split('-').reverse().join('-') : null);
@@ -16,7 +17,8 @@ const dmy = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10).sp
 /** Every line of the current indents; `orderId` = one order (its RM indent tab), else all live orders. */
 export async function indentRegister(opts: { orderId?: number } = {}): Promise<RegisterRow[]> {
   const heads = await prisma.rmIndent.findMany({
-    where: { status: { in: ['ISSUED', 'DRAFT'] }, ...(opts.orderId ? { orderId: opts.orderId } : { order: { cancelStatus: null } }) },
+    // Issued indents only (Puja 11-12-2026): a draft stays on the order's own RM Indent tab until it is issued.
+    where: { status: 'ISSUED', ...(opts.orderId ? { orderId: opts.orderId } : { order: { cancelStatus: null } }) },
     select: { id: true, orderId: true, kind: true, status: true },
   });
   const keep = currentIndentIds(heads);
@@ -36,8 +38,8 @@ export async function indentRegister(opts: { orderId?: number } = {}): Promise<R
   const rows: RegisterRow[] = [];
   for (const d of inds) {
     const ind: RegisterIndentIn = {
+      // Tracked by the indent no. only (Puja 11-12-2026): no party name / PO no. / docket no. leaves the server.
       orderId: d.orderId,
-      poNumber: d.order.poNumber,
       indentId: d.id,
       indentNo: d.indentNo,
       kind: d.kind,

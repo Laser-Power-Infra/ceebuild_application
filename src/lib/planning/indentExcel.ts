@@ -41,7 +41,7 @@ export interface SectionChange {
 
 export interface IndentExcelInput {
   company?: string;
-  /** "Order: <client> PO No. ... dt ..." */
+  /** internalIndentLine(indentNo): "INTERNAL – … · Tracked by indent no. IND-26-1" (never the party name / PO no.). */
   orderLine: string;
   /** "REV 3 · Indent date: ... · reason" */
   revisionLine: string;
@@ -102,6 +102,14 @@ export function defaultIndentNotes(settings: CutSettings): string[] {
     settings.bufferPct > 0 ? `Indent buffer ${settings.bufferPct}% per line (rounded up).` : 'No indent buffer (bars = exact requirement).',
     'On receipt, enter actual lengths in the planning tool to finalise the cutting plan.',
   ];
+}
+
+/**
+ * Header line of the internal indent workbook (Puja 11-12-2026: "party PO no not reqd on the RM indent sheet" /
+ * "tracking only through indent no against clients"): the indent no. only – no party name, party PO no. or docket no.
+ */
+export function internalIndentLine(indentNo: string): string {
+  return `INTERNAL – not for suppliers (send the Supplier copy) · Tracked by indent no. ${indentNo}`;
 }
 
 export function buildIndentWorkbook(input: IndentExcelInput): IndentWorkbook {

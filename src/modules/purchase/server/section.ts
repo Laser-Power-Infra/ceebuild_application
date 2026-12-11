@@ -190,8 +190,10 @@ export async function purchaseLines(opts: { includeClosed?: boolean } = {}): Pro
           l.line_type, l.for_mark, l.bars, l.buffer_bars, l.kg_per_m::float AS kg_per_m, l.wt_kg::float AS wt_kg, l.ordered_to_kind, l.ordered_to_name, l.vendor_id,
           l.order_ref, l.order_date, l.order_rate::float AS order_rate, l.ordered_bars, l.delivery_date
         FROM rm_indent_lines l JOIN rm_indents ri ON ri.id = l.indent_id JOIN orders o ON o.id = ri.order_id
-        WHERE l.line_type <> 'STOCK' AND (ri.status = 'ISSUED' OR (ri.status IN ('CANCELLED', 'DRAFT') AND l.order_ref IS NOT NULL))`),
-      // ^ Draft lines with a PO no. (mail POs such as Aanchal R-PO-138 on Lanarsy IND-2-2, Puja 06-12-2026) are open POs too.
+        WHERE l.line_type <> 'STOCK' AND (ri.status = 'ISSUED' OR (ri.status = 'CANCELLED' AND l.order_ref IS NOT NULL))`),
+      // ^ Issued indents only (Puja 11-12-2026: "indents not issued, still in Draft, are not to appear under RM indents"): a
+      //   Draft line – even one carrying a mail PO no. (06-12-2026: Aanchal R-PO-138 on Lanarsy IND-2-2) – shows here once
+      //   its indent is issued; until then it is on its order's RM Indent tab only. Cancelled lines with a PO no. stay.
       // Received = standard kg (measured length × nos × section master kg/m), never the typed weight.
       prisma.$queryRaw<{ order_id: number; section_key: string; kg: number | null }[]>(sql`
         SELECT r.order_id, upper(l.section_key) AS section_key,

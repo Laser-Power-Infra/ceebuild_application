@@ -3,16 +3,18 @@ import assert from 'node:assert/strict';
 import type { BarPattern } from '../src/lib/planning/cutting';
 import { NOT_ORDERED, summariseIndent, type OrderedTo, type SummaryInput, type SummaryLine } from '../src/lib/planning/indentView';
 import {
-  DRAFT_LABEL,
+  OT_FROM_STOCK,
   REGISTER_EXCEL_HEAD,
   currentIndentIds,
   isOrdered,
   lotAudit,
+  orderedToKey,
   registerExcelRow,
   registerRows,
   registerTotals,
   statusCounts,
   supplyStatusOf,
+  withoutPartyPo,
   type AuditFacts,
   type RegisterIndentIn,
   type RegisterLineIn,
@@ -51,10 +53,9 @@ function line(sectionKey: string, sectionLabel: string, barLengthMm: number, lin
 type TestLine = RegisterLineIn & SummaryLine;
 
 function indent(over: Partial<RegisterIndentIn>, summary: Omit<SummaryInput, 'order' | 'rule' | 'lines'> & { lines: TestLine[] }): RegisterIndentIn {
-  const s = summariseIndent({ order: { orderId: over.orderId ?? 1, poNumber: over.poNumber ?? 'PO', client: null }, rule: { stepMm: 0, maxBarMm: 0 }, ...summary });
+  const s = summariseIndent({ order: { orderId: over.orderId ?? 1, poNumber: 'PO', client: null }, rule: { stepMm: 0, maxBarMm: 0 }, ...summary });
   return {
     orderId: 1,
-    poNumber: 'PO',
     indentId: 1,
     indentNo: 'IND-1-1',
     kind: 'PRIMARY',
@@ -68,19 +69,36 @@ function indent(over: Partial<RegisterIndentIn>, summary: Omit<SummaryInput, 'or
   };
 }
 
-test('current indents: issued primary else latest draft primary, + issued / draft supplementary; cancelled / legacy out', () => {
+test('current indents: ISSUED only (Puja 11-12-2026) – latest issued primary + issued supplementary; drafts / cancelled / legacy out', () => {
   const ids = currentIndentIds([
     { id: 1, orderId: 5, kind: 'PRIMARY', status: 'ISSUED' },
     { id: 2, orderId: 5, kind: 'PRIMARY', status: 'CANCELLED' },
     { id: 3, orderId: 5, kind: 'PRIMARY', status: 'DRAFT' },
     { id: 4, orderId: 5, kind: 'SUPPLEMENTARY', status: 'DRAFT' },
+    { id: 5, orderId: 5, kind: 'SUPPLEMENTARY', status: 'ISSUED' },
     { id: 6, orderId: 5, kind: 'SUPPLEMENTARY', status: 'CANCELLED' },
     { id: 7, orderId: 5, kind: 'PRIMARY', status: 'LEGACY' },
+    // Order 26 (N926Y-00023): IND-26-1 still a draft – not on the register at all; order 1: IND-1-2 a draft after IND-1-1 issued.
     { id: 8, orderId: 26, kind: 'PRIMARY', status: 'DRAFT' },
     { id: 9, orderId: 26, kind: 'PRIMARY', status: 'DRAFT' },
+    { id: 11, orderId: 1, kind: 'PRIMARY', status: 'ISSUED' },
+    { id: 12, orderId: 1, kind: 'PRIMARY', status: 'DRAFT' },
     { id: 20, orderId: 29, kind: 'SUPPLEMENTARY', status: 'ISSUED' },
   ]);
-  assert.deepEqual(ids, [1, 4, 9, 20]);
+  assert.deepEqual(ids, [1, 5, 11, 20]);
+  // Two issued primaries (an old one not cancelled): the latest only.
+  assert.deepEqual(currentIndentIds([{ id: 30, orderId: 7, kind: 'PRIMARY', status: 'ISSUED' }, { id: 31, orderId: 7, kind: 'PRIMARY', status: 'ISSUED' }]), [31]);
+  assert.deepEqual(currentIndentIds([{ id: 8, orderId: 26, kind: 'PRIMARY', status: 'DRAFT' }]), []);
+});
+
+test('a draft indent gives no register row (not on RM Indent, its tiles, totals or Excel)', () => {
+  const l = line('FLAT40X5', 'Flat 40x5', 6000, 'STANDARD', 10, 1.57, NOT_ORDERED, { status: 'NOT_ORDERED' });
+  const draft = indent({ orderId: 26, indentId: 10, indentNo: 'IND-26-1', status: 'DRAFT' }, { lines: [l], patterns: [], stock: [], sections: { FLAT40X5: { kgPerM: 1.57 } } });
+  assert.deepEqual(registerRows(draft), []);
+  const issued = registerRows({ ...draft, status: 'ISSUED' });
+  assert.equal(issued.length, 1);
+  assert.deepEqual(registerTotals(registerRows(draft)), { requiredKg: 0, fromStockKg: 0, alreadyCutKg: 0, toBuyKg: 0 });
+  assert.equal(statusCounts(registerRows(draft)).All, 0);
 });
 
 test('supply status: met / part from stock, received, ordered (PO no. or set by a person), to buy (routing rule alone)', () => {
@@ -96,7 +114,7 @@ test('supply status: met / part from stock, received, ordered (PO no. or set by 
   assert.equal(supplyStatusOf([buy({ ordered: { ...NOT_ORDERED, kind: 'HELD' } })], 0), 'To buy');
 });
 
-test('N926Y-00023 (order 26): draft IND-26-1 on hold – every line shows as Hold with the reason; store #23 + #69 = met from stock', () => {
+test('N926Y-00023 (order 26): IND-26-1 (once issued) on hold – every line shows as Hold with the reason; store #23 + #69 = met from stock', () => {
   const lines = [
     line('FLAT40X5', 'Flat 40x5', 6000, 'STANDARD', 900, 1.57, aanchalRule, { status: 'ORDERED', marks: ['M1', 'M2'] }),
     line('FLAT50X6', 'Flat 50x6', 6000, 'STANDARD', 4000, 2.355, aanchalRule, { status: 'ORDERED', marks: ['M3'] }),
@@ -104,7 +122,7 @@ test('N926Y-00023 (order 26): draft IND-26-1 on hold – every line shows as Hol
   ];
   const pats: BarPattern[] = [{ sectionKey: 'FLAT50X6', sectionLabel: 'Flat 50x6', barLengthMm: 6000, lineType: 'STOCK', cuts: [{ markNo: 'M3', lengthMm: 2900 }, { markNo: 'M3', lengthMm: 2900 }], count: 27, offcutMm: 190 }];
   const ind = indent(
-    { orderId: 26, poNumber: 'N926Y-00023', indentId: 10, indentNo: 'IND-26-1', status: 'DRAFT', orderHold: `${HOLD}: awaiting client confirmation` },
+    { orderId: 26, indentId: 10, indentNo: 'IND-26-1', orderHold: `${HOLD}: awaiting client confirmation` },
     {
       lines,
       patterns: pats,
@@ -117,15 +135,15 @@ test('N926Y-00023 (order 26): draft IND-26-1 on hold – every line shows as Hol
   );
   const rows = registerRows(ind, (ref, i) => lotAudit(ref, i, noFacts));
   assert.equal(rows.length, 4);
-  assert.ok(rows.every((r) => r.status === 'Hold' && r.holdReason?.startsWith(HOLD) && r.indentStatusLabel === DRAFT_LABEL));
+  assert.ok(rows.every((r) => r.status === 'Hold' && r.holdReason?.startsWith(HOLD) && r.indentStatusLabel === 'Issued'));
   const stock = rows.find((r) => r.supplyStatus === 'Met from stock')!;
   assert.equal(stock.sectionLabel, 'Flat 50x6');
   assert.equal(stock.qty, 27);
   assert.equal(stock.fromStockKg, 381.51);
   assert.equal(stock.toBuyKg, 0);
   assert.deepEqual(stock.lots.map((l) => [l.lot, l.bars, l.pcs, l.assignedBy, l.basis]), [
-    ['Store row #23', 17, 34, 'Satya', 'Planned on draft IND-26-1 (reserved on issue)'],
-    ['Store row #69', 10, 20, 'Satya', 'Planned on draft IND-26-1 (reserved on issue)'],
+    ['Store row #23', 17, 34, 'Satya', 'Planned on IND-26-1'],
+    ['Store row #69', 10, 20, 'Satya', 'Planned on IND-26-1'],
   ]);
   // Routed by rule only, no PO: to buy (under the hold).
   assert.deepEqual(rows.filter((r) => r.lineIds.length).map((r) => [r.sectionLabel, r.supplyStatus]), [
@@ -151,7 +169,7 @@ test('OZ26D08-001 (order 29): supplementary IND-29-1 issued, three Flat 75x6 len
   const lines = [5500, 5700, 5900].map((len, i) =>
     line('FLAT75X6', 'Flat 75x6', len, 'CUSTOM', [9, 19, 3][i], 3.533, po({}), { status: 'RECEIVED', orderedByName: 'Minmoy', receivedKg: 1, forMark: `F-${i + 1}` }),
   );
-  const ind = indent({ orderId: 29, poNumber: 'OZ26D08-001', indentId: 20, indentNo: 'IND-29-1', kind: 'SUPPLEMENTARY' }, { lines, patterns: [], stock: [], sections: { FLAT75X6: { kgPerM: 3.533 } } });
+  const ind = indent({ orderId: 29, indentId: 20, indentNo: 'IND-29-1', kind: 'SUPPLEMENTARY' }, { lines, patterns: [], stock: [], sections: { FLAT75X6: { kgPerM: 3.533 } } });
   const rows = registerRows(ind);
   assert.deepEqual(
     rows.map((r) => [r.lengthMm, r.qty, r.status, r.indentStatusLabel, r.poRef]),
@@ -216,6 +234,10 @@ test('received bars and approved allocations: met-from-stock rows, in the summar
   const alloc = rows.find((r) => r.lengthType.startsWith('Approved'))!;
   assert.deepEqual([rec.status, rec.qty, rec.qtyUnit, rec.fromStockKg], ['Met from stock', 3, 'bars', 42.39]);
   assert.deepEqual(rec.lots.map((l) => [l.lot.slice(0, 22), l.assignedAt, l.assignedBy, l.basis]), [['Received lot – Aanchal', '2026-12-05', 'system: lot allocation', 'Lot allocation – given by priority']]);
+  // Tracked by the indent no. only: the party PO no. of the lot's indent is not shown (lot name, ordered to).
+  assert.equal(rec.lots[0].lot, 'Received lot – Aanchal 04-12-2026, indent IND-30-1, Flat 50x6 6000 mm');
+  assert.ok(!rows.some((r) => `${r.orderedTo} ${r.lots.map((l) => l.lot).join(' ')}`.includes('PO 112')));
+  assert.deepEqual([rec.orderedToKeys, alloc.orderedToKeys], [[OT_FROM_STOCK], [OT_FROM_STOCK]]);
   assert.deepEqual([alloc.status, alloc.qty, alloc.qtyUnit, alloc.fromStockKg, alloc.marks], ['Met from stock', 10, 'pcs', 28.26, ['M7']]);
   assert.deepEqual(alloc.lots.map((l) => [l.markNo, l.assignedAt, l.assignedBy, l.basis]), [['M7', '2026-12-08', 'Puja Agarwal', 'Approved stock allocation']]);
   // The order's summary shows the same split.
@@ -257,7 +279,7 @@ test('store lot audit: approved allocation, edit_logs of the assign / issue (IND
 
 test('Excel row: same columns as the head, lots joined', () => {
   const split = line('ISMC75X40', 'ISMC 75x40', 6000, 'STANDARD', 2, 6.8, { ...NOT_ORDERED, kind: 'STOCK', ref: 'Store row #12 (IND-5-STOCK)', bars: 2 }, { orderedByName: 'Puja Agarwal', orderedAt: '2026-12-09T10:00:00.000Z', status: 'FROM_STOCK' });
-  const ind = indent({ orderId: 5, poNumber: 'PO/5', indentNo: 'IND-5-1', orderHold: HOLD }, { lines: [split], patterns: [], stock: [], sections: {} });
+  const ind = indent({ orderId: 5, indentNo: 'IND-5-1', orderHold: HOLD }, { lines: [split], patterns: [], stock: [], sections: {} });
   const [r] = registerRows(ind);
   const x = registerExcelRow(r);
   assert.equal(x.length, REGISTER_EXCEL_HEAD.length);
@@ -268,4 +290,28 @@ test('Excel row: same columns as the head, lots joined', () => {
   assert.equal(col('Date assigned'), '09-12-2026');
   assert.equal(col('Assigned by'), 'Puja Agarwal');
   assert.equal(col('Hold reason'), HOLD);
+  // Tracked by the indent no. only: no order / client / PO column; the indent no. first.
+  assert.equal(REGISTER_EXCEL_HEAD[0], 'Indent');
+  assert.equal(col('Indent'), 'IND-5-1');
+  assert.equal(col('Indent type'), 'Primary');
+  assert.ok(!REGISTER_EXCEL_HEAD.some((h) => /client|party|order \(|docket/i.test(h)));
+  assert.ok(!('poNumber' in r));
+});
+
+test('party PO no. out of stock-lot words; supplier PO / other text unchanged', () => {
+  assert.equal(withoutPartyPo('Received lot – Aanchal 04-12-2026, indent IND-4-1 (PO PF25Y-00267), Flat 50x6 5930 mm'), 'Received lot – Aanchal 04-12-2026, indent IND-4-1, Flat 50x6 5930 mm');
+  assert.equal(withoutPartyPo('Received lot – PO X1, Angle 50x50x6 6000 mm'), 'Received lot – Angle 50x50x6 6000 mm');
+  assert.equal(withoutPartyPo('Received lot – Aanchal 04-12-2026, PO X1, Angle 50x50x6 6000 mm'), 'Received lot – Aanchal 04-12-2026, Angle 50x50x6 6000 mm');
+  assert.equal(withoutPartyPo('Store row #12 (IND-5-STOCK)'), 'Store row #12 (IND-5-STOCK)');
+  assert.equal(withoutPartyPo('Ordered to Aanchal (Rev 7, 01-12-2026)'), 'Ordered to Aanchal (Rev 7, 01-12-2026)');
+  assert.equal(withoutPartyPo(null), null);
+});
+
+test('"Ordered to" filter key per line', () => {
+  assert.equal(orderedToKey(aanchalRule), 'Aanchal');
+  assert.equal(orderedToKey({ kind: 'LOCAL_PURCHASE', name: 'Avirup' }), 'Local purchase – Avirup');
+  assert.equal(orderedToKey({ kind: 'QUOTE_AWAITED', name: null }), 'Quote awaited');
+  assert.equal(orderedToKey({ kind: 'STOCK', name: null }), OT_FROM_STOCK);
+  assert.equal(orderedToKey(NOT_ORDERED), 'Not yet ordered');
+  assert.equal(orderedToKey({ kind: 'HELD', name: null }), 'Held – below 2 MT');
 });

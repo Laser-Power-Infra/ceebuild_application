@@ -25,6 +25,8 @@ import { isPoAwaitedNo } from '@/lib/orders/poAwaited';
 import { IndentDrawingPanel } from '@/modules/drawingmap/ui/IndentDrawingPanel';
 
 export const STATUS_TONE: Record<string, Tone> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'slate', LEGACY: 'slate' };
+/** Status words of the order's indent list (Puja 11-12-2026: a draft reads "Draft – not issued" – it is on no other list). */
+const statusWord = (s: string) => (s === 'DRAFT' ? 'Draft – not issued' : s.toLowerCase());
 
 function downloadCsv(ind: IndentDetail) {
   // INTERNAL (Ordered to / status); suppliers get the Supplier copy.
@@ -175,7 +177,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
                 i.kind === 'PRIMARY' ? 'Primary' : 'Supplementary',
                 i.strategy === 'MIXED' ? 'Mixed' : '6 m only',
                 <Badge key="s" tone={STATUS_TONE[i.status]}>
-                  {i.status.toLowerCase()}
+                  {statusWord(i.status)}
                 </Badge>,
                 fmtNum(i.totalBars, 0),
                 fmtNum(i.totalWtKg / 1000, 3),
@@ -188,10 +190,11 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
         {indents.length === 0 && <p className="mt-3 text-sm text-slate-600">No indent yet for this order.</p>}
       </Card>
 
-      {indents.some((i) => i.status !== 'CANCELLED') && (
-        // Puja 11-12-2026: the same register as RM Indent (/planning/indent) for this order – every line of the current
-        // indent + supplementary indents, required = from stock + already cut + to buy, stock lots used, hold.
-        <Card title="Every indent line – required, from stock, already cut, to buy (current indent + supplementary)">
+      {indents.some((i) => i.status === 'ISSUED') && (
+        // Puja 11-12-2026: the same register as RM Indent (/planning/indent) for this order – every line of the issued
+        // indent + issued supplementary indents (a draft is not on the register: it is the list above until issued),
+        // required = from stock + already cut + to buy, stock lots used, hold; filters as on /planning/indent.
+        <Card title="Every issued indent line – required, from stock, already cut, to buy (issued indent + supplementary)">
           <IndentRegisterTable orderId={orderId} reloadKey={version} />
         </Card>
       )}
@@ -200,7 +203,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
         <>
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-base font-semibold text-slate-900">{ind.indentNo}</h3>
-            <Badge tone={STATUS_TONE[ind.status]}>{ind.status.toLowerCase()}</Badge>
+            <Badge tone={STATUS_TONE[ind.status]}>{statusWord(ind.status)}</Badge>
             <Badge tone="blue">{ind.kind === 'PRIMARY' ? 'Primary' : 'Supplementary'}</Badge>
             <span className="text-xs text-slate-500">{ind.strategy === 'MIXED' ? 'Mixed (custom + 6 m)' : '6 m only'}</span>
             {ind.remarks && <span className="text-xs text-slate-500">· {ind.remarks}</span>}
@@ -211,7 +214,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             <Button
               variant="outline"
               disabled={busy}
-              title="Internal indent workbook (client / PO shown): INDENT, SECTION SUMMARY, CHANGES-HOLD, OFFCUT USED, NOTES"
+              title="Internal indent workbook, tracked by the indent no. (no party name / PO no.): INDENT, SECTION SUMMARY, CHANGES-HOLD, OFFCUT USED, NOTES"
               onClick={async () => {
                 setBusy(true);
                 setError('');
@@ -223,7 +226,8 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             >
               <Download /> Excel (internal)
             </Button>
-            {ind.status !== 'CANCELLED' && (
+            {/* Issued indents only (Puja 11-12-2026): a draft's requirement never goes to a supplier. */}
+            {ind.status === 'ISSUED' && (
               <Button
                 variant="outline"
                 disabled={busy}
@@ -239,6 +243,12 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
               >
                 <Download /> Supplier copy
               </Button>
+            )}
+            {ind.status === 'DRAFT' && (
+              // Validation of the draft's lines before issue (Puja 06-12-2026 queue; drafts are validated there).
+              <a href="/planning/indent/approve" className="inline-flex h-9 items-center rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50" title="Indent lines to approve: accept / correct the draft's lines before it is issued">
+                Validate lines
+              </a>
             )}
             {canEdit && ind.status === 'DRAFT' && (
               <Button
