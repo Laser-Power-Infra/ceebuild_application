@@ -234,6 +234,11 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       const { applyCuttingReview } = await import('@/modules/production/server/cuttingReview');
       return applyCuttingReview(p, remark, admin, requestId);
     }
+    case 'BOM_REVISION': {
+      // Rule 230: BOM Rev n+1 from the newer approved drawing; Draft indent re-planned, issued indent never changed.
+      const { applyBomRevision } = await import('@/modules/orderMails/server/bomRevision');
+      return applyBomRevision(p, remark, admin, requestId);
+    }
   }
 }
 
@@ -246,6 +251,11 @@ async function onRejected(type: string, orderId: number | null, p: Record<string
   if (type === 'ENTRY_DELETE') {
     const { onEntryDeleteRejected } = await import('@/modules/stores/server/entryDelete');
     await onEntryDeleteRejected(p, id, remark, admin);
+  }
+  if (type === 'BOM_REVISION') {
+    // Rule 230: reject = remark, the BOM and indents stay as they are.
+    const { rejectBomRevision } = await import('@/modules/orderMails/server/bomRevision');
+    await rejectBomRevision(p, remark, admin);
   }
 }
 

@@ -5,7 +5,9 @@ export {};
 //   node --env-file=.env --conditions=react-server --import tsx scripts/map_order_mail_threads.ts [--dry]
 import { prisma } from '../src/lib/prisma';
 import { mapThreads, openOrderKeys, type ArchiveThreadInput } from '../src/modules/orderMails/server';
-import { matchThread, poPhrases, projectPhrase, addressesOf, type OrderKeys } from '../src/lib/orders/mailThreads';
+import { loadMatchOrders } from '../src/modules/orderMails/server/sync';
+import { poPhrases, projectPhrase, addressesOf, type OrderKeys } from '../src/lib/orders/mailThreads';
+import { scoreThread } from '../src/lib/orders/mailSync';
 import { archiveConnection, queryThreads } from './mailArchive';
 
 const dry = process.argv.includes('--dry');
@@ -25,13 +27,18 @@ async function run(keys: OrderKeys[], fetch: (k: OrderKeys) => Promise<ArchiveTh
   for (const k of keys) for (const t of await fetch(k)) all.set(t.threadId, t);
   const threads = [...all.values()];
   if (dry) {
-    const byOrder: Record<number, number> = {};
-    for (const t of threads)
-      for (const m of matchThread({ threadId: t.threadId, subject: t.subject ?? null, text: String(t.text ?? ''), participants: addressesOf(t.sender, t.to, t.cc), lastDate: t.date ? new Date(String(t.date)) : null }, keys))
-        byOrder[m.orderId] = (byOrder[m.orderId] ?? 0) + 1;
-    return { threads: threads.length, byOrder };
+    // Rule 230 scoring: one clear order (PO / MC / docket no.) = would link; else would go to "Mails to confirm".
+    const orders = await loadMatchOrders();
+    const out = { threads: threads.length, wouldLink: {} as Record<number, number>, toConfirm: 0, none: 0 };
+    for (const t of threads) {
+      const m = scoreThread({ threadId: t.threadId, subject: t.subject ?? null, text: String(t.text ?? ''), fileNames: [], participants: addressesOf(t.sender, t.to, t.cc), lastDate: t.date ? new Date(String(t.date)) : null }, orders);
+      if (m.kind === 'AUTO') out.wouldLink[m.link.orderId] = (out.wouldLink[m.link.orderId] ?? 0) + 1;
+      else if (m.kind === 'CONFIRM') out.toConfirm++;
+      else out.none++;
+    }
+    return out;
   }
-  return mapThreads(threads, { source: 'AUTO', keys, by: 'map_order_mail_threads' });
+  return mapThreads(threads, { source: 'AUTO', by: 'map_order_mail_threads' });
 }
 
 (async () => {

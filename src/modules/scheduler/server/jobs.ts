@@ -156,6 +156,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'lead-pull': async () => (await import('@/modules/growth/server/leads')).runLeadPull(),
   // Approved drawings / GTP shared on order threads as attachments or Drive links (user 05-12-2026).
   'drawings-from-mail': async () => (await import('@/modules/drawingmap/server/mailDrawings')).pullDrawingsFromMailAll(),
+  // Rule 230 (Puja 11-12-2026): recent archive threads -> orders (one clear order = linked, else Mails to confirm),
+  // attachments of linked threads filed on the order documents, pending BOM revision compares re-checked.
+  'order-mail-sync': async () => (await import('@/modules/orderMails/server/sync')).orderMailSyncJob(),
   // Tally sync PostgreSQL ceebuild_tally_data -> tl_* tables (user 05-12-2026).
   'tally-sync-load': async () => (await import('@/modules/finance/server/tallySyncDb')).tallySyncLoadJob(),
   // Puja 06-12-2026: monthly Accounts gap mail (open / escalated / marked fixed, ageing) – auto-send OFF by default.

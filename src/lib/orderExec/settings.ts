@@ -58,6 +58,15 @@ export const EXEC_DEFAULTS: SettingsMap = {
   RM_SUPPLY_STEP_MM: '100',
   // Puja 06-12-2026 ("for the time being"): no QAP for these orders – standard MQP annexed (src/lib/qa/qapScope.ts).
   QAP_NOT_REQUIRED_FOR: 'STATE:Bihar; STATE:Assam; PARTY:KESCO; PARTY:Kanpur Electricity',
+  // Mail -> order -> BOM / drawing sync (rule 230, Puja 11-12-2026, src/lib/orders/mailSync.ts).
+  ORDER_MAILS_PER_RUN: '10',
+  MAIL_JOB_STALE_HOURS: '2',
+  MAIL_MATCH_AUTO_SCORE: '60',
+  MAIL_MATCH_MARGIN: '25',
+  MAIL_MATCH_MIN_SCORE: '20',
+  MAIL_MATCH_DAYS: '3',
+  ORDER_MAIL_FILE_AI_MAX: '5',
+  BOM_REV_LENGTH_TOL_MM: '2',
   // WP11 logistics extras (r3)
   DETENTION_FREE_HOURS: '24',
   DETENTION_RATE_PER_DAY: '0',

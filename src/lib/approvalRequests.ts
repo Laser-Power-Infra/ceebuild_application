@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS', 'ENTRY_DELETE', 'FIRST_OFF_BLANK', 'CUTTING_REVIEW', 'LATE_ENTRY', 'SUPPLY_RELEASE', 'ENTRY_RESTORE'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS', 'ENTRY_DELETE', 'FIRST_OFF_BLANK', 'CUTTING_REVIEW', 'LATE_ENTRY', 'SUPPLY_RELEASE', 'ENTRY_RESTORE', 'BOM_REVISION'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -42,6 +42,8 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   LATE_ENTRY: 'Late production entry (older than 60 days, with proof)',
   SUPPLY_RELEASE: 'Release held (DISCLAIMER) lines – client confirmation',
   ENTRY_RESTORE: 'Restore a deleted stock entry',
+  // Rule 230 (Puja 11-12-2026): a newer approved drawing (from mail) differs from the ✓ Correct BOM – Puja approves BOM Rev n+1.
+  BOM_REVISION: 'Approve BOM revision – newer approved drawing differs from the ✓ Correct BOM',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -146,6 +148,9 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
     case 'ENTRY_RESTORE':
       if (!posInt(p.deleteId) || !posInt(p.refId)) return 'The deleted entry is missing.';
       return null;
+    case 'BOM_REVISION':
+      if (!posInt(p.checkId)) return 'The drawing revision check is missing.';
+      return null;
   }
 }
 
@@ -207,6 +212,10 @@ export function requestSummary(type: RequestType, p: P): string {
     }
     case 'ENTRY_RESTORE':
       return `Restore stock #${txt(p.refId)} – ${txt(p.details)}`.slice(0, 300);
+    case 'BOM_REVISION': {
+      const d = Array.isArray(p.diffs) ? (p.diffs as unknown[]).map(String) : [];
+      return `PO ${txt(p.poNumber)}: drawing ${txt(p.drawingNo)} rev ${txt(p.revision)} – ${txt(p.count) || d.length} BOM difference(s): ${d.slice(0, 3).join('; ')}${d.length > 3 ? ' …' : ''}`.slice(0, 300);
+    }
     case 'ENTRY_DELETE':
       return `Delete #${txt(p.refId)} – ${txt(p.details)} · ${txt(p.uses) || 'not used anywhere (checked at request)'}`.slice(0, 300);
     case 'CUTTING_REVIEW': {

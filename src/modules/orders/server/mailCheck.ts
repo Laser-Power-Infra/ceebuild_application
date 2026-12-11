@@ -21,6 +21,7 @@ import {
   type OrderNeeds,
 } from '@/lib/orders/mailCheck';
 import { orderClientLabel } from '@/lib/orders/clientRef';
+import type { RevisionAlert } from '@/modules/orderMails/server/bomRevision';
 
 // Order mail check: n8n asks for the open orders' mail threads (GET /api/n8n/order-mails), downloads
 // the files not attached yet from Drive onto the order, has Gemini read the threads and posts the
@@ -46,6 +47,14 @@ async function orderThreads(order: { id: number; poNumber: string }): Promise<Ma
   const byId = new Map<string, MailThread>();
   for (const r of refs) {
     const t = await getMailThread(splitThreadId(String(r.gmailMessageId).slice('thread:'.length)).threadId);
+    if (t) byId.set(t.threadId, t);
+  }
+  // Rule 230 (Puja 11-12-2026): the threads mapped to the order (rule, n8n, "Mails to confirm", pasted link) are read
+  // too – an MC / drawing mail often names no PO no. (KESCo N926Y-00023: "No MC found" although the MC mail existed).
+  const mapped = await prisma.orderMailThread.findMany({ where: { orderId: order.id, removed: false }, orderBy: [{ lastDate: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }], take: 8, select: { threadId: true } });
+  for (const m of mapped) {
+    if (byId.has(m.threadId)) continue;
+    const t = await getMailThread(m.threadId).catch(() => null);
     if (t) byId.set(t.threadId, t);
   }
   const want = key(order.poNumber);
@@ -198,11 +207,23 @@ export type OrderNeedsRow = OrderNeeds & {
   checkedAt: string | null;
   latest: string | null;
   threads: number;
+  /** Rule 230: red "Mail job not run for N h" (same for every order), null = the mail jobs ran in time. */
+  mailAlert: string | null;
+  /** Rule 230: "Drawing revision – BOM differs" / "compare pending – capture needed" of this order. */
+  revisionAlerts: string[];
 };
 
 /** The checklist for every order (or the given ones). */
 export async function orderNeedsList(orderIds?: number[]): Promise<OrderNeedsRow[]> {
-  return (await factsOf(orderIds)).map(({ order, facts, mail }) => ({
+  const all = await factsOf(orderIds);
+  const [{ orderMailJobAlert }, { orderRevisionAlerts }] = await Promise.all([import('@/modules/orderMails/server/sync'), import('@/modules/orderMails/server/bomRevision')]);
+  const [mailAlert, revisions] = await Promise.all([
+    orderMailJobAlert().catch(() => null),
+    orderRevisionAlerts(all.map((x) => x.order.id)).catch(() => new Map<number, RevisionAlert[]>()),
+  ]);
+  return all.map(({ order, facts, mail }) => ({
+    mailAlert,
+    revisionAlerts: (revisions.get(order.id) ?? []).map((a) => a.text),
     orderId: order.id,
     poNumber: order.poNumber,
     client: orderClientLabel(order),
