@@ -245,7 +245,13 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
                 disabled={busy || (ind.kind === 'PRIMARY' && !!issuedPrimary)}
                 title={ind.kind === 'PRIMARY' && issuedPrimary ? `Cancel ${issuedPrimary.indentNo} first` : 'Lock this indent and send it to purchase'}
                 onClick={() => {
-                  if (window.confirm(`Issue ${ind.indentNo}? Issued indents cannot be changed.`)) void run(() => issueIndentAction(ind.id));
+                  if (!window.confirm(`Issue ${ind.indentNo}? Issued indents cannot be changed. The stock it is met from is allocated now and planned for production.`)) return;
+                  void run(async () => {
+                    const r = await issueIndentAction(ind.id);
+                    // Rule 237: what was allocated from stock and planned (cards made / released / held with the reason).
+                    if (r.success && r.data.metFromStock) setNotice({ text: r.data.metFromStock, tone: 'green' });
+                    return r;
+                  });
                 }}
               >
                 <CheckCircle2 /> Issue
@@ -364,11 +370,9 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
                   ? 'Planning…'
                   : !preview && !previewErr
                     ? 'Checking stock…'
-                    : preview?.step === 'ASSIGN_AND_GENERATE'
-                      ? 'Assign stock & generate'
-                      : preview?.step === 'REQUEST'
-                        ? 'Send stock to Puja'
-                        : 'Generate draft'}
+                    : preview?.step === 'GENERATE_STOCK_ON_ISSUE'
+                      ? 'Generate draft (stock allocated on issue)'
+                      : 'Generate draft'}
               </Button>
             </div>
           </form>
@@ -418,7 +422,7 @@ function StockFirstStepView({ preview: p, error, strategy }: { preview: StockFir
     <fieldset className="flex flex-col gap-2 text-sm">
       <legend className={labelCls}>Step 1 – Stock first</legend>
       {error ? (
-        <Notice tone="amber">Could not check the stock: {error}. Generate still assigns free stock first.</Notice>
+        <Notice tone="amber">Could not check the stock: {error}. Generate still nets the free stock the order would get (allocated on issue).</Notice>
       ) : !p ? (
         <p className="text-xs text-slate-500">Checking free stock (store bars, offcuts, cut pieces, finished parts) for this order…</p>
       ) : (
@@ -441,8 +445,9 @@ function StockFirstStepView({ preview: p, error, strategy }: { preview: StockFir
                 <strong>
                   {p.summary.pcs} pcs of {p.summary.marks} mark{p.summary.marks === 1 ? '' : 's'} ({fmtNum(p.summary.kg, 0)} kg)
                 </strong>{' '}
-                – {p.isAdmin ? 'assigned to this order (approved by you) before the indent is planned; the indent buys only the rest.' : 'sent to Puja for approval; the indent is generated after she decides.'} Matched across all live
-                orders by priority (High &gt; Normal &gt; Low, then due date) with the least leftover.
+                – would be met from stock: the draft nets it (buys only the rest) but nothing is allocated for a draft. On <strong>Issue</strong> it is allocated to the order by rule (clear
+                lines at once, in Puja&apos;s review; UPCL-earmarked / not open / wastage above the limit wait for Puja) and put on production planning (cutting jobs + cards, released through the
+                usual gates). Matched across all live orders by priority (High &gt; Normal &gt; Low, then due date) with the least leftover.
               </p>
               <SimpleTable
                 head={['Mark', 'Cut (mm)', 'Pcs', 'From', 'Bars', 'Leftover / scrap']}

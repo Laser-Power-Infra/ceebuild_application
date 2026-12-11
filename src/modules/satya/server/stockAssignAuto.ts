@@ -186,20 +186,27 @@ export async function autoDecideStockAssign(requestId: number, opts: { apply: bo
   try {
     const res = await decideApprovalRequest(requestId, true, d.rule.slice(0, 1000), AUTO_RULE_USER);
     await prisma.editLog.create({ data: { tableName: 'approval_requests', recordId: requestId, fieldName: 'auto_decision', oldValue: 'PENDING', newValue: `AUTO-APPROVED: ${d.rule}`.slice(0, 1000), ...auditUser(AUTO_RULE_USER) } });
-    // Puja's review list (Fix list stockauto): not OK = undone (bars back to free).
-    try {
-      const { saveFix } = await import('@/modules/fix/server/records');
-      const f = await saveFix({ listKey: STOCK_AUTO_LIST, rowKey: `req:${requestId}`, action: 'LINK', ruleOk: true, ruleNote: REVIEW_NOTE, targetRef: `req:${requestId}`, targetLabel: `${d.stock} → ${d.poNumber ?? '–'}`, reason: d.rule.slice(0, 500), owner: 'Puja' }, AUTO_RULE_USER);
-      await prisma.$executeRaw`UPDATE fix_records SET ai_applied = true WHERE id = ${f.id}`.catch(() => null);
-    } catch (e) {
-      await prisma.editLog.create({ data: { tableName: 'approval_requests', recordId: requestId, fieldName: 'auto_review', oldValue: null, newValue: `Review record not saved (${(e as Error).message})`.slice(0, 500), ...auditUser(AUTO_RULE_USER) } });
-    }
+    await recordAutoReview(requestId, `${d.stock} → ${d.poNumber ?? '–'}`, d.rule);
     return { ...d, applied: true, result: 'result' in res ? (res.result ?? null) : null };
   } catch (e) {
     // The approve path failed (stock changed …): the request is back to PENDING with the error – Puja decides.
     const msg = `Auto rule passed but approve failed: ${(e as Error).message}`.slice(0, 1000);
     await prisma.approvalRequest.updateMany({ where: { id: requestId, status: 'PENDING' }, data: { result: msg } });
     return { ...d, auto: false, reasons: [msg], rule: msg, applied: false, result: msg };
+  }
+}
+
+/**
+ * Puja's review list (Fix list stockauto) for a request approved by the rule: "not OK" = undone (stock back). Shared by
+ * the stock-assign rule and the met-from-stock rule (rule 237, STOCK_ALLOCATION). Never throws (a failure is logged).
+ */
+export async function recordAutoReview(requestId: number, targetLabel: string, rule: string): Promise<void> {
+  try {
+    const { saveFix } = await import('@/modules/fix/server/records');
+    const f = await saveFix({ listKey: STOCK_AUTO_LIST, rowKey: `req:${requestId}`, action: 'LINK', ruleOk: true, ruleNote: REVIEW_NOTE, targetRef: `req:${requestId}`, targetLabel: targetLabel.slice(0, 300), reason: rule.slice(0, 500), owner: 'Puja' }, AUTO_RULE_USER);
+    await prisma.$executeRaw`UPDATE fix_records SET ai_applied = true WHERE id = ${f.id}`.catch(() => null);
+  } catch (e) {
+    await prisma.editLog.create({ data: { tableName: 'approval_requests', recordId: requestId, fieldName: 'auto_review', oldValue: null, newValue: `Review record not saved (${(e as Error).message})`.slice(0, 500), ...auditUser(AUTO_RULE_USER) } }).catch(() => null);
   }
 }
 
@@ -212,6 +219,11 @@ export const isAutoApproved = (r: { status: string; decidedByName: string | null
  */
 export async function undoStockAutoAssign(requestId: number, user: AuthUser, why: string | null): Promise<string> {
   const r = await prisma.approvalRequest.findUnique({ where: { id: requestId } });
+  // Rule 237: stock met from stock on issue (STOCK_ALLOCATION approved by the rule) – same review, own undo.
+  if (r?.type === 'STOCK_ALLOCATION') {
+    const { undoAutoAllocation } = await import('@/modules/rm/server/metFromStock');
+    return undoAutoAllocation(requestId, user, why);
+  }
   if (!r || r.type !== 'STOCK_ASSIGN') throw new UserError('Stock-assign request not found.');
   if (!isAutoApproved(r)) return `Request #${requestId} is ${r.status.toLowerCase()} (not auto-approved) – nothing undone.`;
   const p = obj(r.payload);

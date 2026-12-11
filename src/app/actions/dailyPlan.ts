@@ -93,7 +93,17 @@ export async function releasePlanAction(planId: unknown, overrideReason?: unknow
 }
 /** Satya (Production role) validates a production card before issue; undo = take it back. */
 export async function validateCardAction(cardId: unknown, undo?: unknown, note?: unknown) {
-  return write((user) => validateCard(toId(cardId, 'card'), user, { undo: undo === true, note: typeof note === 'string' ? note : '' }), { roles: rolesWith('production.edit'), fallback: 'Could not validate the card' });
+  return write(
+    async (user) => {
+      const id = toId(cardId, 'card');
+      const r = await validateCard(id, user, { undo: undo === true, note: typeof note === 'string' ? note : '' });
+      if (undo === true) return r;
+      // Rule 237: a met-from-stock plan is released through the normal release path once every gate passes (never overridden).
+      const released = await (await import('@/modules/production/server/metFromStock')).releaseAfterValidation(id).catch(() => null);
+      return { ...r, released };
+    },
+    { roles: rolesWith('production.edit'), fallback: 'Could not validate the card' },
+  );
 }
 /** Job allocation per card stage (Puja 07-12-2026): may this login allocate, contractor list, migration applied. */
 export async function cardJobContextAction() {

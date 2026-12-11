@@ -39,7 +39,7 @@ export interface ApprovalRequestView {
   decidedAt: string | null;
   remark: string | null;
   result: string | null;
-  /** Approved by the stock-assign rule ("Auto (rule)", Puja 09-12-2026). */
+  /** Approved by the stock-assign rule ("Auto (rule)", Puja 09-12-2026) or the met-from-stock rule (rule 237). */
   auto?: boolean;
 }
 
@@ -342,6 +342,7 @@ export async function listApprovalRequests(filter: { status?: string; orderId?: 
     decidedAt: r.decidedAt?.toISOString() ?? null,
     remark: r.remark,
     result: usedNow.has(r.id) ? [usedNow.get(r.id), r.result].filter(Boolean).join(' · ') : r.result,
-    auto: r.type === 'STOCK_ASSIGN' && r.decidedByName === 'Auto (rule)',
+    // Stock-assign rule (09-12-2026) and met-from-stock on issue (rule 237, STOCK_ALLOCATION): same review list.
+    auto: (r.type === 'STOCK_ASSIGN' || r.type === 'STOCK_ALLOCATION') && r.decidedByName === 'Auto (rule)',
   }));
 }

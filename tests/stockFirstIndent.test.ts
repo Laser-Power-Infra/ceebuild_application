@@ -88,13 +88,14 @@ test('pickOrderAllocations: other orders left out; the stock Puja rejected for t
 
 // ------------------------------------------------------------------ what the click does
 
-test('stockFirstStep: pending blocks everyone; nothing matched = generate as today; Admin assigns, others request', () => {
+test('stockFirstStep: pending blocks everyone; nothing matched = generate as today; stock matched = draft nets it, allocated on issue (rule 237, Admin or not)', () => {
   assert.equal(stockFirstStep({ pending: 2, matched: 3, isAdmin: true }), 'BLOCKED');
   assert.equal(stockFirstStep({ pending: 1, matched: 0, isAdmin: false }), 'BLOCKED');
   assert.equal(stockFirstStep({ pending: 0, matched: 0, isAdmin: true }), 'GENERATE');
   assert.equal(stockFirstStep({ pending: 0, matched: 0, isAdmin: false }), 'GENERATE');
-  assert.equal(stockFirstStep({ pending: 0, matched: 2, isAdmin: true }), 'ASSIGN_AND_GENERATE');
-  assert.equal(stockFirstStep({ pending: 0, matched: 2, isAdmin: false }), 'REQUEST');
+  // Drafts are never offered stock: nothing is assigned or sent to Puja at Generate – the same step for everyone.
+  assert.equal(stockFirstStep({ pending: 0, matched: 2, isAdmin: true }), 'GENERATE_STOCK_ON_ISSUE');
+  assert.equal(stockFirstStep({ pending: 0, matched: 2, isAdmin: false }), 'GENERATE_STOCK_ON_ISSUE');
 });
 
 test('pendingStockBlock: Puja decides first – Admin is sent to Approvals, others wait for her', () => {
