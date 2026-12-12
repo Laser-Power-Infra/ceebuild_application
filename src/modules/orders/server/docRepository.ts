@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { can } from '@/lib/auth/permissions';
 import { gmailThreadLink } from '@/lib/orders/mailThreads';
 import { buildRepository, FOLDER_CAP, folderForOrderDocKind, markSuperseded, type RepoDoc, type RepoFolder, type RepoFolderKey } from '@/lib/orders/docRepository';
+import { DRAFT_LABEL, RELEASED_LABEL, packMetaOf } from '@/lib/fabdrawing/drawingPack';
 
 // Contract document repository (Puja 05-12-2026): every document the app keeps for an order, in the 11 order folders
 // with nested sub-folders. Each source is read on its own – a source that fails (table not migrated yet) is skipped
@@ -94,9 +95,12 @@ const COLLECTORS: Record<string, Collector> = {
     })),
   Drawings: async (orderId) =>
     (await prisma.drawingFile.findMany({ where: { orderId }, orderBy: { id: 'asc' } })).map((f) => {
-      const folder: RepoFolderKey = f.kind === 'PRODUCTION' ? '04_PROD_DRG' : '03_APPROVED_DRG';
+      // Rule 247: drawing packs (PD / SA / GA) and their per-mark sheets are production documents (04).
+      const pack = packMetaOf(f.meta);
+      const folder: RepoFolderKey = f.kind === 'PRODUCTION' || f.kind === 'DRAWING_PACK' ? '04_PROD_DRG' : '03_APPROVED_DRG';
       // APPROVED_TO_CONFIRM (Puja 10-12-2026): a client drawing whose no. / revision is still to be confirmed.
-      const group = f.kind === 'APPROVED' ? 'Approved drawings' : f.kind === 'APPROVED_TO_CONFIRM' ? 'Approved drawings – to confirm' : f.kind === 'GTP' ? 'GTP' : f.kind === 'FOR_APPROVAL' ? 'Sent for approval (GA)' : 'Production drawings';
+      const group = f.kind === 'APPROVED' ? 'Approved drawings' : f.kind === 'APPROVED_TO_CONFIRM' ? 'Approved drawings – to confirm' : f.kind === 'GTP' ? 'GTP' : f.kind === 'FOR_APPROVAL' ? 'Sent for approval (GA)' : f.kind === 'DRAWING_PACK' ? 'Drawing packs (part / shop assembly / GA)' : 'Production drawings';
+      const status = pack ? (f.status === 'DRAFT' ? DRAFT_LABEL : f.status === 'CURRENT' ? RELEASED_LABEL : f.status === 'REJECTED' ? 'Rejected (not released)' : f.status) : f.status;
       return {
         src: 'drg',
         id: f.id,
@@ -106,7 +110,7 @@ const COLLECTORS: Record<string, Collector> = {
         fileName: f.fileName,
         date: ymd(f.createdAt),
         rev: f.revision,
-        status: f.status,
+        status,
         href: `/api/drawings/open?id=${f.id}`,
       };
     }),

@@ -25,6 +25,11 @@ export interface MarkGateInput {
   openQueries: { status: string }[];
   /** An Admin override is on file for the mark. */
   override: boolean;
+  /**
+   * Rule 247 (Puja 11-12-2026): the mark's released drawing-pack sheet has TO CONFIRM points – "On hold – drawing" with
+   * the reason, for every order (also those before the gate date) until a new revision clears it or an Admin overrides.
+   */
+  hold?: string | null;
 }
 
 export type MarkState = 'NO_DRAWING' | 'PENDING' | 'VALIDATED' | 'CHANGE_REQUESTED' | 'QUERY_DRAFT' | 'CLARIFICATION_AWAITED' | 'RECHECK';
@@ -49,6 +54,7 @@ export interface MarkGate {
 
 export function markGate(i: MarkGateInput, mark: string): MarkGate {
   const state = markState(i);
+  if (i.hold && !i.override) return { ok: false, state, overridden: false, reason: `Mark ${mark}: On hold – drawing (${i.hold}). Clear the points (re-run the drawing pack with the data) or an Admin overrides the mark with a reason.` };
   if (!i.applies) return { ok: true, state, overridden: false, reason: null };
   if (state === 'VALIDATED') return { ok: true, state, overridden: false, reason: null };
   if (i.override) return { ok: true, state, overridden: true, reason: null };

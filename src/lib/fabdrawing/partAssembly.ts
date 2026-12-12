@@ -501,7 +501,8 @@ function featureSchedule(p: PartDrawingModel): string[] {
 }
 
 /** FINAL VIEW box: the finished part in elevation (finalView.ts), fitted with its aspect kept. */
-function drawFinalView(s: Sheet, box: Box, p: PartDrawingModel) {
+/** Exported for the drawing pack (rule 247, A4 part pages): same finished-part picture. */
+export function drawFinalView(s: Sheet, box: Box, p: Pick<PartDrawingModel, 'lengthMm' | 'bends' | 'holes' | 'features' | 'section' | 'partCode' | 'mark'> & { ctx: { finish: string } }) {
   s.text('FINAL VIEW – part as finished (after bending / welding / marking), not to scale', box.x, box.y + box.h + 1.5, { size: 7, bold: true, maxWidth: box.w });
   const v = finalView({ lengthMm: p.lengthMm, bends: p.bends ?? null, holes: p.holes ?? null, welds: (p.features ?? []).filter((f) => f.kind === 'WELD') });
   if (!v) {
@@ -609,7 +610,8 @@ function drawStageTable(s: Sheet, box: Box, rows: PartStageRow[]) {
 }
 
 /** Cross-section of the member in its own enlarged scale, with its size dims. */
-function drawSection(s: Sheet, box: Box, g: ReturnType<typeof sectionGeom>, section: string) {
+/** Exported for the drawing pack (rule 247): the enlarged cross-section. */
+export function drawSection(s: Sheet, box: Box, g: ReturnType<typeof sectionGeom>, section: string) {
   const cx = box.x + box.w / 2;
   const top = box.y + box.h;
   s.text('SECTION (enlarged)', cx, top - 4, { size: 7.5, bold: true, align: 'center' });

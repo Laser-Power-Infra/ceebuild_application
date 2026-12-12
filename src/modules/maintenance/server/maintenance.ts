@@ -64,6 +64,7 @@ import { MET_FROM_STOCK_LABEL, runMetFromStock1112, undoMetFromStock1112 } from 
 import { INDENT_ALL_OPEN_INPUT_HELP, INDENT_ALL_OPEN_LABEL, runIndentAllOpen1112, undoIndentAllOpen1112 } from './jobIndentAllOpen1112';
 import { LASER_PURCHASE_FILES, LASER_PURCHASE_INPUT_HELP, LASER_PURCHASE_LABEL, runLaserPurchaseHist1112, undoLaserPurchaseHist } from './jobLaserPurchaseHist1112';
 import { BOM_FILES_READ_BACKUP, BOM_FILES_READ_INPUT_HELP, BOM_FILES_READ_LABEL, runBomFilesRead1112, undoBomFilesRead } from './jobBomFilesRead1112';
+import { DRAWING_PACK_INPUT_HELP, DRAWING_PACK_LABEL, runDrawingPack1112, undoDrawingPack } from './jobDrawingPack1112';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -271,6 +272,19 @@ export const JOBS = {
   // to its docket (order → docket, mail thread → order → docket, enquiry attachment → docket); no BOM = DRAFT BOM + draft
   // indent, ✓ Correct BOM = revision check only.
   BOM_FILES_READ_1112: { label: BOM_FILES_READ_LABEL, files: [] as string[], run: runBomFilesRead1112, tag: 'bom-files-read-1112', input: BOM_FILES_READ_INPUT_HELP, backup: BOM_FILES_READ_BACKUP },
+  // Rule 247 (Puja 11-12-2026): part drawings (full production-stage detailing) per open order · mark + shop assembly +
+  // GA reference per order, LCC R1 / R2 layout. step=0 scope report; step=3 dry run = PDFs in the run's files; apply =
+  // Draft – for approval + one DRAWING_PACK approval request per order (Puja's Approve releases, older revs superseded).
+  // drawing_files / generated_drawings: what Puja's release superseded comes back on Undo; production_card_line: card
+  // lines re-linked by the release get their earlier sheet back.
+  DRAWING_PACK_1112: {
+    label: DRAWING_PACK_LABEL,
+    files: [] as string[],
+    run: runDrawingPack1112,
+    tag: 'drawing-pack-1112',
+    input: DRAWING_PACK_INPUT_HELP,
+    backup: ['drawing_files', 'generated_drawings', 'approval_requests', 'production_card_line'],
+  },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -298,7 +312,9 @@ export async function ensureMaintTables() {
       CREATE TABLE IF NOT EXISTS app_maintenance_runs (
         id serial PRIMARY KEY, job text NOT NULL, mode text NOT NULL, status text NOT NULL, run_user text, by_name text,
         started_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz, summary jsonb, error text, report bytea,
-        backup_tables text[] NOT NULL DEFAULT '{}', undone_at timestamptz, undone_by text, undo_note text, params jsonb);`),
+        backup_tables text[] NOT NULL DEFAULT '{}', undone_at timestamptz, undone_by text, undo_note text, params jsonb);
+      -- Rule 247: files a run produces for review (drawing-pack PDFs of a dry run), downloaded from the Runs list.
+      CREATE TABLE IF NOT EXISTS app_maintenance_run_files (run_id int NOT NULL, name text NOT NULL, bytes bytea NOT NULL, size int NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (run_id, name));`),
   );
   ensured = true;
 }
@@ -412,6 +428,8 @@ export interface RunRow {
   backupTables: string[];
   undoneAt: string | null;
   undoNote: string | null;
+  /** Files the run stored for review (app_maintenance_run_files), by name. */
+  files: string[];
 }
 
 /** The jobs take seconds to a few minutes: a run still RUNNING after this was cut off (app restart / deploy). */
@@ -427,17 +445,33 @@ export async function listRuns(limit = 30): Promise<RunRow[]> {
       [STALE_MIN],
     ),
   );
-  return withPg(async (c) =>
-    (
+  return withPg(async (c) => {
+    const rows = (
       await c.query(
         `SELECT id, job, mode, status, by_name, started_at, finished_at, summary, error, report IS NOT NULL AS has_report, backup_tables, undone_at, undo_note FROM app_maintenance_runs ORDER BY id DESC LIMIT $1`,
         [limit],
       )
-    ).rows.map((r) => ({
+    ).rows;
+    const files = new Map<number, string[]>(
+      rows.length
+        ? (await c.query<{ run_id: number; names: string[] }>('SELECT run_id, array_agg(name ORDER BY name) AS names FROM app_maintenance_run_files WHERE run_id = ANY($1::int[]) GROUP BY run_id', [rows.map((r) => r.id)])).rows.map((r) => [r.run_id, r.names])
+        : [],
+    );
+    return rows.map((r) => ({
       id: r.id, job: r.job, mode: r.mode, status: r.status, byName: r.by_name, startedAt: r.started_at.toISOString(), finishedAt: r.finished_at?.toISOString() ?? null,
       summary: r.summary, error: r.error, hasReport: r.has_report, backupTables: r.backup_tables ?? [], undoneAt: r.undone_at?.toISOString() ?? null, undoNote: r.undo_note,
-    })),
-  );
+      files: files.get(r.id) ?? [],
+    }));
+  });
+}
+
+/** One file a run stored for review (Admin download). */
+export async function runFile(id: number, name: string): Promise<{ name: string; bytes: Buffer } | null> {
+  await ensureMaintTables();
+  return withPg(async (c) => {
+    const r = (await c.query<{ name: string; bytes: Buffer }>('SELECT name, bytes FROM app_maintenance_run_files WHERE run_id = $1 AND name = $2', [id, name])).rows[0];
+    return r ? { name: r.name, bytes: r.bytes } : null;
+  });
 }
 
 export async function runReport(id: number): Promise<{ name: string; bytes: Buffer } | null> {
@@ -486,7 +520,11 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
           await c.query('UPDATE app_maintenance_runs SET backup_tables = $2 WHERE id = $1', [id, backups]);
         });
       }
-      const ctx: JobCtx = { apply: mode === 'APPLY', user: runUser, files, from: from ?? undefined, input, inputText: raw ?? undefined };
+      const saveFile = async (name: string, bytes: Buffer) => {
+        const n = name.replace(/[^\w.\-() ]+/g, '_').slice(0, 180);
+        await withPg((c) => c.query(`INSERT INTO app_maintenance_run_files (run_id, name, bytes, size) VALUES ($1, $2, $3, $4) ON CONFLICT (run_id, name) DO UPDATE SET bytes = EXCLUDED.bytes, size = EXCLUDED.size, created_at = now()`, [id, n, bytes, bytes.length]));
+      };
+      const ctx: JobCtx = { apply: mode === 'APPLY', user: runUser, files, from: from ?? undefined, input, inputText: raw ?? undefined, runId: id, saveFile };
       const report: JobReport = await def.run(ctx);
       await withPg((c) => c.query(`UPDATE app_maintenance_runs SET status = 'OK', finished_at = now(), summary = $2, report = $3 WHERE id = $1`, [id, JSON.stringify(report.Summary ?? []), reportBuffer(report)]));
     } catch (e) {
@@ -1026,6 +1064,8 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // Rule 236: supply rows of the run deleted, BOM / PO / order lines and the remark back from the copy.
       if (r.job === 'ORDER9_SPLIT_1112') done.push(await undoOrder9Split(c, r.run_user, bk));
       if (r.job === 'LCC_R2_1112') done.push(await undoLccR2(c, r.run_user, bk));
+      // Rule 247: the run's pack files and approval requests go; what Puja's release superseded is current again.
+      if (r.job === 'DRAWING_PACK_1112') done.push(await undoDrawingPack(c, r.run_user, bk));
       // Indent against every open order (INDENT_ALL_OPEN_1112): refused if one of its drafts was issued since; else its
       // drafts go, the drafts a refresh replaced come back from the copy, purchase-split releases back to Held.
       if (r.job === 'INDENT_ALL_OPEN_1112') done.push(await undoIndentAllOpen1112(c, r.run_user, bk));

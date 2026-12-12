@@ -239,6 +239,11 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       const { applyBomRevision } = await import('@/modules/orderMails/server/bomRevision');
       return applyBomRevision(p, remark, admin, requestId);
     }
+    case 'DRAWING_PACK': {
+      // Rule 247: the order's drawing pack Released for production; older revisions Superseded (kept).
+      const { releaseDrawingPack } = await import('@/modules/drawingmap/server/drawingPack');
+      return releaseDrawingPack({ ...p, orderId: p.orderId ?? oid }, remark, admin, requestId);
+    }
   }
 }
 
@@ -256,6 +261,11 @@ async function onRejected(type: string, orderId: number | null, p: Record<string
     // Rule 232: reject = remark, the BOM and indents stay as they are.
     const { rejectBomRevision } = await import('@/modules/orderMails/server/bomRevision');
     await rejectBomRevision(p, remark, admin);
+  }
+  if (type === 'DRAWING_PACK') {
+    // Rule 247: reject = remark on the pack files, nothing released (files kept as REJECTED).
+    const { closeDrawingPack } = await import('@/modules/drawingmap/server/drawingPack');
+    await closeDrawingPack(p, admin, remark, 'REJECTED');
   }
 }
 
@@ -306,6 +316,8 @@ export async function withdrawApprovalRequest(id: number, user: AuthUser) {
   if (!isAdminRole(user.role) && r.requestedById !== user.id) throw new UserError('Only the requester can withdraw it.');
   await prisma.approvalRequest.update({ where: { id }, data: { status: 'WITHDRAWN', decidedById: user.id, decidedByName: user.name, decidedAt: new Date() } });
   await onNotApplied(r.type, r.payload, user);
+  // Rule 247: a withdrawn drawing pack is never released (its files REJECTED, kept).
+  if (r.type === 'DRAWING_PACK') await (await import('@/modules/drawingmap/server/drawingPack')).closeDrawingPack(obj(r.payload), user, null, 'WITHDRAWN');
   await log(prisma, user, id, 'status', 'PENDING', 'WITHDRAWN');
   return { id };
 }

@@ -13,6 +13,13 @@ export interface JobCtx {
   inputText?: string;
   /** The same box parsed (src/lib/maintenance/jobInput.ts): JSON object, or key=value pairs as an object. */
   input?: Record<string, unknown> | null;
+  /** Run no. (app_maintenance_runs.id). */
+  runId?: number;
+  /**
+   * Stores a file in the run's report store (app_maintenance_run_files, downloaded from the Runs list) – e.g. the PDFs
+   * of a drawing-pack dry run for review; nothing goes on an order.
+   */
+  saveFile?: (name: string, bytes: Buffer) => Promise<void>;
 }
 
 /** Report sheets; the first sheet "Summary" is shown on the page. */

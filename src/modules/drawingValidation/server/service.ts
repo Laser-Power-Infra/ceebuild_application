@@ -24,6 +24,7 @@ import { gateApplies, markGate, MARK_STATUS_LABEL, nextRevisionLetter, OPEN_ROUT
 import { NOT_MAPPED_TEXT, byOrderText, notMappedReason, ownSheetCounts, type NotMappedReason } from '@/lib/drawingmap/notMapped';
 import { SHEET_MISMATCH_FLAGS, sheetGroups, sheetMarksToValidate, toValidateSummary, type SheetGroup, type ToValidateSummary } from '@/lib/drawingValidation/sheet';
 import { applyFactoryStamps, factoryStamp, type FactoryStamp } from '@/lib/drawingValidation/stamp';
+import { packHoldOf, packMetaOf } from '@/lib/fabdrawing/drawingPack';
 import {
   changeSetFromAi,
   CONSOLIDATE_SCHEMA,
@@ -114,6 +115,8 @@ export interface CurrentDrawing {
   combined?: boolean;
   /** The combined drawing that also lists the mark (shown "Reference: combined drawing <no.>"), when the current one is the mark's own sheet. */
   reference?: { ref: string; id: number; drawingNo: string; revision: string } | null;
+  /** Rule 247: released drawing-pack sheet with TO CONFIRM points – the mark stays "On hold – drawing" (reason). */
+  hold?: string | null;
 }
 
 const pageMarksOf = (meta: unknown): string[] | null => {
@@ -154,7 +157,7 @@ export async function currentPartDrawings(orderIds: number[], db: Db = prisma, o
       if (out.has(k) && out.get(k)!.kind === 'DF' && !out.get(k)!.multiPart && !out.get(k)!.combined) continue; // newest file first
       const idx = pm ? pm.indexOf(m) : -1;
       const multiPart = f.source !== 'GENERATED' && idx < 0 && fileMarks.length > 1;
-      put(k, { ref: `DF:${f.id}`, kind: 'DF', id: f.id, drawingNo: f.drawingNo, revision: f.revision, page: idx >= 0 ? idx : null, createdAt: f.createdAt, model: null, multiPart, combined });
+      put(k, { ref: `DF:${f.id}`, kind: 'DF', id: f.id, drawingNo: f.drawingNo, revision: f.revision, page: idx >= 0 ? idx : null, createdAt: f.createdAt, model: null, multiPart, combined, hold: packHoldOf(f.meta) });
     }
   }
   for (const g of gens) {
@@ -208,7 +211,7 @@ export async function markGates(pairs: { orderId: number; markNo: string }[], db
     out.set(
       k,
       markGate(
-        { applies: applies.get(oid) ?? true, currentRef: current.get(k)?.ref ?? null, validation: lastVal.get(k) ?? null, openQueries: reqs.filter((r) => `${r.orderId}|${norm(r.markNo)}` === k), override: ov.has(k) },
+        { applies: applies.get(oid) ?? true, currentRef: current.get(k)?.ref ?? null, validation: lastVal.get(k) ?? null, openQueries: reqs.filter((r) => `${r.orderId}|${norm(r.markNo)}` === k), override: ov.has(k), hold: current.get(k)?.hold ?? null },
         mark,
       ),
     );
@@ -978,6 +981,11 @@ export async function stampDrawingFile(fileId: number, bytes: Uint8Array): Promi
   const f = await prisma.drawingFile.findUnique({ where: { id: fileId }, select: { id: true, kind: true, source: true, orderId: true, marks: true, meta: true, approvalStatus: true, status: true, drawingNo: true } });
   // Rule 217: parts-list assembly sheets / annexure AD-00 carry their status (DRAFT until validated, superseded).
   if (f && f.kind === 'ASSEMBLY' && f.orderId && f.source === 'GENERATED') return (await import('@/modules/assembly/server/annex')).stampAdFile(f, bytes);
+  // Rule 247: drawing-pack files (PD / SA / GA packs, per-mark sheets) carry their pack status in the status box.
+  if (f && packMetaOf(f.meta)) {
+    const { packStatusStamp } = await import('@/modules/drawingmap/server/drawingPack');
+    return (await import('@/lib/fabdrawing/packRender')).stampPackStatus(bytes, packStatusStamp(f));
+  }
   if (!f || !f.orderId || f.source !== 'GENERATED' || !['PRODUCTION', 'FOR_APPROVAL'].includes(f.kind)) return bytes;
   const ref = `DF:${f.id}`;
   const vals = await validationsFor(f.orderId, [ref]);
@@ -1049,7 +1057,7 @@ export async function markCaptured(orderId: number): Promise<Map<string, { captu
  * no client / project name on it.
  */
 export async function generatedPartPagePdf(fileId: number, pageNo: number | null, markIn: string | null, opts: { outside?: boolean; noRedirect?: boolean } = {}): Promise<Uint8Array | null> {
-  const f = await prisma.drawingFile.findUnique({ where: { id: fileId }, select: { id: true, kind: true, source: true, orderId: true, marks: true, meta: true, drawingNo: true, revision: true, status: true } });
+  const f = await prisma.drawingFile.findUnique({ where: { id: fileId }, select: { id: true, kind: true, source: true, orderId: true, marks: true, meta: true, drawingNo: true, revision: true, status: true, s3Key: true } });
   // Rule 216 (Puja 10-12-2026): a combined / multi-mark drawing is a reference only. A link to it for a mark (production
   // card, job card, stage entry: ?id=<combined>&mark=<mark>) opens the mark's own per-mark sheet once it exists.
   if (f && f.kind === 'PRODUCTION' && f.orderId && markIn && !opts.noRedirect && isCombinedFor(sheetFileFacts(f), markIn)) {
@@ -1057,6 +1065,14 @@ export async function generatedPartPagePdf(fileId: number, pageNo: number | null
     if (own && !own.combined && own.kind === 'DF' && own.id !== f.id) return generatedPartPagePdf(own.id, own.page, markIn, { ...opts, noRedirect: true });
   }
   if (!f || f.kind !== 'PRODUCTION' || f.source !== 'GENERATED' || !f.orderId) return null;
+  // Rule 247: a drawing-pack sheet (A4, DRAWING_PACK_1112) is served as stored – never re-drawn in the A3 layout – with
+  // its status (Draft – for approval / Released / Superseded / Rejected) and the factory validation in the status box.
+  if (packMetaOf(f.meta)) {
+    const v = f.status === 'CURRENT' ? (await validationsFor(f.orderId, [`DF:${f.id}`])).find((x) => x.unitKind === 'PART') : undefined;
+    const st = f.status === 'CURRENT' ? factoryStamp({ kind: 'PART', needsClientApproval: null, clientApproved: true, validation: vInfo(v) }) : null;
+    const { packSheetPdf } = await import('@/modules/drawingmap/server/drawingPack');
+    return packSheetPdf(f, pageNo, markIn, st ? st.lines.slice(0, 2).join(' – ') : null, !!opts.outside);
+  }
   const pm = pageMarksOf(f.meta);
   const marks = [...new Set(String(f.marks ?? '').split(',').map(norm).filter(Boolean))];
   const hasPartModel = !!(f.meta as { partModel?: unknown } | null)?.partModel;
