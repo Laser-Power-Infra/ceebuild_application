@@ -161,10 +161,35 @@ jobs:
               $buildLog = & docker @composeArgs build ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
             } else {
               Write-Host "::notice title=CI image::pulling ceebuild-dashboard:$env:APP_VERSION from GHCR (built by build-and-push)"
-              $env:GHCR_TOKEN | & docker login ghcr.io -u $env:GHCR_USER --password-stdin 2>&1 | ForEach-Object { Write-Host "$_" }
-              if ($LASTEXITCODE -ne 0) { throw "docker login ghcr.io failed with exit code $LASTEXITCODE" }
+              # 1) Without a login (public package).
               Write-Host "> docker $($composeArgs -join ' ') pull ceebuild-dashboard"
               $buildLog = & docker @composeArgs pull ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
+              if ($LASTEXITCODE -ne 0) {
+                # 2) With the job token. The runner's service account cannot use the Windows credential store, so the
+                #    login goes to a temporary Docker config (same current context, no credsStore), used for the pull only.
+                $userCfg = Join-Path $env:USERPROFILE '.docker'
+                $tmpCfg = Join-Path $env:RUNNER_TEMP 'docker-ghcr'
+                New-Item -ItemType Directory -Force $tmpCfg | Out-Null
+                $ctx = $null
+                if (Test-Path (Join-Path $userCfg 'config.json')) { try { $ctx = (Get-Content (Join-Path $userCfg 'config.json') -Raw | ConvertFrom-Json).currentContext } catch {} }
+                if (Test-Path (Join-Path $userCfg 'contexts')) { Copy-Item (Join-Path $userCfg 'contexts') $tmpCfg -Recurse -Force }
+                $json = if ($ctx) { "{`"currentContext`": `"$ctx`"}" } else { '{}' }
+                Set-Content -Path (Join-Path $tmpCfg 'config.json') -Value $json -Encoding ascii
+                $prevCfg = $env:DOCKER_CONFIG
+                $env:DOCKER_CONFIG = $tmpCfg
+                try {
+                  $loginOut = $env:GHCR_TOKEN | & docker login ghcr.io -u $env:GHCR_USER --password-stdin 2>&1 | ForEach-Object { "$_" }
+                  if ($LASTEXITCODE -ne 0) {
+                    $msg = (($loginOut | Select-Object -Last 6) -join ' / ')
+                    Write-Host "::error title=GHCR login failed::$msg"
+                    throw "docker login ghcr.io failed with exit code $LASTEXITCODE : $msg"
+                  }
+                  Write-Host "> docker $($composeArgs -join ' ') pull ceebuild-dashboard (logged in)"
+                  $buildLog = & docker @composeArgs pull ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
+                } finally {
+                  $env:DOCKER_CONFIG = $prevCfg
+                }
+              }
             }
             $buildExit = $LASTEXITCODE
             $buildLog | ForEach-Object { Write-Host $_ }
