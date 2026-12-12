@@ -163,3 +163,9 @@ test('every left-panel link opens an existing page (no 404)', () => {
   const broken = links.filter((l) => !routes.some((r) => routeMatches(r, menuRoutePath(l.href)))).map((l) => `${l.href}  (${l.where})`);
   assert.deepEqual(broken, []);
 });
+
+test('Purchase login sees its purchase section only, no client order page (Puja 12-12-2026)', () => {
+  for (const p of ['/purchase/home', '/purchase/section', '/planning/indent', '/my-tasks']) assert.ok(pageInRoleMenu('Purchase', p), p);
+  for (const p of ['/orders', '/orders/2', '/home']) assert.ok(!pageInRoleMenu('Purchase', p), p);
+  assert.ok(pageInRoleMenu('User', '/orders/2') && pageInRoleMenu('Production', '/orders/2') && pageInRoleMenu('User+Purchase', '/orders/2'));
+});

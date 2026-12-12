@@ -41,7 +41,10 @@ const ALL_ACCESS = (roles: HubRole[]) => roles.includes('admin') || roles.includ
 export function menuPagesFor(roles: HubRole[]): { prefixes: string[]; exact: string[] } | null {
   if (ALL_ACCESS(roles)) return null;
   const screens = screensOfRoles(roles);
-  const prefixes = new Set<string>(COMMON_PAGES);
+  // Purchase only (Puja 12-12-2026, rule 240): the purchase login sees its purchase section only – no client order page
+  // (/orders/<id>, incl. ?tab=indent); indents are tracked by the indent no. on the purchase screens.
+  const purchaseOnly = roles.every((r) => r === 'purchase');
+  const prefixes = new Set<string>(COMMON_PAGES.filter((p) => !(purchaseOnly && p === '/orders')));
   const exact = new Set<string>();
   const add = (href: string) => {
     const p = pathOf(href);
