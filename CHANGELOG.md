@@ -2,6 +2,19 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Fencing part drawings with production / assembly-stage guidelines – FENCING_PD_1212 (rule 248, 12-12-2026, Puja)
+- Request: part drawings (one sheet per BOM mark) with production-stage and assembly-stage guidelines for the Assam DTR fencing (order 9 OZ26826-003 / CEE-000538, order 29 OZ26D08-001 / CEE-000542) and KESCo Kanpur (order 26 N926Y-00023 / CEE-000536), mapped under each order; dry run first.
+- New Maintenance job FENCING_PD_1212 (input `orders=9,29,26`, `stamp=yes` for the KESCo "ADVANCE – SUBJECT TO MC / RE-APPROVAL" stamp – off by default: MC R826Y-063 02-12-2026 and the KESCo-approved revised drawing 04-12-2026 are on mail). Dry run sheets: Summary, Sheets (56: 18 + 18 + 20), Assembly guidelines (13), TO CONFIRM, Links.
+- Each sheet CB/<docket>/PD/P-<mark> (next revision): page 1 production drawing (existing renderer), page 2 3D view with stage balloons + PRODUCTION STAGES table + part data (`src/lib/fabdrawing/fencingSheets.ts`). Holes / cut-length tolerance / weld size not on the approved drawing = red TO CONFIRM; mail open points printed red (K1 300 vs 78–80, M1 / M2 hold, B1 / B2 per set, G-1 KIT-3 7 or 9, G-1 950 / 995, KESCo FCH-2 1940 vs BOM 2000). KESCo = painted stages (no galvanising).
+- Assembly guideline sheets CB/<docket>/AG-n (Assam 5, KESCo 3) and one combined PDF per order CB/<docket>/PD-SET (link in the report).
+- Apply: new sheets CURRENT, older / combined sheets SUPERSEDED (edit_logs); validation carried when the mark was validated on its older sheet (production not stopped); one approval request PART_DRAWINGS_RELEASE per order – Approve = "Approved for production – GM". Undo deletes the run's files / validations / pending requests and makes the superseded sheets current again.
+- How to test: Admin › Maintenance › FENCING_PD_1212 › Dry run → check the Sheets / TO CONFIRM tabs; Apply → order 9 / 26 / 29 drawings list shows P-<mark> R1 (R0 for new marks), open the PD-SET link; Approvals › Part drawings – approve for production.
+
+### Purchase login: purchase section only (12-12-2026)
+- A Purchase-only login no longer opens client order pages (`/orders/<id>`, incl. `?tab=indent`); it is sent to `/purchase/home` (`src/lib/ui/menuAccess.ts`). Other roles unchanged.
+- `npm run users` knows the seven roles (Purchase, Accounts, Management, QC).
+- Test: sign in as a Purchase user, open `/orders/2?tab=indent` -> back on Purchase home; `/purchase/home` opens.
+
 ### Draft indent from a draft BOM, not issuable (rule 224 / 242, 11-12-2026, Puja: "Draft indent from draft BOM")
 - While an order's BOM is not ✓ Correct, Generate (Order › RM indent, Maintenance INDENT_ALL_OPEN_1112, read on arrival) makes the DRAFT indent from the draft BOM – same netting (stock first, already cut, supplied marks rule 235, supply hold / scope removed / client supply / bought-out left out) – marked "BOM not validated – draft indent from the draft BOM, not issuable" (remarks, red badge + notice on the RM Indent tab, Issue button off). The mark (`settings.bomDraft`) now comes from the BOM the draft was planned on, whoever generated it; BOM_BACKFILL_0612 drafts count too. Issue refuses every such draft (same rule-242 guard, also for MC release / Puja's R96 approval).
 - Marking the BOM ✓ Correct (confirmBom → afterBomValidated, before the stock re-match) makes the draft again from the ✓ Correct BOM through the same Generate and cancels the old one (edit_logs); a draft already made from the ✓ Correct BOM = the old one only cancelled; issued indent = nothing changes; not made (pending stock allocation …) = old draft kept, reason in edit_logs on the order. One function (src/modules/rm/server/draftBomIndent.ts) – the PO indent job and the read on arrival cancel their replaced drafts with it.

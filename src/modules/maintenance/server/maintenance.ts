@@ -55,6 +55,7 @@ import { MAP_UNMAPPED_INPUT_HELP, MAP_UNMAPPED_LABEL, runMapUnmapped1012 } from 
 import { HOLES_CAPTURE_INPUT_HELP, HOLES_CAPTURE_LABEL, runHolesCapture1012 } from './jobHolesCapture1012';
 import { WELD_ROUTE_INPUT_HELP, WELD_ROUTE_LABEL, runWeldRoute1012, undoWeldRoute } from './jobWeldRoute1012';
 import { LCC_R2_FILES, LCC_R2_LABEL, runLccR2, undoLccR2 } from './jobLccR2';
+import { FENCING_PD_INPUT_HELP, FENCING_PD_LABEL, runFencingPd, undoFencingPd } from './jobFencingPd';
 import { INSPECTION_BACKFILL_INPUT_HELP, INSPECTION_BACKFILL_LABEL, runInspectionBackfill, undoInspectionBackfill } from './jobInspectionBackfill';
 import { BOM_SCOPE_INPUT_HELP, BOM_SCOPE_LABEL, runBomScope1112, undoBomScope } from './jobBomScope1112';
 import { LOT_REMAP_INPUT_HELP, LOT_REMAP_LABEL, runLotRemap1112, undoLotRemap } from './jobLotRemap1112';
@@ -210,6 +211,8 @@ export const JOBS = {
   // letter from the box; production_entries is copied by default (BACKUP_TABLES).
   // LCC PO 42008150 R2 drawings (Minmoy 11-12-2026): BOM to R2, part / assembly drawings filed, plan re-run, supplementary indent.
   LCC_R2_1112: { label: LCC_R2_LABEL, files: Object.values(LCC_R2_FILES), run: runLccR2, tag: 'lcc-r2', backup: ['bom_pieces', 'bom_uploads', 'drawing_files', 'production_jobs', 'production_job_lines'] },
+  // Rule 248 (Puja 12-12-2026): fencing part drawings with production / assembly-stage guidelines (orders 9, 29, 26).
+  FENCING_PD_1212: { label: FENCING_PD_LABEL, files: [] as string[], run: runFencingPd, tag: 'fencing-pd', input: FENCING_PD_INPUT_HELP, backup: ['drawing_files', 'drawing_validations', 'approval_requests'] },
   INSPECTION_BACKFILL_1112: {
     label: INSPECTION_BACKFILL_LABEL,
     files: [] as string[],
@@ -1066,6 +1069,7 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'LCC_R2_1112') done.push(await undoLccR2(c, r.run_user, bk));
       // Rule 247: the run's pack files and approval requests go; what Puja's release superseded is current again.
       if (r.job === 'DRAWING_PACK_1112') done.push(await undoDrawingPack(c, r.run_user, bk));
+      if (r.job === 'FENCING_PD_1212') done.push(await undoFencingPd(c, r.run_user));
       // Indent against every open order (INDENT_ALL_OPEN_1112): refused if one of its drafts was issued since; else its
       // drafts go, the drafts a refresh replaced come back from the copy, purchase-split releases back to Held.
       if (r.job === 'INDENT_ALL_OPEN_1112') done.push(await undoIndentAllOpen1112(c, r.run_user, bk));

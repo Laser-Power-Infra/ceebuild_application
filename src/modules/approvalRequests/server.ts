@@ -244,6 +244,11 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       const { releaseDrawingPack } = await import('@/modules/drawingmap/server/drawingPack');
       return releaseDrawingPack({ ...p, orderId: p.orderId ?? oid }, remark, admin, requestId);
     }
+    case 'PART_DRAWINGS_RELEASE': {
+      // Rule 248: every sheet of the request "Approved for production – GM".
+      const { applyPartDrawingsRelease } = await import('@/modules/maintenance/server/jobFencingPd');
+      return applyPartDrawingsRelease(p, remark, admin, requestId);
+    }
   }
 }
 
