@@ -2,8 +2,10 @@
 // "inspection call 01 was done on 19-09-2026 – mark it, backfill the trail, reserve the RM, leave only dispatch pending,
 // DI awaited, attach the call letter"). Generic: the box names the order, the call, the date and the sheet lines.
 //  Rules  = src/lib/inspection/inspectionBackfill.ts (tests/inspectionBackfill.test.ts): sheet line -> exactly one PO line
-//           (item text + unit) -> its BOM mark(s) + whole pieces; none / several / not whole = "To confirm", nothing
-//           written for the line. Lines not listed are never touched.
+//           (item text with a key word in common + unit, KM = 1000 MTR / SET = NOS converted into the PO unit) -> its
+//           BOM mark(s) + whole pieces (a SET line = every mark of the set); no BOM mark + bought-out / sale item by the
+//           BOM or the sale-item master = inward only against the PO line ("PO LINE n"); none / several / not whole =
+//           "To confirm" listing the candidate marks, nothing written for the line. Lines not listed are never touched.
 //  Dry run = report: Summary, Lines (outcome text for the sheet's "Terminal result" column), Inspection, Trail (added vs
 //           already there), Stock (order / free lots / backfilled inward per section), Not done (why).
 //  Apply  = (1) ONE inspection call with the call no. as on the letter (made, or the existing one updated – never a
@@ -33,14 +35,20 @@ import {
   NO_IR_TEXT,
   backfillNo,
   balance,
+  boughtOutPoLine,
+  callQty,
   consumedReason,
   makeOf,
   marksForLine,
   matchPoLine,
   outcomeText,
   parseBackfillInput,
+  poLineMark,
+  qtyInUnit,
   rmCover,
   round3,
+  tokens,
+  unitFactor,
   unitKey,
   type BackfillInput,
   type BackfillLineIn,
@@ -50,7 +58,7 @@ import {
 } from '@/lib/inspection/inspectionBackfill';
 import { poNoKey, poNoKeySql } from '@/lib/orders/poNumber';
 import { isBoughtOut, isNotFabricated } from '@/lib/bom/checks';
-import { drawingNoOfRaw } from '@/lib/bom/saleItems';
+import { drawingNoOfRaw, saleItemsInBom } from '@/lib/bom/saleItems';
 import { rmTypeOf } from '@/lib/inspection/core';
 import { sectionKey } from '@/lib/bom/parse';
 import { itemStandardKgm } from '@/lib/bom/itemStdWeight';
@@ -60,7 +68,7 @@ import type { Operation } from '@/lib/planning/machines';
 
 export { INSPECTION_BACKFILL_JOB };
 export const INSPECTION_BACKFILL_LABEL =
-  'Inspection call backfill (Puja 11-12-2026, PO NC26Y-00008 call 01 inspected 19-09-2026): the box names the order, the call no. as on the letter, the inspection date, the note (DI awaited), the letter (Drive link) and the sheet lines (item, unit, qty). Each line -> exactly one PO line (item text + unit) -> its BOM marks and whole pieces; else "To confirm", nothing written. Dry run = report (Summary, Lines with the "Terminal result" text, Inspection, Trail, Stock, Not done). Apply = ONE inspection call (made or updated, never a second) ACCEPTED on the date with the pieces, its Inspection register row; backward trail on / before the date for the balance only – fabricated: RM in -> cutting / route stages (labour LEGACY, no scrap) -> galvanising OUT / IN, bought-out: inward only; RM per section: order lots, then FREE lot shares re-allocated (reason), the rest a backfilled inward (standard kg, no invoice / heat / TC); no DI / dispatch (dispatch pending, note on the call and the register row); the letter linked in folder 08. Rows tagged "Backfill – inspection call …", kept out of live checks. Undo removes / restores everything the run did';
+  'Inspection call backfill (Puja 11-12-2026, PO NC26Y-00008 call 01 inspected 19-09-2026): the box names the order, the call no. as on the letter, the inspection date, the note (DI awaited), the letter (Drive link) and the sheet lines (item, unit, qty). Each line -> exactly one PO line (item text with at least one key word in common – never on size / voltage alone – and unit; KM = 1000 MTR, SET = NOS, qty converted into the PO unit) -> its BOM marks and whole pieces (a SET line takes every mark of the set); a PO line the BOM has no mark for that is a bought-out / sale item by the BOM or the sale-item master = inward only against the PO line (call line "PO LINE n", qty in the PO unit); else "To confirm" listing the candidate marks, nothing written. Dry run = report (Summary, Lines with the "Terminal result" text, Inspection, Trail, Stock, Not done). Apply = ONE inspection call (made or updated, never a second) ACCEPTED on the date with the pieces, its Inspection register row; backward trail on / before the date for the balance only – fabricated: RM in -> cutting / route stages (labour LEGACY, no scrap) -> galvanising OUT / IN, bought-out: inward only; RM per section: order lots, then FREE lot shares re-allocated (reason), the rest a backfilled inward (standard kg, no invoice / heat / TC); no DI / dispatch (dispatch pending, note on the call and the register row); the letter linked in folder 08. Rows tagged "Backfill – inspection call …", kept out of live checks. Undo removes / restores everything the run did';
 export const INSPECTION_BACKFILL_INPUT_HELP =
   'JSON: {"po":"NC26Y-00008","call":"CCPL NC26Y-00008 / 01 / 2026-27","date":"2026-09-19","note":"DI awaited","letter":"<Drive link or id>","lines":[{"line":1,"item":"GI PIPE 150MM DIA CLASS-B","uom":"KM","qty":1.302}, …]}. Per line optional: "desc" (sheet description – breaks a tie between PO lines), "poLine" (PO line no.), "marks" ({"<BOM mark>": pcs}), "make" ("FAB" / "BOUGHT"); top level optional "callDate", "tag". key=value also works: po=…; call=…; date=…; l1=item|uom|qty[|PO line]; … Apply writes only the lines the dry run shows as ready.';
 
@@ -97,14 +105,22 @@ interface BomFull extends BomRowIn {
   raw: unknown;
   kgPerM: number | null;
   supplyHold: boolean;
+  /** Bought-out / sale item only by the sale-item master on the row's text (not tagged on the BOM). */
+  saleMaster: string | null;
 }
 
 interface LinePlan {
   sheet: BackfillLineIn;
   poLine: PoLineIn | null;
   poNote: string;
+  /** Sheet qty in the PO unit ("1.302 KM = 1302 MTR"), null when the unit is the same. */
+  conv: string | null;
   marks: MarkPick[];
   marksNote: string;
+  /** Candidate marks of a To confirm line (section, cut length, unit kg). */
+  candidates: string[];
+  /** A PO-line item with no BOM mark, bought-out (inward only against the PO line): call line mark "PO LINE n". */
+  poItem: { mark: string; qty: number; uom: string; row: BomFull | null } | null;
   make: 'FAB' | 'BOUGHT' | null;
   makeWhy: string;
   reason: string | null;
@@ -158,10 +174,15 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
     ? await prisma.bomPiece.findMany({
         where: { uploadId: upload.id },
         orderBy: { rowNo: 'asc' },
-        select: { id: true, markNo: true, description: true, section: true, sectionKey: true, lengthMm: true, qtyPerSet: true, sets: true, totalQty: true, unitWtKg: true, kgPerM: true, raw: true, supplyHold: true },
+        select: { id: true, markNo: true, description: true, section: true, sectionKey: true, lengthMm: true, qtyPerSet: true, sets: true, totalQty: true, unitWtKg: true, kgPerM: true, raw: true, supplyHold: true, assemblyPrefix: true },
       })
     : [];
-  const bom: BomFull[] = pieces.map((p) => ({
+  // Sale-item master (sale_item_categories / library sale units) on each row, as the BOM upload tags them (tagSalePieces):
+  // a row it names is a sale item – not fabricated, inward only – even when this upload was not tagged (Puja 11-12-2026).
+  const { loadSaleItemRules } = await import('@/modules/bom/server/saleItems');
+  const saleRules = await loadSaleItemRules(prisma);
+  const saleHits = saleItemsInBom(pieces, (p) => ({ drawingNo: drawingNoOfRaw(p.raw), description: p.description, lengthMm: p.lengthMm }), saleRules);
+  const bom: BomFull[] = pieces.map((p, i) => ({
     id: p.id,
     markNo: p.markNo,
     description: p.description,
@@ -175,7 +196,9 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
     kgPerM: n(p.kgPerM),
     raw: p.raw,
     supplyHold: p.supplyHold,
-    notFabricated: isNotFabricated(p.raw),
+    assemblyPrefix: p.assemblyPrefix,
+    notFabricated: isNotFabricated(p.raw) || saleHits.has(i),
+    saleMaster: !isNotFabricated(p.raw) && saleHits.has(i) ? saleHits.get(i)!.reason : null,
   }));
   const master = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((s) => [up(s.sectionKey), s.kgPerM.toNumber()]));
   const rowsOfMark = (m: string) => bom.filter((b) => up(b.markNo) === up(m));
@@ -233,7 +256,7 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
   const plans: LinePlan[] = [];
   const markOwner = new Map<string, number>();
   for (const s of inp.lines) {
-    const p: LinePlan = { sheet: s, poLine: null, poNote: '', marks: [], marksNote: '', make: null, makeWhy: '', reason: null, already: false, steps: [] };
+    const p: LinePlan = { sheet: s, poLine: null, poNote: '', conv: null, marks: [], marksNote: '', candidates: [], poItem: null, make: null, makeWhy: '', reason: null, already: false, steps: [] };
     plans.push(p);
     if (unitKey(s.uom) === null) {
       p.reason = 'unit missing';
@@ -245,13 +268,48 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
       p.reason = `PO line: ${m.note}`;
       continue;
     }
-    p.poLine = po.find((x) => x.lineNo === m.lineNo) ?? null;
-    if (p.poLine?.qty !== null && p.poLine?.qty !== undefined && s.qty > p.poLine.qty * 1.0001) {
-      p.reason = `inspected ${s.qty} ${s.uom} is more than PO line ${p.poLine.lineNo} qty ${p.poLine.qty} ${p.poLine.unit ?? ''}`.trim();
+    const pl = po.find((x) => x.lineNo === m.lineNo)!;
+    p.poLine = pl;
+    // The qty in the PO line's unit (KM = 1000 MTR, SET = NOS); everything after works in it.
+    const cv = qtyInUnit(s.qty, s.uom, pl.unit ?? s.uom);
+    if (!cv) {
+      p.reason = `PO line ${pl.lineNo} is in ${pl.unit ?? 'no unit'}, the sheet says ${s.uom} – not the same quantity`;
       continue;
     }
-    const mk = marksForLine(s, p.poLine?.description ?? '', bom, (r) => unitKgOf(r));
+    p.conv = cv.text;
+    const sq: BackfillLineIn = { ...s, uom: cv.uom, qty: cv.qty };
+    if (pl.qty !== null && sq.qty > pl.qty * 1.0001) {
+      p.reason = `inspected ${p.conv ?? `${s.qty} ${s.uom}`} is more than PO line ${pl.lineNo} qty ${pl.qty} ${pl.unit ?? ''}`.trim();
+      continue;
+    }
+    const mk = marksForLine(sq, pl.description, bom, (r) => unitKgOf(r));
     p.marksNote = mk.note;
+    p.candidates = mk.candidates;
+    if (!mk.ok && mk.noMark) {
+      // No BOM mark: a bought-out / sale item by the BOM or the masters = inward only against the PO line (qty in its unit).
+      const bo = boughtOutPoLine(sq, pl.description, bom, saleRules);
+      if (!bo.ok) {
+        p.reason = `BOM marks: ${mk.note.replace(/ – name the marks with "marks"$/, '')}; ${bo.why}`;
+        continue;
+      }
+      const cq = callQty(sq.qty, sq.uom);
+      if (!cq) {
+        p.reason = `PO line ${pl.lineNo} is a bought-out / sale item (${bo.why}), but ${sq.qty} ${sq.uom} is not a whole number for the call line – give the qty in a smaller unit`;
+        continue;
+      }
+      const mark = poLineMark(pl.lineNo);
+      if (markOwner.has(mark)) {
+        p.reason = `PO line ${pl.lineNo} is also on sheet line ${markOwner.get(mark)} – one PO line, one sheet line`;
+        continue;
+      }
+      markOwner.set(mark, s.line);
+      p.poItem = { mark, qty: cq.qty, uom: cq.uom, row: bo.rows[0] ?? null };
+      p.make = 'BOUGHT';
+      p.makeWhy = `no BOM mark – ${bo.why}; inward only, against PO line ${pl.lineNo}`;
+      p.marksNote = `${mk.note.replace(/ – name the marks with "marks"$/, '')} → PO line ${pl.lineNo} item: call line "${mark}" × ${cq.qty} ${cq.uom}${cq.uom !== sq.uom ? ` (${sq.qty} ${sq.uom})` : ''}`;
+      p.already = (otherCalled.get(mark) ?? 0) >= cq.qty;
+      continue;
+    }
     if (!mk.ok) {
       p.reason = `BOM marks: ${mk.note}`;
       continue;
@@ -270,7 +328,8 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
     p.marks = mk.marks;
     const mk2 = makeOf(s, mk.marks);
     p.make = mk2.make;
-    p.makeWhy = mk2.why;
+    const viaMaster = s.make ? [] : mk.marks.flatMap((x) => rowsOfMark(x.mark).filter((r) => r.saleMaster).slice(0, 1).map((r) => `${x.mark}: ${r.saleMaster}`));
+    p.makeWhy = `${mk2.why}${viaMaster.length ? ` (sale-item master – ${viaMaster.join('; ')})` : ''}`;
     p.already = mk.marks.every((x) => (otherCalled.get(x.mark) ?? 0) >= x.pcs);
   }
   const ready = plans.filter((p) => !p.reason);
@@ -286,16 +345,62 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
   // RM need per section (kg) from the pieces whose cutting is backfilled (fabricated) or that come in (steel bought-out).
   type Need = { line: number; mark: string; sectionKey: string; lengthMm: number; pcs: number; kgm: number | null; kg: number | null; basis: string; kind: 'CUT' | 'BOUGHT' };
   const needs: Need[] = [];
-  type BoAdd = { line: number; mark: string; pieceId: number; pcs: number; recorded: number };
+  // Bought-out line: existing (boId) = received qty set to pcs (in its unit); else made for the BOM row (pieceId) with
+  // the unit / qty given (marks: Nos and the BOM qty; a PO-line item: the PO unit and the PO line qty).
+  type BoAdd = { line: number; mark: string; pieceId: number | null; boId: number | null; pcs: number; recorded: number; unit: string; lineQty: number | null };
   const boAdds: BoAdd[] = [];
-  const boRows = await prisma.$queryRawUnsafe<{ id: number; bom_piece_id: number; received_qty: number }[]>(
-    `SELECT id, bom_piece_id, received_qty::float AS received_qty FROM bo_indent_lines WHERE order_id = $1`,
+  type BoRow = { id: number; bom_piece_id: number; received_qty: number; description: string | null; spec: string | null; unit: string | null; superseded: boolean };
+  const boRows = await prisma.$queryRawUnsafe<BoRow[]>(
+    `SELECT id, bom_piece_id, received_qty::float AS received_qty, description, spec, unit, superseded FROM bo_indent_lines WHERE order_id = $1`,
     o.id,
   ).catch(() => null);
   const boByPiece = new Map((boRows ?? []).map((r) => [r.bom_piece_id, r]));
+  // The order's bought-out line naming the item (every size figure + key word of the sheet item), exactly one.
+  const boLineOfItem = (item: string): BoRow[] => {
+    const t = tokens(item);
+    const kw = [...t.words].filter((w) => !/^\d+(\.\d+)?KV$/.test(w));
+    if (!kw.length) return [];
+    return (boRows ?? []).filter((r) => {
+      const bt = tokens(`${r.description ?? ''} ${r.spec ?? ''}`);
+      return kw.every((w) => bt.words.has(w)) && [...t.nums].every((x) => bt.nums.has(x));
+    });
+  };
   for (const p of ready) {
     if (p.already) {
       p.steps.push('already inspected in another call – nothing new');
+      continue;
+    }
+    if (p.poItem && p.poLine) {
+      // PO-line item without a BOM mark: inward only, in the call unit, against the PO line's bought-out line.
+      const it = p.poItem;
+      const need = it.qty + (otherByDate.get(it.mark) ?? 0);
+      const lineQty = p.poLine.qty === null ? null : (() => { const f = unitFactor(p.poLine!.unit, it.uom); return f === null ? null : round3(p.poLine!.qty! * f); })();
+      const step = `Inward (PO line ${p.poLine.lineNo}, bought-out line received qty, ${it.uom})`;
+      if (boRows === null) {
+        trail.push({ line: p.sheet.line, mark: it.mark, step, wanted: need, recorded: 0, add: 0, note: 'bought-out lines not set up (migration 20261207090000) – not recorded' });
+        continue;
+      }
+      const byRow = it.row ? boByPiece.get(it.row.id) ?? null : null;
+      const byText = it.row ? [] : boLineOfItem(p.sheet.item);
+      const bo = byRow ?? (byText.length === 1 ? byText[0] : null);
+      if (!bo && !it.row) {
+        trail.push({ line: p.sheet.line, mark: it.mark, step, wanted: need, recorded: 0, add: 0, note: byText.length > 1 ? `${byText.length} bought-out lines of the order name the item (#${byText.map((b) => b.id).join(', #')}) – inward not recorded; enter it on the right line` : 'no BOM row / bought-out line of the order for the item – inward not recorded (the inspection is); enter the receipt on Purchase when the line exists' });
+        continue;
+      }
+      if (bo) {
+        const f = unitFactor(it.uom, bo.unit ?? 'Nos');
+        if (f === null) {
+          trail.push({ line: p.sheet.line, mark: it.mark, step, wanted: need, recorded: bo.received_qty, add: 0, note: `bought-out line #${bo.id} is in ${bo.unit ?? 'Nos'}, the PO line in ${it.uom} – received qty not changed` });
+          continue;
+        }
+        const want = round3(need * f);
+        const add = round3(Math.max(0, want - Math.max(0, bo.received_qty)));
+        trail.push({ line: p.sheet.line, mark: it.mark, step, wanted: want, recorded: bo.received_qty, add, note: `bought-out line #${bo.id}${byRow ? ' (BOM row without a mark)' : ' (named the item)'}` });
+        if (add > 0) boAdds.push({ line: p.sheet.line, mark: it.mark, pieceId: bo.bom_piece_id, boId: bo.id, pcs: want, recorded: bo.received_qty, unit: bo.unit ?? 'Nos', lineQty: null });
+        continue;
+      }
+      trail.push({ line: p.sheet.line, mark: it.mark, step, wanted: need, recorded: 0, add: need, note: 'bought-out line made for the BOM row of the item (no mark no.)' });
+      boAdds.push({ line: p.sheet.line, mark: it.mark, pieceId: it.row!.id, boId: null, pcs: need, recorded: 0, unit: it.uom, lineQty });
       continue;
     }
     for (const m of p.marks) {
@@ -311,7 +416,7 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
           const rec = bo?.received_qty ?? 0;
           const add = balance(need, rec);
           trail.push({ line: p.sheet.line, mark: m.mark, step: 'Inward (bought-out line received qty)', wanted: need, recorded: rec, add, note: boRows === null ? 'bought-out lines not set up (migration 20261207090000) – not recorded' : bo ? '' : 'bought-out line made for the BOM row' });
-          if (add > 0 && boRows !== null) boAdds.push({ line: p.sheet.line, mark: m.mark, pieceId: r0.id, pcs: need, recorded: rec });
+          if (add > 0 && boRows !== null) boAdds.push({ line: p.sheet.line, mark: m.mark, pieceId: r0.id, boId: bo?.id ?? null, pcs: need, recorded: rec, unit: 'Nos', lineQty: null });
         } else {
           needs.push({ line: p.sheet.line, mark: m.mark, sectionKey: steelKey, lengthMm: m.lengthMm, pcs: m.pcs, kgm: kg.kgm, kg: kg.kgm ? round3((kg.kgm * m.lengthMm * m.pcs) / 1000) : null, basis: kg.basis, kind: 'BOUGHT' });
         }
@@ -464,6 +569,30 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
           inspKg: unit !== null ? round3(unit * m.pcs) : null,
         };
       }),
+    )
+    // PO-line items without a BOM mark (bought-out): one line "PO LINE n", qty in the PO unit (KM → MTR when not whole).
+    .concat(
+      ready
+        .filter((p) => !p.already && p.poItem && p.poLine)
+        .map((p) => {
+          const it = p.poItem!;
+          const f = p.poLine!.qty === null ? null : unitFactor(p.poLine!.unit, it.uom);
+          const bq = f === null ? null : p.poLine!.qty! * f;
+          return {
+            line: p.sheet.line,
+            markNo: it.mark,
+            drawingNo: null,
+            section: `${p.poLine!.description}`.slice(0, 240) + ` – qty in ${it.uom}`,
+            sectionKey: null,
+            rmType: null,
+            lengthMm: null,
+            unitWtKg: null,
+            bomQty: bq !== null && Number.isInteger(round3(bq)) ? round3(bq) : null,
+            bomKg: null,
+            inspQty: it.qty,
+            inspKg: null,
+          };
+        }),
     );
   const applied: Row[] = [];
   let callId: number | null = theCall?.id ?? null;
@@ -491,14 +620,16 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
     Item: p.sheet.item,
     UoM: p.sheet.uom,
     'Inspected qty': p.sheet.qty,
+    'Qty in the PO unit': p.conv ?? (p.poLine ? 'same unit' : '–'),
     'PO line': p.poLine?.lineNo ?? '–',
     'PO line text': p.poLine ? `${p.poLine.description} (${p.poLine.qty ?? '–'} ${p.poLine.unit ?? ''})` : '–',
     'PO match': p.poNote || '–',
-    'BOM marks': p.marks.map((m) => `${m.mark} × ${m.pcs}`).join(', ') || '–',
+    'BOM marks': p.poItem ? `${p.poItem.mark} × ${p.poItem.qty} ${p.poItem.uom} (no BOM mark)` : p.marks.map((m) => `${m.mark} × ${m.pcs}`).join(', ') || '–',
     'Marks found by': p.marksNote || '–',
+    'Candidate marks (section, cut length, unit kg)': p.reason && p.candidates.length ? p.candidates.join('; ') : '–',
     Trail: p.make === 'BOUGHT' ? 'inward → inspected (bought-out)' : p.make === 'FAB' ? 'RM in → cut → galv → inspected' : '–',
     'Why this trail': p.makeWhy || '–',
-    'Terminal result': outcomeText({ status: status(p), date: inp.date, qty: p.sheet.qty, uom: p.sheet.uom, poLine: p.poLine?.lineNo ?? null, make: p.make, steps: p.steps, note: inp.note, reason: p.reason ?? undefined }),
+    'Terminal result': outcomeText({ status: status(p), date: inp.date, qty: p.sheet.qty, uom: p.sheet.uom, poLine: p.poLine?.lineNo ?? null, make: p.make, steps: p.steps, note: inp.note, reason: p.reason ?? undefined, conv: p.conv }),
   }));
   const done = plans.filter((p) => !p.reason);
   return {
@@ -510,22 +641,32 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
       { Item: 'Tag on every backfilled row', Value: inp.tag },
       { Item: 'PO lines from', Value: poSource },
       { Item: 'BOM', Value: upload ? `upload #${upload.id} ${upload.fileName} (${upload.status}), ${bom.length} rows` : 'none' },
+      { Item: 'BOM rows bought-out / sale item by the sale-item master (not tagged on the upload)', Value: bom.filter((b) => b.saleMaster).map((b) => b.markNo?.trim() || `row #${b.id}`).join(', ') || '–' },
       { Item: 'Sheet lines', Value: plans.length },
       { Item: 'Ready (PO line + marks found)', Value: done.length },
+      { Item: 'Of them PO-line items without a BOM mark (bought-out, inward only)', Value: done.filter((p) => p.poItem).map((p) => `${p.poItem!.mark} × ${p.poItem!.qty} ${p.poItem!.uom}`).join(', ') || '–' },
       { Item: 'Already inspected in another call', Value: done.filter((p) => p.already).length },
       { Item: 'To confirm (nothing written)', Value: plans.filter((p) => p.reason).length },
       { Item: 'Production entries to add', Value: `${prodAdds.length} (${prodAdds.reduce((t, x) => t + x.pcs, 0)} pcs)` },
       { Item: 'Galvanising OUT / IN to add', Value: `${galvOut.reduce((t, x) => t + x.pcs, 0)} / ${galvIn.reduce((t, x) => t + x.pcs, 0)} pcs` },
       { Item: 'Free lot bars re-allocated', Value: freeTakes.map((t) => `${t.lot.section_key} ${t.bars}`).join(', ') || '–' },
       { Item: 'Backfilled RM inward', Value: inwards.map((i) => `${i.sectionKey} ${i.nos} × ${i.lengthMm}`).join(', ') || '–' },
-      { Item: 'Bought-out received qty set', Value: boAdds.map((b) => `${b.mark} ${b.pcs}`).join(', ') || '–' },
+      { Item: 'Bought-out received qty set', Value: boAdds.map((b) => `${b.mark} ${b.pcs}${b.unit === 'Nos' ? '' : ` ${b.unit}`}`).join(', ') || '–' },
       { Item: 'Letter', Value: letter.summary },
     ],
     Lines: lineRows,
     Inspection: callLines.map((l) => ({ 'Sheet line': l.line, Mark: l.markNo, Section: l.section ?? '', 'Length mm': l.lengthMm ?? '', 'Pcs inspected / accepted': l.inspQty, 'Unit kg (std)': l.unitWtKg ?? '–', 'Kg (std, black)': l.inspKg ?? '–', 'BOM qty': l.bomQty ?? '–', Date: dmy(inp.date), Result: `Passed – ${NO_IR_TEXT}` })),
     Trail: trail.map((t) => ({ 'Sheet line': t.line, Mark: t.mark, Step: t.step, 'Needed by the date': t.wanted, 'Already recorded by the date': t.recorded, Added: t.add, Date: t.add ? dmy(inp.date) : '', Note: t.note })),
     Stock: stock,
-    'Not done': plans.filter((p) => p.reason).map((p) => ({ 'Sheet line': p.sheet.line, Item: p.sheet.item, Why: p.reason, 'To fix': /PO line/.test(p.reason ?? '') ? 'give "poLine" for the line' : /BOM marks/.test(p.reason ?? '') ? 'give "marks" {"<mark>": pcs} for the line' : 'check by hand' })),
+    'Not done': plans
+      .filter((p) => p.reason)
+      .map((p) => ({
+        'Sheet line': p.sheet.line,
+        Item: p.sheet.item,
+        Why: p.reason,
+        'Candidate marks (section, cut length, unit kg)': p.candidates.join('; ') || '–',
+        'To fix': /^PO line(:| \d+ is in )/.test(p.reason ?? '') ? 'give "poLine" for the line' : /BOM marks/.test(p.reason ?? '') ? 'give "marks" {"<mark>": pcs} for the line (or "make":"BOUGHT" for a bought-out item without a mark)' : 'check by hand',
+      })),
     Guards: BACKFILL_GUARDS.map((g) => ({ 'Kept out of': g.what, How: g.how })),
     ...(applied.length ? { Applied: applied } : {}),
   };
@@ -547,7 +688,7 @@ async function applyAll(a: {
   galvIn: { line: number; mark: string; pcs: number; kg: number | null }[];
   inwards: { sectionKey: string; lengthMm: number; nos: number; kg: number | null; basis: string; lines: number[]; marks: string[] }[];
   freeTakes: { lot: { id: number; receipt_no: string; section_key: string; nos: number }; bars: number; kg: number }[];
-  boAdds: { line: number; mark: string; pieceId: number; pcs: number; recorded: number }[];
+  boAdds: { line: number; mark: string; pieceId: number | null; boId: number | null; pcs: number; recorded: number; unit: string; lineQty: number | null }[];
   bom: BomFull[];
 }): Promise<{ callId: number; applied: Row[]; stepsOf: (line: number) => string[] }> {
   const { prisma, user, inp, orderId } = a;
@@ -756,37 +897,42 @@ async function applyAll(a: {
     applied.push({ Step: `Galvanising ${dir} (backfill)`, Result: `${no} dated ${dmy(inp.date)}: ${[...merged].map(([m, p]) => `${m} ${p}`).join(', ')}${black === null ? '' : ` · black ${black} kg (std)`}` });
   }
 
-  // 5. Bought-out inward: received qty on the bought-out line of the BOM row (made when missing).
+  // 5. Bought-out inward: received qty on the bought-out line (the one named, else the BOM row's, made when missing).
   for (const b of a.boAdds) {
-    const piece = a.bom.find((x) => x.id === b.pieceId)!;
-    const ex = await prisma.$queryRawUnsafe<{ id: number; received_qty: number; received_note: string | null }[]>(`SELECT id, received_qty::float AS received_qty, received_note FROM bo_indent_lines WHERE bom_piece_id = $1`, b.pieceId);
+    const ex = b.boId
+      ? await prisma.$queryRawUnsafe<{ id: number; received_qty: number; unit: string | null }[]>(`SELECT id, received_qty::float AS received_qty, unit FROM bo_indent_lines WHERE id = $1`, b.boId)
+      : b.pieceId !== null
+        ? await prisma.$queryRawUnsafe<{ id: number; received_qty: number; unit: string | null }[]>(`SELECT id, received_qty::float AS received_qty, unit FROM bo_indent_lines WHERE bom_piece_id = $1`, b.pieceId)
+        : [];
     let id: number;
     if (ex.length) {
       id = ex[0].id;
       await prisma.$executeRawUnsafe(`UPDATE bo_indent_lines SET received_qty = $2, received_note = $3 WHERE id = $1`, id, b.pcs, `${tag}: received by ${dmy(inp.date)}`);
-      await log(prisma, 'bo_indent_lines', id, 'received_qty', String(ex[0].received_qty), `${b.pcs} (${tag})`);
-    } else {
+      await log(prisma, 'bo_indent_lines', id, 'received_qty', String(ex[0].received_qty), `${b.pcs} ${ex[0].unit ?? b.unit} (${tag})`);
+    } else if (b.pieceId !== null) {
+      const piece = a.bom.find((x) => x.id === b.pieceId)!;
       const upl = await prisma.bomPiece.findUniqueOrThrow({ where: { id: b.pieceId }, select: { uploadId: true, partNo: true, totalQty: true, totalWtKg: true } });
       const r = await prisma.$queryRawUnsafe<{ id: number }[]>(
         `INSERT INTO bo_indent_lines (order_id, bom_upload_id, bom_piece_id, mark_no, part_no, description, spec, qty, wt_kg, unit, received_qty, received_note)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Nos', $10, $11) RETURNING id`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
         orderId,
         upl.uploadId,
         b.pieceId,
         piece.markNo,
         upl.partNo,
-        (piece.description ?? piece.section ?? `Mark ${piece.markNo}`).slice(0, 300),
+        (piece.description ?? piece.section ?? `Mark ${piece.markNo ?? b.mark}`).slice(0, 300),
         piece.section?.slice(0, 200) ?? null,
-        upl.totalQty ? upl.totalQty.toNumber() : b.pcs,
+        b.lineQty ?? (upl.totalQty ? upl.totalQty.toNumber() : b.pcs),
         upl.totalWtKg ? upl.totalWtKg.toNumber() : null,
+        b.unit,
         b.pcs,
         `${tag}: received by ${dmy(inp.date)}`,
       );
       id = r[0].id;
-      await log(prisma, 'bo_indent_lines', id, 'ALL_FIELDS', 'NONE (New Record)', { backfill: INSPECTION_BACKFILL_JOB, mark: b.mark, receivedQty: b.pcs });
-    }
-    step(b.line, `inward ${b.mark} ${b.pcs} (bought-out line)`);
-    applied.push({ Step: 'Bought-out inward', Result: `${b.mark}: received qty ${b.recorded} → ${b.pcs} (bought-out line #${id})` });
+      await log(prisma, 'bo_indent_lines', id, 'ALL_FIELDS', 'NONE (New Record)', { backfill: INSPECTION_BACKFILL_JOB, mark: b.mark, receivedQty: b.pcs, unit: b.unit });
+    } else continue;
+    step(b.line, `inward ${b.mark} ${b.pcs}${b.unit === 'Nos' ? '' : ` ${b.unit}`} (bought-out line)`);
+    applied.push({ Step: 'Bought-out inward', Result: `${b.mark}: received qty ${b.recorded} → ${b.pcs} ${b.unit} (bought-out line #${id})` });
   }
   return { callId, applied, stepsOf: (line) => steps.get(line) ?? [] };
 }
