@@ -1,7 +1,8 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { geminiJson, getGeminiLiteModel } from '@/lib/gemini';
+import { claudeJson, claudeRunSettings } from '@/lib/ai/claudeRead';
+import { RunBudget } from '@/lib/ai/runBudget';
 import { runChecks } from '@/lib/bomCheck/rules';
 import { EXPLAIN_PROMPT, EXPLAIN_SCHEMA, explanationItems, fallbackExplanations, mergeExplanations, runOutcome } from '@/lib/bomCheck/gate';
 import { type CheckResult, type RunStatus } from '@/lib/bomCheck/types';
@@ -81,14 +82,19 @@ export async function runBomCheck(docketId: number, o: RunOptions): Promise<RunS
   if (outcome.status !== 'APPROVED_AUTO' && allowAi && !loaded.aiDown) {
     const items = explanationItems(results);
     try {
-      const { data, model } = await geminiJson<unknown>({
+      // Claude (Minmoy 11-12-2026: no Gemini / n8n for the BOM), low effort, inside the per-run cap.
+      const st = await claudeRunSettings();
+      const { data, model } = await claudeJson<unknown>({
         files: [],
-        prompt: `${EXPLAIN_PROMPT}\n\nDocket ${input.docketNo ?? docketId}. Differences found by the rules (key = check code . number):\n${items.map((x) => `${x.key}: ${x.text}`).join('\n')}\n\nAnswer one explanation per check code (${[...new Set(items.map((x) => x.code))].join(', ')}).`,
-        schema: EXPLAIN_SCHEMA,
-        model: getGeminiLiteModel(),
-        timeoutMs: 60_000,
-        maxOutputTokens: 4096,
+        system: 'You explain BOM check results for a steel fabrication company. Answer with ONE JSON object only, no other text.',
+        prompt: `${EXPLAIN_PROMPT}\n\nDocket ${input.docketNo ?? docketId}. Differences found by the rules (key = check code . number):\n${items.map((x) => `${x.key}: ${x.text}`).join('\n')}\n\nAnswer one explanation per check code (${[...new Set(items.map((x) => x.code))].join(', ')}), as one JSON object following this schema:\n${JSON.stringify(EXPLAIN_SCHEMA)}`,
+        budget: new RunBudget(st.capUsd),
+        model: st.model,
+        effort: 'low',
         purpose: 'bom_check_explain',
+        refTable: 'docker-party-name',
+        refId: docketId,
+        userName: by,
       });
       aiCalls++;
       aiModel = model;

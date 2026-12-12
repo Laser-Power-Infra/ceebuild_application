@@ -5,10 +5,10 @@
  *
  * Commands
  *   list
- *   add <username> --name "Full Name" [--email <email>] [--role Admin|User|Viewer|Production] [--password <pw>] [--temp]
+ *   add <username> --name "Full Name" [--email <email>] [--role Admin|User|Viewer|Production|Accounts|Purchase|Management|QC] [--password <pw>] [--temp]
  *   set-email <username> <email>      (users sign in with their email)
  *   set-password <username> [--password <pw>] [--temp]
- *   set-role <username> <Admin|User|Viewer|Production>
+ *   set-role <username> <Admin|User|Viewer|Production|Accounts|Purchase|Management|QC>
  *   disable <username>
  *   enable <username>
  *   sync <file.json> [--disable-missing]
@@ -37,7 +37,7 @@ import { PrismaClient } from './db';
 import * as fs from 'fs';
 import { hashPassword, generatePassword, MIN_PASSWORD_LENGTH } from '../src/lib/auth/password';
 
-const ROLES = ['Admin', 'User', 'Viewer', 'Production'] as const;
+const ROLES = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Management', 'QC'] as const;
 type Role = (typeof ROLES)[number];
 
 const prisma = new PrismaClient();
@@ -48,10 +48,10 @@ function usage(msg?: string): never {
     [
       'Usage: npm run users -- <command> [args]',
       '  list',
-      '  add <username> --name "Full Name" [--email <email>] [--role Admin|User|Viewer|Production] [--password <pw>] [--temp]',
+      '  add <username> --name "Full Name" [--email <email>] [--role Admin|User|Viewer|Production|Accounts|Purchase|Management|QC] [--password <pw>] [--temp]',
       '  set-email <username> <email>',
       '  set-password <username> [--password <pw>] [--temp]',
-      '  set-role <username> <Admin|User|Viewer|Production>',
+      '  set-role <username> <Admin|User|Viewer|Production|Accounts|Purchase|Management|QC>',
       '  disable <username>',
       '  enable <username>',
       '  sync <file.json> [--disable-missing]',

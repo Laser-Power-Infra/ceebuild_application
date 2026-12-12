@@ -4,12 +4,11 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { archiveFile, getObject } from '@/lib/s3';
-import { geminiConfigured, geminiJson, geminiMimeOf, N8N_MAX_INLINE_BYTES } from '@/lib/gemini';
-import { claudeConfigured, claudeJson, claudeRunSettings, CLAUDE_MAX_FILE_BYTES, CLAUDE_MAX_PAGES } from '@/lib/ai/claudeRead';
-import { RunBudget } from '@/lib/ai/runBudget';
-import { splitPdf } from '@/lib/ai/pdfSplit';
+import { geminiMimeOf } from '@/lib/gemini';
+import { claudeConfigured } from '@/lib/ai/claudeRead';
+import { claudeCapture } from '@/lib/ai/claudeCapture';
 import { sectionKey } from '@/lib/bom/parse';
-import { blankCapture, CAPTURE_PROMPT, CAPTURE_SCHEMA, isDtrFencing, mergeCaptures, normaliseCapture, takeoffBom } from '@/lib/drawingCapture/capture';
+import { blankCapture, isDtrFencing, takeoffBom } from '@/lib/drawingCapture/capture';
 import { DTR_PARAMS, dtrFencingBom, dtrParamsFromCapture, dtrSectionsFromGtp, MissingParamError, type DtrParams } from '@/lib/drawingCapture/dtrFencing';
 import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured, type CaptureResult, type DraftBom } from '@/lib/drawingCapture/types';
 import { assemblyDrawingNo, buildAssemblyModel, buildPartModels, partDrawingNo, renderGeneratedDrawingPdf, type AssemblyDrawingModel, type DrawingContext, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
@@ -81,7 +80,7 @@ export async function listCaptures(target: CaptureTarget): Promise<CaptureList> 
   const dw = rows.length ? await prisma.generatedDrawing.findMany({ where: { captureId: { in: rows.map((r) => r.id) } }, orderBy: [{ kind: 'asc' }, { id: 'asc' }] }) : [];
   return {
     orderSets: null,
-    aiConfigured: claudeConfigured() || geminiConfigured(),
+    aiConfigured: claudeConfigured(),
     captures: rows.map((r) =>
       view(
         r,
@@ -110,40 +109,11 @@ export function aiFailureMessage(e: unknown): string {
  * read in page parts (never refused for size) and the parts are merged. The whole run (all parts) stays
  * under the per-run cap (AI guard setting ai_run_max_usd, default USD 1) – see src/lib/ai/runBudget.ts.
  */
+
 async function readDrawing(r: { id: number | null; fileName: string }, bytes: Buffer, mime: string, user: AuthUser): Promise<{ capture: CaptureResult; model: string; note: string | null }> {
-  if (claudeConfigured()) {
-    const st = await claudeRunSettings();
-    const budget = new RunBudget(st.capUsd);
-    const chunks = mime === 'application/pdf' ? await splitPdf(bytes, CLAUDE_MAX_FILE_BYTES, CLAUDE_MAX_PAGES) : [{ data: bytes, firstPage: 1, pages: 1 }];
-    const parts: { capture: CaptureResult; firstPage: number }[] = [];
-    let model = st.model;
-    for (const c of chunks) {
-      const res = await claudeJson<unknown>({
-        files: [{ mimeType: mime, data: c.data, name: r.fileName }],
-        system: 'You read approved steel-structure drawings and GTPs for a fabrication shop (Ceebuild). Answer with ONE JSON object only, no other text. Never invent a value that is not on the drawing.',
-        prompt: `${CAPTURE_PROMPT}${chunks.length > 1 ? `\n\nThis is pages ${c.firstPage}-${c.firstPage + c.pages - 1} of a ${chunks.at(-1)!.firstPage + chunks.at(-1)!.pages - 1}-page document: give page numbers counted within THIS part (1 = page ${c.firstPage}).` : ''}\n\nAnswer with one JSON object following this schema (OpenAPI style; "nullable" fields may be null):\n${JSON.stringify(CAPTURE_SCHEMA)}`,
-        budget,
-        model: st.model,
-        purpose: 'drawing_capture',
-        refTable: 'drawing_captures',
-        refId: r.id ?? undefined,
-        userName: user.name,
-      });
-      model = res.model;
-      parts.push({ capture: normaliseCapture(res.data), firstPage: c.firstPage });
-    }
-    return { capture: mergeCaptures(parts), model: `${model}${chunks.length > 1 ? ` (${chunks.length} parts)` : ''}`, note: budget.summary() };
-  }
-  // Gemini (no Claude key): parts small enough for the Gemini / n8n inline limit.
-  const chunks = mime === 'application/pdf' ? await splitPdf(bytes, N8N_MAX_INLINE_BYTES, 100) : [{ data: bytes, firstPage: 1, pages: 1 }];
-  const parts: { capture: CaptureResult; firstPage: number }[] = [];
-  let model = 'gemini';
-  for (const c of chunks) {
-    const res = await geminiJson<unknown>({ files: [{ mimeType: mime, data: c.data, name: r.fileName }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000, thinkingBudget: 2048, purpose: 'drawing_capture' });
-    model = res.model;
-    parts.push({ capture: normaliseCapture(res.data), firstPage: c.firstPage });
-  }
-  return { capture: mergeCaptures(parts), model, note: null };
+  // Claude only (Minmoy 11-12-2026: no Gemini / n8n for the BOM); inside the per-run cap.
+  if (!claudeConfigured()) throw new UserError('Claude is not configured on the server (CLAUDE_API_KEY).');
+  return claudeCapture({ bytes, mimeType: mime, name: r.fileName }, { purpose: 'drawing_capture', refTable: 'drawing_captures', refId: r.id ?? undefined, userName: user.name });
 }
 
 /**
@@ -463,7 +433,7 @@ export async function generateBom(id: number, user: AuthUser) {
     bom.openPoints.unshift(...notes);
     for (const rm of cap.remarks.filter((x) => x.kind === 'HANDWRITTEN_CORRECTION')) bom.openPoints.push(`Client handwritten correction on the drawing: "${rm.text}" – check it is applied.`);
   } else {
-    if (!cap.members.length) throw new UserError('No members captured from the drawing: AI take-off needs the AI reading (Gemini). Use the DTR fencing template or enter the BOM by hand (BOM tab).');
+    if (!cap.members.length) throw new UserError('No members captured from the drawing: AI take-off needs the AI reading (Claude). Use the DTR fencing template or enter the BOM by hand (BOM tab).');
     bom = takeoffBom(cap, r.sets, kg);
   }
   await prisma.$transaction(async (tx) => {

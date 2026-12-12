@@ -15,6 +15,7 @@ import { docketCosting, enquiryRefs } from '@/modules/costing/server/compute';
 import { aiAvailable, cachedReading, readDrawing } from './extract';
 import { itemBomSaleItems, saleItemBadge, type SaleLine } from '@/lib/bom/saleItems';
 import { loadSaleItemRules } from '@/modules/bom/server/saleItems';
+import { resolveDrawing } from '@/modules/drawingmap/server/files';
 
 const dec = (d: { toNumber(): number } | null) => (d === null ? null : d.toNumber());
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -108,6 +109,16 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
     };
   };
 
+  /** The uploaded sheet of an approved library drawing (latest revision of its drawing no.), or null. */
+  const sheets = new Map<number, { s3Key: string; fileName: string } | null>();
+  async function approvedSheet(drawingId: number) {
+    if (!sheets.has(drawingId)) {
+      const d = await prisma.approvedDrawing.findUnique({ where: { id: drawingId }, select: { drawingNo: true } });
+      sheets.set(drawingId, d ? await resolveDrawing(new URLSearchParams({ kind: 'APPROVED', no: d.drawingNo })).catch(() => null) : null);
+    }
+    return sheets.get(drawingId) ?? null;
+  }
+
   async function readFile(name: string, s3Key: string | null, mime: string | null, sha: string | null): Promise<CaptureResult | 'MISS' | 'NO_FILE'> {
     if (sha) {
       const hit = await cachedReading(sha);
@@ -178,6 +189,11 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
       const r = await readFile(b.fileName ?? `BOM ${b.id} drawing`, b.s3Key, null, null);
       const file = b.fileName ?? b.s3Key;
       drawing = r === 'NO_FILE' ? { status: 'NONE', reason: 'enquiry drawing file not found in storage' } : r === 'MISS' ? { status: 'PENDING_AI', reason: ai.reason ?? 'drawing not read', file } : fromCapture(file, r, null, null, null);
+    } else if (b?.source === 'APPROVED_DRAWING' && b.drawingId && (await approvedSheet(b.drawingId))) {
+      // Approved library drawing (Minmoy 11-12-2026): the sheet is read by AI too (cached per file) and matched in C4.
+      const sh = (await approvedSheet(b.drawingId))!;
+      const r = await readFile(sh.fileName, sh.s3Key, null, null);
+      drawing = r === 'NO_FILE' ? { status: 'NONE', reason: `approved drawing ${b.drawingRef ?? ''} – sheet not in the file store (history C10 applies)` } : r === 'MISS' ? { status: 'PENDING_AI', reason: ai.reason ?? 'approved sheet not read', file: sh.fileName } : fromCapture(sh.fileName, r, null, null, null);
     } else {
       drawing = {
         status: 'NONE',

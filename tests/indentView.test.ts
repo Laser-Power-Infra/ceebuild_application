@@ -29,6 +29,8 @@ test('"Ordered to" labels as Puja writes them', () => {
   assert.equal(orderedToLabel({ ...NOT_ORDERED, kind: 'QUOTE_AWAITED', name: 'Aanchal' }), 'Quote awaited – Aanchal');
   assert.equal(orderedToLabel({ ...NOT_ORDERED, kind: 'STOCK' }), 'From stock');
   assert.equal(orderedToLabel(NOT_ORDERED), 'Not yet ordered');
+  // Routed by rule only (no PO): to buy, never "Ordered to" (Minmoy 11-12-2026).
+  assert.equal(orderedToLabel({ ...NOT_ORDERED, kind: 'SUPPLIER', name: 'Aanchal', rate: 49.8, note: 'routed by rule – quote 28-11-2026, PO to be placed' }), 'To buy – Aanchal (PO not placed yet; rate from quote 28-11-2026)');
 });
 
 test('order status: not ordered -> ordered -> partly received -> received', () => {

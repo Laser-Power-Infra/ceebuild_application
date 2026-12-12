@@ -4,7 +4,7 @@ import { isAdminRole } from '@/lib/auth/session';
 import { latestLink } from '@/lib/drawingmap/links';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, ArrowLeft, BookPlus, CheckCircle2, FileDown, FileSpreadsheet, Library, Lock, Pencil, Plus, RefreshCw, Trash2, Unlock } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BookPlus, CheckCircle2, FileDown, FileSpreadsheet, Library, Lock, Pencil, Plus, RefreshCw, Sparkles, Trash2, Unlock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { MoreItems, MoreList } from '@/components/MoreList';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
@@ -27,6 +27,7 @@ import {
   suggestDrawingsAction,
   updateBomLineAction,
   updateBomMetaAction,
+  aiConfigureBomAction,
 } from '@/app/actions/costing';
 import { CATEGORIES, CATEGORY_LABELS, DISCOUNT_LABELS, DISCOUNT_MODES, SCOPES, SCOPE_LABELS, type Category, type Scope } from '@/lib/costing/calc';
 import { FAB_CATS, FAB_CAT_BY_CODE, fabCatLabel } from '@/lib/costing/fab';
@@ -347,6 +348,8 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
     reload();
   };
   const [adding, setAdding] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiMsg, setAiMsg] = useState<string | null>(null);
   const blocks = useMemo(() => {
     if (bom.groups.length === 0) return [{ g: null as BomGroupRow | null, lines: bom.lines }];
     const out: { g: BomGroupRow | null; lines: BomLineRow[] }[] = bom.groups.map((g) => ({ g, lines: bom.lines.filter((l) => l.groupId === g.id) }));
@@ -401,7 +404,8 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
               ))}
             </p>
           )}
-          {bom.extractNote && <p className="rounded bg-blue-50 px-2 py-1 text-xs text-blue-900">{bom.extractNote}</p>}
+          {bom.extractNote && <p className="whitespace-pre-line rounded bg-blue-50 px-2 py-1 text-xs text-blue-900">{bom.extractNote}</p>}
+          {aiMsg && <p className="whitespace-pre-line rounded bg-violet-50 px-2 py-1 text-xs text-violet-900">{aiMsg}</p>}
         </div>
         <div className="flex flex-wrap items-start gap-2">
           <CostingPdfButton itemId={data.item.id} role={role} costings={data.costings} />
@@ -411,6 +415,34 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
               <>
                 <Button size="sm" variant="outline" onClick={() => setAdding(true)} title="Add a structure from the Approved Drawing Library, with its set count (mixed BOM)">
                   <Library /> Add structure
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={aiBusy}
+                  title="Claude reads the drawing (approved sheet or enquiry drawing) and the enquiry line, then corrects / adds BOM lines one by one (logged). Weights come from the section master; prices are not touched. One AI call within the per-run cost cap."
+                  onClick={async () => {
+                    setAiBusy(true);
+                    setAiMsg('Claude is reading the drawing and setting up the BOM…');
+                    const r = await aiConfigureBomAction(bom.id);
+                    setAiBusy(false);
+                    if (!r.success) {
+                      setAiMsg(null);
+                      return onError(r.error);
+                    }
+                    const d = r.data;
+                    setAiMsg(
+                      [
+                        `AI set-up (${d.model}, USD ${d.costUsd.toFixed(3)}${d.drawing ? `, drawing ${d.drawing}` : ', no drawing file'}): ${d.summary}`,
+                        `${d.changed.length} change(s), ${d.added.length} line(s) added${d.removeAsk.length ? `, ${d.removeAsk.length} row(s) to decide (remove?)` : ''}.`,
+                        ...d.changed.slice(0, 15).map((c) => `• Row ${c.rowNo} ${c.field}: ${c.from || '–'} → ${c.to}${c.reason ? ` (${c.reason})` : ''}`),
+                        ...d.skipped.map((s) => `• Not applied: ${s}`),
+                      ].join('\n'),
+                    );
+                    reload();
+                  }}
+                >
+                  <Sparkles /> {aiBusy ? 'AI working…' : 'AI: check & set up BOM'}
                 </Button>
                 <Button
                   size="sm"

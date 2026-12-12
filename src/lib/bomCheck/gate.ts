@@ -2,8 +2,8 @@
 import { createHash } from 'crypto';
 import { RUN_STATUS_LABEL, type CheckResult, type RunStatus } from './types';
 
-/** Check codes whose failure can never be approved, only corrected. */
-export const HARD_CHECKS = ['C2', 'C3', 'C4'] as const;
+/** Check codes whose failure can never be approved, only corrected. C3 Unit is soft: Puja approves or sends back (Minmoy 10/11-12-2026). */
+export const HARD_CHECKS = ['C2', 'C4'] as const;
 
 export interface RunOutcome {
   status: RunStatus;
