@@ -203,6 +203,10 @@ export async function planFencingOrder(orderId: number, user: { name: string }, 
     const unit = kgPerM != null && L ? Math.round(kgPerM * L) / 1000 : num(p.unitWtKg);
     const vText = vals.find((v) => nk(v.markNo) === mk && (own.some((f) => v.drawingRef === `DF:${f.id}`) || combined.some((f) => v.drawingRef === `DF:${f.id}`)));
     const fromFile = vText ? [...own, ...files].find((f) => vText.drawingRef === `DF:${f.id}`) : null;
+    // KESCo Type B (3-) follows the Satwik / KESCo GTP of 19-09-2026; Type A the KESCo-approved revised drawing.
+    const typeB = family.kind === 'KESCO' && /^3-/.test(mk);
+    const approvedNo = typeB ? 'Satwik / KESCo 19-09-2026' : family.approvedNo;
+    const markCtx: PartDrawingModel['ctx'] = typeB ? { ...ctx, parent: { ...ctx.parent, drawingNo: approvedNo, revision: '0' } } : ctx;
     const extras: SheetExtras = {
       finish: family.finish,
       finishText: family.finishText,
@@ -210,7 +214,7 @@ export async function planFencingOrder(orderId: number, user: { name: string }, 
       lengthTol: null,
       weld: weldOf(family.kind, mk),
       bomLine: `BOM upload #${upload.id} row ${p.rowNo} – ${p.markNo} ${p.section ?? ''} × ${L ?? '?'} mm`,
-      approvedRef: family.approvedRef,
+      approvedRef: typeB ? 'Satwik / KESCo 19-09-2026 Rev 0 – approved GTP (file #166)' : family.approvedRef,
       stamp,
       statusText: `Rev R${revision} – ISSUED FOR PRODUCTION – approved for production only after GM validation`,
       openPoints: mailOpenPoints(family.kind, mk),
@@ -218,7 +222,7 @@ export async function planFencingOrder(orderId: number, user: { name: string }, 
     const model: PartDrawingModel = {
       kind: 'PART',
       ref: { drawingNo, rev: `R${revision}`, status: 'ISSUED FOR PRODUCTION – pending GM validation' },
-      ctx,
+      ctx: markCtx,
       mark: String(p.markNo).trim(),
       member: (p.description ?? String(p.markNo)).split(' – ').slice(0, 2).join(' – ').slice(0, 80),
       item: family.kind === 'ASSAM' ? 'DTR fencing (Assam RDSS)' : 'DTR fencing (KESCo Kanpur RDSS)',
@@ -376,7 +380,7 @@ export async function runFencingPd(ctx: JobCtx): Promise<JobReport> {
       for (const s of m.supersede) await supersede(s.id, id, `re-issued as ${m.drawingNo} R${m.revision} with production / assembly-stage guidelines`);
       const v = await prisma.drawingValidation.create({
         data: {
-          orderId: pl.order.id, unitKind: 'PART', markNo: m.mark, drawingRef: `DF:${id}`, drawingNo: m.drawingNo, revision: m.revision, approvedDrawingNo: pl.family.approvedNo, approvedFileId: null,
+          orderId: pl.order.id, unitKind: 'PART', markNo: m.mark, drawingRef: `DF:${id}`, drawingNo: m.drawingNo, revision: m.revision, approvedDrawingNo: m.model.ctx.parent.drawingNo ?? pl.family.approvedNo, approvedFileId: null,
           status: m.carry ? 'VALIDATED' : 'PENDING',
           data: JSON.parse(JSON.stringify({ section: m.model.section, lengthMm: m.model.lengthMm, holes: m.model.holes ?? null, bends: m.model.bends ?? null })),
           remarks: m.carry ? `Validated via ${m.carry.from} (same data) – by ${m.carry.by ?? '–'} (${FENCING_PD_JOB}); GM approval for production pending` : `New sheet (${FENCING_PD_JOB}) – waits for validation`,
