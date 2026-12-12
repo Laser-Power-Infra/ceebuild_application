@@ -85,6 +85,8 @@ export const PAGE_TABS: Record<string, NavLeaf[]> = {
   ],
   '/planning/purchase': [
     T('RM purchase plan', '/planning/purchase'),
+    // Puja 12-12-2026: every section with a To order (PO not yet placed), by indent no.
+    T('PO pending', '/planning/purchase?t=po', { aka: ['PO pending', 'To order', 'Sections to order'] }),
     H('Purchase extras'),
     T('Deliveries – committed / revised', '/planning/purchase?x=deliveries'),
     T('Emergency & small cash', '/planning/purchase?x=cash'),

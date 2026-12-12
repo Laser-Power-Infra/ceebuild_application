@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### RM purchase plan › PO pending (12-12-2026, Puja)
+- New tab "PO pending" (`/planning/purchase?t=po`, sub-menu of RM purchase plan): every section with a To order (required on issued indents − the higher of ordered / received, never below 0), with Required / Ordered / Received / To order kg, the indent nos. it sits on (link to the indent register) and supplier PO refs; total MT shown with the check "list total = Purchase home To order". Indent no. only, no client field (rule 240). Draft indents not counted until issued (same as the position).
+- Files: `src/modules/purchase/ui/PoPendingSections.tsx`, `src/app/(ops)/planning/purchase/page.tsx`, `src/lib/ui/hubNav.ts`.
+- How to test: Purchase › RM purchase plan › PO pending – 12-12-2026 shows Round bar 16 dia 379 kg on IND-2-4 (= Purchase home To order).
+
 ### Fencing part drawings with production / assembly-stage guidelines – FENCING_PD_1212 (rule 248, 12-12-2026, Puja)
 - Request: part drawings (one sheet per BOM mark) with production-stage and assembly-stage guidelines for the Assam DTR fencing (order 9 OZ26826-003 / CEE-000538, order 29 OZ26D08-001 / CEE-000542) and KESCo Kanpur (order 26 N926Y-00023 / CEE-000536), mapped under each order; dry run first.
 - New Maintenance job FENCING_PD_1212 (input `orders=9,29,26`, `stamp=yes` for the KESCo "ADVANCE – SUBJECT TO MC / RE-APPROVAL" stamp – off by default: MC R826Y-063 02-12-2026 and the KESCo-approved revised drawing 04-12-2026 are on mail). Dry run sheets: Summary, Sheets (56: 18 + 18 + 20), Assembly guidelines (13), TO CONFIRM, Links.
