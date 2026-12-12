@@ -144,8 +144,20 @@ jobs:
             }
 
             # Build separately so a build error reaches the run summary (annotation) with its last lines.
-            Write-Host "> docker $($composeArgs -join ' ') build ceebuild-dashboard"
-            $buildLog = & docker @composeArgs build ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
+            # 12-12-2026: a compose file whose service has only `image:` (GHCR tag, no `build:`) made
+            # `compose build` a no-op and `up` restarted the OLD local image (deploy green in 22 s, new code not
+            # live). Then the image is built here from the checked-out source under that same tag.
+            $cfg = (& docker @composeArgs config 2>$null | Out-String)
+            if ($cfg -match '(?m)^\s+build:') {
+              Write-Host "> docker $($composeArgs -join ' ') build ceebuild-dashboard"
+              $buildLog = & docker @composeArgs build ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
+            } else {
+              $img = (& docker @composeArgs config --images 2>$null | Select-Object -First 1)
+              if (-not $img) { $img = 'ghcr.io/laser-power-infra/ceebuild-dashboard:latest' }
+              Write-Host "::notice title=Local image build::compose has no build section - building $img from $env:DEPLOY_SHA"
+              Write-Host "> docker build -t $img ."
+              $buildLog = & docker build -t $img . 2>&1 | ForEach-Object { "$_" }
+            }
             $buildExit = $LASTEXITCODE
             $buildLog | ForEach-Object { Write-Host $_ }
             if ($buildExit -ne 0) {
