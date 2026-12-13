@@ -49,7 +49,7 @@ export async function rebuildRows(opts: { orderId?: number; onlyProblems?: boole
       (SELECT count(*) FROM production_card_line l WHERE l.order_id = o.id AND l.status <> 'CLOSED' AND jsonb_array_length(l.process_route) <= 1) AS cut_only,
       (SELECT i.status FROM rm_indents i WHERE i.order_id = o.id AND i.status <> 'CANCELLED' ORDER BY i.id DESC LIMIT 1) AS indent
     FROM orders o LEFT JOIN lu ON lu.order_id = o.id
-    WHERE o.cancel_status IS NULL ${only}
+    WHERE o.cancel_status IS NULL AND o.order_type <> 'REWORK' ${only}
       AND (lu.id IS NOT NULL OR EXISTS (SELECT 1 FROM drawing_files f WHERE f.order_id = o.id AND f.kind IN ('APPROVED','APPROVED_TO_CONFIRM') AND f.status = 'CURRENT'))
     ORDER BY o.id DESC LIMIT 300`);
   const out = rows.map((r): RebuildRow => {
