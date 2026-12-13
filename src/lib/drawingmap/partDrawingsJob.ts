@@ -154,6 +154,10 @@ export function markAction(f: MarkFacts, opts: { standardHoles?: boolean } = {})
   if (!L) missing.push('cut length missing on the BOM line');
   if (section && L && !f.holesCaptured && !opts.standardHoles && wouldAssumeHoles({ mark: f.mark, member: f.member, item: f.item, section, lengthMm: L }, f.features ?? []))
     missing.push('hole pattern not captured (bolted part – only standard IS end holes could be drawn): capture the holes from the approved drawing');
+  // Puja 13-12-2026: no plain bar for a fabricated mark – features (holes / bends / welds, or "none" recorded) must be
+  // captured first, else "On hold – drawing details not captured".
+  else if (section && L && !f.holesCaptured && !opts.standardHoles && !(f.features ?? []).length)
+    missing.push('On hold – drawing details not captured (holes / bends / welds): capture them from the approved drawing / part drawing');
   if (missing.length) return { action: 'CANNOT', reason: `cannot generate – ${missing.join('; ')}${f.gate ? `; also ${f.gate}` : ''}` };
   if (f.gate) return { action: 'WAIT', reason: f.gate };
   return { action: 'GENERATE', reason: 'Part drawing to generate' };

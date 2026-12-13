@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Holes / bends / welds into the job cards – PD_FEATURES_1312, no plain part drawing (rule 249, 13-12-2026, Puja)
+- Lanarsy PO 112 (CEE-000532): its 110 card lines were "cutting only" because no drawing features existed (the EPC-PD-2023-HT sheets are not on file; the uploaded PD-L1 part drawings had the holes but were never read into the app).
+- New Maintenance job PD_FEATURES_1312 (input `po=…; reopen=1; kgm=<BOM line id>`): reads the part drawings uploaded on the order (one read per file hash; our own generated PDF read from its text layer, no AI cost), saves holes / slots / bends / welds per mark on the approved drawing (source Reference, To confirm), adds the stages to open card lines + card operations, reopens closed lines whose cut pieces still need holes / bends, sets a typed kg/m to the section master. Undo restores everything.
+- Run on PO 112: #117 – 225 feature rows (53 marks), 39 open card lines + punching / bending, BOM row 55 (HT-007 R03 75 mm, ISMC 75X40 typed 3.14) kg/m 7.14 (75.6 → 172.1 kg); #118 (reopen=1) – 40 cut lines reopened with punching / bending / welding. 30 lines left cutting-only: their marks are on no part drawing (Lanarsy EPC-PD-2023-HT sheets needed).
+- Code: no plain bar part drawing when features are not captured (`markAction`, "On hold – drawing details not captured"); job-card route looks up `<mark>-<length>` features first (`markInfos`); an edited route keeps the drawing's stages (`lineRoute`); drawing-read BOM qty not read = blank (not 0); attachment BOM qty not read = blank (not 1).
+- How to test: Factory › Stage entry › Punching / Bending – PO 112 lines (HT-010 R09 belting angle, HT-011 R14 dummy clamp) listed with the PD-L1 part drawing; /admin/maintenance runs #117 / #118 with reports.
+
 ### RM purchase plan › PO pending (12-12-2026, Puja)
 - New tab "PO pending" (`/planning/purchase?t=po`, sub-menu of RM purchase plan): every section with a To order (required on issued indents − the higher of ordered / received, never below 0), with Required / Ordered / Received / To order kg, the indent nos. it sits on (link to the indent register) and supplier PO refs; total MT shown with the check "list total = Purchase home To order". Indent no. only, no client field (rule 240). Draft indents not counted until issued (same as the position).
 - Files: `src/modules/purchase/ui/PoPendingSections.tsx`, `src/app/(ops)/planning/purchase/page.tsx`, `src/lib/ui/hubNav.ts`.

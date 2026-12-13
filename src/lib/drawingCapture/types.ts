@@ -125,10 +125,10 @@ export interface DraftBomLine {
   /** kg per m (kg per piece for bought-out). */
   kgPerM: number | null;
   lengthMm: number | null;
-  qtyPerSet: number;
+  qtyPerSet: number | null;
   unitWtKg: number | null;
   wtPerSetKg: number | null;
-  totalQty: number;
+  totalQty: number | null;
   totalWtKg: number | null;
   /** STRUCTURE | BOUGHT_OUT */
   category: 'STRUCTURE' | 'BOUGHT_OUT';

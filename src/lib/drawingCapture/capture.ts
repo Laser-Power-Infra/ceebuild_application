@@ -296,7 +296,8 @@ export function takeoffBom(capture: CaptureResult, sets: number, kgPerM: (sectio
     if (m.lengthMm === null && !bo) flags.push('Cut length not on the drawing – derive and enter it');
     if (m.qtyPerSet === null) flags.push('Qty per set not on the drawing – enter it');
     if (m.section && k === null && !bo) flags.push(`kg/m of ${m.section} not in the GTP Sections master`);
-    const qty = m.qtyPerSet ?? 0;
+    // Qty not read = blank, never 0 (Puja 13-12-2026): the line carries the flag and "✓ Correct BOM" is blocked.
+    const qty = m.qtyPerSet;
     const uw = k !== null && m.lengthMm !== null ? (k * m.lengthMm) / 1000 : null;
     const r3 = (v: number) => Math.round(v * 1000 + 1e-6) / 1000;
     return {
@@ -308,9 +309,9 @@ export function takeoffBom(capture: CaptureResult, sets: number, kgPerM: (sectio
       lengthMm: m.lengthMm,
       qtyPerSet: qty,
       unitWtKg: uw === null ? null : r3(uw),
-      wtPerSetKg: uw === null ? null : r3(uw * qty),
-      totalQty: qty * sets,
-      totalWtKg: uw === null ? null : r3(uw * qty * sets),
+      wtPerSetKg: uw === null || qty === null ? null : r3(uw * qty),
+      totalQty: qty === null ? null : qty * sets,
+      totalWtKg: uw === null || qty === null ? null : r3(uw * qty * sets),
       category: bo ? 'BOUGHT_OUT' : 'STRUCTURE',
       basis: [m.governingDims ? `AI take-off: ${m.governingDims}` : 'AI take-off', m.page ? `page ${m.page}` : null].filter(Boolean).join(' · '),
       confidence: m.confidence,

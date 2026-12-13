@@ -55,7 +55,7 @@ export async function markInfos(tx: Tx | typeof prisma, orderId: number, uploadI
     .map((r) => {
       const hint = (r.raw as Record<string, unknown> | null)?.Drawing;
       const s = splitMark(r.markNo!, r.lengthMm, typeof hint === 'string' ? hint : null);
-      return { key: `${r.markNo!.trim().toUpperCase()}|${r.lengthMm}`, ...s, description: r.description, sectionKey: r.sectionKey! };
+      return { key: `${r.markNo!.trim().toUpperCase()}|${r.lengthMm}`, ...s, lengthMm: r.lengthMm, description: r.description, sectionKey: r.sectionKey! };
     });
   const drawingNos = [...new Set(parts.map((p) => p.drawingNo).filter((x): x is string => !!x))];
   const drawings = drawingNos.length
@@ -73,7 +73,10 @@ export async function markInfos(tx: Tx | typeof prisma, orderId: number, uploadI
   const out = new Map<string, MarkInfo>();
   for (const p of parts) {
     const d = p.drawingNo ? dwg.get(p.drawingNo) : undefined;
-    const ms = stepsFromFeatures(p.sectionKey, !!d, d ? (featBy.get(`${d.id}|${p.mark}`) ?? []) : []);
+    // A mark used for two pieces of one drawing (R03 = 385 mm bracket + 75 mm flat) keeps its features as "<mark>-<length>"
+    // (PD_FEATURES_1312, Puja 13-12-2026); the plain mark otherwise.
+    const fs = d ? (featBy.get(`${d.id}|${p.mark}-${p.lengthMm}`) ?? featBy.get(`${d.id}|${p.mark}`) ?? []) : [];
+    const ms = stepsFromFeatures(p.sectionKey, !!d, fs);
     let hold = ms.hold;
     // Section check: a drawing line of this mark must have the BOM section, or an approved substitution to it.
     // (Clients reuse one mark code for different pieces, so any line of the mark may match.)

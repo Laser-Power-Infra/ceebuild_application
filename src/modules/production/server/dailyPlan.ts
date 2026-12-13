@@ -524,8 +524,11 @@ export async function lineRoute(ctx: RouteCtx, d: Demand, dem: Demand[]) {
   const edited = ctx.overrides.get(`${d.orderId}|${upper(d.markNo)}`);
   if (edited?.length) {
     // Route edited by hand for this mark (Daily Plan / order): wins over drawing and register.
+    // The drawing's steps (holes, bends …) are kept with it (PD_FEATURES_1312, Puja 13-12-2026): an edited route that
+    // only added welding must not drop the punching / bending the part drawing shows.
     const cutOp = (edited.find((o) => CUT_STAGES.includes(o)) ?? cutStep(d.sectionKey).op) as Operation;
-    route = orderRoute(edited, cutOp).map((op) => ({ op, label: stageLabel(op) }));
+    const drawn = mi && !mi.hold ? mi.steps.map((s) => s.op) : [];
+    route = orderRoute([...edited, ...drawn], cutOp).map((op) => ({ op, label: stageLabel(op) }));
     routeSource = 'EDITED';
   } else if (mi && !mi.hold && mi.steps.length) {
     route = [];

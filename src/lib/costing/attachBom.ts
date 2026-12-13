@@ -94,15 +94,18 @@ export function attachBomLines(a: AttachBomItem | null, lineQty: string | null |
     return { group: { name, drawingNo, sets: 1, lines }, note };
   }
   if (a.kind === 'BOUGHT_OUT') {
-    const lines = rows.map((r) => ({ markNo: r.markNo ?? null, description: r.description || r.section, section: null, qtyPerSet: pos(r.qty) ?? 1, category: 'BOUGHT_OUT' }));
-    return { group: { name, drawingNo, sets: qty, lines }, note };
+    const lines = rows.map((r) => ({ markNo: r.markNo ?? null, description: r.description || r.section, section: null, qtyPerSet: pos(r.qty), category: 'BOUGHT_OUT' }));
+    // Qty not read = left blank (never assumed 1, Puja 13-12-2026) – the BOM check flags it for entry.
+    const blank = lines.filter((l) => l.qtyPerSet === null).length;
+    return { group: { name, drawingNo, sets: qty, lines }, note: [note, blank ? `${blank} line(s): qty not read – enter it` : ''].filter(Boolean).join(' · ').slice(0, 300) };
   }
   const lines = rows.map((r) => ({
     markNo: r.markNo ?? null,
     description: r.description ?? null,
     section: r.section ?? null,
     lengthMm: pos(r.lengthMm),
-    qtyPerSet: pos(r.qty) ?? 1,
+    // Qty not read = blank, never assumed 1 (Puja 13-12-2026).
+    qtyPerSet: pos(r.qty),
     kgPerM: pos(r.kgPerM),
     unitWtKg: pos(r.unitWtKg),
     category: 'STRUCTURE',

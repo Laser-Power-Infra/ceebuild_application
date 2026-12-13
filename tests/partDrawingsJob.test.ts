@@ -57,7 +57,11 @@ const mf = (p: Partial<MarkFacts> = {}): MarkFacts => ({ mark: 'L1', section: 'I
 test('mark: on file / bought-out / generate', () => {
   assert.equal(markAction(mf({ hasPartDrawing: true })).action, 'HAS');
   assert.equal(markAction(mf({ boughtOut: true, hasPartDrawing: false })).action, 'BOUGHT_OUT');
-  assert.deepEqual(markAction(mf()), { action: 'GENERATE', reason: 'Part drawing to generate' });
+  assert.deepEqual(markAction(mf({ holesCaptured: true })), { action: 'GENERATE', reason: 'Part drawing to generate' });
+  // Puja 13-12-2026: no plain bar – features not captured = on hold.
+  const plain = markAction(mf());
+  assert.equal(plain.action, 'CANNOT');
+  assert.match(plain.reason, /On hold – drawing details not captured/);
 });
 
 test('mark: never drawn with guesses – section / length / mark / hole pattern missing = cannot generate', () => {
@@ -78,7 +82,7 @@ test('mark: never drawn with guesses – section / length / mark / hole pattern 
 
 test('mark: assembly-drawing gate holds generation; missing data still named first', () => {
   const g = 'waits – assembly drawing CB/CEE-000531/AD-4P R0 not yet approved by the client';
-  assert.deepEqual(markAction(mf({ gate: g })), { action: 'WAIT', reason: g });
+  assert.deepEqual(markAction(mf({ gate: g, holesCaptured: true })), { action: 'WAIT', reason: g });
   const c = markAction(mf({ gate: g, lengthMm: null }));
   assert.equal(c.action, 'CANNOT');
   assert.match(c.reason, /cut length missing on the BOM line; also waits – assembly drawing/);
