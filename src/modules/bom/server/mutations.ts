@@ -335,12 +335,13 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser,
 
     // Fresh flags under the lock (the section master may have changed since the last re-check).
     await recheckUpload(tx, uploadId);
-    const [{ flagged, blank }] = await tx.$queryRaw<{ flagged: number; blank: number }[]>(sql`SELECT
+    const [{ flagged, blank, nolen }] = await tx.$queryRaw<{ flagged: number; blank: number; nolen: number }[]>(sql`SELECT
         count(*) FILTER (WHERE flag_mark_length OR flag_blank_qty OR flag_kgm OR flag_fractional_sets OR flag_section)::int AS flagged,
-        count(*) FILTER (WHERE flag_blank_qty)::int AS blank
+        count(*) FILTER (WHERE flag_blank_qty)::int AS blank,
+        count(*) FILTER (WHERE section_key IS NOT NULL AND length_mm IS NULL AND NOT client_supply AND coalesce(total_qty, 1) <> 0)::int AS nolen
       FROM bom_pieces WHERE upload_id = ${uploadId} AND NOT scope_removed`); // rule 228: a removed row is not checked
     const overrideNote = note.trim().slice(0, 1000);
-    const decision = confirmBomDecision({ open: { rows: flagged, blankQty: blank }, admin: isAdminRole(user.role), note: overrideNote });
+    const decision = confirmBomDecision({ open: { rows: flagged, blankQty: blank, blankLength: nolen }, admin: isAdminRole(user.role), note: overrideNote });
     if (!decision.ok) throw new UserError(decision.error);
     // Flags accepted with a reason are named in the log (the acceptances themselves are logged when made).
     const accepted = await activeAcceptances(tx, upload.orderId);

@@ -216,7 +216,7 @@ export const JOBS = {
     run: runPdFeatures1312,
     tag: 'pd-features',
     input: PD_FEATURES_INPUT_HELP,
-    backup: ['drawing_features', 'production_card_line', 'production_card', 'card_operation', 'bom_pieces'],
+    backup: ['drawing_features', 'production_card_line', 'production_card', 'card_operation', 'bom_pieces', 'drawing_files'],
   },
   // Rule 227 (Puja 11-12-2026, PO NC26Y-00008 call 01 inspected 19-09-2026): inspection call + backward trail + RM +
   // letter from the box; production_entries is copied by default (BACKUP_TABLES).

@@ -179,6 +179,8 @@ export interface OpenFlagCounts {
   rows: number;
   /** Rows with no quantity (never accepted, never overridden). */
   blankQty: number;
+  /** Steel rows (section given) with no cut length – never accepted, never overridden (Puja 13-12-2026). */
+  blankLength?: number;
 }
 export type ConfirmDecision = { ok: true; override: boolean } | { ok: false; error: string };
 
@@ -187,6 +189,9 @@ export type ConfirmDecision = { ok: true; override: boolean } | { ok: false; err
  * (Management counts) with a note for anything else; nobody while a row has no quantity (never assumed).
  */
 export function confirmBomDecision(o: { open: OpenFlagCounts; admin: boolean; note: string }): ConfirmDecision {
+  // Puja 13-12-2026: a steel row without a cut length is never confirmed either (no assumed length).
+  if ((o.open.blankLength ?? 0) > 0)
+    return { ok: false, error: `${o.open.blankLength} steel row(s) have no cut length. Enter the length on the BOM tab – a length is never assumed, not even with an Admin override.` };
   if (o.open.blankQty > 0)
     return {
       ok: false,

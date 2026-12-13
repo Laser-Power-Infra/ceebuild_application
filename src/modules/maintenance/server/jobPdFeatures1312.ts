@@ -84,6 +84,8 @@ export async function runPdFeatures1312(ctx: JobCtx): Promise<JobReport> {
   let linesUpdated = 0;
   let opsAdded = 0;
   let opsIncreased = 0;
+  let superseded = 0;
+  const supRows: Row[] = [];
 
   const masters = await prisma.approvedDrawing.findMany({ where: { status: 'APPROVED' }, orderBy: { id: 'desc' }, select: { id: true, drawingNo: true } });
   const masterOf = (no: string | null) => (no ? (masters.find((m) => drawingKey(m.drawingNo) === drawingKey(no)) ?? null) : null);
@@ -337,6 +339,32 @@ export async function runPdFeatures1312(ctx: JobCtx): Promise<JobReport> {
       }
     }
 
+    // ------------------------------------------------------------ step 3b: plain generated part drawings superseded
+    // A generated part drawing (CURRENT) whose every mark is on an uploaded part drawing with holes / bends now opens
+    // that drawing instead (status SUPERSEDED, superseded_by = the uploaded file) – no plain bar on the shop floor.
+    const gens = await prisma.drawingFile.findMany({ where: { orderId: o.id, kind: 'PRODUCTION', source: 'GENERATED', status: 'CURRENT' }, select: { id: true, drawingNo: true, marks: true } });
+    for (const g of gens) {
+      const gm = String(g.marks ?? '').split(',').map(up).filter((k) => bm.has(k)); // short aliases ("R01") ignored
+      const target = gm.length ? fileOfMark.get(gm[0]) : undefined;
+      const covered = !!target && gm.every((k) => fileOfMark.get(k) === target && markRows.some((r) => r.Mark === k && /saved|already on the drawing|to save/.test(String(r.Result))));
+      const sr: Row = { Order: o.poNumber, 'Generated drawing': g.drawingNo, Marks: gm.length, Action: '' };
+      supRows.push(sr);
+      if (!covered) {
+        sr.Action = gm.length ? 'kept – not every mark is on an uploaded part drawing with features' : 'kept – no marks';
+        continue;
+      }
+      if (!apply) {
+        sr.Action = `to supersede by uploaded file #${target}`;
+        continue;
+      }
+      await prisma.$transaction(async (tx) => {
+        await tx.drawingFile.update({ where: { id: g.id }, data: { status: 'SUPERSEDED', supersededById: target! } });
+        await log(tx, 'drawing_files', g.id, 'status', 'CURRENT', { job: PD_FEATURES_JOB, status: 'SUPERSEDED', supersededById: target, why: 'plain bar – the uploaded part drawing has the holes / bends' });
+      });
+      sr.Action = `superseded by uploaded file #${target}`;
+      superseded++;
+    }
+
     // ------------------------------------------------------------ step 4: kg/m typo on named BOM lines
     for (const id of kgmIds) {
       const p = await prisma.bomPiece.findFirst({ where: { id, orderId: o.id }, select: { id: true, rowNo: true, markNo: true, sectionKey: true, lengthMm: true, totalQty: true, kgPerM: true, unitWtKg: true, totalWtKg: true } });
@@ -381,12 +409,14 @@ export async function runPdFeatures1312(ctx: JobCtx): Promise<JobReport> {
       { Item: 'Card operations', Value: apply ? `${opsAdded} added, ${opsIncreased} increased` : '–' },
       { Item: 'Closed card lines (cutting done) – holes / bends still to plan', Value: closedRows.length },
       { Item: 'BOM lines kg/m to standard', Value: bomRows.length },
+      { Item: apply ? 'Plain generated part drawings superseded' : 'Plain generated part drawings to supersede', Value: apply ? superseded : supRows.filter((r) => String(r.Action).startsWith('to supersede')).length },
       { Item: 'Undo', Value: 'feature rows of the run deleted; card lines, card operations and BOM lines back from the run\'s copy' },
     ],
     Files: fileRows,
     Marks: markRows,
     'Card lines': lineRows,
     'BOM kg/m': bomRows,
+    'Part drawings': supRows,
   };
 }
 
@@ -406,6 +436,9 @@ export async function undoPdFeatures(c: PgClient, runUser: string, bk: (t: strin
   const od = added.length ? ((await c.query('DELETE FROM card_operation WHERE id = ANY($1::int[])', [added])).rowCount ?? 0) : 0;
   const bo = bk('card_operation');
   const ob = bo && changed.length ? ((await c.query(`UPDATE card_operation x SET planned_pcs = b.planned_pcs, planned_kg = b.planned_kg, sequence = b.sequence FROM ${bo} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [changed])).rowCount ?? 0) : 0;
+  const dfIds = await logged('drawing_files');
+  const bd = bk('drawing_files');
+  if (bd && dfIds.length) await c.query(`UPDATE drawing_files x SET status = b.status, superseded_by_id = b.superseded_by_id FROM ${bd} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [dfIds]);
   const pids = await logged('bom_pieces');
   const bp = bk('bom_pieces');
   const pb = bp && pids.length ? ((await c.query(`UPDATE bom_pieces x SET kg_per_m = b.kg_per_m, unit_wt_kg = b.unit_wt_kg, total_wt_kg = b.total_wt_kg, flag_kgm = b.flag_kgm, issues = b.issues FROM ${bp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [pids])).rowCount ?? 0) : 0;
