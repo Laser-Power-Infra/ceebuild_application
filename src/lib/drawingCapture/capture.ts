@@ -2,7 +2,7 @@
 // the AI take-off BOM for drawings without a parametric template. Pure (no I/O).
 
 import { DTR_PARAMS } from './dtrFencing';
-import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured, type CapturedHole, type CapturedMember, type CaptureHeader, type CaptureResult, type DraftBom, type DraftBomLine } from './types';
+import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured, type CapturedHole, type CapturedMember, type CapturedShopOp, type CaptureHeader, type CaptureResult, type DraftBom, type DraftBomLine } from './types';
 
 const DIM_KEYS = [...DTR_PARAMS.map((d) => d.key), 'MESH_SIZE', 'OTHER'];
 
@@ -54,6 +54,27 @@ export const CAPTURE_SCHEMA = {
             },
           },
           ops: { type: 'array', nullable: true, items: { type: 'string' } },
+          // Rule 249 (Puja 13-12-2026): the operations as data, read by the AI from the drawing (no text parsing).
+          shopOps: {
+            type: 'array',
+            nullable: true,
+            items: {
+              type: 'object',
+              properties: {
+                kind: { type: 'string', enum: ['SLOT', 'NOTCH', 'BEND', 'WELD'] },
+                positionMm: { type: 'number', nullable: true },
+                sizeMm: { type: 'number', nullable: true },
+                lengthMm: { type: 'number', nullable: true },
+                count: { type: 'integer', nullable: true },
+                angleDeg: { type: 'number', nullable: true },
+                weldType: { type: 'string', nullable: true },
+                face: { type: 'string', nullable: true },
+                note: { type: 'string', nullable: true },
+                sure: { type: 'boolean', nullable: true },
+              },
+              required: ['kind'],
+            },
+          },
           assembly: { type: 'string', nullable: true },
         },
         required: ['name', 'confidence'],
@@ -102,7 +123,10 @@ Capture:
    For each member also give, when the drawing shows them (never invent):
    - holes: one row per hole group: diaMm, nos, positionMm (from end A along the member), gaugeMm (across the face), face (WEB / FLANGE / LEG A / LEG B), purpose (bolt size e.g. "M16 bolt", "earthing").
      A bolt size without a hole dia: hole dia = bolt + 2 mm (M20->22, M16->18, M12->14). Holes not shown = holes null.
-   - ops: shop operations shown for the part: notch / cope (size), bend (angle, position), weld (type, size, to which mark), slot, cleat, stamping, drilling.
+   - ops: shop operations shown for the part, as short text: notch / cope (size), bend (angle, position), weld (type, size, to which mark), slot, cleat, stamping, drilling.
+   - shopOps: the same operations as data, one row each: kind SLOT (sizeMm = slot width, lengthMm = slot length, positionMm, face), NOTCH (sizeMm, lengthMm, positionMm),
+     BEND (angleDeg, positionMm from end A, count = number of bends), WELD (weldType FILLET / BUTT / TACK / PLUG, sizeMm = weld size, lengthMm = weld length, note = welded to which mark).
+     Only what the drawing shows; a value not shown = null; sure = false when it is unclear.
    - assembly: the structure / assembly the member belongs to (as titled on the drawing).
    Bought-out items (bolts, nuts, washers, junction boxes, insulators) are members too, with mark, size and qty.
 6. assemblies: every structure / assembly on the drawing: name, qty per set, the marks in it with their qty, the joints (bolted / welded with size) and fit-up notes.
@@ -139,6 +163,16 @@ export function normaliseHoles(v: unknown[]): CapturedHole[] {
     .slice(0, 60);
 }
 
+/** AI operation rows (rule 249): unknown kinds dropped, numbers cleaned; nothing filled in. */
+export function normaliseShopOps(v: unknown[]): CapturedShopOp[] {
+  const K = ['SLOT', 'NOTCH', 'BEND', 'WELD'];
+  const p = (x: unknown) => { const n = num(x); return n !== null && n > 0 ? n : null; };
+  return (v as Record<string, unknown>[])
+    .filter((o) => o && typeof o === 'object' && K.includes(String(o.kind).toUpperCase()))
+    .map((o) => ({ kind: String(o.kind).toUpperCase() as CapturedShopOp['kind'], positionMm: num(o.positionMm), sizeMm: p(o.sizeMm), lengthMm: p(o.lengthMm), count: p(o.count), angleDeg: p(o.angleDeg), weldType: s(o.weldType, 20).toUpperCase() || null, face: s(o.face, 30) || null, note: s(o.note, 200) || null, sure: o.sure === false ? false : true }))
+    .slice(0, 30);
+}
+
 /**
  * One capture from the readings of several page chunks of the same file (large PDFs are read in parts).
  * Header values: highest confidence wins; lists are joined with the page numbers moved by the chunk start.
@@ -172,7 +206,7 @@ export function mergeCaptures(parts: { capture: CaptureResult; firstPage: number
     if (!old) byMark.set(k, m);
     else {
       const [a, b] = score(m) >= score(old) ? [m, old] : [old, m];
-      byMark.set(k, { ...a, section: a.section ?? b.section, lengthMm: a.lengthMm ?? b.lengthMm, qtyPerSet: a.qtyPerSet ?? b.qtyPerSet, holes: a.holes?.length ? a.holes : b.holes, ops: a.ops?.length ? a.ops : b.ops, assembly: a.assembly ?? b.assembly });
+      byMark.set(k, { ...a, section: a.section ?? b.section, lengthMm: a.lengthMm ?? b.lengthMm, qtyPerSet: a.qtyPerSet ?? b.qtyPerSet, holes: a.holes?.length ? a.holes : b.holes, ops: a.ops?.length ? a.ops : b.ops, shopOps: a.shopOps?.length ? a.shopOps : b.shopOps, assembly: a.assembly ?? b.assembly });
     }
   }
   out.members = [...byMark.values(), ...noMark];
@@ -207,6 +241,7 @@ export function normaliseCapture(raw: unknown): CaptureResult {
         note: s(m.note, 300) || null,
         holes: Array.isArray(m.holes) ? normaliseHoles(m.holes) : null,
         ops: Array.isArray(m.ops) ? (m.ops as unknown[]).map((o) => s(o, 200)).filter(Boolean).slice(0, 20) : null,
+        shopOps: Array.isArray(m.shopOps) ? normaliseShopOps(m.shopOps) : null,
         assembly: s(m.assembly, 120) || null,
       }))
       .filter((m) => m.name),
@@ -319,6 +354,7 @@ export function takeoffBom(capture: CaptureResult, sets: number, kgPerM: (sectio
       group: m.assembly || markPrefix(m.name, m.section),
       holes: m.holes ?? null,
       ops: m.ops ?? null,
+      shopOps: m.shopOps ?? null,
     };
   });
   const wt = Math.round(lines.reduce((a, l) => a + (l.wtPerSetKg ?? 0), 0) * 1000) / 1000;

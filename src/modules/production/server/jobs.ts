@@ -18,6 +18,7 @@ import { nablOpenLots } from '@/modules/qa/server/service';
 import { partFor } from '@/lib/assembly/partNo';
 import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { drawingKey } from '@/lib/drawingmap/mapping';
+import { lineApprovedNo } from '@/lib/drawingmap/approvedLink';
 import { parseLabour } from '@/lib/planning/entryDetails';
 import { resolveLabour } from './labour';
 import { reservedToOther } from '@/lib/stores/stockReservation';
@@ -53,30 +54,46 @@ export async function markInfos(tx: Tx | typeof prisma, orderId: number, uploadI
   const parts = rows
     .filter((r) => r.markNo && r.sectionKey)
     .map((r) => {
-      const hint = (r.raw as Record<string, unknown> | null)?.Drawing;
-      const s = splitMark(r.markNo!, r.lengthMm, typeof hint === 'string' ? hint : null);
+      // Rule 249: the same drawing-no. logic as the rest of the app (fix > confirmed > Drawing column > mark prefix).
+      const s = splitMark(r.markNo!, r.lengthMm, lineApprovedNo(r.markNo, r.raw, r.lengthMm));
       return { key: `${r.markNo!.trim().toUpperCase()}|${r.lengthMm}`, ...s, lengthMm: r.lengthMm, description: r.description, sectionKey: r.sectionKey! };
     });
   const drawingNos = [...new Set(parts.map((p) => p.drawingNo).filter((x): x is string => !!x))];
+  // Drawing nos. matched by key (spaces / dashes / case), not only exactly.
+  const keys = new Set(drawingNos.map((n) => drawingKey(n)));
   const drawings = drawingNos.length
-    ? await tx.approvedDrawing.findMany({ where: { drawingNo: { in: drawingNos }, status: 'APPROVED' }, orderBy: { id: 'desc' }, select: { id: true, drawingNo: true, revision: true, lines: { select: { markNo: true, sectionKey: true } } } })
+    ? (await tx.approvedDrawing.findMany({ where: { status: 'APPROVED' }, orderBy: { id: 'desc' }, select: { id: true, drawingNo: true, revision: true, lines: { select: { markNo: true, sectionKey: true } } } })).filter((d) => keys.has(drawingKey(d.drawingNo)))
     : [];
   const dwg = new Map<string, (typeof drawings)[number]>();
-  for (const d of drawings) if (!dwg.has(d.drawingNo)) dwg.set(d.drawingNo, d);
+  for (const d of drawings) if (!dwg.has(drawingKey(d.drawingNo))) dwg.set(drawingKey(d.drawingNo), d);
   const feats = drawings.length ? await tx.drawingFeature.findMany({ where: { drawingId: { in: [...dwg.values()].map((d) => d.id) } }, orderBy: { id: 'asc' } }) : [];
   const featBy = new Map<string, FeatureRow[]>();
   for (const f of feats) {
     const k = `${f.drawingId}|${f.markNo.trim().toUpperCase()}`;
     featBy.set(k, [...(featBy.get(k) ?? []), { kind: f.kind, count: f.count, positions: f.positions, diaMm: f.diaMm?.toNumber() ?? null, bendAngle: f.bendAngle?.toNumber() ?? null, weldType: f.weldType, note: f.note }]);
   }
+  // Rule 249: features read from the order's own drawing (no library row) – order_id rows.
+  const orderFeat = new Map<string, FeatureRow[]>();
+  // Read only when the column exists (an error inside the caller's transaction would abort it).
+  const hasOrderCol = (await tx.$queryRawUnsafe<{ n: number }[]>("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'drawing_features' AND column_name = 'order_id'"))[0]?.n > 0;
+  const ofs = !hasOrderCol ? [] : await tx.$queryRawUnsafe<{ mark_no: string; kind: string; count: number | null; positions: string | null; dia_mm: string | null; bend_angle: string | null; weld_type: string | null; note: string | null }[]>(
+    'SELECT mark_no, kind, count, positions, dia_mm, bend_angle, weld_type, note FROM drawing_features WHERE order_id = $1 ORDER BY id',
+    orderId,
+  );
+  for (const f of ofs) {
+    const k = f.mark_no.trim().toUpperCase();
+    orderFeat.set(k, [...(orderFeat.get(k) ?? []), { kind: f.kind, count: f.count, positions: f.positions, diaMm: f.dia_mm === null ? null : Number(f.dia_mm), bendAngle: f.bend_angle === null ? null : Number(f.bend_angle), weldType: f.weld_type, note: f.note }]);
+  }
   const subs = await tx.sectionSubstitution.findMany({ where: { OR: [{ orderId: null }, { orderId }] } });
   const out = new Map<string, MarkInfo>();
   for (const p of parts) {
-    const d = p.drawingNo ? dwg.get(p.drawingNo) : undefined;
+    const d = p.drawingNo ? dwg.get(drawingKey(p.drawingNo)) : undefined;
     // A mark used for two pieces of one drawing (R03 = 385 mm bracket + 75 mm flat) keeps its features as "<mark>-<length>"
     // (PD_FEATURES_1312, Puja 13-12-2026); the plain mark otherwise.
-    const fs = d ? (featBy.get(`${d.id}|${p.mark}-${p.lengthMm}`) ?? featBy.get(`${d.id}|${p.mark}`) ?? []) : [];
-    const ms = stepsFromFeatures(p.sectionKey, !!d, fs);
+    // Library drawing features first, then the order's own (drawing read without a library row).
+    const lib = d ? (featBy.get(`${d.id}|${p.mark}-${p.lengthMm}`) ?? featBy.get(`${d.id}|${p.mark}`) ?? []) : [];
+    const fs = lib.length ? lib : (orderFeat.get(`${p.mark}-${p.lengthMm}`) ?? orderFeat.get(p.mark) ?? []);
+    const ms = stepsFromFeatures(p.sectionKey, !!d || fs.length > 0, fs);
     let hold = ms.hold;
     // Section check: a drawing line of this mark must have the BOM section, or an approved substitution to it.
     // (Clients reuse one mark code for different pieces, so any line of the mark may match.)

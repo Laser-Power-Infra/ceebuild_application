@@ -73,7 +73,7 @@ export async function runPdFeatures1312(ctx: JobCtx): Promise<JobReport> {
   const all = await prisma.order.findMany({ select: { id: true, poNumber: true, docketNo: true } });
   const orders = all.filter((o) => poKeys.includes(poNoKey(o.poNumber)));
   const log = (tx: PrismaNS.TransactionClient | typeof prisma, tableName: string, recordId: number, fieldName: string, oldValue: string | null, newValue: unknown) =>
-    tx.editLog.create({ data: { tableName, recordId, fieldName, oldValue, newValue: (typeof newValue === 'string' ? newValue : JSON.stringify(newValue)).slice(0, 4000), userId: user!.id, userName: user!.name } });
+    tx.editLog.create({ data: { tableName, recordId, fieldName, oldValue, newValue: (typeof newValue === 'string' ? newValue : JSON.stringify(newValue)).slice(0, 4000), userId: user!.id || null, userName: user!.name } });
 
   const fileRows: Row[] = [];
   const markRows: Row[] = [];

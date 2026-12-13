@@ -648,6 +648,9 @@ export async function releaseCapture(id: number, replaceBom: boolean, user: Auth
       );
       saleLines = tagged.lines;
       await tx.bomPiece.createMany({ data: tagged.pieces.map((p) => ({ ...p, raw: json(p.raw) })) });
+      // Rule 249: holes / bends / welds of the validated read -> drawing_features (job card route).
+      const { saveCaptureFeatures } = await import('./captureFeatures');
+      await saveCaptureFeatures(tx, { orderId, drawingNo: clientDrawingNo, lines: bom.lines, user: { id: user.id || null, name: user.name }, source: `drawing capture #${id} ${r.fileName}`.slice(0, 120) });
       // Rule 228: decisions of the previous BOM carried over + scope check against the PO's BOQ (amber, never a block);
       // then the flags (a removed row never makes a mark-length clash).
       await afterBomRead(tx, up.id, user);

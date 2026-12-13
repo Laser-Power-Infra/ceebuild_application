@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Drawing read -> holes / bends / welds in every job card, by AI (rule 249 part 2, 13-12-2026, Puja)
+- The AI drawing read now gives each mark's shop operations as data (`shopOps`: slot / notch / bend / weld with sizes, angle, position; one read, Gemini, cached by file hash) next to the holes. When the BOM is made from the read (auto draft upload and Satya's release) the holes + operations are saved in drawing_features (source DRAWING; unclear / low-confidence = To confirm) – on the approved library row of the drawing, else on the order (`drawing_features.order_id`, migration `20261221090000_drawing_features_order`, applied 13-12-2026). Files: `src/lib/drawingCapture/capture.ts`, `src/lib/drawingCapture/featuresFromCapture.ts`, `src/modules/drawingCapture/server/captureFeatures.ts`, `autoRead.ts`, `service.ts`.
+- Job-card route: drawing no. by `lineApprovedNo` (same logic as the rest of the app) and matched by drawing key; features = approved drawing, else the order's own read (`markInfos`).
+- A second drawing of the order merges into the earlier auto draft BOM (marks it does not have are carried over, raw.mergedFrom) – never replaced.
+- Daily `part-drawings-auto` also reads the part drawings uploaded on live orders (PD_FEATURES_1312, Gemini, once per file) and puts their stages on the open card lines.
+- How to test: upload an order drawing with holes / bends → Drawings › capture → the order's drawing features + the card route show Punching / Bending; a second drawing keeps the first drawing's marks in the new draft BOM.
+
 ### Holes / bends / welds into the job cards – PD_FEATURES_1312, no plain part drawing (rule 249, 13-12-2026, Puja)
 - Lanarsy PO 112 (CEE-000532): its 110 card lines were "cutting only" because no drawing features existed (the EPC-PD-2023-HT sheets are not on file; the uploaded PD-L1 part drawings had the holes but were never read into the app).
 - New Maintenance job PD_FEATURES_1312 (input `po=…; reopen=1; kgm=<BOM line id>`): reads the part drawings uploaded on the order (one read per file hash; our own generated PDF read from its text layer, no AI cost), saves holes / slots / bends / welds per mark on the approved drawing (source Reference, To confirm), adds the stages to open card lines + card operations, reopens closed lines whose cut pieces still need holes / bends, sets a typed kg/m to the section master. Undo restores everything.

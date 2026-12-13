@@ -66,8 +66,24 @@ export interface CapturedMember {
   holes?: CapturedHole[] | null;
   /** Shop operations shown for the part: notch / cope, bend, weld (with size), cleat, slot, stamping … */
   ops?: string[] | null;
+  /** The same operations as data, read by the AI (rule 249). */
+  shopOps?: CapturedShopOp[] | null;
   /** Assembly / structure the member belongs to (e.g. "Four-pole structure"). */
   assembly?: string | null;
+}
+
+/** One shop operation of a part as read by the AI (rule 249, Puja 13-12-2026). */
+export interface CapturedShopOp {
+  kind: 'SLOT' | 'NOTCH' | 'BEND' | 'WELD';
+  positionMm: number | null;
+  sizeMm: number | null;
+  lengthMm: number | null;
+  count: number | null;
+  angleDeg: number | null;
+  weldType: string | null;
+  face: string | null;
+  note: string | null;
+  sure: boolean;
 }
 
 export interface CapturedHole {
@@ -143,6 +159,7 @@ export interface DraftBomLine {
   /** Holes / operations read from the drawing for the part drawing (AI take-off); optional. */
   holes?: CapturedHole[] | null;
   ops?: string[] | null;
+  shopOps?: CapturedShopOp[] | null;
 }
 
 export interface DraftBom {

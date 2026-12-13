@@ -75,7 +75,22 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'drawing-followups': async () => (await import('@/modules/drawingmap/server/drawingFollowups')).runDrawingFollowups(BY),
   // Backlog 1.9 (Puja 08/09-12-2026): daily safety net of the automatic part drawings – every order with RM ordered /
   // received / allocated / in stock, same run as the triggers (PART_DRAWINGS_1012 rules, standard holes off, no AI).
-  'part-drawings-auto': async () => (await import('@/modules/drawingmap/server/autoPartDrawings')).runAutoPartDrawingsDaily(),
+  // Rule 249 (Puja 13-12-2026): then the part drawings uploaded on live orders are read once (Gemini, cached by file hash)
+  // into drawing features and the open card lines of those marks get punching / bending / welding (PD_FEATURES_1312).
+  'part-drawings-auto': async () => {
+    const drawings = await (await import('@/modules/drawingmap/server/autoPartDrawings')).runAutoPartDrawingsDaily();
+    const features = await (async () => {
+      const { prisma } = await import('@/lib/prisma');
+      const { N8N_USER } = await import('@/lib/n8n');
+      const rows = await prisma.drawingFile.findMany({ where: { kind: 'PRODUCTION', source: 'UPLOAD', status: 'CURRENT', marks: { not: null }, order: { cancelStatus: null } }, select: { order: { select: { poNumber: true } } }, distinct: ['orderId'] });
+      const pos = rows.map((r) => r.order?.poNumber).filter((x): x is string => !!x);
+      if (!pos.length) return { orders: 0 };
+      const { runPdFeatures1312 } = await import('@/modules/maintenance/server/jobPdFeatures1312');
+      const rep = await runPdFeatures1312({ apply: true, user: { id: N8N_USER.id, name: `${BY} – PD_FEATURES` }, files: {}, input: { po: pos.join('|') } });
+      return { orders: pos.length, summary: rep.Summary };
+    })().catch((e) => ({ error: String(e) }));
+    return { drawings, features };
+  },
   'jw-bill-legacy': async () => {
     const { N8N_USER } = await import('@/lib/n8n');
     const u = { ...N8N_USER, username: 'scheduler', name: BY };

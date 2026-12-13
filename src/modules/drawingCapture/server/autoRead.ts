@@ -471,6 +471,14 @@ export async function draftUploadFromCapture(cap: NonNullable<Awaited<ReturnType
   const clientDrawingNo = hdr?.value && (hdr.confidence ?? 0) >= LOW_CONFIDENCE ? String(hdr.value).trim().slice(0, 150) : null;
   let saleLines: SaleLine[] = [];
   const low = bom.lines.filter((l) => l.confidence < LOW_CONFIDENCE).length;
+  // Rule 249 (Puja 13-12-2026): a second drawing of the order MERGES into the earlier auto draft – the earlier draft's
+  // lines of marks this reading does not have are carried into the new version (never dropped).
+  const prev = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, source: true, status: true, columnMap: true } });
+  const prevCap = (prev?.columnMap as Record<string, unknown> | null)?.captureId;
+  const carry =
+    prev && prev.source === DRAWING_READ_SOURCE && prev.status === 'DRAFT' && prevCap !== cap.id
+      ? (await prisma.bomPiece.findMany({ where: { uploadId: prev.id }, orderBy: { rowNo: 'asc' } })).filter((p) => !bom.lines.some((l) => l.mark.toUpperCase() === String(p.markNo ?? '').toUpperCase()))
+      : [];
   const up = await prisma.$transaction(
     async (tx) => {
       const u = await tx.bomUpload.create({
@@ -479,7 +487,7 @@ export async function draftUploadFromCapture(cap: NonNullable<Awaited<ReturnType
           fileName: `Drawing read – ${cap.fileName}`.slice(0, 255),
           sheetName: null,
           columnMap: { source: DRAWING_READ_SOURCE, captureId: cap.id, rule: AUTO_READ_RULE } as Prisma.InputJsonValue,
-          rowCount: bom.lines.length,
+          rowCount: bom.lines.length + carry.length,
           status: 'DRAFT',
           source: DRAWING_READ_SOURCE,
           uploadedById: user.id || null,
@@ -516,6 +524,29 @@ export async function draftUploadFromCapture(cap: NonNullable<Awaited<ReturnType
       );
       saleLines = tagged.lines;
       await tx.bomPiece.createMany({ data: tagged.pieces.map((p) => ({ ...p, raw: p.raw as Prisma.InputJsonValue })) });
+      if (carry.length)
+        await tx.bomPiece.createMany({
+          data: carry.map((p, i) => ({
+            uploadId: u.id,
+            orderId,
+            rowNo: bom.lines.length + i + 1,
+            markNo: p.markNo,
+            description: p.description,
+            section: p.section,
+            sectionKey: p.sectionKey,
+            lengthMm: p.lengthMm,
+            qtyPerSet: p.qtyPerSet,
+            sets: p.sets,
+            totalQty: p.totalQty,
+            kgPerM: p.kgPerM,
+            unitWtKg: p.unitWtKg,
+            totalWtKg: p.totalWtKg,
+            raw: { ...((p.raw ?? {}) as Record<string, unknown>), mergedFrom: `BOM #${prev!.id} (earlier drawing)` } as Prisma.InputJsonValue,
+          })),
+        });
+      // Rule 249: the holes / bends / welds the same AI read gave per mark -> drawing_features (job card route).
+      const { saveCaptureFeatures } = await import('./captureFeatures');
+      await saveCaptureFeatures(tx, { orderId, drawingNo: clientDrawingNo, lines: bom.lines, user: { id: user.id || null, name: user.name }, source: `drawing read #${cap.id} ${cap.fileName}`.slice(0, 120) });
       await afterBomRead(tx, u.id, user);
       await recheckUpload(tx, u.id);
       await tx.drawingCapture.update({ where: { id: cap.id }, data: { bomUploadId: u.id } });
@@ -534,7 +565,7 @@ export async function draftUploadFromCapture(cap: NonNullable<Awaited<ReturnType
     { timeout: 60_000 },
   );
   void afterOrderBomSaved(up.id, orderId, saleLines, user.name);
-  return { id: up.id, rows: bom.lines.length, low };
+  return { id: up.id, rows: bom.lines.length + carry.length, low };
 }
 
 /**
