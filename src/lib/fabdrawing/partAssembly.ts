@@ -146,6 +146,7 @@ export function buildPartModels(bom: DraftBom, base: string, ref: (mark: string)
         if (l.holes.length) ops.push(`Punch / drill holes: ${l.holes.map((h) => `${h.nos} x ${h.diaMm} dia${h.face ? ` ${h.face}` : ''}`).join(', ')}`);
       }
       for (const o of l.ops ?? []) ops.push(o);
+      if (l.qtyPerSet === null) toConfirm.push('Qty per set not read from the drawing – enter it on the BOM');
       return {
         ...(holes !== undefined ? { holes, holesNeverAssumed: true } : {}),
         kind: 'PART' as const,
@@ -156,9 +157,9 @@ export function buildPartModels(bom: DraftBom, base: string, ref: (mark: string)
         item: l.item,
         section: l.section,
         lengthMm: l.lengthMm,
-        qtyPerSet: l.qtyPerSet,
+        qtyPerSet: l.qtyPerSet ?? 0,
         sets: bom.sets,
-        totalQty: l.totalQty,
+        totalQty: l.totalQty ?? 0,
         unitWtKg: l.unitWtKg,
         operations: [...new Set(ops)],
         basis: l.basis,
@@ -182,7 +183,7 @@ export function buildAssemblyModel(bom: DraftBom, base: string, ref: DrawingRef,
     : opts.assemblies?.some((a) => a.joints.length)
       ? opts.assemblies.flatMap((a) => a.joints.map((j) => `${a.name}: ${j}`)).slice(0, 40)
       : ['Joints as per the approved drawing (welded / bolted) – to confirm per mark.'];
-  const fasteners = bom.lines.filter((l) => l.category === 'BOUGHT_OUT' || l.group === 'Latch' || l.group === 'Hardware').map((l) => ({ item: `${l.mark} – ${l.item}`, qtyPerSet: l.qtyPerSet }));
+  const fasteners = bom.lines.filter((l) => l.category === 'BOUGHT_OUT' || l.group === 'Latch' || l.group === 'Hardware').map((l) => ({ item: `${l.mark} – ${l.item}`, qtyPerSet: l.qtyPerSet ?? 0 }));
   if (dtr) fasteners.push({ item: 'Bolts / nuts for M1 / M2 clamp strips – size and qty TO CONFIRM', qtyPerSet: 0 });
   const fitUp = dtr
     ? ['Cut and drill all parts (production drawings).', 'Fabricate gate G1: frame G-1 + KIT-2, then infill bars KIT-3 @ pitch; weld.', 'Weld latch kit L1 to the gate; latch pipe A2 KIT to post A2.', 'Paint: steel primer + two coats synthetic enamel (GTP).', 'Site: erect posts A1 / A2 / A3 in PCC, weld belting B1 / B2 / B3, fix mesh MW with M1 / M2, hang the gate.']
@@ -197,7 +198,7 @@ export function buildAssemblyModel(bom: DraftBom, base: string, ref: DrawingRef,
     template: bom.template,
     sets: bom.sets,
     overall: { lengthMm: d.PLAN_LENGTH ?? null, widthMm: d.PLAN_WIDTH ?? null, heightMm: d.FENCE_HEIGHT ?? null, gateMm: d.GATE_WIDTH ?? null, wallMm: d.WALL_ABOVE_GL ?? null, embedMm: d.EMBED_BELOW_GL ?? null },
-    parts: bom.lines.map((l) => ({ mark: l.mark, member: l.member, item: l.item, section: l.section, lengthMm: l.lengthMm, qtyPerSet: l.qtyPerSet, group: l.group, partDrawingNo: l.category === 'STRUCTURE' ? partDrawingNo(base, l.mark) : null })),
+    parts: bom.lines.map((l) => ({ mark: l.mark, member: l.member, item: l.item, section: l.section, lengthMm: l.lengthMm, qtyPerSet: l.qtyPerSet ?? 0, group: l.group, partDrawingNo: l.category === 'STRUCTURE' ? partDrawingNo(base, l.mark) : null })),
     joints,
     fasteners,
     fitUp,

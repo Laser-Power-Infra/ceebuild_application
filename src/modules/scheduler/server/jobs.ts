@@ -82,8 +82,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const features = await (async () => {
       const { prisma } = await import('@/lib/prisma');
       const { N8N_USER } = await import('@/lib/n8n');
-      const rows = await prisma.drawingFile.findMany({ where: { kind: 'PRODUCTION', source: 'UPLOAD', status: 'CURRENT', marks: { not: null }, order: { cancelStatus: null } }, select: { order: { select: { poNumber: true } } }, distinct: ['orderId'] });
-      const pos = rows.map((r) => r.order?.poNumber).filter((x): x is string => !!x);
+      const rows = await prisma.drawingFile.findMany({ where: { kind: 'PRODUCTION', source: 'UPLOAD', status: 'CURRENT', marks: { not: null }, orderId: { not: null } }, select: { orderId: true }, distinct: ['orderId'] });
+      const live = await prisma.order.findMany({ where: { id: { in: rows.map((r) => r.orderId!) }, cancelStatus: null }, select: { poNumber: true } });
+      const pos = live.map((o) => o.poNumber);
       if (!pos.length) return { orders: 0 };
       const { runPdFeatures1312 } = await import('@/modules/maintenance/server/jobPdFeatures1312');
       const rep = await runPdFeatures1312({ apply: true, user: { id: N8N_USER.id, name: `${BY} – PD_FEATURES` }, files: {}, input: { po: pos.join('|') } });

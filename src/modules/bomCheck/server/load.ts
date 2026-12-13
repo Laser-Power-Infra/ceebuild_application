@@ -104,7 +104,7 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
       members,
       gtp: cap.gtp.map((g) => ({ item: g.item, section: g.section, specification: g.specification, page: g.page ?? null })),
       weightKg: cap.drawingWeightKg?.value ? { value: cap.drawingWeightKg.value, page: cap.drawingWeightKg.page } : null,
-      assembly: draft ? draft.lines.filter((l) => l.category === 'STRUCTURE').map((l) => ({ mark: l.mark, sectionKey: sectionKey(l.section), lengthMm: l.lengthMm, qtyPerSet: l.qtyPerSet })) : null,
+      assembly: draft ? draft.lines.filter((l) => l.category === 'STRUCTURE').map((l) => ({ mark: l.mark, sectionKey: sectionKey(l.section), lengthMm: l.lengthMm, qtyPerSet: l.qtyPerSet ?? 0 })) : null,
       partMarks,
     };
   };

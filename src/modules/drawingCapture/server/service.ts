@@ -470,9 +470,10 @@ export async function updateBomLine(id: number, mark: string, i: Record<string, 
   }
   const uw = line.category === 'BOUGHT_OUT' && line.lengthMm === null ? line.kgPerM : line.kgPerM !== null && line.lengthMm !== null ? (line.kgPerM * line.lengthMm) / 1000 : null;
   line.unitWtKg = uw === null ? null : r3(uw);
-  line.wtPerSetKg = uw === null ? null : r3(uw * line.qtyPerSet);
-  line.totalQty = line.qtyPerSet * bom.sets;
-  line.totalWtKg = uw === null ? null : r3(uw * line.qtyPerSet * bom.sets);
+  const q = line.qtyPerSet;
+  line.wtPerSetKg = uw === null || q === null ? null : r3(uw * q);
+  line.totalQty = q === null ? null : q * bom.sets;
+  line.totalWtKg = uw === null || q === null ? null : r3(uw * q * bom.sets);
   line.confidence = 1;
   line.flags = [...line.flags.filter((f) => !f.startsWith('Low-confidence')), `Corrected by ${user.name}`];
   bom.wtPerSetKg = r3(bom.lines.reduce((a, l) => a + (l.wtPerSetKg ?? 0), 0));
@@ -591,7 +592,7 @@ export async function validateCapture(id: number, remarks: string, user: AuthUse
     const low = DTR_PARAMS.filter((d) => params[d.key] && params[d.key]!.confidence < LOW_CONFIDENCE).map((d) => d.label);
     if (low.length) throw new UserError(`Confirm the low-confidence dimensions first: ${low.join(', ')}.`);
   }
-  const unset = bom.lines.filter((l) => l.category === 'STRUCTURE' && (l.lengthMm === null || l.qtyPerSet <= 0 || !l.section)).map((l) => l.mark);
+  const unset = bom.lines.filter((l) => l.category === 'STRUCTURE' && (l.lengthMm === null || l.qtyPerSet === null || l.qtyPerSet <= 0 || !l.section)).map((l) => l.mark);
   if (unset.length) throw new UserError(`Length / qty / section missing for: ${unset.join(', ')}.`);
   await prisma.$transaction(async (tx) => {
     await tx.drawingCapture.update({ where: { id }, data: { status: 'VALIDATED', validatedByName: user.name, validatedAt: new Date(), validateRemarks: remarks.trim().slice(0, 1000) || null } });

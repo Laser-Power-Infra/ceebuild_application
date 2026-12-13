@@ -137,9 +137,9 @@ export function dtrFencingBom(input: { params: DtrParams; sets: number; sections
       ...l,
       kgPerM: k,
       unitWtKg: uw === null ? null : r3(uw),
-      wtPerSetKg: uw === null ? null : r3(uw * l.qtyPerSet),
-      totalQty: l.qtyPerSet * input.sets,
-      totalWtKg: uw === null ? null : r3(uw * l.qtyPerSet * input.sets),
+      wtPerSetKg: uw === null || l.qtyPerSet === null ? null : r3(uw * l.qtyPerSet),
+      totalQty: l.qtyPerSet === null ? null : l.qtyPerSet * input.sets,
+      totalWtKg: uw === null || l.qtyPerSet === null ? null : r3(uw * l.qtyPerSet * input.sets),
       flags,
     });
   };
