@@ -3900,3 +3900,7 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 
 ### Old selling price column (10-12-2026, Minmoy)
 - Costing & offers (dockets table): new read-only column "Old selling price" after Price = the last price of the same item on an earlier docket (same party item name, else same our item name + size) with its date and docket no. (`src/modules/dockets/server/oldPrice.ts`). Not on the offer page / PDF. Test: CEE-000548 Stay Set Complete shows Rs 3,250/Nos, 26 Aug 2026, CEE-000327. No migration.
+
+## 2026-12-13 – Order Rebuild screen
+- New page Orders › Order Rebuild (`/orders/rebuild`, `src/modules/orders/server/rebuild.ts`): per live order the gaps (no approved drawing, BOM lines without qty / length, no AD, no part drawing, no indent, card lines cutting-only / on hold) and buttons Re-BOM (AI read, cached) · AD drawing · Part drawing · Indent (DRAFT) · Job card (stages from drawing details, no AI) · Run all. Existing services only; every run in edit_logs (ORDER_REBUILD).
+- Test: open /orders/rebuild, pick Lanarsy, run each button, check the result lines.
