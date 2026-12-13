@@ -16,7 +16,7 @@ export async function rebuildRowsAction(onlyProblems: unknown, orderId?: unknown
 export async function rebuildStepAction(orderId: unknown, step: unknown) {
   return write(async (user) => {
     const s = String(step);
-    if (s !== 'ALL' && !REBUILD_STEPS.includes(s as RebuildStep)) throw new UserError('Unknown step.');
-    return runRebuildStep(toId(orderId, 'order'), s as RebuildStep | 'ALL', user);
+    if (s !== 'ALL' && s !== 'BOM_FORCE' && !REBUILD_STEPS.includes(s as RebuildStep)) throw new UserError('Unknown step.');
+    return runRebuildStep(toId(orderId, 'order'), s as RebuildStep | 'ALL' | 'BOM_FORCE', user);
   }, { fallback: 'Could not run the step' });
 }

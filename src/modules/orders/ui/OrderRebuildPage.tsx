@@ -85,6 +85,17 @@ export function OrderRebuildPage({ orderId }: { orderId?: number }) {
                 {busy === `${r.orderId}:${s.key}` ? '…' : s.label}
               </Button>
             ))}
+            {r.bomStatus === 'CORRECT' && (
+              <Button
+                size="sm"
+                variant="outline"
+                title="New DRAFT BOM from the drawings over the ✓ Correct BOM (kept as history) – validate again"
+                disabled={!!busy}
+                onClick={() => window.confirm(`${r.po}: make a new DRAFT BOM from the drawings? The ✓ Correct BOM stays as history and the new one must be validated again.`) && run(r.orderId, 'BOM_FORCE')}
+              >
+                {busy === `${r.orderId}:BOM_FORCE` ? '…' : 'Re-BOM over ✓ Correct'}
+              </Button>
+            )}
             <Button size="sm" disabled={!!busy} onClick={() => run(r.orderId, 'ALL')}>
               {busy === `${r.orderId}:ALL` ? 'Running…' : 'Run all'}
             </Button>

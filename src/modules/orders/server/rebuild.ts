@@ -87,41 +87,63 @@ export async function rebuildRows(opts: { orderId?: number; onlyProblems?: boole
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
 
-/** 1 Re-BOM: the order's drawings read again by AI (cached per file) → DRAFT BOM upload (a ✓ Correct BOM goes to the revision check, never changed). */
-async function reBom(orderId: number, user: AuthUser): Promise<string> {
-  const { rerunCapture } = await import('@/modules/drawingCapture/server/service');
-  const { processArrival } = await import('@/modules/drawingCapture/server/autoRead');
+/** 1 Re-BOM: the order's drawings read by AI (cached per file hash) → new DRAFT BOM version (✓ Correct only with force). */
+async function reBom(orderId: number, user: AuthUser, force = false): Promise<string> {
+  const { readCaptureAgain, autoBuildCapture } = await import('@/modules/drawingCapture/server/service');
+  const { processArrival, draftUploadFromCapture } = await import('@/modules/drawingCapture/server/autoRead');
   const caps = await prisma.drawingCapture.findMany({ where: { orderId, supersededById: null, s3Key: { not: null }, status: { notIn: ['RELEASED', 'SUPERSEDED'] } }, select: { id: true, s3Key: true }, orderBy: { id: 'asc' } });
   const notes: string[] = [];
-  for (const c of caps) {
-    try {
-      await rerunCapture(c.id, user);
-      notes.push(`capture #${c.id} read again`);
-    } catch (e) {
-      notes.push(`capture #${c.id}: ${errText(e)}`);
-    }
-  }
+  // a) Approved files never read on the order: read now (capture made, AI once per file hash).
   const keys = new Set(caps.map((c) => c.s3Key));
   const files = await prisma.drawingFile.findMany({ where: { orderId, kind: { in: ['APPROVED', 'APPROVED_TO_CONFIRM', 'GTP'] }, status: 'CURRENT', source: { not: 'GENERATED' } }, select: { id: true, s3Key: true, fileName: true } });
   for (const f of files) {
     if (keys.has(f.s3Key)) continue;
     const r = await processArrival({ kind: 'DRAWING_FILE', drawingFileId: f.id, why: `Order Rebuild – Re-BOM by ${user.name}` }, { user }).catch((e) => ({ status: 'FAILED', steps: [errText(e)] }));
-    notes.push(`${f.fileName}: ${r.status}${r.steps.length ? ` (${r.steps.join(' · ').slice(0, 200)})` : ''}`);
+    notes.push(`${f.fileName}: read ${r.status}`);
   }
-  if (!notes.length) throw new UserError('No approved drawing on this order to read – upload the approved drawing first.');
+  // b) Every capture of the order: read if not read yet (or AI failed), draft BOM built on it.
+  const all = await prisma.drawingCapture.findMany({ where: { orderId, supersededById: null, s3Key: { not: null }, status: { notIn: ['RELEASED', 'SUPERSEDED'] } }, select: { id: true, status: true, fileName: true }, orderBy: { id: 'asc' } });
+  for (const c of all) {
+    try {
+      if (['UPLOADED', 'AI_FAILED'].includes(c.status)) await readCaptureAgain(c.id, user, { build: true, allowAi: true });
+      else if (c.status === 'CAPTURED') await autoBuildCapture(c.id, user);
+    } catch (e) {
+      notes.push(`${c.fileName}: ${errText(e)}`);
+    }
+  }
+  // c) Re-BOM asked by hand: a new DRAFT BOM version from the drawings (several drawings merge), whatever the earlier
+  // draft's source. A ✓ Correct BOM is replaced only with force (the earlier version stays as history; validate again).
+  const latest = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+  if (latest?.status === 'CORRECT' && !force) {
+    notes.push(`BOM #${latest.id} is ✓ Correct – not replaced. Use "Re-BOM over ✓ Correct" to make a new DRAFT version from the drawings.`);
+    return notes.join('\n');
+  }
+  const ready = await prisma.drawingCapture.findMany({ where: { orderId, supersededById: null, status: { in: ['BOM_DRAFT', 'VALIDATED'] }, bom: { not: Prisma.AnyNull } }, orderBy: { id: 'asc' } });
+  if (!ready.length) throw new UserError(`${notes.length ? `${notes.join('\n')}\n` : ''}No drawing BOM could be made – the approved drawing is not uploaded or could not be read.`);
+  let last: { id: number; rows: number; low: number } | null = null;
+  for (const cap of ready) last = await draftUploadFromCapture(cap, user);
+  notes.push(`New DRAFT BOM #${last!.id}: ${last!.rows} line(s) from ${ready.length} drawing(s), ${last!.low} low-confidence – check and validate${latest?.status === 'CORRECT' ? ` (earlier ✓ Correct BOM #${latest.id} kept as history)` : ''}`);
   return notes.join('\n');
 }
 
 async function adDrawings(orderId: number, user: AuthUser): Promise<string> {
   const { generateAssemblyDrawings } = await import('@/modules/assembly/server/service');
   const r = await generateAssemblyDrawings(orderId, user, { drawn: 'missing' });
-  return `${r.drawings.length} AD drawing(s) made${r.problems.length ? ` · ${r.problems.slice(0, 5).join(' · ')}` : ''}`;
+  const txt = (p: unknown) => (typeof p === 'string' ? p : p && typeof p === 'object' ? String((p as Record<string, unknown>).message ?? (p as Record<string, unknown>).text ?? (p as Record<string, unknown>).reason ?? JSON.stringify(p)) : String(p));
+  return `${r.drawings.length} AD drawing(s) made${r.problems.length ? `\n${r.problems.slice(0, 8).map(txt).join('\n')}` : ''}`;
 }
 
+/** 3 Part drawings: missing marks made, then plain sheets (no holes) re-made with the holes / bends / welds read from the approved sheet. */
 async function partDrawings(orderId: number, user: AuthUser): Promise<string> {
   const { generateMissingPartDrawings } = await import('@/modules/drawingmap/server/autoDrawings');
   const r = await generateMissingPartDrawings(orderId, user);
-  return `${r.generated} part drawing(s) made${r.note ? ` · ${r.note}` : ''}`;
+  const notes = [`${r.generated} new part drawing(s) made${r.note ? ` · ${r.note}` : ''}`];
+  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } });
+  const { runHolesCapture1012 } = await import('@/modules/maintenance/server/jobHolesCapture1012');
+  const rep = await runHolesCapture1012({ apply: true, user: { id: user.id, name: `${user.name} – Order Rebuild` }, files: {}, input: { po: o!.poNumber } });
+  const s = rep.Summary as unknown;
+  if (Array.isArray(s)) notes.push(...s.filter((x) => /re-made|holes|AI|marks|sheet/i.test(Object.values(x as Record<string, unknown>).join(' '))).map((x) => Object.values(x as Record<string, unknown>).join(': ')));
+  return notes.join('\n');
 }
 
 async function indent(orderId: number, user: AuthUser): Promise<string> {
@@ -141,10 +163,15 @@ async function jobCard(orderId: number, user: AuthUser): Promise<string> {
   return Array.isArray(s) ? s.map((r) => Object.values(r as Record<string, unknown>).join(': ')).join('\n') : JSON.stringify(s).slice(0, 600);
 }
 
-const RUN: Record<RebuildStep, (id: number, u: AuthUser) => Promise<string>> = { BOM: reBom, AD: adDrawings, PD: partDrawings, INDENT: indent, JOB: jobCard };
+const RUN: Record<RebuildStep, (id: number, u: AuthUser) => Promise<string>> = { BOM: (id, u) => reBom(id, u), AD: adDrawings, PD: partDrawings, INDENT: indent, JOB: jobCard };
 export const STEP_LABEL: Record<RebuildStep, string> = { BOM: 'Re-BOM (AI)', AD: 'AD drawing', PD: 'Part drawing', INDENT: 'Indent', JOB: 'Job card' };
 
-export async function runRebuildStep(orderId: number, step: RebuildStep | 'ALL', user: AuthUser): Promise<{ step: string; ok: boolean; note: string }[]> {
+export async function runRebuildStep(orderId: number, step: RebuildStep | 'ALL' | 'BOM_FORCE', user: AuthUser): Promise<{ step: string; ok: boolean; note: string }[]> {
+  if (step === 'BOM_FORCE') {
+    const one = await reBom(orderId, user, true).then((note) => ({ step: 'Re-BOM over ✓ Correct', ok: true, note }), (e) => ({ step: 'Re-BOM over ✓ Correct', ok: false, note: errText(e) }));
+    await prisma.editLog.create({ data: { tableName: 'orders', recordId: orderId, fieldName: 'ORDER_REBUILD', oldValue: step, newValue: JSON.stringify([one]).slice(0, 4000), userId: user.id || null, userName: user.name } }).catch(() => null);
+    return [one];
+  }
   const steps = step === 'ALL' ? REBUILD_STEPS : [step];
   const out: { step: string; ok: boolean; note: string }[] = [];
   for (const s of steps) {
@@ -152,7 +179,7 @@ export async function runRebuildStep(orderId: number, step: RebuildStep | 'ALL',
     try {
       out.push({ step: STEP_LABEL[s], ok: true, note: await RUN[s](orderId, user) });
     } catch (e) {
-      out.push({ step: STEP_LABEL[s], ok: false, note: errText(e) });
+      out.push({ step: STEP_LABEL[s], ok: false, note: errText(e) }); if (process.env.REBUILD_DEBUG) console.error(e);
     }
   }
   await prisma.editLog.create({ data: { tableName: 'orders', recordId: orderId, fieldName: 'ORDER_REBUILD', oldValue: step, newValue: JSON.stringify(out).slice(0, 4000), userId: user.id || null, userName: user.name } }).catch(() => null);

@@ -27,6 +27,9 @@ export async function saveCaptureFeatures(
   if (!master) {
     const col = (await tx.$queryRawUnsafe<{ n: number }[]>("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'drawing_features' AND column_name = 'order_id'"))[0]?.n > 0;
     if (!col) return { saved: 0, marks: 0, target: 'not saved – migration 20261221090000_drawing_features_order pending' };
+    // The link check must accept an order link (migration 20261222090000) – else the insert would abort the BOM.
+    const chk = (await tx.$queryRawUnsafe<{ d: string }[]>("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = 'drawing_features_link_chk'"))[0]?.d ?? '';
+    if (chk && !chk.includes('order_id')) return { saved: 0, marks: 0, target: 'not saved – migration 20261222090000_drawing_features_order_link pending' };
   }
   for (const l of o.lines) {
     if (!l.mark || l.category === 'BOUGHT_OUT') continue;
@@ -42,6 +45,7 @@ export async function saveCaptureFeatures(
       const made = await tx.drawingFeature.create({
         data: {
           drawingId: master?.id ?? null,
+          orderId: master ? null : o.orderId,
           markNo: key,
           kind: f.kind,
           positions: f.positionsMm.length ? f.positionsMm.join(', ') : null,
@@ -60,7 +64,6 @@ export async function saveCaptureFeatures(
         },
         select: { id: true },
       });
-      if (!master) await tx.$executeRawUnsafe('UPDATE drawing_features SET order_id = $1 WHERE id = $2', o.orderId, made.id);
       await tx.editLog.create({ data: { tableName: 'drawing_features', recordId: made.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ rule: 249, order: o.orderId, drawing: master?.drawingNo ?? o.drawingNo, mark: key, ...f }).slice(0, 4000), userId: o.user.id, userName: o.user.name } });
       saved++;
     }
