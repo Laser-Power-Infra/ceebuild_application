@@ -1,5 +1,5 @@
 import 'server-only';
-import { fileDbConfigured, fileDbKeys, fileDbPut, fileDbStats } from '@/lib/fileDb';
+import { fileDbConfigured, fileDbDown, fileDbKeys, fileDbPut, fileDbStats } from '@/lib/fileDb';
 import { getS3Object, listS3Keys } from '@/lib/s3';
 
 /**
@@ -11,7 +11,12 @@ import { getS3Object, listS3Keys } from '@/lib/s3';
 export async function runNeonMove(limit = 300): Promise<{ moved: number; already: number; failed: string[]; left: number; minioFiles: number; neon: { files: number; mb: number }; note?: string }> {
   const empty = { moved: 0, already: 0, failed: [] as string[], left: 0, minioFiles: 0, neon: { files: 0, mb: 0 } };
   if (!fileDbConfigured) return { ...empty, note: 'FILE_DB_URL is not set on the server.' };
-  const have = await fileDbKeys();
+  if (fileDbDown()) return { ...empty, note: 'Neon not reachable from the server – skipped this run (files are read from MinIO meanwhile).' };
+  const have = await fileDbKeys().catch((e) => {
+    if (fileDbDown()) return null;
+    throw e;
+  });
+  if (!have) return { ...empty, note: 'Neon not reachable from the server – skipped this run (files are read from MinIO meanwhile).' };
   let moved = 0;
   let already = 0;
   let left = 0;

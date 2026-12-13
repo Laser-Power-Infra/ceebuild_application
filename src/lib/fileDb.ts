@@ -1,5 +1,10 @@
 import 'server-only';
+import dns from 'node:dns';
 import { Pool } from 'pg';
+
+// 13-12-2026 (server logs "Neon not reachable" ETIMEDOUT / ENETUNREACH): Neon is in us-east-2 – connect + TLS from the
+// factory link can take over 5 s, and an IPv6 address the container cannot route gives ENETUNREACH. IPv4 first, 20 s.
+dns.setDefaultResultOrder('ipv4first');
 
 /**
  * File store on Neon Postgres (Minmoy 08-12-2026: "use Neon instead of S3 / MinIO"). One table `app_files`
@@ -7,6 +12,8 @@ import { Pool } from 'pg';
  */
 const url = process.env.FILE_DB_URL;
 export const fileDbConfigured = !!url;
+/** Neon marked down (after a failed connect) – callers skip it quietly until the retry time. */
+export const fileDbDown = () => Date.now() < downUntil;
 
 let pool: Pool | null = null;
 let ready: Promise<void> | null = null;
@@ -14,7 +21,7 @@ let ready: Promise<void> | null = null;
 function db(): Pool {
   if (!url) throw new Error('FILE_DB_URL is not set.');
   if (!pool) {
-    pool = new Pool({ connectionString: url, ssl: { rejectUnauthorized: false }, max: 4, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 5_000 });
+    pool = new Pool({ connectionString: url, ssl: { rejectUnauthorized: false }, max: 4, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 20_000, keepAlive: true });
     pool.on('error', () => undefined);
   }
   return pool;

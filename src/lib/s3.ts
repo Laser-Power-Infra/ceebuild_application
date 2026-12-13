@@ -1,7 +1,7 @@
 import 'server-only';
 import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { driveConfigured, driveGet, drivePut } from '@/lib/driveStore';
-import { fileDbConfigured, fileDbGet, fileDbPut } from '@/lib/fileDb';
+import { fileDbConfigured, fileDbDown, fileDbGet, fileDbPut } from '@/lib/fileDb';
 
 // The app's file store. Credentials come from the environment only (no fallback secrets).
 //
@@ -98,7 +98,7 @@ async function s3Get(key: string): Promise<{ body: Uint8Array; contentType: stri
 export async function getObject(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
   if (useNeon) {
     // Neon unreachable = look in Drive / MinIO (a fallback write may have put the file there), never a hard failure.
-    const f = await fileDbGet(key).catch((e) => (console.error('[file store] Neon read failed:', key, (e as Error)?.message), null));
+    const f = fileDbDown() ? null : await fileDbGet(key).catch((e) => (fileDbDown() ? null : (console.error('[file store] Neon read failed:', key, (e as Error)?.message), null)));
     if (f) return f;
     // Files moved to Google Drive before Neon (Puja 06-12-2026) are still read from Drive (Minmoy 08-12-2026: docs not opening).
     if (driveConfigured) {

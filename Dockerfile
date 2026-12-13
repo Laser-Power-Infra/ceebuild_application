@@ -24,7 +24,7 @@ RUN npx prisma generate
 # Build (produces .next/standalone with output: 'standalone')
 ENV NEXT_TELEMETRY_DISABLED=1
 # The type check needs more than Node's default ~2 GB heap now (server build died: heap out of memory).
-ENV NODE_OPTIONS=--max-old-space-size=8192
+ENV NODE_OPTIONS="--max-old-space-size=8192 --dns-result-order=ipv4first"
 RUN npm run build
 
 # =============================================================
