@@ -1676,6 +1676,8 @@ model DrawingFeature {
   itemBomId     Int?     @map("item_bom_id")
   itemBom       ItemBom? @relation(fields: [itemBomId], references: [id], onDelete: Cascade)
   drawingId     Int?     @map("drawing_id")
+  // Order whose own drawing the features were read from when the drawing has no library row (rule 249).
+  orderId       Int?     @map("order_id")
   markNo        String   @map("mark_no")
   // HOLE | SLOT | BEND | WELD | NOTCH
   kind          String
