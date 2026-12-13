@@ -217,7 +217,8 @@ export function holesRemakeDecision(f: HolesRemakeFacts): HolesDecision {
   const out = (action: HolesAction, reason: string): HolesDecision => ({ action, reason, data: null, features: null, added: NONE });
   const s = f.sheet;
   if (!s) return out('SKIP', 'no per-mark sheet (combined drawing only, or an uploaded sheet) – PER_MARK_DRAWINGS_1012 makes it');
-  if (!s.perMark) return out('SKIP', `${s.drawingNo} r${s.revision} is a page of a multi-mark batch – not a per-mark sheet`);
+  // Rule 249 (Puja 13-12-2026): a page of a multi-mark batch is remade too – as the mark's own per-mark sheet (the batch
+  // file stays for its other marks).
   if (f.openRequests > 0) return out('SKIP', 'change request / client query open on the mark – resolve it first');
   const base = f.validation?.data ?? s.data;
   const c = f.captured;

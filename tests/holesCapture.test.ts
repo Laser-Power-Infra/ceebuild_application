@@ -138,7 +138,8 @@ test('no new revision: nothing captured, holes already there, not a per-mark she
   // Holes validated by Satya (different from the sheet's capture): never replaced.
   assert.equal(holesRemakeDecision(facts({ validation: { status: 'VALIDATED', data: { ...geo, holes: [{ diaMm: 22, positionMm: 60 }] } } })).action, 'KEEP');
   assert.equal(holesRemakeDecision(facts({ sheet: null })).action, 'SKIP');
-  assert.equal(holesRemakeDecision(facts({ sheet: { ...facts().sheet!, perMark: false } })).action, 'SKIP');
+  // Rule 249: a page of a multi-mark batch is remade too (as the mark's own per-mark sheet).
+  assert.equal(holesRemakeDecision(facts({ sheet: { ...facts().sheet!, perMark: false } })).action, 'REMAKE');
   assert.equal(holesRemakeDecision(facts({ openRequests: 1 })).action, 'SKIP');
   // Holes on the sheet but no slots: a captured slot alone makes a new revision; a sheet with its own slots keeps them.
   const slot = capturedGeometry([hole({ kind: 'SLOT', positionsMm: [300], weldLength: 40 })]);

@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Holes captured → a page of a multi-mark batch gets its own per-mark sheet (rule 249 part 3, 13-12-2026, Puja)
+- The holes re-make (HOLES_CAPTURE_1012 / holesRemakeForOrder) used to skip a mark whose current part drawing is a page of a multi-mark batch. Now that mark gets its own per-mark sheet "<batch no.>/P-<mark>" with the captured holes / bends (waits for Satya's validation); the batch file is not superseded, its other marks keep their pages.
+- Files: `src/lib/drawingmap/holesCapture.ts`, `src/modules/drawingmap/server/holesRemake.ts`, `tests/holesCapture.test.ts`.
+
 ### Drawing read -> holes / bends / welds in every job card, by AI (rule 249 part 2, 13-12-2026, Puja)
 - The AI drawing read now gives each mark's shop operations as data (`shopOps`: slot / notch / bend / weld with sizes, angle, position; one read, Gemini, cached by file hash) next to the holes. When the BOM is made from the read (auto draft upload and Satya's release) the holes + operations are saved in drawing_features (source DRAWING; unclear / low-confidence = To confirm) – on the approved library row of the drawing, else on the order (`drawing_features.order_id`, migration `20261221090000_drawing_features_order`, applied 13-12-2026). Files: `src/lib/drawingCapture/capture.ts`, `src/lib/drawingCapture/featuresFromCapture.ts`, `src/modules/drawingCapture/server/captureFeatures.ts`, `autoRead.ts`, `service.ts`.
 - Job-card route: drawing no. by `lineApprovedNo` (same logic as the rest of the app) and matched by drawing key; features = approved drawing, else the order's own read (`markInfos`).

@@ -107,6 +107,7 @@ export async function holesRemakeForOrder(orderId: number, user: HolesUser, opts
   interface Plan {
     mk: string;
     pm: string;
+    perMark: boolean;
     cur: CurrentDrawing;
     f: NonNullable<ReturnType<typeof files.get>>;
     stored: NonNullable<ReturnType<typeof storedPartModel>>;
@@ -168,7 +169,7 @@ export async function holesRemakeForOrder(orderId: number, user: HolesUser, opts
     if (d.action === 'SKIP') res.skip++;
     if (d.action === 'REMAKE') {
       res.remake.push(mk);
-      plans.push({ mk, pm, cur, f, stored, d, from, out });
+      plans.push({ mk, pm, perMark, cur, f, stored, d, from, out });
     }
   }
   if (!plans.length || !opts.apply) {
@@ -193,10 +194,14 @@ export async function holesRemakeForOrder(orderId: number, user: HolesUser, opts
     });
   for (const p of plans) {
     try {
-      const revision = nextCopyRevision(ownRevs.filter((x) => drawingKey(x.drawingNo) === drawingKey(p.f.drawingNo)).map((x) => x.revision));
-      const model = remadeModel(p.stored, { data: p.d.data!, features: p.d.features, ref: { drawingNo: p.f.drawingNo, rev: revision, status: 'DRAFT' }, date: today, preparedBy: user.name, from: p.from });
+      // A page of a multi-mark batch (rule 249): the mark gets its own per-mark sheet "<batch no.>/P-<mark>"; the batch file
+      // is not superseded (its other marks keep their pages) – the newer own sheet is the mark's current drawing.
+      const batch = !p.perMark;
+      const dno = batch ? `${p.f.drawingNo}/P-${p.pm}`.slice(0, 190) : p.f.drawingNo;
+      const revision = nextCopyRevision(ownRevs.filter((x) => drawingKey(x.drawingNo) === drawingKey(dno)).map((x) => x.revision));
+      const model = remadeModel(p.stored, { data: p.d.data!, features: p.d.features, ref: { drawingNo: dno, rev: revision, status: 'DRAFT' }, date: today, preparedBy: user.name, from: p.from });
       const bytes = Buffer.from(await renderGeneratedDrawingPdf(model));
-      const fileName = `${p.f.drawingNo.replace(/\//g, '_')}_Rev${revision}.pdf`;
+      const fileName = `${dno.replace(/\//g, '_')}_Rev${revision}.pdf`;
       const key = await archiveFile(`drawing-files/order-${orderId}`, fileName, bytes, 'application/pdf');
       if (!key) throw new Error('file storage is not configured on the server');
       const prev = `${p.f.drawingNo} r${p.f.revision}`;
@@ -206,18 +211,20 @@ export async function holesRemakeForOrder(orderId: number, user: HolesUser, opts
         async (tx) => {
           const nf = await tx.drawingFile.create({
             data: {
-              kind: 'PRODUCTION', orderId, approvedDrawingId: null, drawingNo: p.f.drawingNo, basisDrawingNo: p.f.basisDrawingNo, revision, sheet: null, marks: p.f.marks, fileName, s3Key: key,
+              kind: 'PRODUCTION', orderId, approvedDrawingId: null, drawingNo: dno, basisDrawingNo: p.f.basisDrawingNo, revision, sheet: null, marks: batch ? [...new Set([p.mk, p.pm])].join(',') : p.f.marks, fileName, s3Key: key,
               mimeType: 'application/pdf', sizeBytes: bytes.length, status: 'CURRENT', source: 'GENERATED', uploadedById: user.id, uploadedByName: user.name,
               meta: JSON.parse(JSON.stringify({ ...keep, pageMarks: [p.pm], pageModels: [model], holesFrom: { job: HOLES_CAPTURE_JOB, previous: p.cur.ref, previousRevision: p.f.revision, from: p.from, added: p.d.added }, supersedes: p.cur.ref })),
             },
           });
-          await log(tx, 'drawing_files', nf.id, 'ALL_FIELDS', 'NONE (New Record)', { kind: 'PRODUCTION', orderId, drawingNo: p.f.drawingNo, revision, marks: p.f.marks, remadeFrom: `${prev} (${p.cur.ref})`, from: p.from, added: p.d.added, job: HOLES_CAPTURE_JOB });
-          await tx.drawingFile.update({ where: { id: p.f.id }, data: { status: 'SUPERSEDED', supersededById: nf.id } });
-          await log(tx, 'drawing_files', p.f.id, 'status', `${p.f.status} (Rev ${p.f.revision})`, `SUPERSEDED by ${p.f.drawingNo} rev ${revision} (file #${nf.id}) – holes captured from the approved sheet (${HOLES_CAPTURE_JOB})`);
+          await log(tx, 'drawing_files', nf.id, 'ALL_FIELDS', 'NONE (New Record)', { kind: 'PRODUCTION', orderId, drawingNo: dno, revision, marks: batch ? p.mk : p.f.marks, remadeFrom: `${prev} (${p.cur.ref})${batch ? ' – page of a multi-mark batch' : ''}`, from: p.from, added: p.d.added, job: HOLES_CAPTURE_JOB });
+          if (!batch) {
+            await tx.drawingFile.update({ where: { id: p.f.id }, data: { status: 'SUPERSEDED', supersededById: nf.id } });
+            await log(tx, 'drawing_files', p.f.id, 'status', `${p.f.status} (Rev ${p.f.revision})`, `SUPERSEDED by ${p.f.drawingNo} rev ${revision} (file #${nf.id}) – holes captured from the approved sheet (${HOLES_CAPTURE_JOB})`);
+          }
           const remarks = holesRemark({ prev, from: p.from, added: p.d.added });
           const nv = await tx.drawingValidation.create({
             data: {
-              orderId, unitKind: 'PART', markNo: p.mk, drawingRef: `DF:${nf.id}`, drawingNo: p.f.drawingNo, revision, approvedDrawingNo: p.f.basisDrawingNo, approvedFileId: null,
+              orderId, unitKind: 'PART', markNo: p.mk, drawingRef: `DF:${nf.id}`, drawingNo: dno, revision, approvedDrawingNo: p.f.basisDrawingNo, approvedFileId: null,
               status: 'PENDING', data: JSON.parse(JSON.stringify(p.d.data)), remarks, validatedById: null, validatedByName: null, validatedAt: null, createdByName: user.name,
             },
           });
@@ -226,8 +233,8 @@ export async function holesRemakeForOrder(orderId: number, user: HolesUser, opts
         },
         { timeout: 60_000, maxWait: 15_000 },
       );
-      ownRevs.push({ drawingNo: p.f.drawingNo, revision });
-      p.out.newSheet = `${p.f.drawingNo} r${revision}`;
+      ownRevs.push({ drawingNo: dno, revision });
+      p.out.newSheet = `${dno} r${revision}`;
       p.out.fileId = fileId;
       res.made.push(p.mk);
     } catch (e) {
