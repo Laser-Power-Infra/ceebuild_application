@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Order BOM checks C2 / C4 / C6 / C7 / C8 / C11 (rule 250, 13-12-2026, Puja)
+- The docket BOM rules that apply after the PO now run on every order BOM (rules only, Costing Master BOM_CHECK tolerances): C2 finish stated on the docket items, C4 lines vs the approved drawing BOM (library lines: mark / section / length / qty, drawing lines with a qty missing in the BOM; a section changed on purpose – remark "section changed / accepted by" – is not a difference), C6 section in the master + kg/m and weight standard, C7 quantity blank / not whole sets, C8 bought-outs of the drawing in the BOM, C11 pieces over the supply length. C1 scope, C3 unit, C10 history and C12 costing stay on the offer.
+- BOM tab › "To validate this BOM": "Order BOM checks (rules)" with PASS / FAIL / n/a and the differences; a confirmed BOM shows the checks that fail now. A failed check counts like an open row – "✓ Correct BOM" for an Admin with a note (logged); section missing / quantity blank are never confirmed.
+- Lanarsy PO 112 (upload #14): C2 / C4 / C7 / C11 pass, C6 fails on 11 lines (row 161 HT-022A 905-50 FL 50X8 typed 2.36 kg/m; ten 0.70 / 0.71-type roundings over KGM_TOL_PCT).
+- Files: `src/lib/bomCheck/orderChecks.ts`, `src/modules/bom/server/orderChecks.ts`, `validation.ts`, `mutations.ts`, `src/modules/bom/ui/BomValidationPanel.tsx`, `tests/orderChecks.test.ts`.
+
 ### Part drawings with holes / bends for every order – daily, by AI (rule 249 part 4, 13-12-2026, Puja: "WO-2 production drawing type for all orders")
 - The per-mark part drawing (views, hole / feature schedule, final view, process stages, part data – the WO-2 layout) now uses every feature read from a drawing: approved sheet (DRAWING), earlier / part drawing (REFERENCE, to confirm), "<mark>-<length>" keys and the order's own read (drawing_features.order_id) – `markContexts` in `src/modules/drawingValidation/server/service.ts`.
 - Daily `part-drawings-auto` now also runs HOLES_CAPTURE_1012 on every live order whose sheets show "holes not captured": the approved sheets are read once by Gemini (cached by file hash, APPROVED_DWG_AI_MAX per run) and those sheets re-made with holes / bends / welds as a new revision waiting for Satya's validation. Nothing invented – an order without its approved sheet stays "holes not captured" (dry run 13-12: BD26Y-00023 has 8 approved files / 144 marks to read; OZ26826-003, N926Y-00023, OZ26D08-001 and Lanarsy PO 112 have no approved sheet in the app).

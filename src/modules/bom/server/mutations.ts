@@ -341,7 +341,10 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser,
         count(*) FILTER (WHERE section_key IS NOT NULL AND length_mm IS NULL AND NOT client_supply AND coalesce(total_qty, 1) <> 0)::int AS nolen
       FROM bom_pieces WHERE upload_id = ${uploadId} AND NOT scope_removed`); // rule 228: a removed row is not checked
     const overrideNote = note.trim().slice(0, 1000);
-    const decision = confirmBomDecision({ open: { rows: flagged, blankQty: blank, blankLength: nolen }, admin: isAdminRole(user.role), note: overrideNote });
+    // Order BOM checks C2 / C4 / C6 / C7 / C8 / C11 (Puja 13-12-2026): a failed check counts like an open row (Admin
+    // override with a note); the hard ones (section missing, quantity blank) are already refused by the flags above.
+    const checksFailed = (await (await import('./orderChecks')).orderBomChecks(uploadId).catch(() => [])).filter((c) => c.status === 'FAIL').length;
+    const decision = confirmBomDecision({ open: { rows: flagged + checksFailed, blankQty: blank, blankLength: nolen }, admin: isAdminRole(user.role), note: overrideNote });
     if (!decision.ok) throw new UserError(decision.error);
     // Flags accepted with a reason are named in the log (the acceptances themselves are logged when made).
     const accepted = await activeAcceptances(tx, upload.orderId);
@@ -356,7 +359,7 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser,
         fieldName: 'status',
         oldValue: 'DRAFT',
         newValue: [
-          decision.override ? `CORRECT (override, ${flagged} flagged: ${overrideNote})` : 'CORRECT',
+          decision.override ? `CORRECT (override, ${flagged} flagged, ${checksFailed} order check(s) failed: ${overrideNote})` : 'CORRECT',
           accepted.length ? `${accepted.length} issue(s) accepted with a reason: ${accepted.map((a) => `${a.detail ?? a.itemKey} – ${a.reason}`).join('; ')}` : '',
         ]
           .filter(Boolean)

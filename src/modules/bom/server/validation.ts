@@ -46,6 +46,8 @@ export interface BomValidationView {
   fractional: { key: string; text: string; rows: ValidationRow[] }[];
   sections: { key: string; label: string; blank: boolean; inMaster: boolean; rows: number; rowNos: number[] }[];
   kgm: (ValidationRow & { sectionKey: string | null; given: number | null; std: number | null; pct: number | null })[];
+  /** Order BOM checks C2 / C4 / C6 / C7 / C8 / C11 (Puja 13-12-2026). */
+  orderChecks: import('@/lib/bomCheck/orderChecks').OrderCheckResult[];
   accepted: { id: number; kind: AcceptKind; kindLabel: string; itemKey: string; detail: string | null; reason: string; by: string | null; at: string; inThisBom: boolean }[];
 }
 
@@ -96,8 +98,10 @@ export async function bomValidation(uploadId: number): Promise<BomValidationView
     ...groups.markLengths.map((g) => `MARK_LENGTH:${g.key}`),
     ...groups.fractional.map((g) => `FRACTIONAL_SETS:${g.key}`),
   ]);
+  const orderChecks = await (await import('./orderChecks')).orderBomChecks(uploadId).catch(() => []);
   return {
     uploadId,
+    orderChecks,
     orderId: up.orderId,
     status: up.status === 'CORRECT' ? 'CORRECT' : 'DRAFT',
     tableReady: await acceptTableReady(prisma),

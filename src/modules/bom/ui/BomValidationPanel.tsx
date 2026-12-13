@@ -47,6 +47,10 @@ export function BomValidationPanel({
   const [showAccepted, setShowAccepted] = useState(false);
   const locked = view.status === 'CORRECT';
   const o = view.open;
+  // Order BOM checks (C2 / C4 / C6 / C7 / C8 / C11): a failed check counts like an open row.
+  const checks = view.orderChecks ?? [];
+  const failed = checks.filter((c) => c.status === 'FAIL');
+  const open = o.rows + failed.length;
   const edit = canFix && !locked;
   const accept = canValidate && !locked && view.tableReady;
   const acceptTitle = !view.tableReady ? `Accepting is not set up yet – an Admin applies migration ${view.migration} in Admin › Maintenance.` : undefined;
@@ -59,11 +63,17 @@ export function BomValidationPanel({
   };
 
   if (locked)
-    return view.accepted.length ? (
+    return view.accepted.length || failed.length ? (
       <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-900">
-        ✓ Correct BOM. {view.accepted.length} issue(s) were accepted with a reason.{' '}
-        <button className="font-semibold underline" onClick={() => setShowAccepted((x) => !x)}>{showAccepted ? 'hide' : 'show'}</button>
-        {showAccepted && <AcceptedList view={view} canWithdraw={false} run={run} />}
+        {view.accepted.length > 0 && (
+          <>
+            ✓ Correct BOM. {view.accepted.length} issue(s) were accepted with a reason.{' '}
+            <button className="font-semibold underline" onClick={() => setShowAccepted((x) => !x)}>{showAccepted ? 'hide' : 'show'}</button>
+            {showAccepted && <AcceptedList view={view} canWithdraw={false} run={run} />}
+          </>
+        )}
+        {/* A confirmed BOM still shows the order checks that fail now (fix through Fix line / a new version). */}
+        {failed.length > 0 && <OrderChecks checks={checks} />}
       </div>
     ) : null;
 
@@ -74,21 +84,22 @@ export function BomValidationPanel({
     <section className="rounded-xl border-2 border-amber-300 bg-amber-50/60 p-4 text-sm" aria-label="To validate this BOM">
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="text-base font-bold text-slate-900">To validate this BOM</h3>
-        {o.rows === 0 ? (
+        {open === 0 ? (
           <span className="font-semibold text-emerald-800">All issues are fixed or accepted – the BOM can be marked ✓ Correct.</span>
         ) : (
           <span className="text-slate-700">
-            <b className="text-rose-700">{o.rows} row(s)</b> need attention. Go step by step: fix the row, or – where allowed – accept it with a reason. Then press ✓ Correct BOM.
+            <b className="text-rose-700">{o.rows} row(s)</b>{failed.length ? <> and <b className="text-rose-700">{failed.length} check(s)</b></> : null} need attention. Go step by step: fix the row, or – where allowed – accept it with a reason. Then press ✓ Correct BOM.
           </span>
         )}
         <div className="flex-1" />
         {canValidate && (
-          <Button size="sm" disabled={o.blankQty > 0 || (o.rows > 0 && !admin)} onClick={onConfirm} title={o.rows > 0 && !admin ? 'Finish the steps below first.' : undefined}>
+          <Button size="sm" disabled={o.blankQty > 0 || (open > 0 && !admin)} onClick={onConfirm} title={open > 0 && !admin ? 'Finish the steps below first.' : undefined}>
             <CheckCircle2 /> Correct BOM
           </Button>
         )}
       </div>
       {!canFix && <p className="mt-1 text-xs text-slate-500">View only: the steps are done by Satya / Office / Admin.</p>}
+      {checks.length > 0 && <OrderChecks checks={checks} />}
 
       <ol className="mt-3 flex flex-col gap-2">
         <Step
@@ -509,5 +520,36 @@ function AcceptModal({ title, items, onClose, onAccept }: { title: string; items
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Order BOM checks C2 / C4 / C6 / C7 / C8 / C11 (rules, Puja 13-12-2026) – status per check, the differences below. */
+function OrderChecks({ checks }: { checks: BomValidationView['orderChecks'] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const tone = (s: string) => (s === 'PASS' ? 'bg-emerald-100 text-emerald-800' : s === 'FAIL' ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600');
+  return (
+    <div className="mt-3 rounded-lg border border-slate-200 bg-white p-2">
+      <div className="text-xs font-semibold text-slate-700">Order BOM checks (rules)</div>
+      <ul className="mt-1 flex flex-col gap-1">
+        {checks.map((c) => (
+          <li key={c.code} className="text-xs">
+            <button type="button" className="flex w-full flex-wrap items-center gap-2 text-left" onClick={() => setOpen(open === c.code ? null : c.code)} disabled={!c.lines.length}>
+              <span className={`rounded px-1.5 py-0.5 font-bold ${tone(c.status)}`}>{c.code} {c.status === 'NA' ? 'n/a' : c.status}</span>
+              <b>{c.title}</b>
+              <span className="text-slate-600">{c.reason}</span>
+              {c.hardFail && <span className="font-bold text-rose-700">must be corrected</span>}
+              {c.lines.length > 0 && <span className="text-slate-500 underline">{open === c.code ? 'hide' : `show ${c.lines.length}`}</span>}
+            </button>
+            {open === c.code && (
+              <ul className="ml-6 mt-1 list-disc text-slate-700">
+                {c.lines.slice(0, 200).map((l, i) => (
+                  <li key={i}>{l}</li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
