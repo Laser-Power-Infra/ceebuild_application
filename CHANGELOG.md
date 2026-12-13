@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Part drawings with holes / bends for every order – daily, by AI (rule 249 part 4, 13-12-2026, Puja: "WO-2 production drawing type for all orders")
+- The per-mark part drawing (views, hole / feature schedule, final view, process stages, part data – the WO-2 layout) now uses every feature read from a drawing: approved sheet (DRAWING), earlier / part drawing (REFERENCE, to confirm), "<mark>-<length>" keys and the order's own read (drawing_features.order_id) – `markContexts` in `src/modules/drawingValidation/server/service.ts`.
+- Daily `part-drawings-auto` now also runs HOLES_CAPTURE_1012 on every live order whose sheets show "holes not captured": the approved sheets are read once by Gemini (cached by file hash, APPROVED_DWG_AI_MAX per run) and those sheets re-made with holes / bends / welds as a new revision waiting for Satya's validation. Nothing invented – an order without its approved sheet stays "holes not captured" (dry run 13-12: BD26Y-00023 has 8 approved files / 144 marks to read; OZ26826-003, N926Y-00023, OZ26D08-001 and Lanarsy PO 112 have no approved sheet in the app).
+
 ### Holes captured → a page of a multi-mark batch gets its own per-mark sheet (rule 249 part 3, 13-12-2026, Puja)
 - The holes re-make (HOLES_CAPTURE_1012 / holesRemakeForOrder) used to skip a mark whose current part drawing is a page of a multi-mark batch. Now that mark gets its own per-mark sheet "<batch no.>/P-<mark>" with the captured holes / bends (waits for Satya's validation); the batch file is not superseded, its other marks keep their pages.
 - Files: `src/lib/drawingmap/holesCapture.ts`, `src/modules/drawingmap/server/holesRemake.ts`, `tests/holesCapture.test.ts`.

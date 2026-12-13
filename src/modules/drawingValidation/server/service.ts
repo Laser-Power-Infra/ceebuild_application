@@ -309,6 +309,10 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
   const drawingIds = [...new Set(mapping.rows.map((r) => r.approved?.drawingId).filter((x): x is number => !!x))];
   const bomIds = [...new Set(mapping.rows.map((r) => r.itemBomId).filter((x): x is number => !!x))];
   const feats: Feature[] = drawingIds.length || bomIds.length ? await prisma.drawingFeature.findMany({ where: { OR: [...(drawingIds.length ? [{ drawingId: { in: drawingIds } }] : []), ...(bomIds.length ? [{ itemBomId: { in: bomIds } }] : [])] }, select: { drawingId: true, itemBomId: true, markNo: true, kind: true, positions: true, diaMm: true, offsetMm: true, count: true, bendAngle: true, source: true, face: true, weldType: true, weldSize: true, weldLength: true, weldPitch: true, note: true, toConfirm: true } }) : [];
+  // Rule 249: features kept on the order (drawing read without a library row, drawing_features.order_id).
+  const hasOrderCol = ((await prisma.$queryRawUnsafe<{ n: number }[]>("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'drawing_features' AND column_name = 'order_id'"))[0]?.n ?? 0) > 0;
+  const orderFeatIds = hasOrderCol ? (await prisma.$queryRawUnsafe<{ id: number }[]>('SELECT id FROM drawing_features WHERE order_id = $1', orderId)).map((r) => r.id) : [];
+  const orderFeats: Feature[] = orderFeatIds.length ? await prisma.drawingFeature.findMany({ where: { id: { in: orderFeatIds } }, select: { drawingId: true, itemBomId: true, markNo: true, kind: true, positions: true, diaMm: true, offsetMm: true, count: true, bendAngle: true, source: true, face: true, weldType: true, weldSize: true, weldLength: true, weldPitch: true, note: true, toConfirm: true } }) : [];
   // HOLES_CAPTURE_1012: features read from the order's approved files without a library row (meta.sheetFeatures).
   const fileFeats = sheetFeaturesByMark(await prisma.drawingFile.findMany({ where: { orderId, status: 'CURRENT', kind: { in: ['APPROVED', TO_CONFIRM_KIND] } }, select: { id: true, meta: true } }));
   const marks = new Map<string, MarkContext>();
@@ -323,11 +327,18 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
     const cur = current.get(`${orderId}|${m}`) ?? null;
     const dmark = norm(row?.approved?.mark ?? m);
     const apprFeats = row?.approved?.drawingId ? feats.filter((f) => f.drawingId === row.approved!.drawingId && norm(f.markNo) === dmark && f.source === 'DRAWING') : [];
-    let ownFeats = feats.filter((f) => norm(f.markNo) === dmark && ((row?.approved?.drawingId && f.drawingId === row.approved.drawingId) || (row?.itemBomId && f.itemBomId === row.itemBomId)));
+    // Rule 249: a mark used for two pieces of one drawing keeps its features as "<mark>-<length>" (that key first); then
+    // the plain mark; library / item-BOM rows first, else the order's own (drawing read without a library row).
+    const lkey = row?.lengthMm ? `${dmark}-${row.lengthMm}` : null;
+    const pick = (key: string) => feats.filter((f) => norm(f.markNo) === key && ((row?.approved?.drawingId && f.drawingId === row.approved.drawingId) || (row?.itemBomId && f.itemBomId === row.itemBomId)));
+    const pickOrder = (key: string) => orderFeats.filter((f) => norm(f.markNo) === key);
+    let ownFeats = (lkey ? pick(lkey) : []).length ? pick(lkey!) : pick(dmark);
+    if (!ownFeats.length) ownFeats = (lkey ? pickOrder(lkey) : []).length ? pickOrder(lkey!) : pickOrder(dmark).length ? pickOrder(dmark) : pickOrder(m);
     // Approved-file features fill only the kinds the mark has no row of (a library / typed value is never overwritten).
     const fromFile = fileFeaturesToAdd(ownFeats, fileFeats.get(m) ?? fileFeats.get(dmark) ?? []);
     if (fromFile.length) ownFeats = [...ownFeats, ...fromFile.map(fileFeatureRow)];
-    const drawn = ownFeats.filter((f) => f.source === 'DRAWING');
+    // Read from a drawing: the approved sheet (DRAWING) or an earlier / part drawing (REFERENCE, always to confirm).
+    const drawn = ownFeats.filter((f) => f.source === 'DRAWING' || f.source === 'REFERENCE');
     const val = lastVals.find((v) => norm(v.markNo) === m && cur && v.drawingRef === cur.ref && v.data);
     // Captured geometry (capture model of the mark / BOM line + its drawing features – approved-sheet features T2 incl.),
     // independent of any validation (per-mark sheets, rule 216).

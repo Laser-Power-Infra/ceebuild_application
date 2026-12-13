@@ -90,7 +90,16 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
       const rep = await runPdFeatures1312({ apply: true, user: { id: N8N_USER.id, name: `${BY} – PD_FEATURES` }, files: {}, input: { po: pos.join('|') } });
       return { orders: pos.length, summary: rep.Summary };
     })().catch((e) => ({ error: String(e) }));
-    return { drawings, features };
+    // Rule 249: the approved sheets of every live order whose per-mark sheets show "holes not captured" are read once
+    // (Gemini, cached by file hash, capped by exec_settings APPROVED_DWG_AI_MAX) and those sheets re-made with the holes /
+    // bends / welds (new revision, waits for Satya's validation) – HOLES_CAPTURE_1012, nothing invented.
+    const holes = await (async () => {
+      const { N8N_USER } = await import('@/lib/n8n');
+      const { runHolesCapture1012 } = await import('@/modules/maintenance/server/jobHolesCapture1012');
+      const rep = await runHolesCapture1012({ apply: true, user: { id: N8N_USER.id, name: `${BY} – HOLES_CAPTURE` }, files: {}, input: {} });
+      return rep.Summary;
+    })().catch((e) => ({ error: String(e) }));
+    return { drawings, features, holes };
   },
   'jw-bill-legacy': async () => {
     const { N8N_USER } = await import('@/lib/n8n');
