@@ -969,7 +969,41 @@ async function readInvoiceDoc(src: File | { key: string; name: string }): Promis
 
 type StagedFile = { key: string; name: string };
 
-export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; date?: string | null; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[]; tcNotReceived: boolean; tcFile: File | null; tcStored?: StagedFile | null; invoiceFile?: File | null; invoiceStored?: StagedFile | null }, user: AuthUser) {
+/** Live orders whose latest BOM has the section (manual entry, WO not picked): the receipt is booked on the first, the lot allocation then spreads the bars by priority. */
+async function orderWithSection(sectionKey: string): Promise<number | null> {
+  const r = await prisma.$queryRaw<{ id: number }[]>(Prisma.sql`SELECT o.id FROM orders o
+    WHERE o.cancel_status IS NULL AND EXISTS (SELECT 1 FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id)
+      AND p.section_key = ${sectionKey} AND NOT p.scope_removed AND NOT p.client_supply)
+    ORDER BY o.id DESC LIMIT 1`);
+  return r[0]?.id ?? null;
+}
+
+/**
+ * Manual purchase entry (user 14-12-2026, "RM inward me manually option"): party, section, length received, pcs and kg
+ * typed by hand – no open PO line needed. One GRN on the picked works order (else a live order whose BOM has the
+ * section); ordered length = length received; the lot allocation then gives the bars to the orders by priority.
+ */
+async function saveManualRows(input: { vendorId: number; sectionKey: string; orderId: number | null; date: string; receiptNo: string; invoiceNo: string | null; vehicleNo: string | null; remarks: string; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[] }, user: AuthUser) {
+  const rows = input.rows.filter((r) => r.pcs > 0 || r.lengthMm > 0);
+  if (!rows.length) throw new UserError('Enter at least one row: length received and pieces.');
+  rows.forEach((r, n) => {
+    if (!Number.isInteger(r.pcs) || r.pcs <= 0) throw new UserError(`Row ${n + 1}: pieces must be a whole number above 0.`);
+    if (!Number.isInteger(r.lengthMm) || r.lengthMm < 100 || r.lengthMm > 20000) throw new UserError(`Row ${n + 1}: length must be 100–20000 mm.`);
+  });
+  const orderId = input.orderId || (await orderWithSection(input.sectionKey));
+  if (!orderId) throw new UserError('No live order has this section in its BOM – pick the works order (WO) the material is for.');
+  const r = await addReceipt(orderId, { receiptNo: input.receiptNo, indentId: null, vendorId: input.vendorId, date: input.date, vehicleNo: input.vehicleNo, invoiceNo: input.invoiceNo, remarks: `${input.remarks} · Manual entry (no PO line)`.slice(0, 1000), lots: rows.map((x) => ({ section: input.sectionKey, orderedLengthMm: x.lengthMm, measuredLengthMm: x.lengthMm, nos: x.pcs, wtKg: x.actualKg ?? null })) }, user, { partDrawings: false });
+  const notes: string[] = r.warning ? [r.warning] : [];
+  try {
+    await generateProductionPlan(orderId, user, 'INCREMENTAL');
+  } catch (e) {
+    notes.push(`Reservation not updated: ${(e as Error).message}`);
+  }
+  await proposeReviews(r.id);
+  return [{ receiptId: r.id, orderId, warning: notes.join(' ') || null }];
+}
+
+export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; date?: string | null; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[]; tcNotReceived: boolean; tcFile: File | null; tcStored?: StagedFile | null; invoiceFile?: File | null; invoiceStored?: StagedFile | null; manual?: { orderId: number | null } | null }, user: AuthUser) {
   if (!input.vendorId) throw new UserError('Pick the party.');
   if (!input.sectionKey) throw new UserError('Pick the section.');
   // Puja 10-12-2026: the TC comes staged (uploaded on its own when picked, the form sends its key) or as a form file.
@@ -981,16 +1015,16 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   // by the factory (back-entry allowed, never future) – no longer the day the entry was made.
   const recvDate = /^\d{4}-\d{2}-\d{2}$/.test(String(input.date ?? '')) ? String(input.date) : ist.slice(0, 10);
   if (recvDate > ist.slice(0, 10)) throw new UserError('The received date cannot be in the future.');
-  const [lines, ns, vendor] = await Promise.all([openPoLines(input.vendorId), getNotifySettings(), prisma.partyMaster.findUnique({ where: { id: input.vendorId }, select: { tolPlusMaxMm: true } })]);
-  if (!lines.some((l) => l.sectionKey === input.sectionKey)) {
+  const [lines, ns, vendor] = await Promise.all([input.manual ? Promise.resolve([] as OpenPoLine[]) : openPoLines(input.vendorId), getNotifySettings(), prisma.partyMaster.findUnique({ where: { id: input.vendorId }, select: { tolPlusMaxMm: true } })]);
+  if (!input.manual && !lines.some((l) => l.sectionKey === input.sectionKey)) {
     const drafts = await draftIndentsFor(input.vendorId, input.sectionKey).catch(() => []);
     if (drafts.length) throw new UserError(`Indent ${drafts.join(', ')} is still a Draft – issue the indent first, then enter the receipt.`);
   }
   const tol = vendor?.tolPlusMaxMm ?? ns.defaultTolPlusMaxMm;
   const { supplyStepMm } = await import('@/modules/rm/server/receiptWeight');
-  const m = mapReceivedRows(input.sectionKey, input.rows, lines, tol, await orderMcRank([...new Set(lines.map((l) => l.orderId))]), await supplyStepMm().catch(() => 0));
+  const m = input.manual ? { rows: [] as InwardRow[], outOfTol: 0, errors: [] as string[] } : mapReceivedRows(input.sectionKey, input.rows, lines, tol, await orderMcRank([...new Set(lines.map((l) => l.orderId))]), await supplyStepMm().catch(() => 0));
   if (m.errors.length) throw new UserError(m.errors.join(' '));
-  if (!m.rows.length) throw new UserError('Enter at least one row: length received and pieces.');
+  if (!input.manual && !m.rows.length) throw new UserError('Enter at least one row: length received and pieces.');
   // Fix 16: each row's weight against its standard weight (MT typed as kg, a truck total typed on every row …).
   const { assertPlausibleWeights } = await import('@/modules/rm/server/receiptWeight');
   await assertPlausibleWeights(input.rows.filter((r) => r.pcs > 0).map((r, n) => ({ label: `Row ${n + 1} (${r.pcs} nos × ${r.lengthMm} mm)`, sectionKey: input.sectionKey, lengthMm: r.lengthMm, nos: r.pcs, wtKg: r.actualKg ?? null })));
@@ -1021,7 +1055,9 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   const { pickRate } = await import('@/lib/costing/calc');
   const wc = weighCheck(input.rows, sm ? Number(sm.kgPerM) : null, pickRate(rates, 'BOM_CHECK', 'KGM_TOL_PCT', ist.slice(0, 10), false)?.value ?? null);
   const remarks = ['Factory purchase entry', `Weight check: ${wc.text}`, doc?.ewayBillNo ? `E-way bill ${doc.ewayBillNo}` : null, doc?.invoiceDate ? `invoice date ${doc.invoiceDate}` : null, doc?.fileKey ? `invoice file ${doc.fileKey}` : null].filter(Boolean).join(' · ');
-  const done = await saveInward({ vendorId: input.vendorId, date: recvDate, receiptNo, invoiceNo: doc?.invoiceNo ?? null, vehicleNo: doc?.vehicleNo ?? null, remarks: remarks.slice(0, 1000), rows: m.rows }, user);
+  const done = input.manual
+    ? await saveManualRows({ vendorId: input.vendorId, sectionKey: input.sectionKey, orderId: input.manual.orderId, date: recvDate, receiptNo, invoiceNo: doc?.invoiceNo ?? null, vehicleNo: doc?.vehicleNo ?? null, remarks: remarks.slice(0, 900), rows: input.rows }, user)
+    : await saveInward({ vendorId: input.vendorId, date: recvDate, receiptNo, invoiceNo: doc?.invoiceNo ?? null, vehicleNo: doc?.vehicleNo ?? null, remarks: remarks.slice(0, 1000), rows: m.rows }, user);
   const notes: string[] = [];
   const tcDocs: number[] = [];
   for (const d of done) {

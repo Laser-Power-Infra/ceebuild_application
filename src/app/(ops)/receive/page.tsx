@@ -77,7 +77,7 @@ type Tab = 'enter' | 'check' | 'tc' | 'history';
  * PO / indent lines in the background and shows the result back (length check, balance, TC pending).
  * Layout rule: one table per tab, never stacked.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string; op?: string; ln?: string; osort?: string; odir?: string; fsec?: string; flen?: string; view?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string; op?: string; ln?: string; osort?: string; odir?: string; fsec?: string; flen?: string; view?: string; manual?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
@@ -192,6 +192,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const checkRows = recent.flatMap((r) => r.lots.map((l) => ({ r, l, st: lengthVsTolerance(l.orderedLengthMm, l.measuredLengthMm, tol) })));
   const badLen = checkRows.filter((x) => x.st !== 'OK').length;
   const back = `/receive?home=purchase&tab=enter${vendorId ? `&vendor=${vendorId}` : ''}`;
+  // Manual entry (user 14-12-2026): party, section, length received, pcs and kg typed by hand – no open PO line needed.
+  const manual = home === 'purchase' && tab === 'enter' && sp.manual === '1' && edit;
+  const [mVendors, mSections, mOrders] = manual
+    ? await Promise.all([
+        (await import('@/modules/stores/server/inward')).rmVendors().catch(() => []),
+        prisma.sectionMaster.findMany({ where: { approved: true }, select: { sectionKey: true, label: true }, orderBy: { label: 'asc' } }).catch(() => []),
+        prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true }, orderBy: { id: 'desc' } }).catch(() => []),
+      ])
+    : [[], [], []];
 
   // User 04-12-2026 "redefine the tabs … simplified": six top tabs, each function once; related screens are sub-tabs.
   const group = home === 'indent' ? 'approve' : home === 'summary' || home === 'people' || home === 'audit' ? 'reports' : home;
@@ -1166,7 +1175,51 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               </label>
             )}
             <button className={btn}>{vendor ? tr(lang, 'Next', 'आगे') : tr(lang, 'Show sections', 'सेक्शन दिखाएँ')}</button>
+            {edit && <Link href={manual ? '/receive?home=purchase&tab=enter' : '/receive?home=purchase&tab=enter&manual=1'} className={btn} style={{ background: manual ? '#475569' : '#b45309', color: '#fff', textDecoration: 'none' }}>{manual ? tr(lang, 'Close manual entry', 'मैनुअल एंट्री बंद') : tr(lang, '+ Manual entry', '+ मैनुअल एंट्री')}</Link>}
           </form>
+          {manual && (
+            <form id="purchase-entry-form" action={savePurchaseEntryForm} className="space-y-3" style={{ marginTop: 12, border: '2px solid #b45309', borderRadius: 10, padding: 12 }}>
+              <input type="hidden" name="_back" value="/receive?home=purchase&tab=enter" />
+              <input type="hidden" name="manual" value="1" />
+              <p className="small" style={{ margin: 0 }}><b>{tr(lang, 'Manual entry', 'मैनुअल एंट्री')}</b> – {tr(lang, 'party, section, length received, pcs and kg typed by hand (no open PO line needed). Ordered length = length received; the app gives the bars to the orders by priority.', 'पार्टी, सेक्शन, लंबाई, पीस और kg हाथ से भरें (PO लाइन ज़रूरी नहीं)।')}</p>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="text-sm">{tr(lang, '1. Party', '1. पार्टी')}<br />
+                  <select name="vendorId" className={field} required defaultValue="">
+                    <option value="">–</option>
+                    {mVendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm">{tr(lang, '2. Section', '2. सेक्शन')}<br />
+                  <select name="sectionKey" className={field} required defaultValue="">
+                    <option value="">–</option>
+                    {mSections.map((x) => <option key={x.sectionKey} value={x.sectionKey}>{x.label}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm">{tr(lang, 'For works order (optional)', 'किस WO के लिए (वैकल्पिक)')}<br />
+                  <select name="orderId" className={field} defaultValue="">
+                    <option value="">{tr(lang, 'Auto – an order with this section', 'ऑटो')}</option>
+                    {mOrders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}{showOrderNo && o.poNumber ? ` · ${o.poNumber}` : ''}{/* party-ok: office logins only */}</option>)}
+                  </select>
+                </label>
+              </div>
+              <Tbl
+                head={[tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of bars', 'बार / पीस'), tr(lang, 'Actual weight of this row (kg)', 'इस लाइन का वज़न (kg)')]}
+                rows={Array.from({ length: ROWS }, (_, n) => [
+                  <input key="l" name={`len_${n}`} type="number" min={100} max={20000} placeholder="6000" className={`${field} w-32`} />,
+                  <input key="p" name={`pcs_${n}`} type="number" min={1} className={`${field} w-24`} />,
+                  <input key="k" name={`kg_${n}`} type="number" min={0.001} step="0.001" className={`${field} w-28`} />,
+                ])}
+              />
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="text-sm">{tr(lang, 'Material received on', 'माल आने की तारीख')} <input type="date" name="recvDate" defaultValue={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} max={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} className={field} required /></label>
+                <StagedFileField name="tc" label={tr(lang, '4. TC (photo / PDF)', '4. TC (फोटो / PDF)')} />
+                <label className="text-sm"><input type="checkbox" name="tcNot" /> {tr(lang, 'TC not received', 'TC नहीं आया')}</label>
+                <StagedFileField name="invoice" label={tr(lang, '5. Invoice / e-way bill (photo / PDF)', '5. बिल / ई-वे बिल (फोटो / PDF)')} />
+              </div>
+              <KantaSlipsFormField stage="RM_INWARD" formId="purchase-entry-form" title={tr(lang, '6. Kanta slips (empty / loaded vehicle)', '6. कांटा पर्ची (खाली / भरी गाड़ी)')} />
+              <button className={btn}>{tr(lang, 'Save manual entry', 'मैनुअल एंट्री सेव करें')}</button>
+            </form>
+          )}
           {vendor && !section && (
             <div style={{ marginTop: 12 }}>
               <Tbl
@@ -1178,7 +1231,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           )}
           {!vendors.length && <p className="small muted">{tr(lang, 'No party has an open PO now.', 'अभी किसी पार्टी का खुला PO नहीं है।')}</p>}
 
-          {vendor && section && edit && (
+          {vendor && section && edit && !manual && (
             <form id="purchase-entry-form" action={savePurchaseEntryForm} className="space-y-3" style={{ marginTop: 12 }}>
               <input type="hidden" name="_back" value={back} />
               <input type="hidden" name="vendorId" value={vendor.id} />

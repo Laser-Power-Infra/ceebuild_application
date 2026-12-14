@@ -105,7 +105,7 @@ export async function savePurchaseEntryForm(fd: FormData) {
     const tc = f.get('tc');
     const inv = f.get('invoice');
     const staged = (k: string) => (isRmReceiptFileKey(i[`${k}Key`]) ? { key: String(i[`${k}Key`]), name: String(i[`${k}Name`] ?? '') } : null);
-    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), date: String(i.recvDate ?? '') || null, rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null, tcStored: staged('tc'), invoiceFile: inv instanceof File && inv.size > 0 ? inv : null, invoiceStored: staged('invoice') }, u);
+    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), date: String(i.recvDate ?? '') || null, rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null, tcStored: staged('tc'), invoiceFile: inv instanceof File && inv.size > 0 ? inv : null, invoiceStored: staged('invoice'), manual: i.manual === '1' ? { orderId: Number(i.orderId) || null } : null }, u);
     // Rule 218 (Puja 10-12-2026): kanta slips attached next to the TC / bill photos go with the receipt(s).
     const { linkMovement, movementNetKg } = await import('@/modules/factory/server/kantaSlips');
     const linked = await linkMovement(i.moveKey, 'RM_RECEIPT', r.receiptIds, u).catch(() => 0);

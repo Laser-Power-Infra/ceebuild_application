@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### RM inward: Manual entry (14-12-2026, user)
+- Factory › Material in › Enter receipt: "+ Manual entry" button – party, section (section master), optional WO, length received, bars, kg, date, TC, invoice, kanta typed by hand; no open PO line needed. Saved as a GRN on the WO (else a live order whose BOM has the section); ordered length = length received; lot allocation spreads the bars by priority.
+- Test: /receive?home=purchase&tab=enter&manual=1.
+
 ### ASSAM_DRG_1412 fix – K1 kept on the BOM (14-12-2026)
 - K1 (hinge plate Flat 50x6 × 300, "kabja" in its description) is a fabricated mark: it stays on the new BOM revision and gets its sheet. Only the bought-out KABJA (mark KABJA / "hinge 1x4") is left out. Test: Admin › Maintenance › ASSAM_DRG_1412 dry run – K1 shows CHANGED (basis note), not "NOT COPIED".
 
