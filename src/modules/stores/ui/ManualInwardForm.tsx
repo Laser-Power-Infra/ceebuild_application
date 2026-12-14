@@ -30,12 +30,10 @@ export async function ManualInwardForm({ lang, back, showOrderNo, vendorId = 0 }
                       {mVendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
                     </select>
                   </label>
-                  <label className="text-sm">{tr(lang, '2. Section', '2. सेक्शन')}<br />
-                    <select name="sectionKey" className={field} required defaultValue="">
-                      <option value="">–</option>
-                      {mSections.map((x) => <option key={x.sectionKey} value={x.sectionKey}>{x.label}</option>)}
-                    </select>
-                  </label>
+  <label className="text-sm">{tr(lang, '2. Section (pick or type; each row can have its own)', '2. सेक्शन (चुनें या टाइप करें)')}<br />
+                  <input name="sectionKey" list="manual-sec-list" placeholder="Flat 75x6" className={field} />
+                  <datalist id="manual-sec-list">{mSections.map((x) => <option key={x.sectionKey} value={x.label} />)}</datalist>
+                </label>
                   <label className="text-sm">{tr(lang, 'For works order (optional)', 'किस WO के लिए (वैकल्पिक)')}<br />
                     <select name="orderId" className={field} defaultValue="">
                       <option value="">{tr(lang, 'Auto – an order with this section', 'ऑटो')}</option>
@@ -44,8 +42,9 @@ export async function ManualInwardForm({ lang, back, showOrderNo, vendorId = 0 }
                   </label>
                 </div>
                 <Tbl
-                  head={[tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of bars', 'बार / पीस'), tr(lang, 'Actual weight of this row (kg)', 'इस लाइन का वज़न (kg)')]}
-                  rows={Array.from({ length: 8 }, (_, n) => [
+                  head={[tr(lang, 'Section (blank = as above)', 'सेक्शन (खाली = ऊपर वाला)'), tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of bars', 'बार / पीस'), tr(lang, 'Actual weight of this row (kg)', 'इस लाइन का वज़न (kg)')]}
+                  rows={Array.from({ length: 12 }, (_, n) => [
+                  <input key="s" name={`sec_${n}`} list="manual-sec-list" placeholder={tr(lang, 'same / type new', 'वही / नया')} className={`${field} w-40`} />,
                     <input key="l" name={`len_${n}`} type="number" min={100} max={20000} placeholder="6000" className={`${field} w-32`} />,
                     <input key="p" name={`pcs_${n}`} type="number" min={1} className={`${field} w-24`} />,
                     <input key="k" name={`kg_${n}`} type="number" min={0.001} step="0.001" className={`${field} w-28`} />,

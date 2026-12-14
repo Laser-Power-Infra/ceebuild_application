@@ -108,7 +108,7 @@ export async function savePurchaseEntryForm(fd: FormData) {
     const n = (v: unknown) => Number(String(v ?? '').replace(/,/g, '')) || 0;
     const rows = Object.keys(i)
       .filter((k) => k.startsWith('pcs_'))
-      .map((k) => ({ lengthMm: n(i[`len_${k.slice(4)}`]), pcs: n(i[k]), actualKg: n(i[`kg_${k.slice(4)}`]) || null }))
+      .map((k) => ({ lengthMm: n(i[`len_${k.slice(4)}`]), pcs: n(i[k]), actualKg: n(i[`kg_${k.slice(4)}`]) || null, sectionText: String(i[`sec_${k.slice(4)}`] ?? '').trim() || null }))
       .filter((r) => r.lengthMm || r.pcs);
     const tc = f.get('tc');
     const inv = f.get('invoice');

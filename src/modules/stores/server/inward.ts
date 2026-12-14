@@ -983,28 +983,54 @@ async function orderWithSection(sectionKey: string): Promise<number | null> {
  * typed by hand – no open PO line needed. One GRN on the picked works order (else a live order whose BOM has the
  * section); ordered length = length received; the lot allocation then gives the bars to the orders by priority.
  */
-async function saveManualRows(input: { vendorId: number; sectionKey: string; orderId: number | null; date: string; receiptNo: string; invoiceNo: string | null; vehicleNo: string | null; remarks: string; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[] }, user: AuthUser) {
+/** Section typed or picked on the manual entry (key, label or plain text like "75x6 flat") -> section master key. */
+export async function resolveSectionText(text: string): Promise<string> {
+  const t = String(text ?? '').trim();
+  if (!t) throw new UserError('Section is required on every row.');
+  const { sectionKey: toKey } = await import('@/lib/bom/parse');
+  const cand = [t, t.toUpperCase().replace(/\s+/g, ''), toKey(t) ?? ''].filter(Boolean);
+  const hit = await prisma.sectionMaster.findFirst({ where: { OR: [{ sectionKey: { in: cand } }, { label: { equals: t, mode: 'insensitive' } }] }, select: { sectionKey: true } });
+  if (!hit) throw new UserError(`Section "${t}" is not in the section master – type it as on the list (e.g. Flat 75x6, ISA75X75X6) or ask Admin to add it with its standard kg/m.`);
+  return hit.sectionKey;
+}
+
+async function saveManualRows(input: { vendorId: number; sectionKey: string; orderId: number | null; date: string; receiptNo: string; invoiceNo: string | null; vehicleNo: string | null; remarks: string; rows: { lengthMm: number; pcs: number; actualKg?: number | null; sectionKey?: string | null }[] }, user: AuthUser) {
   const rows = input.rows.filter((r) => r.pcs > 0 || r.lengthMm > 0);
   if (!rows.length) throw new UserError('Enter at least one row: length received and pieces.');
   rows.forEach((r, n) => {
     if (!Number.isInteger(r.pcs) || r.pcs <= 0) throw new UserError(`Row ${n + 1}: pieces must be a whole number above 0.`);
     if (!Number.isInteger(r.lengthMm) || r.lengthMm < 100 || r.lengthMm > 20000) throw new UserError(`Row ${n + 1}: length must be 100–20000 mm.`);
   });
-  const orderId = input.orderId || (await orderWithSection(input.sectionKey));
-  if (!orderId) throw new UserError('No live order has this section in its BOM – pick the works order (WO) the material is for.');
-  const r = await addReceipt(orderId, { receiptNo: input.receiptNo, indentId: null, vendorId: input.vendorId, date: input.date, vehicleNo: input.vehicleNo, invoiceNo: input.invoiceNo, remarks: `${input.remarks} · Manual entry (no PO line)`.slice(0, 1000), lots: rows.map((x) => ({ section: input.sectionKey, orderedLengthMm: x.lengthMm, measuredLengthMm: x.lengthMm, nos: x.pcs, wtKg: x.actualKg ?? null })) }, user, { partDrawings: false });
-  const notes: string[] = r.warning ? [r.warning] : [];
-  try {
-    await generateProductionPlan(orderId, user, 'INCREMENTAL');
-  } catch (e) {
-    notes.push(`Reservation not updated: ${(e as Error).message}`);
+  // One invoice, several sections (user 14-12-2026): one GRN per section (+ order), rows keep their own section.
+  const bySec = new Map<string, typeof rows>();
+  for (const r of rows) { const k = r.sectionKey ?? input.sectionKey; bySec.set(k, [...(bySec.get(k) ?? []), r]); }
+  const out: { receiptId: number; orderId: number; warning: string | null }[] = [];
+  let n = 0;
+  for (const [sec, rs] of bySec) {
+    const inBom = input.orderId ? await prisma.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT count(*)::int n FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${input.orderId}) AND p.section_key = ${sec} AND NOT p.scope_removed`) : [{ n: 0 }];
+    const orderId = input.orderId && inBom[0].n > 0 ? input.orderId : await orderWithSection(sec);
+    if (!orderId) throw new UserError(`No live order has ${sec} in its BOM – pick the works order (WO) the material is for.`);
+    n++;
+    const r = await addReceipt(orderId, { receiptNo: n === 1 ? input.receiptNo : `${input.receiptNo}-${n}`, indentId: null, vendorId: input.vendorId, date: input.date, vehicleNo: input.vehicleNo, invoiceNo: input.invoiceNo, remarks: `${input.remarks} · Manual entry (no PO line)`.slice(0, 1000), lots: rs.map((x) => ({ section: sec, orderedLengthMm: x.lengthMm, measuredLengthMm: x.lengthMm, nos: x.pcs, wtKg: x.actualKg ?? null })) }, user, { partDrawings: false });
+    const notes: string[] = r.warning ? [r.warning] : [];
+    try {
+      await generateProductionPlan(orderId, user, 'INCREMENTAL');
+    } catch (e) {
+      notes.push(`Reservation not updated: ${(e as Error).message}`);
+    }
+    await proposeReviews(r.id);
+    out.push({ receiptId: r.id, orderId, warning: notes.join(' ') || null });
   }
-  await proposeReviews(r.id);
-  return [{ receiptId: r.id, orderId, warning: notes.join(' ') || null }];
+  return out;
 }
 
-export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; date?: string | null; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[]; tcNotReceived: boolean; tcFile: File | null; tcStored?: StagedFile | null; invoiceFile?: File | null; invoiceStored?: StagedFile | null; manual?: { orderId: number | null } | null }, user: AuthUser) {
+export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; date?: string | null; rows: { lengthMm: number; pcs: number; actualKg?: number | null; sectionText?: string | null; sectionKey?: string | null }[]; tcNotReceived: boolean; tcFile: File | null; tcStored?: StagedFile | null; invoiceFile?: File | null; invoiceStored?: StagedFile | null; manual?: { orderId: number | null } | null }, user: AuthUser) {
   if (!input.vendorId) throw new UserError('Pick the party.');
+  // Manual entry: each row's section typed / picked (several sections on one invoice); the first one is the entry's section.
+  if (input.manual) {
+    for (const r of input.rows) if (r.pcs > 0 || r.lengthMm > 0) r.sectionKey = await resolveSectionText(String(r.sectionText ?? '').trim() || input.sectionKey);
+    input.sectionKey = input.rows.find((r) => r.sectionKey)?.sectionKey ?? input.sectionKey;
+  }
   if (!input.sectionKey) throw new UserError('Pick the section.');
   // Puja 10-12-2026: the TC comes staged (uploaded on its own when picked, the form sends its key) or as a form file.
   const tcSrc: File | StagedFile | null = input.tcStored ?? (input.tcFile && input.tcFile.size > 0 ? input.tcFile : null);
@@ -1027,7 +1053,7 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   if (!input.manual && !m.rows.length) throw new UserError('Enter at least one row: length received and pieces.');
   // Fix 16: each row's weight against its standard weight (MT typed as kg, a truck total typed on every row …).
   const { assertPlausibleWeights } = await import('@/modules/rm/server/receiptWeight');
-  await assertPlausibleWeights(input.rows.filter((r) => r.pcs > 0).map((r, n) => ({ label: `Row ${n + 1} (${r.pcs} nos × ${r.lengthMm} mm)`, sectionKey: input.sectionKey, lengthMm: r.lengthMm, nos: r.pcs, wtKg: r.actualKg ?? null })));
+  await assertPlausibleWeights(input.rows.filter((r) => r.pcs > 0).map((r, n) => ({ label: `Row ${n + 1} (${r.pcs} nos × ${r.lengthMm} mm)`, sectionKey: r.sectionKey ?? input.sectionKey, lengthMm: r.lengthMm, nos: r.pcs, wtKg: r.actualKg ?? null })));
   const receiptNo = `RCV-${ist.slice(2, 10).replace(/-/g, '')}-${ist.slice(11, 19).replace(/:/g, '')}`;
   // Actual weight averaged to kg/m against the section standard (user 05-12-2026) – checked before any file is read.
   if (input.rows.some((r) => r.pcs > 0 && !(r.actualKg && r.actualKg > 0))) throw new UserError('Enter the actual weight (kg) of every row – weighed at incoming.');
@@ -1053,7 +1079,7 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   // Actual weight averaged to kg/m against the section standard (user 05-12-2026) – goes on the receipt and the internal TC.
   const [sm, rates] = await Promise.all([prisma.sectionMaster.findUnique({ where: { sectionKey: input.sectionKey }, select: { kgPerM: true } }), import('@/modules/costing/server/master').then((x) => x.allRates()).catch(() => [])]);
   const { pickRate } = await import('@/lib/costing/calc');
-  const wc = weighCheck(input.rows, sm ? Number(sm.kgPerM) : null, pickRate(rates, 'BOM_CHECK', 'KGM_TOL_PCT', ist.slice(0, 10), false)?.value ?? null);
+  const wc = weighCheck(input.rows.filter((r) => !r.sectionKey || r.sectionKey === input.sectionKey), sm ? Number(sm.kgPerM) : null, pickRate(rates, 'BOM_CHECK', 'KGM_TOL_PCT', ist.slice(0, 10), false)?.value ?? null);
   const remarks = ['Factory purchase entry', `Weight check: ${wc.text}`, doc?.ewayBillNo ? `E-way bill ${doc.ewayBillNo}` : null, doc?.invoiceDate ? `invoice date ${doc.invoiceDate}` : null, doc?.fileKey ? `invoice file ${doc.fileKey}` : null].filter(Boolean).join(' · ');
   const done = input.manual
     ? await saveManualRows({ vendorId: input.vendorId, sectionKey: input.sectionKey, orderId: input.manual.orderId, date: recvDate, receiptNo, invoiceNo: doc?.invoiceNo ?? null, vehicleNo: doc?.vehicleNo ?? null, remarks: remarks.slice(0, 900), rows: input.rows }, user)
