@@ -182,10 +182,21 @@ export function nextRev(revs: (string | number | null | undefined)[]): number {
   return ns.length ? Math.max(...ns) + 1 : 0;
 }
 
-/** Bought-out hinge 1x4 inch (KABJA) – never on the BOM, its purchase lines cancelled. */
-export function isKabja(...texts: (string | null | undefined)[]): boolean {
+/**
+ * Bought-out hinge 1x4 inch (KABJA) – never on the BOM, its purchase lines cancelled. Args: mark, then description /
+ * item / section. A fabricated mark is never the KABJA, even when its description says "kabja" (K1 = "Hinge plate
+ * (kabja)", Flat 50x6 x 300 – kept on the BOM, Puja 14-12-2026): a BOM mark (K1, A1-KIT, …) or a steel section = no.
+ */
+const FABRICATED_MARK = /^(A1-KIT|[AKMVHGB]\d)/i;
+const STEEL_SECTION = /\b(flat|fl|angle|isa|channel|ismc|round|rod|square|sq|pipe|plate|bar)\b/i;
+export function isKabja(mark?: string | null, ...texts: (string | null | undefined)[]): boolean {
+  const m = String(mark ?? '').trim();
+  if (/^kabja$/i.test(m)) return true;
   const t = texts.map((x) => String(x ?? '')).join(' ');
-  return /kabja/i.test(t) || /hinge\s*1\s*[x×]\s*4/i.test(t);
+  if (/hinge\s*1\s*[x×]\s*4/i.test(`${m} ${t}`)) return true;
+  if (m && FABRICATED_MARK.test(m)) return false;
+  if (STEEL_SECTION.test(t)) return false;
+  return /kabja/i.test(`${m} ${t}`);
 }
 
 export interface WeldCheckInput {

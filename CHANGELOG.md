@@ -1218,6 +1218,9 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 `src/lib/moduleVisibility.ts`: the dashboard tabs `/?tab=master` (Master Dropdowns – Party names, States, Utilities, Addresses, Statuses) and `/?tab=logs` (Audit log) were still on the spec-only hidden list, so the Admin left-panel links (Settings › Master dropdowns / Audit log (costing)) answered 404. Both rules removed.
 - **Test:** Admin › Settings › Master dropdowns opens the option manager; add / enable / disable an option.
 
+## 14-12-2026 – ASSAM_DRG_1412 fix: K1 kept
+- K1 (hinge plate Flat 50x6 × 300, "kabja" in its description) is a fabricated mark and stays on BOM Rev 5 / gets its Rev 3 sheet; only the bought-out KABJA (mark KABJA / "hinge 1x4") is kept out. Screen: Admin › Maintenance ASSAM_DRG_1412 – dry run, K1 shows as CHANGED (basis note), not "NOT COPIED".
+
 ## 2026-12-09 – Approved Drawing Library: remarks on screen, PC / set items
 - Every library row: "+ remark" / "edit remark" opens a text box (no browser prompt); the remark shows who changed it and when (edit_logs).
 - New flag per row: PC / set item (set / nos) – badge + dropdown; migration 20261214160000_approved_drawing_sale_unit (sale_unit).

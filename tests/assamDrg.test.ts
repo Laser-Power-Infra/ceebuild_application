@@ -88,6 +88,9 @@ test('revision numbers and KABJA', () => {
   assert.ok(isKabja('KABJA', 'Hinge – Hinge 1x4 inch'));
   assert.ok(isKabja(null, 'Hinge 1 x 4 inch'));
   assert.ok(!isKabja('A1-KIT2', 'Hinge pin / welded rod'));
+  // K1 hinge plate says "kabja" but is a fabricated Flat 50x6 mark – kept on the BOM.
+  assert.ok(!isKabja('K1', 'Hinge plate (kabja) – welded with V1 / H1 (gate)', 'Flat 50x6'));
+  assert.ok(isKabja('KABJA', '1X4INCH'));
 });
 
 test('weld check: approved levels vs the capture and the stored welds', () => {
