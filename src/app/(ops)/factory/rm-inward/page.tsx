@@ -2,7 +2,8 @@ import { isAdminRole } from '@/lib/auth/session';
 import { BomChip } from '@/components/BomChip';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
-import { can } from '@/lib/auth/permissions';
+import { can, isFactoryLogin } from '@/lib/auth/permissions';
+import { ManualInwardForm } from '@/modules/stores/ui/ManualInwardForm';
 import { checklistOf, inwardEmptyReason, openPoView, pendingLotReviews, recentReceipts, rmVendors, type InwardEmptyReason } from '@/modules/stores/server/inward';
 import { todayIst } from '@/modules/stores/server/common';
 import { decideLotForm, requeueNoteForm, saveChecklistForm, saveInwardForm } from '@/app/actions/stores';
@@ -39,7 +40,7 @@ export const dynamic = 'force-dynamic';
 
 const NOTE_LABEL: Record<string, string> = { HELD_AUTO_SEND_OFF: 'Note held (auto-send OFF)', QUEUED: 'Note queued', SENT: 'Note sent', NO_NUMBER: 'No vendor WhatsApp', FAILED: 'Note failed' };
 
-export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; vendor?: string; receipt?: string; msg?: string }> }) {
+export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; vendor?: string; receipt?: string; msg?: string; manual?: string }> }) {
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'receipt.edit');
@@ -57,7 +58,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       </ul>
       <Tabs base="/factory/rm-inward" active={tab} tabs={[['entry', 'Inward entry'], ['receipts', 'Receipts & notes'], ['reviews', 'Puja decides (lots)'], ['checklist', 'Incoming checklist (IS)']]} />
       <Msg msg={sp.msg} />
-      {tab === 'entry' && <Entry vendorId={vendorId} edit={edit} back={back} />}
+      {tab === 'entry' && <Entry vendorId={vendorId} edit={edit} back={back} manual={sp.manual === '1'} officeLogin={!isFactoryLogin(role)} />}
       {tab === 'receipts' && <Receipts edit={edit} back={back} role={role} />}
       {tab === 'reviews' && <Reviews admin={admin} back={back} />}
       {tab === 'checklist' && <Checklist receiptId={Number(sp.receipt) || 0} edit={edit} back={back} role={role} />}
@@ -65,7 +66,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   );
 }
 
-async function Entry({ vendorId, edit, back }: { vendorId: number; edit: boolean; back: string }) {
+async function Entry({ vendorId, edit, back, manual, officeLogin }: { vendorId: number; edit: boolean; back: string; manual: boolean; officeLogin: boolean }) {
   const vendors = await rmVendors();
   const groups = vendorId ? await openPoView(vendorId) : [];
   return (
@@ -80,9 +81,12 @@ async function Entry({ vendorId, edit, back }: { vendorId: number; edit: boolean
           </select>
         </label>
         <button className={btnGrey}>Show open POs</button>
+        {/* User 14-12-2026: manual entry – party, section, length, bars, kg typed by hand, no open PO line needed. */}
+        {edit && <Link href={manual ? `/factory/rm-inward?tab=entry${vendorId ? `&vendor=${vendorId}` : ''}` : `/factory/rm-inward?tab=entry&manual=1${vendorId ? `&vendor=${vendorId}` : ''}`} className={btn} style={{ background: manual ? '#475569' : '#b45309', color: '#fff', textDecoration: 'none' }}>{manual ? 'Close manual entry' : '+ Manual entry'}</Link>}
       </form>
+      {manual && edit && <ManualInwardForm lang="en" back={`/factory/rm-inward?tab=entry${vendorId ? `&vendor=${vendorId}` : ''}`} showOrderNo={officeLogin} vendorId={vendorId} />}
       {vendorId > 0 && !groups.length && <WhyEmpty why={await inwardEmptyReason(vendorId)} vendor={vendors.find((v) => v.id === vendorId)?.name ?? 'this vendor'} />}
-      {groups.length > 0 && (
+      {groups.length > 0 && !manual && (
         <form id="rm-inward-form" action={saveInwardForm} className="space-y-3">
           <Back to={back} />
           {/* Puja 06-12-2026: one Add photos button – challan / weighbridge slip read by the app, the form pre-filled. */}
