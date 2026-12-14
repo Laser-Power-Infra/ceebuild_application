@@ -110,7 +110,7 @@ export async function runPdFeatures1312(ctx: JobCtx): Promise<JobReport> {
     const featKey = (m: BM) => ((lengthsOf.get(`${drawingKey(m.drawingNo ?? '')}|${m.mark}`)?.size ?? 0) > 1 ? `${m.mark}-${m.lengthMm}` : m.mark);
 
     // ------------------------------------------------------------ steps 1 + 2: uploaded part drawings -> features
-    const files = await prisma.drawingFile.findMany({ where: { orderId: o.id, kind: 'PRODUCTION', source: 'UPLOAD', status: 'CURRENT', marks: { not: null } }, orderBy: { id: 'desc' }, select: { id: true, fileName: true, s3Key: true, marks: true } });
+    const files = await prisma.drawingFile.findMany({ where: { orderId: o.id, kind: 'PRODUCTION', source: 'UPLOAD', status: 'CURRENT', marks: { not: null } }, orderBy: { id: 'desc' }, select: { id: true, fileName: true, s3Key: true, marks: true, mimeType: true } });
     const fileOfMark = new Map<string, number>();
     const done = new Set<string>();
     for (const f of files) {
@@ -134,8 +134,11 @@ export async function runPdFeatures1312(ctx: JobCtx): Promise<JobReport> {
       row['AI read'] = ans ? 'cached' : apply ? 'read now' : 'needed on apply';
       if (!ans && apply) {
         const marksAsked = listed.map((k) => bm.get(k)!).map((m) => ({ markNo: m.full, description: m.description, section: m.section, lengthMm: m.lengthMm }));
-        const { data, model } = await geminiJson<SheetAnswer>({
-          files: [{ mimeType: 'application/pdf', data: bytes, name: f.fileName }],
+        // Puja 14-12-2026: the file's own type (a JPG sent as PDF got Gemini 400 and stopped the whole run), and one
+        // unreadable file is noted and skipped – the other files still go to the job cards.
+        const mime = String(f.mimeType || '') || (/\.jpe?g$/i.test(f.fileName) ? 'image/jpeg' : /\.png$/i.test(f.fileName) ? 'image/png' : 'application/pdf');
+        const got = await geminiJson<SheetAnswer>({
+          files: [{ mimeType: mime, data: bytes, name: f.fileName }],
           prompt: prompt(marksAsked),
           schema: SHEET_FEATURE_SCHEMA,
           thinkingBudget: 0,
@@ -144,12 +147,17 @@ export async function runPdFeatures1312(ctx: JobCtx): Promise<JobReport> {
           purpose: 'part_drawing_features',
           refTable: 'drawing_files',
           refId: f.id,
+        }).catch((e) => {
+          row.Note = `AI could not read the file – skipped: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`;
+          return null;
         });
         aiReads++;
+        if (!got) continue;
+        const { data, model } = got;
         ans = data;
         if ((ans?.marks ?? []).length)
           await prisma.drawingAiExtract
-            .create({ data: { sha256: CACHE_KEY(hash), fileName: f.fileName.slice(0, 255), s3Key: f.s3Key, mimeType: 'application/pdf', model, capture: ans as unknown as PrismaNS.InputJsonValue, createdByName: user!.name } })
+            .create({ data: { sha256: CACHE_KEY(hash), fileName: f.fileName.slice(0, 255), s3Key: f.s3Key, mimeType: mime, model, capture: ans as unknown as PrismaNS.InputJsonValue, createdByName: user!.name } })
             .catch(() => null);
       }
       if (!ans) continue;
