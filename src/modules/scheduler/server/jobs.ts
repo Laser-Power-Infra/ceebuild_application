@@ -173,6 +173,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // loaded by the same workbook loader as Maintenance LASER_PURCHASE_HIST_1112 – a new snapshot only when the cells
   // changed; "Snapshot loaded / No change / No access" (the error line names the account to share the sheet with).
   'laser-purchase-sync': async () => (await import('@/modules/legacy/server/laserPurchaseSync')).laserPurchaseSyncJob(),
+  // Rule 248 (Puja 14-12-2026): BOM Register Google Sheet mirrored read-only into bom_register_rows (every 30 min);
+  // never writes to the sheet, never changes the app BOM.
+  'bom-register-sync': async () => (await import('@/modules/bomRegister/server/sync')).bomRegisterSyncJob(),
   // Tally sync PostgreSQL ceebuild_tally_data -> tl_* tables (user 05-12-2026).
   'tally-sync-load': async () => (await import('@/modules/finance/server/tallySyncDb')).tallySyncLoadJob(),
   // Rule 243 (Puja 11-12-2026): daily catch-up of the Tally mapping run that follows every Tally load – the same chain
