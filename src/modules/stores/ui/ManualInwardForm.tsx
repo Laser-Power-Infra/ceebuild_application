@@ -7,6 +7,7 @@ import { StagedFileField } from '@/modules/factory/ui/StagedFileField';
 import { KantaSlipsFormField } from '@/modules/factory/ui/KantaSlips';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { btn, field } from '@/modules/stores/ui/kit';
+import { AutoKg } from '@/modules/stores/ui/AutoKg';
 
 /**
  * Manual RM inward entry (user 14-12-2026): party, section, length received, bars and kg typed by hand – no open PO
@@ -15,9 +16,11 @@ import { btn, field } from '@/modules/stores/ui/kit';
 export async function ManualInwardForm({ lang, back, showOrderNo, vendorId = 0 }: { lang: Lang; back: string; showOrderNo: boolean; vendorId?: number }) {
   const [mVendors, mSections, mOrders] = await Promise.all([
     rmVendors().catch(() => []),
-    prisma.sectionMaster.findMany({ where: { approved: true }, select: { sectionKey: true, label: true }, orderBy: { label: 'asc' } }).catch(() => []),
+    prisma.sectionMaster.findMany({ where: { approved: true }, select: { sectionKey: true, label: true, kgPerM: true }, orderBy: { label: 'asc' } }).catch(() => []),
     prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true }, orderBy: { id: 'desc' } }).catch(() => []),
   ]);
+  const kgPerM: Record<string, number> = {};
+  for (const x of mSections) { const k = Number(x.kgPerM); kgPerM[x.sectionKey] = k; kgPerM[x.label] = k; kgPerM[x.label.toUpperCase().replace(/\s+/g, '')] = k; }
   return (
     <form id="purchase-entry-form" action={savePurchaseEntryForm} className="space-y-3" style={{ marginTop: 12, border: '2px solid #b45309', borderRadius: 10, padding: 12 }}>
                 <input type="hidden" name="_back" value={back} />
@@ -41,7 +44,8 @@ export async function ManualInwardForm({ lang, back, showOrderNo, vendorId = 0 }
                     </select>
                   </label>
                 </div>
-                <Tbl
+                <AutoKg formId="purchase-entry-form" kgPerM={kgPerM} rows={12} />
+              <Tbl
                   head={[tr(lang, 'Section (blank = as above)', 'सेक्शन (खाली = ऊपर वाला)'), tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of bars', 'बार / पीस'), tr(lang, 'Actual weight of this row (kg)', 'इस लाइन का वज़न (kg)')]}
                   rows={Array.from({ length: 12 }, (_, n) => [
                   <input key="s" name={`sec_${n}`} list="manual-sec-list" placeholder={tr(lang, 'same / type new', 'वही / नया')} className={`${field} w-40`} />,
