@@ -89,8 +89,21 @@ export function fencingStages(p: Pick<PartDrawingModel, 'mark' | 'section' | 'le
   );
   const bends = p.bends ?? [];
   const notches = (p.features ?? []).filter((f) => f.kind === 'NOTCH' || f.kind === 'SLOT');
-  if (bends.length || notches.length)
-    rows.push({ stage: 'Bending / notching', todo: [bends.length ? `Bend ${bends.map((b) => `${r1(b.angleDeg)}° @ ${r1(b.positionMm)}`).join(', ')}` : '', notches.length ? `${notches.length} notch / slot as per view` : ''].filter(Boolean).join('; '), check: 'Angle (protractor) and position from end A', at: 'BENDS', red: false });
+  const tails = (p.features ?? []).filter((f) => f.kind === 'FISHTAIL');
+  if (bends.length || notches.length || tails.length)
+    rows.push({
+      stage: 'Bending / notching',
+      todo: [
+        bends.length ? `Bend ${bends.map((b) => `${r1(b.angleDeg)}° @ ${r1(b.positionMm)}`).join(', ')}` : '',
+        notches.length ? `${notches.length} notch / slot as per view` : '',
+        ...tails.map((f) => `Fish-tail end A: slit ${f.lengthMm ?? TO_CONFIRM} along the root (heel), cold-bend each leg ${f.angleDeg ?? TO_CONFIRM}° outward${f.note ? ` (${f.note.replace(/^.*?–\s*/, '')})` : ''}`),
+      ]
+        .filter(Boolean)
+        .join('; '),
+      check: 'Angle (protractor) and position from end A',
+      at: 'BENDS',
+      red: false,
+    });
   else rows.push({ stage: 'Bending / notching', todo: 'Not required on this part', check: '–', at: 'BENDS', red: false });
   if (x.weld)
     rows.push({ stage: 'Welding', todo: `Welded in sub-assembly: ${x.weld.joins}. Weld size ${x.weld.size ?? TO_CONFIRM}, WPS ${x.weld.wps ?? TO_CONFIRM}`, check: 'Fit-up before weld; no weld over holes; visual check of the weld', at: 'WELD', red: !x.weld.size || !x.weld.wps });

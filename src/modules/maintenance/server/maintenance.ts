@@ -57,6 +57,7 @@ import { WELD_ROUTE_INPUT_HELP, WELD_ROUTE_LABEL, runWeldRoute1012, undoWeldRout
 import { PD_FEATURES_INPUT_HELP, PD_FEATURES_LABEL, runPdFeatures1312, undoPdFeatures } from './jobPdFeatures1312';
 import { LCC_R2_FILES, LCC_R2_LABEL, runLccR2, undoLccR2 } from './jobLccR2';
 import { FENCING_PD_INPUT_HELP, FENCING_PD_LABEL, runFencingPd, undoFencingPd } from './jobFencingPd';
+import { ASSAM_DRG_LABEL, runAssamDrg1412, undoAssamDrg } from './jobAssamDrg1412';
 import { INSPECTION_BACKFILL_INPUT_HELP, INSPECTION_BACKFILL_LABEL, runInspectionBackfill, undoInspectionBackfill } from './jobInspectionBackfill';
 import { BOM_SCOPE_INPUT_HELP, BOM_SCOPE_LABEL, runBomScope1112, undoBomScope } from './jobBomScope1112';
 import { LOT_REMAP_INPUT_HELP, LOT_REMAP_LABEL, runLotRemap1112, undoLotRemap } from './jobLotRemap1112';
@@ -224,6 +225,14 @@ export const JOBS = {
   LCC_R2_1112: { label: LCC_R2_LABEL, files: Object.values(LCC_R2_FILES), run: runLccR2, tag: 'lcc-r2', backup: ['bom_pieces', 'bom_uploads', 'drawing_files', 'production_jobs', 'production_job_lines'] },
   // Rule 248 (Puja 12-12-2026): fencing part drawings with production / assembly-stage guidelines (orders 9, 29, 26).
   FENCING_PD_1212: { label: FENCING_PD_LABEL, files: [] as string[], run: runFencingPd, tag: 'fencing-pd', input: FENCING_PD_INPUT_HELP, backup: ['drawing_files', 'drawing_validations', 'approval_requests'] },
+  // Rule 252 (Puja 14-12-2026): Assam DTR fencing WO-29 / WO-9 BOM + production drawings as per approved drg RDSS/ASSAM/22.
+  ASSAM_DRG_1412: {
+    label: ASSAM_DRG_LABEL,
+    files: [] as string[],
+    run: runAssamDrg1412,
+    tag: 'assam-drg-1412',
+    backup: ['bom_uploads', 'bom_pieces', 'part_validations', 'drawing_files', 'generated_drawings', 'drawing_features', 'purchase_line_state', 'bo_indent_lines', 'stores_indents'],
+  },
   INSPECTION_BACKFILL_1112: {
     label: INSPECTION_BACKFILL_LABEL,
     files: [] as string[],
@@ -1083,6 +1092,8 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // Rule 247: the run's pack files and approval requests go; what Puja's release superseded is current again.
       if (r.job === 'DRAWING_PACK_1112') done.push(await undoDrawingPack(c, r.run_user, bk));
       if (r.job === 'FENCING_PD_1212') done.push(await undoFencingPd(c, r.run_user));
+      // Approved drg RDSS/ASSAM/22 (ASSAM_DRG_1412): BOM revisions / sheets / feature rows of the run go, the rest back.
+      if (r.job === 'ASSAM_DRG_1412') done.push(await undoAssamDrg(c, r.run_user, bk));
       // Indent against every open order (INDENT_ALL_OPEN_1112): refused if one of its drafts was issued since; else its
       // drafts go, the drafts a refresh replaced come back from the copy, purchase-split releases back to Held.
       if (r.job === 'INDENT_ALL_OPEN_1112') done.push(await undoIndentAllOpen1112(c, r.run_user, bk));

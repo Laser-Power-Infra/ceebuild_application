@@ -341,7 +341,7 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
     }
     // Chain above the strip: end A – hole – hole – end B (edge, pitch, edge).
     const fx = (p.features ?? []).filter((f) => f.kind !== 'WELD' && f.positionMm != null && faceIndex(f.face ?? null, fit.strips.length) === st.face);
-    const segs = holeChain(L, [...fh.map((h) => h.positionMm), ...fx.map((f) => f.positionMm!)]);
+    const segs = holeChain(L, [...fh.map((h) => h.positionMm), ...fx.filter((f) => f.kind !== 'FISHTAIL').map((f) => f.positionMm!)]);
     if (segs.length) {
       const base = b.y + b.h + 4;
       const xs = (mm: number) => b.x + mm * fit.sx;
@@ -371,6 +371,17 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
     // Slots (elongated hole, true width / length) and notches (cut from the top edge), each with its callout.
     for (const f of fx) {
       const x = b.x + f.positionMm! * fit.sx;
+      if (f.kind === 'FISHTAIL') {
+        // Fish-tail at end A (symbol, ASSAM_DRG_1412): the slit along the root (heel) and the legs splayed outward.
+        const slit = Math.max((f.lengthMm ?? 150) * fit.sx, 2);
+        const splay = Math.min(Math.tan(((f.angleDeg ?? 15) * Math.PI) / 180) * 6, b.h * 0.6);
+        s.line(x, b.y + 0.35, x + slit, b.y + 0.35, { w: 0.6 });
+        s.line(x, b.y + b.h, x - 6, b.y + b.h + splay, { w: 0.3 });
+        s.line(x, b.y, x - 6, b.y - splay, { w: 0.3 });
+        s.dimH(x, x + slit, b.y - 7, `slit ${r1(f.lengthMm ?? 150)}`, b.y, 6);
+        callout(featureLabel(f), x, 1.5, b.y + b.h + 9, { size: 6, bold: true, color: f.toConfirm ? RED : undefined, maxWidth: 90 });
+        continue;
+      }
       if (f.kind === 'SLOT') {
         const wdt = Math.min(Math.max((f.sizeMm ?? 14) * fit.sy, 1.4), b.h * 0.8);
         const len = Math.max((f.lengthMm ?? (f.sizeMm ?? 14) * 2) * fit.sx, wdt + 0.6);

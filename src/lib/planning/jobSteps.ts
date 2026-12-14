@@ -109,6 +109,11 @@ export function stepsFromFeatures(sectionKey: string, drawingFound: boolean, fea
       case 'MARKING':
         add('MARKING', 'NUMBERING', 'Marking / numbering', 1);
         break;
+      case 'FISHTAIL':
+        // Fish-tail end (ASSAM_DRG_1412): slit along the root = an end cut, then each leg bent outward (2 bends).
+        add('NOTCH', 'NOTCHING', 'Notching', n);
+        add('BEND', 'BENDING', f.bendAngle ? `Bending ${f.bendAngle}°` : 'Bending', 2 * n);
+        break;
       default:
         return { steps, hold: `Drawing detail missing – unknown operation ${f.kind}` };
     }

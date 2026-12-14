@@ -138,6 +138,7 @@ export function partGeometry(p: PartGeometryInput): PartGeometry {
         break;
       }
       case 'NOTCH':
+      case 'FISHTAIL':
       case 'CHAMFER': {
         if ((!sorted || sorted.length === 0) && !up(r.note)) gaps.push(`${kind === 'NOTCH' ? 'notch / end cut' : 'chamfer'} position / size missing`);
         const body = (xs: number[]) => `x=${xs.map(fmt).join('/')};n=${r.count ?? 1};f=${face};o=${num(r.offsetMm) ?? '-'};t=${up(r.note)}`;

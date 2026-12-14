@@ -126,7 +126,8 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
   const noSheet = p.ctx?.parent?.sheet === false || p.ctx?.parent?.available === false;
   const miss = missingText(p.ctx?.parent?.drawingNo);
   const slots = feats.filter((f) => f.kind === 'SLOT');
-  const notches = feats.filter((f) => f.kind === 'NOTCH');
+  // A fish-tail end (slit + legs bent out, ASSAM_DRG_1412) is an end cut: listed with the notching.
+  const notches = feats.filter((f) => f.kind === 'NOTCH' || f.kind === 'FISHTAIL');
   const welds = feats.filter((f) => f.kind === 'WELD');
   const bends = p.bends ?? [];
   const mark = `${p.partCode && p.partCode !== p.mark ? `${p.partCode} / ` : ''}${p.mark}`;

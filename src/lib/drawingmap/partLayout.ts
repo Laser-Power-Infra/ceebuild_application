@@ -265,7 +265,8 @@ export function faceIndex(face: string | number | null | undefined, faces: numbe
  * not simply part drawings" – every slot, notch and weld drawn and dimensioned, with the part's marking).
  */
 export interface PartFeature {
-  kind: 'SLOT' | 'NOTCH' | 'WELD';
+  /** FISHTAIL = end A slit along the root and the legs bent outward (post grouted in concrete; ASSAM_DRG_1412). */
+  kind: 'SLOT' | 'NOTCH' | 'WELD' | 'FISHTAIL';
   /** From end A along the member, mm; null = not given (weld: along the full joint). */
   positionMm: number | null;
   /** Slot width (dia) / notch depth, mm. */
@@ -276,6 +277,8 @@ export interface PartFeature {
   face?: number | string | null;
   weldType?: string | null;
   weldPitchMm?: number | null;
+  /** Fish-tail: angle each leg is bent outward (degrees); lengthMm = slit length. */
+  angleDeg?: number | null;
   note?: string | null;
   toConfirm?: boolean;
   /** Where the value comes from (featureBasis.ValueSource: DRAWING | REFERENCE | STANDARD | MANUAL); the reference drawing no. is in the note. */
@@ -287,6 +290,7 @@ export function featureLabel(f: PartFeature): string {
   const n = (v: number | null | undefined) => (v == null ? '?' : fmt(v));
   const tbc = f.toConfirm ? ' (TBC)' : '';
   if (f.kind === 'SLOT') return `SLOT ${n(f.sizeMm)} x ${n(f.lengthMm)}${tbc}`;
+  if (f.kind === 'FISHTAIL') return `FISH-TAIL END A – slit ${n(f.lengthMm)} along the root, legs bent ${n(f.angleDeg)}° outward${tbc}`;
   if (f.kind === 'NOTCH') return `NOTCH${f.sizeMm || f.lengthMm ? ` ${n(f.sizeMm)} x ${n(f.lengthMm)}` : ''}${f.note ? ` – ${f.note}` : ''}${tbc}`;
   return `${String(f.weldType || 'FILLET').toUpperCase()} WELD ${n(f.sizeMm)}${f.lengthMm ? ` x ${n(f.lengthMm)}` : ''}${f.weldPitchMm ? ` @ ${n(f.weldPitchMm)} c/c` : ''}${f.note ? ` – ${f.note}` : ''}${tbc}`;
 }
@@ -294,7 +298,7 @@ export function featureLabel(f: PartFeature): string {
 /** Shop operation lines for the features (added to the drawing's OPERATIONS list). */
 export function featureOps(fs: PartFeature[]): string[] {
   const at = (f: PartFeature) => (f.positionMm != null ? ` at ${fmt(f.positionMm)} mm from end A` : '');
-  return fs.map((f) => (f.kind === 'WELD' ? `Weld: ${featureLabel(f)}${at(f)}` : `${f.kind === 'SLOT' ? 'Punch / cut' : 'Cut'} ${featureLabel(f)}${at(f)}`));
+  return fs.map((f) => (f.kind === 'WELD' ? `Weld: ${featureLabel(f)}${at(f)}` : f.kind === 'FISHTAIL' ? `Cut and cold-bend ${featureLabel(f)}` : `${f.kind === 'SLOT' ? 'Punch / cut' : 'Cut'} ${featureLabel(f)}${at(f)}`));
 }
 
 /**

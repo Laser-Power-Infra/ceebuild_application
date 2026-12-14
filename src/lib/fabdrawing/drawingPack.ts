@@ -225,7 +225,7 @@ export function holeSchedule(i: HoleScheduleIn): { rows: HoleScheduleRow[]; toCo
   for (const f of i.features) {
     const bad = unsure(f);
     rows.push({
-      feature: f.kind === 'SLOT' ? 'Slot' : f.kind === 'NOTCH' ? 'Notch / cope' : 'Weld',
+      feature: f.kind === 'SLOT' ? 'Slot' : f.kind === 'NOTCH' ? 'Notch / cope' : f.kind === 'FISHTAIL' ? 'Fish-tail end' : 'Weld',
       nos: '1',
       dia: f.kind === 'WELD' ? (f.sizeMm ? `${r1(f.sizeMm)} mm` : '?') : f.sizeMm ? `${r1(f.sizeMm)}${f.lengthMm ? ` × ${r1(f.lengthMm)}` : ''}` : '?',
       face: faceText(f.face),

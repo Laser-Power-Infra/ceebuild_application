@@ -248,12 +248,15 @@ export function partFeaturesFrom(fs: Feature[]): PartFeature[] {
   const d = (v: Prisma.Decimal | null | undefined) => (v == null ? null : v.toNumber());
   const out: PartFeature[] = [];
   for (const f of fs) {
-    if (f.kind !== 'SLOT' && f.kind !== 'NOTCH' && f.kind !== 'WELD') continue;
+    if (f.kind !== 'SLOT' && f.kind !== 'NOTCH' && f.kind !== 'WELD' && f.kind !== 'FISHTAIL') continue;
     const ps = nums(f.positions);
     const base = { kind: f.kind as PartFeature['kind'], gaugeMm: d(f.offsetMm), face: f.face ?? null, note: f.note ?? null, toConfirm: !!f.toConfirm, source: f.source };
+    // Fish-tail (ASSAM_DRG_1412): weld length = slit length, bend angle = how far each leg is bent out.
     const one = f.kind === 'WELD'
       ? { ...base, sizeMm: d(f.weldSize), lengthMm: d(f.weldLength), weldType: f.weldType ?? 'FILLET', weldPitchMm: d(f.weldPitch) }
-      : { ...base, sizeMm: d(f.diaMm), lengthMm: d(f.weldLength) };
+      : f.kind === 'FISHTAIL'
+        ? { ...base, lengthMm: d(f.weldLength), angleDeg: d(f.bendAngle) }
+        : { ...base, sizeMm: d(f.diaMm), lengthMm: d(f.weldLength) };
     if (ps.length) for (const p of ps) out.push({ ...one, positionMm: p });
     else out.push({ ...one, positionMm: null });
   }
