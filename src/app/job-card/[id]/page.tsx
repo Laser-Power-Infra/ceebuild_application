@@ -185,7 +185,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                       {l.partCode && <div>Part code <b>{l.partCode}</b></div>}
                       <div>{l.drawingNo ?? '–'} {l.drawingRev ? `rev ${l.drawingRev}` : ''}</div>
                       <div className="no-print">
-                        {l.partDrawingId && <a className="text-blue-700 underline" href={`/api/generated-drawings/${l.partDrawingId}`}>part drg</a>}{' '}
+                        {l.partDrawingId && <a className="text-blue-700 underline" href={`/api/generated-drawings/part?orderId=${l.orderId}&mark=${encodeURIComponent(l.markNo)}`}>part drg</a>}{' '}
                         {l.assemblyDrawingId && <a className="text-blue-700 underline" href={`/api/generated-drawings/${l.assemblyDrawingId}`}>assembly drg</a>}
                       </div>
                       {/* Approved drawing next to the part drawing (Puja 10-12-2026): latest revision, older ones superseded. */}

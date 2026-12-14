@@ -875,6 +875,14 @@ export async function generatedDrawingLinks(orderId: number): Promise<{ parts: R
   ]);
   const parts: Record<string, number> = {};
   for (const r of rows) if (r.kind === 'PART' && r.markNo && !parts[r.markNo.toUpperCase()]) parts[r.markNo.toUpperCase()] = r.id;
+  // User 14-12-2026 (OZ26D08-001): a mark whose current part drawing is a stored drawing file (generated Rev n / uploaded)
+  // has a part drawing too – the links open /api/generated-drawings/part?orderId&mark (the newest, file or generated).
+  const { currentPartDrawings } = await import('@/modules/drawingValidation/server/service');
+  const cur = await currentPartDrawings([orderId], prisma, { light: true }).catch(() => new Map<string, { id: number }>());
+  for (const [k, d] of cur) {
+    const mark = k.slice(k.indexOf('|') + 1);
+    if (mark && !parts[mark]) parts[mark] = d.id;
+  }
   return { parts, assembly: rows.find((r) => r.kind === 'ASSEMBLY')?.id ?? null, approvedFiles: [...new Set([...files, ...letters].map((f) => drawingKey(f.drawingNo)).filter(Boolean))] };
 }
 

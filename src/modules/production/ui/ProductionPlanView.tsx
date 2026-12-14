@@ -348,7 +348,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                     <td className="px-2 py-1">
                       <div className="font-semibold"><PartMark markNo={line.markNo} partNo={line.partNo} /></div>
                       {line.partCode && <div className="text-[11px] text-indigo-700">Part {line.partCode}</div>}
-                      <DrawingLinks mark={line.markNo} drawings={plan.drawings} />
+                      <DrawingLinks orderId={plan.orderId} mark={line.markNo} drawings={plan.drawings} />
                       <div className="text-slate-500">
                         {line.drawingNo && !hasApprovedFile(plan, line.drawingNo) ? (
                           <>
@@ -750,13 +750,13 @@ function OperationsModal({ orderId, held, onClose, onSaved }: { orderId: number;
 }
 
 /** In-app links to the auto production drawing of a mark and the item assembly drawing (latest revision). */
-export function DrawingLinks({ mark, drawings }: { mark: string; drawings: PlanView['drawings'] }) {
+export function DrawingLinks({ orderId, mark, drawings }: { orderId: number; mark: string; drawings: PlanView['drawings'] }) {
   const part = drawings.parts[mark.trim().toUpperCase()];
   if (!part && !drawings.assembly) return null;
   return (
     <div className="flex gap-2 text-[11px]">
       {part && (
-        <a className="text-blue-700 underline" href={`/api/generated-drawings/${part}`} target="_blank" rel="noreferrer">
+        <a className="text-blue-700 underline" href={`/api/generated-drawings/part?orderId=${orderId}&mark=${encodeURIComponent(mark)}`} target="_blank" rel="noreferrer">
           part drg
         </a>
       )}
