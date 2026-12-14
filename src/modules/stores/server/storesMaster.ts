@@ -108,6 +108,23 @@ export async function receiveItem(input: Record<string, unknown>, user: AuthUser
   });
 }
 
+/**
+ * Manual bought-out receipt (user 14-12-2026): item typed by hand (not a BOM bought-out line) – the store item is found by
+ * name or made (category BOUGHT_OUT), then received like a purchase (store_moves IN, order / party / invoice kept).
+ */
+export async function receiveBoughtOutManual(input: Record<string, unknown>, user: AuthUser) {
+  const name = reqStr(input.itemName, 'Item', 120);
+  const uom = (str(input.uom, 10) ?? 'NOS').toUpperCase();
+  const key = `BO-${name.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '')}`.slice(0, 80);
+  let it = await prisma.storeItem.findFirst({ where: { OR: [{ itemKey: key }, { name: { equals: name, mode: 'insensitive' } }] } });
+  if (!it) {
+    it = await prisma.storeItem.create({ data: { itemKey: key, name, category: 'BOUGHT_OUT', uom, spec: str(input.spec, 200), source: 'Manual bought-out entry' } });
+    await audit(prisma, user, 'store_items', it.id, 'ALL_FIELDS', 'NONE (New Record)', { name, category: 'BOUGHT_OUT', uom, why: 'manual bought-out entry' });
+  }
+  await receiveItem({ ...input, itemId: it.id }, user, 'PURCHASE');
+  return `Bought-out received: ${input.qty} ${it.uom} ${it.name}.`;
+}
+
 export async function deleteMove(id: number, user: AuthUser) {
   const m = await prisma.storeMove.update({ where: { id }, data: { deletedAt: new Date() } });
   await audit(prisma, user, 'store_moves', id, 'deleted_at', null, m.deletedAt);

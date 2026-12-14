@@ -71,6 +71,13 @@ export async function boReceiptsFactoryForm(fd: FormData) {
     return recordBoReceipts(rows, String(i.rcvNote ?? ''), u);
   });
 }
+/** Manual bought-out receipt (item typed by hand) on Factory › RM inward. */
+export async function boManualReceiveForm(fd: FormData) {
+  await run(fd, rolesWith('receipt.edit'), async (u, i) => {
+    const { receiveBoughtOutManual } = await import('@/modules/stores/server/storesMaster');
+    return receiveBoughtOutManual(i, u);
+  });
+}
 export async function saveInwardForm(fd: FormData) {
   await run(fd, rolesWith('receipt.edit'), async (u, i) => {
     const rows = Object.keys(i)

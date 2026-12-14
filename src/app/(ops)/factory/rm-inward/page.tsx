@@ -1,12 +1,13 @@
 import { isAdminRole } from '@/lib/auth/session';
 import { BomChip } from '@/components/BomChip';
 import Link from 'next/link';
+import { prisma } from '@/lib/prisma';
 import { currentRole } from '@/lib/useCanEdit';
 import { can, isFactoryLogin } from '@/lib/auth/permissions';
 import { ManualInwardForm } from '@/modules/stores/ui/ManualInwardForm';
 import { checklistOf, inwardEmptyReason, openPoView, pendingLotReviews, recentReceipts, rmVendors, type InwardEmptyReason } from '@/modules/stores/server/inward';
 import { todayIst } from '@/modules/stores/server/common';
-import { boReceiptsFactoryForm, decideLotForm, requeueNoteForm, saveChecklistForm, saveInwardForm } from '@/app/actions/stores';
+import { boManualReceiveForm, boReceiptsFactoryForm, decideLotForm, requeueNoteForm, saveChecklistForm, saveInwardForm } from '@/app/actions/stores';
 import { purchaseLines } from '@/modules/purchase/server/section';
 import { Back, btn, btnGrey, Card, field, Msg, Table, Tabs, td } from '@/modules/stores/ui/kit';
 import { StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
@@ -400,11 +401,11 @@ async function Checklist({ receiptId, edit, back, role }: { receiptId: number; e
 /** Bought-out received (user 14-12-2026): open bought-out lines (from the BOMs) – type "received now", added to the qty received to date. */
 async function BoReceive({ back }: { back: string }) {
   const lines = (await purchaseLines().catch(() => [])).filter((l) => l.src === 'BO' && !l.orderCancelled && l.status !== 'CANCELLED');
-  if (!lines.length) return null;
+  const [orders, vendors] = await Promise.all([prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true }, orderBy: { id: 'desc' } }), rmVendors().catch(() => [])]);
   return (
     <details style={{ margin: '10px 0', border: '1px solid #CBD5E1', borderRadius: 8, padding: 8 }}>
-      <summary className="text-sm font-semibold" style={{ cursor: 'pointer' }}>Bought-out received ({lines.length} lines)</summary>
-      <form action={boReceiptsFactoryForm} className="space-y-2" style={{ marginTop: 8 }}>
+      <summary className="text-sm font-semibold" style={{ cursor: 'pointer' }}>Bought-out received ({lines.length} lines) · manual entry</summary>
+      {lines.length > 0 && <form action={boReceiptsFactoryForm} className="space-y-2" style={{ marginTop: 8 }}>
         <input type="hidden" name="_back" value={back} />
         <table className="text-sm">
           <thead><tr><th className={td}>WO</th><th className={td}>Item · mark</th><th className={td}>Qty</th><th className={td}>Received</th><th className={td}>Received now</th></tr></thead>
@@ -422,6 +423,21 @@ async function BoReceive({ back }: { back: string }) {
         </table>
         <input name="rcvNote" placeholder="Challan / bill no." className={field} />{' '}
         <button className={btn}>Save bought-out received</button>
+      </form>}
+      {/* User 14-12-2026: manual bought-out entry – item not on the BOM bought-out list, typed by hand. */}
+      <form action={boManualReceiveForm} className="flex flex-wrap items-end gap-2" style={{ marginTop: 12, borderTop: '1px dashed #CBD5E1', paddingTop: 8 }}>
+        <input type="hidden" name="_back" value={back} />
+        <b className="text-sm" style={{ width: '100%' }}>Manual bought-out entry (item not in the list)</b>
+        <label className="text-sm">Item<br /><input name="itemName" required placeholder="Hinge 1x4 / Kabja" className={field} /></label>
+        <label className="text-sm">Spec / size<br /><input name="spec" className={field} /></label>
+        <label className="text-sm">Qty<br /><input name="qty" type="number" min={0.001} step="any" required className={field} style={{ width: 90 }} /></label>
+        <label className="text-sm">Unit<br /><select name="uom" className={field} defaultValue="NOS">{['NOS', 'SET', 'KG', 'MTR', 'PKT'].map((u) => <option key={u}>{u}</option>)}</select></label>
+        <label className="text-sm">Party<br /><input name="vendorName" list="bo-party-list" className={field} /><datalist id="bo-party-list">{vendors.map((v) => <option key={v.id} value={v.name} />)}</datalist></label>
+        <label className="text-sm">Invoice / challan<br /><input name="invoiceNo" className={field} /></label>
+        <label className="text-sm">For WO<br /><select name="orderId" className={field} defaultValue=""><option value="">–</option>{orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}</select></label>
+        <label className="text-sm">Date<br /><input name="date" type="date" required defaultValue={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} className={field} /></label>
+        <label className="text-sm">Remarks<br /><input name="remarks" className={field} /></label>
+        <button className={btn}>Save manual bought-out</button>
       </form>
     </details>
   );
