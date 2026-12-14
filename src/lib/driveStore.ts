@@ -57,6 +57,22 @@ export async function serviceAccountReadToken(): Promise<string> {
   return t.token;
 }
 
+/**
+ * Google Sheets read + write (rule 251: the app fills its own columns of the BOM Register sheet, shared with the
+ * service account as Editor). Scope spreadsheets only – no Drive access.
+ */
+let sheetsAuth: InstanceType<typeof google.auth.JWT> | null = null;
+export async function serviceAccountSheetsToken(): Promise<string> {
+  if (!serviceAccountConfigured()) throw new Error('Google service account not configured (GOOGLE_DRIVE_SA_KEY missing).');
+  if (!sheetsAuth) {
+    const key = saKey();
+    sheetsAuth = new google.auth.JWT({ email: key.client_email, key: key.private_key, scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
+  }
+  const t = await sheetsAuth.getAccessToken();
+  if (!t.token) throw new Error('Google service account sign-in gave no access token.');
+  return t.token;
+}
+
 const ALL = { supportsAllDrives: true } as const;
 const LIST = { supportsAllDrives: true, includeItemsFromAllDrives: true, corpora: 'allDrives' } as const;
 const q = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");

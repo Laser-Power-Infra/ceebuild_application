@@ -17,6 +17,8 @@ import { opsActions, type OrderTab } from '@/lib/opsSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/store';
 import { deleteOrderAction, getOrderAction, orderSectionCountsAction, uploadPoCopyAction } from '@/app/actions/orders';
 import { BomTab } from '@/modules/bom/ui/BomTab';
+import { BomRegisterPanel } from '@/modules/bomRegister/ui/BomRegisterPanel';
+import { BomRegisterDrawings } from '@/modules/bomRegister/ui/BomRegisterDrawings';
 import { DrawingCapturePanel } from '@/modules/drawingCapture/ui/DrawingCapturePanel';
 import { QapTab } from '@/modules/qap/ui/QapTab';
 import { QaComplianceTab } from '@/modules/qa/ui/QaComplianceTab';
@@ -430,6 +432,7 @@ export function OrderPage({ initial, role, factory = false, poAwaited }: { initi
         {tab === 'po' && <OrderPoTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'bom' && (
           <div className="flex flex-col gap-4">
+            <BomRegisterPanel orderId={order.id} onChanged={reloadOrder} />
             <DrawingCapturePanel orderId={order.id} role={role} />
             <BomTab orderId={order.id} role={role} quotedMt={order.quotedMt} onChanged={reloadOrder} />
           </div>
@@ -438,6 +441,7 @@ export function OrderPage({ initial, role, factory = false, poAwaited }: { initi
         {tab === 'qa' && <QaComplianceTab orderId={order.id} role={role} />}
         {tab === 'holds' && <SupplyHoldsTab orderId={order.id} role={role} />}
         {tab === 'mails' && <MailThreadsTab orderId={order.id} role={role} />}
+        {tab === 'mapping' && <BomRegisterDrawings orderId={order.id} />}
         {tab === 'mapping' && <MappingTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'approvals' && <ApprovalRegisterTab orderId={order.id} role={role} />}
         {tab === 'indent' &&<IndentTab orderId={order.id} role={role} onChanged={reloadOrder} />}

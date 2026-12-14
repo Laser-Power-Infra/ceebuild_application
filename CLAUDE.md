@@ -76,7 +76,7 @@ Read `AGENTS.md` first (Next.js 16 has breaking changes).
 ### Masters and naming
 - The client name comes from a master: "Laser Power & Infra Limited" (never "Pvt Ltd" / "Ltd."). For Laser POs, show (State – project ref.) in brackets. State is mandatory on every PO, taken from the PO / delivery address, and flagged if missing.
 - Supplier lists and indents sent outside must never show our client / party names.
-- The app DB is the only source of truth. Google Sheets are not linked or synced, and are retired after migration.
+- The app DB is the only source of truth. Google Sheets are not linked or synced, and are retired after migration. Exceptions: Laser purchase history (rule 245, read-only) and the BOM Register sheet (rule 251, `src/modules/bomRegister`): the app pushes ONLY its own columns (never the validation columns App BOM issue / Check vs approved drawing / Approved length / Approved qty/set / Validated on; push target BOM_REGISTER_PUSH_SHEET_ID – a copy until Puja's go-ahead) and mirrors the sheet into `bom_register_rows`; nothing in the sheet changes the BOM – only an Admin's "Apply approved value" via Fix line.
 - Legacy data (Puja 01-12-2026): only source sheets are legacy data – Puja's derived workbook is EXCLUDED (`lg_source.status`), the app computes those figures. S4 formula-residue / no-planning-no rows and repeated planning lines (same planning no + PO + mark + item + qty) are flagged in `lg_row_flags` / `register_lines.duplicate_of_id`, never deleted, and every view, rule and screen ignores them (requirement counted once). S9 (quotations) is not loaded.
 
 ### Drawings and BOM
