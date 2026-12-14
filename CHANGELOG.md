@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Migration 20261224090000_drawing_features_fishtail (14-12-2026)
+- drawing_features kind check gets FISHTAIL – ASSAM_DRG_1412 apply failed on it (run #128, undone). Apply the migration from Admin › Maintenance, then run ASSAM_DRG_1412 dry run + apply.
+
 ### RM inward: Manual entry (14-12-2026, user)
 - Factory › Material in › Enter receipt: "+ Manual entry" button – party, section (section master), optional WO, length received, bars, kg, date, TC, invoice, kanta typed by hand; no open PO line needed. Saved as a GRN on the WO (else a live order whose BOM has the section); ordered length = length received; lot allocation spreads the bars by priority.
 - Test: /receive?home=purchase&tab=enter&manual=1 and Factory › RM inward (/factory/rm-inward?tab=entry, "+ Manual entry" beside Show open POs; one shared form `src/modules/stores/ui/ManualInwardForm.tsx`).
