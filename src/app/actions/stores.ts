@@ -63,6 +63,14 @@ export async function flushOutboxForm(fd: FormData) {
 }
 
 // ---------------------------------------------------------------- RM inward / TC
+/** Bought-out received at the factory (user 14-12-2026): "received now" per bought-out line on Factory › RM inward. */
+export async function boReceiptsFactoryForm(fd: FormData) {
+  await run(fd, rolesWith('receipt.edit'), async (u, i) => {
+    const rows = Object.keys(i).filter((k) => k.startsWith('rcv_') && String(i[k] ?? '').trim() !== '').map((k) => ({ id: Number(k.slice(4)), qty: Number(String(i[k]).replace(/,/g, '')) }));
+    const { recordBoReceipts } = await import('@/modules/purchase/server/section');
+    return recordBoReceipts(rows, String(i.rcvNote ?? ''), u);
+  });
+}
 export async function saveInwardForm(fd: FormData) {
   await run(fd, rolesWith('receipt.edit'), async (u, i) => {
     const rows = Object.keys(i)

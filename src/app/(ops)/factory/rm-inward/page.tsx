@@ -6,7 +6,8 @@ import { can, isFactoryLogin } from '@/lib/auth/permissions';
 import { ManualInwardForm } from '@/modules/stores/ui/ManualInwardForm';
 import { checklistOf, inwardEmptyReason, openPoView, pendingLotReviews, recentReceipts, rmVendors, type InwardEmptyReason } from '@/modules/stores/server/inward';
 import { todayIst } from '@/modules/stores/server/common';
-import { decideLotForm, requeueNoteForm, saveChecklistForm, saveInwardForm } from '@/app/actions/stores';
+import { boReceiptsFactoryForm, decideLotForm, requeueNoteForm, saveChecklistForm, saveInwardForm } from '@/app/actions/stores';
+import { purchaseLines } from '@/modules/purchase/server/section';
 import { Back, btn, btnGrey, Card, field, Msg, Table, Tabs, td } from '@/modules/stores/ui/kit';
 import { StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
@@ -84,6 +85,7 @@ async function Entry({ vendorId, edit, back, manual, officeLogin }: { vendorId: 
         {/* User 14-12-2026: manual entry – party, section, length, bars, kg typed by hand, no open PO line needed. */}
         {edit && <Link href={manual ? `/factory/rm-inward?tab=entry${vendorId ? `&vendor=${vendorId}` : ''}` : `/factory/rm-inward?tab=entry&manual=1${vendorId ? `&vendor=${vendorId}` : ''}`} className={btn} style={{ background: manual ? '#475569' : '#b45309', color: '#fff', textDecoration: 'none' }}>{manual ? 'Close manual entry' : '+ Manual entry'}</Link>}
       </form>
+      {edit && <BoReceive back={`/factory/rm-inward?tab=entry${vendorId ? `&vendor=${vendorId}` : ''}`} />}
       {manual && edit && <ManualInwardForm lang="en" back={`/factory/rm-inward?tab=entry${vendorId ? `&vendor=${vendorId}` : ''}`} showOrderNo={officeLogin} vendorId={vendorId} />}
       {vendorId > 0 && !groups.length && <WhyEmpty why={await inwardEmptyReason(vendorId)} vendor={vendors.find((v) => v.id === vendorId)?.name ?? 'this vendor'} />}
       {groups.length > 0 && !manual && (
@@ -392,5 +394,35 @@ async function Checklist({ receiptId, edit, back, role }: { receiptId: number; e
       </Table>
       {edit && <button className={btn}>Save checklist</button>}
     </form>
+  );
+}
+
+/** Bought-out received (user 14-12-2026): open bought-out lines (from the BOMs) – type "received now", added to the qty received to date. */
+async function BoReceive({ back }: { back: string }) {
+  const lines = (await purchaseLines().catch(() => [])).filter((l) => l.src === 'BO' && !l.orderCancelled && l.status !== 'CANCELLED');
+  if (!lines.length) return null;
+  return (
+    <details style={{ margin: '10px 0', border: '1px solid #CBD5E1', borderRadius: 8, padding: 8 }}>
+      <summary className="text-sm font-semibold" style={{ cursor: 'pointer' }}>Bought-out received ({lines.length} lines)</summary>
+      <form action={boReceiptsFactoryForm} className="space-y-2" style={{ marginTop: 8 }}>
+        <input type="hidden" name="_back" value={back} />
+        <table className="text-sm">
+          <thead><tr><th className={td}>WO</th><th className={td}>Item · mark</th><th className={td}>Qty</th><th className={td}>Received</th><th className={td}>Received now</th></tr></thead>
+          <tbody>
+            {lines.map((l) => (
+              <tr key={l.key}>
+                <td className={td}>{worksOrderNo(l.orderId)}</td>
+                <td className={td}>{l.item}{l.markNo ? ` · ${l.markNo}` : ''}</td>
+                <td className={td}>{l.qty} {l.qtyUnit}</td>
+                <td className={td}>{l.receivedQty || 0}</td>
+                <td className={td}><input name={`rcv_${l.id}`} type="number" min={0.001} step="any" className={field} style={{ width: 90 }} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <input name="rcvNote" placeholder="Challan / bill no." className={field} />{' '}
+        <button className={btn}>Save bought-out received</button>
+      </form>
+    </details>
   );
 }
