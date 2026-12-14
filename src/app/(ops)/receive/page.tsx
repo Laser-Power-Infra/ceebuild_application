@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { getSessionUser } from '@/lib/auth/server';
 import { currentRole } from '@/lib/useCanEdit';
-import { can } from '@/lib/auth/permissions';
+import { can, isFactoryLogin } from '@/lib/auth/permissions';
 import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { lengthVsTolerance } from '@/lib/stores/inward';
@@ -83,6 +83,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const { lang, role: hubRole } = await hubContext(user);
   const mgmt = hubRole !== 'production';
   const isAdmin = isAdminRole(user?.role);
+  // User 14-12-2026: Orders in hand shows the order (client PO) no. beside the WO no. – not to a factory / QC login (rule 241).
+  const showOrderNo = !isFactoryLogin(user?.role);
   const myRole = await currentRole();
   const approvalsHref = fixHref(myRole, '/approvals');
   const edit = can(myRole, 'receipt.edit');
@@ -1049,6 +1051,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <div key={o.orderId} className="rounded-lg border border-slate-200 p-2" style={{ minWidth: 720 }}>
                 <div className="flex flex-wrap items-center gap-2" style={{ marginBottom: 4 }}>
                   <Link className="lnk" href={factoryOrderHref(o.orderId)}><b>{worksOrderNo(o.orderId)}</b></Link>
+                  {showOrderNo && o.poNumber ? <span className="small">· {tr(lang, 'Order no.', 'ऑर्डर नं.')} <b>{o.poNumber}</b></span> : null /* party-ok: office logins only, never a factory / QC login */}
                   {o.boughtOut.lines > 0 && <span className="small muted">· {tr(lang, `Bought-outs: ${o.boughtOut.ready ?? '–'} of ${o.boughtOut.lines} ready`, `बॉट-आउट: ${o.boughtOut.lines} में ${o.boughtOut.ready ?? '–'} तैयार`)}</span>}
                   <span className="flex-1" />
                   {/* User 05-12-2026: key dates on every order (MC received, indent, production start). */}
