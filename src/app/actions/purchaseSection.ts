@@ -47,6 +47,13 @@ export async function tallyPoAction(f: FormData) {
 export async function boReceiptAction(f: FormData) {
   await run(f, EDIT(), (u) => ps.recordBoReceipt(obj(f), u));
 }
+/** Bought-out receipt from the lines list (user 14-12-2026): "received now" per BO line, added to the qty received to date. */
+export async function boReceiptsAction(f: FormData) {
+  await run(f, EDIT(), async (u) => {
+    const rows = [...f.entries()].filter(([k, v]) => k.startsWith('rcv_') && String(v).trim() !== '').map(([k, v]) => ({ id: Number(k.slice(4)), qty: Number(String(v).replace(/,/g, '')) }));
+    return ps.recordBoReceipts(rows, String(f.get('rcvNote') ?? ''), u);
+  });
+}
 export async function makeAnnexureAction(f: FormData) {
   await run(f, EDIT(), (u) => ps.makeAnnexure(obj(f), u));
 }

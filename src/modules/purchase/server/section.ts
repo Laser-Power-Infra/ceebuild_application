@@ -364,6 +364,26 @@ export async function recordBoReceipt(input: Record<string, unknown>, user: Auth
   });
 }
 
+/** Several bought-out lines at once: qty received now is ADDED to the qty received to date (never above ordered + 0). */
+export async function recordBoReceipts(rows: { id: number; qty: number }[], note: string, user: AuthUser) {
+  return guard(async () => {
+    const ok = rows.filter((r) => Number.isInteger(r.id) && r.id > 0);
+    if (!ok.length) throw new UserError('Type the qty received now on at least one bought-out line.');
+    const done: string[] = [];
+    for (const r of ok) {
+      if (!Number.isFinite(r.qty) || r.qty <= 0) throw new UserError('Received qty must be above 0.');
+      const b = await prisma.boIndentLine.findUnique({ where: { id: r.id } });
+      if (!b) throw new UserError(`Line ${r.id} not found.`);
+      const to = Math.round((b.receivedQty.toNumber() + r.qty) * 1000) / 1000;
+      const d = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+      await prisma.boIndentLine.update({ where: { id: r.id }, data: { receivedQty: to, receivedNote: clip(`${d}: +${r.qty}${note.trim() ? ` – ${note.trim()}` : ''}`, 300) } });
+      await log('bo_indent_lines', r.id, 'received_qty', b.receivedQty.toNumber(), to, user);
+      done.push(`${b.markNo ?? r.id} +${r.qty}`);
+    }
+    return `Received saved: ${done.join(', ')}.`;
+  });
+}
+
 // ---------------------------------------------------------------- PO annexure
 
 async function approvedSources(vendorId: number): Promise<ApprovedSource[]> {

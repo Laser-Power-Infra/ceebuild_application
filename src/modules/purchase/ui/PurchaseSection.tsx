@@ -131,11 +131,22 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
                 l.tallyPo ? <span key="p" className="small">{l.vendorName} · <b>{l.tallyPo}</b> {dmy(l.poDate)}</span> : <span className="small muted">{l.vendorName ?? '–'}</span>,
                 money ? (l.rate != null ? `${l.rate}/${l.rateUnit === 'KG' ? 'kg' : 'no.'}` : '–') : '',
                 dmy(l.deliveryDate),
-                l.ordered ? <span key="r" className="small">{kg(l.receivedQty)} / <b>{kg(l.balance)}</b>{l.autoClose ? <> <Chip s="green" title={l.autoClose}>can close</Chip></> : null}</span> : '–',
+                <span key="r" className="small">
+                  {l.ordered ? <>{kg(l.receivedQty)} / <b>{kg(l.balance)}</b>{l.autoClose ? <> <Chip s="green" title={l.autoClose}>can close</Chip></> : null}</> : l.src === 'BO' && l.receivedQty ? <>{kg(l.receivedQty)} recd</> : '–'}
+                  {/* User 14-12-2026: bought-out receipt typed here ("received now", added to the qty received to date). */}
+                  {edit && l.src === 'BO' && !l.orderCancelled ? <><br /><input name={`rcv_${l.id}`} type="number" min={0.001} step="any" placeholder="+ recd now" style={{ ...inp, width: 96 }} /></> : null}
+                </span>,
               ];
             })}
             empty="Nothing here."
           />
+          {edit && shown.some((l) => l.src === 'BO') && (
+            <div style={{ ...row, marginTop: 8 }}>
+              <input name="rcvNote" placeholder="Note (challan / bill no.)" style={{ ...inp, width: 220 }} />
+              <button formAction={act.boReceiptsAction} style={btn2}>Save bought-out received qty</button>
+              <span className="small muted">Type “+ recd now” on the bought-out lines that came in, then Save.</span>
+            </div>
+          )}
           {edit && (
             <Card title="With the ticked lines" style={{ marginTop: 12 }}>
               <div style={row}>
