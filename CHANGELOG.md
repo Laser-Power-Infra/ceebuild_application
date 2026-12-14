@@ -2,7 +2,8 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
-### Migration 20261224090000_drawing_features_fishtail (14-12-2026)
+### Migrations 20261224090000_drawing_features_fishtail + 20261224091000_drawing_features_none (14-12-2026)
+- Kind check also gets NONE (M1 / M2 "no holes" row of ASSAM_DRG_1412; run #129 failed on it, undone). Both applied 14-12-2026, ASSAM_DRG_1412 applied as run #130.
 - drawing_features kind check gets FISHTAIL – ASSAM_DRG_1412 apply failed on it (run #128, undone). Apply the migration from Admin › Maintenance, then run ASSAM_DRG_1412 dry run + apply.
 
 ### RM inward: Manual entry (14-12-2026, user)
