@@ -133,14 +133,22 @@ async function adDrawings(orderId: number, user: AuthUser): Promise<string> {
   return `${r.drawings.length} AD drawing(s) made${r.problems.length ? `\n${r.problems.slice(0, 8).map(txt).join('\n')}` : ''}`;
 }
 
-/** 3 Part drawings: missing marks made, then plain sheets (no holes) re-made with the holes / bends / welds read from the approved sheet. */
+/** 3 Part drawings: the part drawings uploaded on the order read once (AI, cached by file hash – PD_FEATURES_1312, only on
+ *  this click since 14-12-2026, no daily run), missing marks made, then plain sheets (no holes) re-made with the holes /
+ *  bends / welds read from the approved sheet. */
 async function partDrawings(orderId: number, user: AuthUser): Promise<string> {
+  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } });
+  if (!o) throw new UserError('Order not found.');
+  const notes: string[] = [];
+  const { runPdFeatures1312 } = await import('@/modules/maintenance/server/jobPdFeatures1312');
+  const pd = await runPdFeatures1312({ apply: true, user: { id: user.id, name: `${user.name} – Order Rebuild` }, files: {}, input: { po: o.poNumber } }).catch((e) => ({ Summary: [{ 'Uploaded part drawings': errText(e) }] }));
+  const pds = pd.Summary as unknown;
+  if (Array.isArray(pds)) notes.push(...pds.map((x) => Object.values(x as Record<string, unknown>).join(': ')));
   const { generateMissingPartDrawings } = await import('@/modules/drawingmap/server/autoDrawings');
   const r = await generateMissingPartDrawings(orderId, user);
-  const notes = [`${r.generated} new part drawing(s) made${r.note ? ` · ${r.note}` : ''}`];
-  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } });
+  notes.unshift(`${r.generated} new part drawing(s) made${r.note ? ` · ${r.note}` : ''}`);
   const { runHolesCapture1012 } = await import('@/modules/maintenance/server/jobHolesCapture1012');
-  const rep = await runHolesCapture1012({ apply: true, user: { id: user.id, name: `${user.name} – Order Rebuild` }, files: {}, input: { po: o!.poNumber } });
+  const rep = await runHolesCapture1012({ apply: true, user: { id: user.id, name: `${user.name} – Order Rebuild` }, files: {}, input: { po: o.poNumber } });
   const s = rep.Summary as unknown;
   if (Array.isArray(s)) notes.push(...s.filter((x) => /re-made|holes|AI|marks|sheet/i.test(Object.values(x as Record<string, unknown>).join(' '))).map((x) => Object.values(x as Record<string, unknown>).join(': ')));
   return notes.join('\n');

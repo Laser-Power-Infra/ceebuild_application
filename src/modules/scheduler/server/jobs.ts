@@ -75,31 +75,12 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'drawing-followups': async () => (await import('@/modules/drawingmap/server/drawingFollowups')).runDrawingFollowups(BY),
   // Backlog 1.9 (Puja 08/09-12-2026): daily safety net of the automatic part drawings – every order with RM ordered /
   // received / allocated / in stock, same run as the triggers (PART_DRAWINGS_1012 rules, standard holes off, no AI).
-  // Rule 249 (Puja 13-12-2026): then the part drawings uploaded on live orders are read once (Gemini, cached by file hash)
-  // into drawing features and the open card lines of those marks get punching / bending / welding (PD_FEATURES_1312).
+  // Puja 14-12-2026: no AI here any more – the daily read of uploaded part drawings (PD_FEATURES_1312) and of the
+  // approved sheets (HOLES_CAPTURE_1012) made 114 Gemini calls in one hour on its first run. Both now run only when
+  // "Part drawing" is clicked on Order Rebuild (src/modules/orders/server/rebuild.ts).
   'part-drawings-auto': async () => {
     const drawings = await (await import('@/modules/drawingmap/server/autoPartDrawings')).runAutoPartDrawingsDaily();
-    const features = await (async () => {
-      const { prisma } = await import('@/lib/prisma');
-      const { N8N_USER } = await import('@/lib/n8n');
-      const rows = await prisma.drawingFile.findMany({ where: { kind: 'PRODUCTION', source: 'UPLOAD', status: 'CURRENT', marks: { not: null }, orderId: { not: null } }, select: { orderId: true }, distinct: ['orderId'] });
-      const live = await prisma.order.findMany({ where: { id: { in: rows.map((r) => r.orderId!) }, cancelStatus: null }, select: { poNumber: true } });
-      const pos = live.map((o) => o.poNumber);
-      if (!pos.length) return { orders: 0 };
-      const { runPdFeatures1312 } = await import('@/modules/maintenance/server/jobPdFeatures1312');
-      const rep = await runPdFeatures1312({ apply: true, user: { id: N8N_USER.id, name: `${BY} – PD_FEATURES` }, files: {}, input: { po: pos.join('|') } });
-      return { orders: pos.length, summary: rep.Summary };
-    })().catch((e) => ({ error: String(e) }));
-    // Rule 249: the approved sheets of every live order whose per-mark sheets show "holes not captured" are read once
-    // (Gemini, cached by file hash, capped by exec_settings APPROVED_DWG_AI_MAX) and those sheets re-made with the holes /
-    // bends / welds (new revision, waits for Satya's validation) – HOLES_CAPTURE_1012, nothing invented.
-    const holes = await (async () => {
-      const { N8N_USER } = await import('@/lib/n8n');
-      const { runHolesCapture1012 } = await import('@/modules/maintenance/server/jobHolesCapture1012');
-      const rep = await runHolesCapture1012({ apply: true, user: { id: N8N_USER.id, name: `${BY} – HOLES_CAPTURE` }, files: {}, input: {} });
-      return rep.Summary;
-    })().catch((e) => ({ error: String(e) }));
-    return { drawings, features, holes };
+    return { drawings };
   },
   'jw-bill-legacy': async () => {
     const { N8N_USER } = await import('@/lib/n8n');
