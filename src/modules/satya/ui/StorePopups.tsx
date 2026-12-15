@@ -36,7 +36,7 @@ export function StorePopups({ sections, lines, back }: { sections: Sec[]; lines:
           {found.map((n) => (
             <div key={n} className="flex flex-wrap items-center gap-2 rounded border border-slate-200 p-2">
               <SectionSelect name={`sec_${n}`} sections={sections} />
-              <input name={`len_${n}`} type="number" min={100} max={20000} required placeholder="Length mm" className={`${field} w-28`} />
+              <input name={`len_${n}`} type="number" min={1} max={20000} required placeholder="Length mm" className={`${field} w-28`} />
               <input name={`qty_${n}`} type="number" min={1} required placeholder="Qty (pcs)" className={`${field} w-24`} />
               <select name={`kind_${n}`} defaultValue="UNCUT" className={field}>
                 <option value="UNCUT">Uncut (full bar)</option>

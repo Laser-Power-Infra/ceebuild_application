@@ -808,7 +808,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                     {FOUND_STAGES.map((s) => <option key={s.key} value={s.key}>{tr(lang, s.label, s.hi)}</option>)}
                   </select>
                   <input name="section" required placeholder={tr(lang, 'Section e.g. ISA 50X50X6', 'सेक्शन')} className={field} />
-                  <input name="lengthMm" type="number" min={100} max={20000} required placeholder={tr(lang, 'Length mm', 'लंबाई')} className={`${field} w-28`} />
+                  <input name="lengthMm" type="number" min={1} max={20000} required placeholder={tr(lang, 'Length mm', 'लंबाई')} className={`${field} w-28`} />
                   <input name="qty" type="number" min={1} required placeholder={tr(lang, 'Pcs', 'पीस')} className={`${field} w-20`} />
                   <input name="location" placeholder={tr(lang, 'Where found', 'कहाँ मिला')} className={field} />
                   <input name="markNo" placeholder={tr(lang, 'Mark (if known)', 'मार्क (अगर पता हो)')} className={`${field} w-28`} />
@@ -1194,7 +1194,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <Tbl
                 head={[tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of pieces', 'पीस'), tr(lang, 'Actual weight of this row (kg – not MT, not the truck total)', 'इस लाइन का वज़न (kg – MT नहीं, पूरी गाड़ी नहीं)')]}
                 rows={Array.from({ length: ROWS }, (_, n) => [
-                  <input key="l" name={`len_${n}`} type="number" min={100} max={20000} placeholder={String(section.lengths[0] ?? 6000)} className={`${field} w-32`} />,
+                  <input key="l" name={`len_${n}`} type="number" min={1} max={20000} placeholder={String(section.lengths[0] ?? 6000)} className={`${field} w-32`} />,
                   <input key="p" name={`pcs_${n}`} type="number" min={1} className={`${field} w-24`} />,
                   <input key="k" name={`kg_${n}`} type="number" min={0.001} step="0.001" className={`${field} w-28`} />,
                 ])}
@@ -1239,7 +1239,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                       <form action={editReceiptLotForm} className="flex flex-wrap items-end gap-1" style={{ marginTop: 4 }}>
                         <input type="hidden" name="_back" value={back} />
                         <input type="hidden" name="lotId" value={l.id} />
-                        <label className="small">{tr(lang, 'Length mm', 'लंबाई')}<br /><input name="measuredLengthMm" type="number" min={100} max={20000} required defaultValue={l.measuredLengthMm} className={`${field} w-24`} /></label>
+                        <label className="small">{tr(lang, 'Length mm', 'लंबाई')}<br /><input name="measuredLengthMm" type="number" min={1} max={20000} required defaultValue={l.measuredLengthMm} className={`${field} w-24`} /></label>
                         <label className="small">{tr(lang, 'Pcs', 'पीस')}<br /><input name="nos" type="number" min={1} required defaultValue={l.nos} className={`${field} w-20`} /></label>
                         <label className="small">{tr(lang, 'Kg', 'kg')}<br /><input name="wtKg" type="number" min={0} step="0.001" defaultValue={l.wtKg === null ? '' : Number(l.wtKg)} className={`${field} w-24`} /></label>
                         <label className="small">{tr(lang, 'Heat no', 'हीट नं')}<br /><input name="heatNo" defaultValue={l.heatNo ?? ''} className={`${field} w-24`} /></label>

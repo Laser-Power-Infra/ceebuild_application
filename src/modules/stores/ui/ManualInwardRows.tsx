@@ -103,7 +103,7 @@ export function ManualInwardRows({ formId, kgPerM, text, field, startRows = 3 }:
                     <input name={`sec_${i}`} list="manual-sec-list" placeholder={text.same} value={r.sec} onChange={(e) => set(i, { sec: e.target.value })} className={`${field} w-40`} />
                     {(r.sec || headSec) && <div className="small muted">{k ? `${approx ? '≈ ' : ''}${k} kg/m${approx ? ' (approx – not in IS 808 table)' : ''}` : text.noKgm}</div>}
                   </td>
-                  <td><input name={`len_${i}`} type="number" min={100} max={20000} placeholder="6000" value={r.len} onChange={(e) => set(i, { len: e.target.value })} className={`${field} w-32`} /></td>
+                  <td><input name={`len_${i}`} type="number" min={1} max={20000} placeholder="6000" value={r.len} onChange={(e) => set(i, { len: e.target.value })} className={`${field} w-32`} /></td>
                   <td><input name={`pcs_${i}`} type="number" min={1} value={r.pcs} onChange={(e) => set(i, { pcs: e.target.value })} className={`${field} w-24`} /></td>
                   <td>
                     <input

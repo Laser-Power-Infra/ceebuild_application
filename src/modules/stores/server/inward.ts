@@ -1026,7 +1026,7 @@ async function saveManualRows(input: { vendorId: number; sectionKey: string; ord
   if (!rows.length) throw new UserError('Enter at least one row: length received and pieces.');
   rows.forEach((r, n) => {
     if (!Number.isInteger(r.pcs) || r.pcs <= 0) throw new UserError(`Row ${n + 1}: pieces must be a whole number above 0.`);
-    if (!Number.isInteger(r.lengthMm) || r.lengthMm < 100 || r.lengthMm > 20000) throw new UserError(`Row ${n + 1}: length must be 100–20000 mm.`);
+    if (!Number.isInteger(r.lengthMm) || r.lengthMm < 1 || r.lengthMm > 20000) throw new UserError(`Row ${n + 1}: length must be 1–20000 mm.`);
   });
   // One invoice, several sections (user 14-12-2026): one GRN per section (+ order), rows keep their own section.
   const bySec = new Map<string, typeof rows>();

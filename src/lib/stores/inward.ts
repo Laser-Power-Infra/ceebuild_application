@@ -85,7 +85,7 @@ export function groupInwardRows(rows: InwardRow[], lines: OpenPoLine[]): { byOrd
     const l = byId.get(r.lineId);
     if (!l) return void errors.push(`Row ${i + 1}: PO line not open for this vendor.`);
     if (!Number.isInteger(r.nos) || r.nos <= 0) return void errors.push(`Row ${i + 1}: nos must be a whole number above 0.`);
-    if (!Number.isInteger(r.measuredLengthMm) || r.measuredLengthMm < 100 || r.measuredLengthMm > 20000) return void errors.push(`Row ${i + 1}: measured length must be 100–20000 mm.`);
+    if (!Number.isInteger(r.measuredLengthMm) || r.measuredLengthMm < 1 || r.measuredLengthMm > 20000) return void errors.push(`Row ${i + 1}: measured length must be 1–20000 mm.`);
     if (!byOrder.has(l.orderId)) byOrder.set(l.orderId, []);
     byOrder.get(l.orderId)!.push({ line: l, row: r });
   });
@@ -283,7 +283,7 @@ export function mapReceivedRows(
     const kg = (l: OpenPoLine, len: number, pcs: number) => (r.actualKg && r.actualKg > 0 && r.pcs > 0 ? Math.round(((r.actualKg * pcs) / r.pcs) * 1000) / 1000 : std(l, len, pcs));
     if (!r.pcs && !r.lengthMm) return;
     if (!Number.isInteger(r.pcs) || r.pcs <= 0) return void errors.push(`Row ${i + 1}: pieces must be a whole number above 0.`);
-    if (!Number.isInteger(r.lengthMm) || r.lengthMm < 100 || r.lengthMm > 20000) return void errors.push(`Row ${i + 1}: length must be 100–20000 mm.`);
+    if (!Number.isInteger(r.lengthMm) || r.lengthMm < 1 || r.lengthMm > 20000) return void errors.push(`Row ${i + 1}: length must be 1–20000 mm.`);
     const match = own.filter((l) => r.lengthMm >= l.barLengthMm && r.lengthMm <= steppedLength(l.barLengthMm, stepMm) + tolPlusMaxMm);
     if (!match.length) {
       outOfTol++;
