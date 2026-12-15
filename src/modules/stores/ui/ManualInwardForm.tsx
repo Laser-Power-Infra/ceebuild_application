@@ -1,13 +1,13 @@
 import { prisma } from '@/lib/prisma';
 import { tr, type Lang } from '@/lib/ui/hub';
-import { Tbl } from '@/components/hub/ui';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { rmVendors } from '@/modules/stores/server/inward';
 import { StagedFileField } from '@/modules/factory/ui/StagedFileField';
 import { KantaSlipsFormField } from '@/modules/factory/ui/KantaSlips';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { btn, field } from '@/modules/stores/ui/kit';
-import { AutoKg } from '@/modules/stores/ui/AutoKg';
+import { ManualInwardRows } from '@/modules/stores/ui/ManualInwardRows';
+import { sectionKey } from '@/lib/bom/parse';
 
 /**
  * Manual RM inward entry (user 14-12-2026): party, section, length received, bars and kg typed by hand – no open PO
@@ -20,7 +20,7 @@ export async function ManualInwardForm({ lang, back, showOrderNo, vendorId = 0 }
     prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true }, orderBy: { id: 'desc' } }).catch(() => []),
   ]);
   const kgPerM: Record<string, number> = {};
-  for (const x of mSections) { const k = Number(x.kgPerM); kgPerM[x.sectionKey] = k; kgPerM[x.label] = k; kgPerM[x.label.toUpperCase().replace(/\s+/g, '')] = k; }
+  for (const x of mSections) { const k = Number(x.kgPerM); kgPerM[x.sectionKey] = k; kgPerM[x.label] = k; kgPerM[x.label.toUpperCase().replace(/\s+/g, '')] = k; const sk = sectionKey(x.sectionKey); if (sk && !(sk in kgPerM)) kgPerM[sk] = k; }
   return (
     <form id="purchase-entry-form" action={savePurchaseEntryForm} className="space-y-3" style={{ marginTop: 12, border: '2px solid #b45309', borderRadius: 10, padding: 12 }}>
                 <input type="hidden" name="_back" value={back} />
@@ -44,15 +44,21 @@ export async function ManualInwardForm({ lang, back, showOrderNo, vendorId = 0 }
                     </select>
                   </label>
                 </div>
-                <AutoKg formId="purchase-entry-form" kgPerM={kgPerM} rows={12} />
-              <Tbl
-                  head={[tr(lang, 'Section (blank = as above)', 'सेक्शन (खाली = ऊपर वाला)'), tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of bars', 'बार / पीस'), tr(lang, 'Actual weight of this row (kg)', 'इस लाइन का वज़न (kg)')]}
-                  rows={Array.from({ length: 12 }, (_, n) => [
-                  <input key="s" name={`sec_${n}`} list="manual-sec-list" placeholder={tr(lang, 'same / type new', 'वही / नया')} className={`${field} w-40`} />,
-                    <input key="l" name={`len_${n}`} type="number" min={100} max={20000} placeholder="6000" className={`${field} w-32`} />,
-                    <input key="p" name={`pcs_${n}`} type="number" min={1} className={`${field} w-24`} />,
-                    <input key="k" name={`kg_${n}`} type="number" min={0.001} step="0.001" className={`${field} w-28`} />,
-                  ])}
+                <ManualInwardRows
+                  formId="purchase-entry-form"
+                  kgPerM={kgPerM}
+                  field={field}
+                  text={{
+                    section: tr(lang, 'Section (blank = as above)', 'सेक्शन (खाली = ऊपर वाला)'),
+                    length: tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'),
+                    bars: tr(lang, 'No. of bars', 'बार / पीस'),
+                    kg: tr(lang, 'Weight (kg) – auto', 'वज़न (kg) – ऑटो'),
+                    same: tr(lang, 'e.g. Flat 75x6', 'जैसे Flat 75x6'),
+                    add: tr(lang, 'Add section row', 'नई लाइन जोड़ें'),
+                    remove: tr(lang, 'Remove row', 'लाइन हटाएँ'),
+                    hint: tr(lang, 'Type section, length and bars – weight (kg) = kg/m × length × bars comes by itself (type over it to change). "+" adds a row.', 'सेक्शन, लंबाई, बार भरें – वज़न अपने आप आएगा। "+" से नई लाइन।'),
+                    noKgm: tr(lang, 'kg/m not found – type kg', 'kg/m नहीं मिला – kg भरें'),
+                  }}
                 />
                 <div className="flex flex-wrap items-center gap-3">
                   <label className="text-sm">{tr(lang, 'Material received on', 'माल आने की तारीख')} <input type="date" name="recvDate" defaultValue={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} max={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} className={field} required /></label>
