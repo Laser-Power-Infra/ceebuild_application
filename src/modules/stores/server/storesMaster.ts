@@ -125,6 +125,31 @@ export async function receiveBoughtOutManual(input: Record<string, unknown>, use
   return `Bought-out received: ${input.qty} ${it.uom} ${it.name}.`;
 }
 
+/**
+ * Several bought-out items on one challan (user 15-12-2026): rows itemName_n / spec_n / qty_n / uom_n share the party,
+ * invoice, WO, date and remarks. Every row is checked first (item + qty > 0), so a bad row saves nothing; then each row
+ * goes through receiveBoughtOutManual. The old single-item fields (itemName / qty) still work.
+ */
+export async function receiveBoughtOutManualRows(input: Record<string, unknown>, user: AuthUser) {
+  const idx = Object.keys(input).map((k) => /^itemName_(\d+)$/.exec(k)?.[1]).filter((n): n is string => !!n).sort((a, b) => Number(a) - Number(b));
+  if (!idx.length) return receiveBoughtOutManual(input, user);
+  const { itemName: _n, spec: _s, qty: _q, uom: _u, ...common } = input;
+  const rows = idx
+    .map((n) => ({ n, itemName: String(input[`itemName_${n}`] ?? '').trim(), spec: input[`spec_${n}`], qty: String(input[`qty_${n}`] ?? '').replace(/,/g, '').trim(), uom: input[`uom_${n}`] }))
+    .filter((r) => r.itemName || r.qty);
+  if (!rows.length) throw new UserError('Enter at least one item with its qty.');
+  rows.forEach((r, i) => {
+    if (!r.itemName) throw new UserError(`Item row ${i + 1}: item name is required.`);
+    if (!(Number(r.qty) > 0)) throw new UserError(`Item row ${i + 1} (${r.itemName}): qty must be above 0.`);
+  });
+  const done: string[] = [];
+  for (const r of rows) {
+    await receiveBoughtOutManual({ ...common, itemName: r.itemName, spec: r.spec, qty: Number(r.qty), uom: r.uom }, user);
+    done.push(`${r.qty} ${String(r.uom ?? 'NOS')} ${r.itemName}`);
+  }
+  return `Bought-out received (${done.length} item${done.length > 1 ? 's' : ''}): ${done.join(', ')}.`;
+}
+
 export async function deleteMove(id: number, user: AuthUser) {
   const m = await prisma.storeMove.update({ where: { id }, data: { deletedAt: new Date() } });
   await audit(prisma, user, 'store_moves', id, 'deleted_at', null, m.deletedAt);

@@ -74,8 +74,8 @@ export async function boReceiptsFactoryForm(fd: FormData) {
 /** Manual bought-out receipt (item typed by hand) on Factory › RM inward. */
 export async function boManualReceiveForm(fd: FormData) {
   await run(fd, rolesWith('receipt.edit'), async (u, i) => {
-    const { receiveBoughtOutManual } = await import('@/modules/stores/server/storesMaster');
-    return receiveBoughtOutManual(i, u);
+    const { receiveBoughtOutManualRows } = await import('@/modules/stores/server/storesMaster');
+    return receiveBoughtOutManualRows(i, u);
   });
 }
 export async function saveInwardForm(fd: FormData) {

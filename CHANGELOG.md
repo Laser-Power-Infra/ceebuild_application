@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### RM inward: several bought-out items in one manual entry; "Plate 145x6" read as a flat (15-12-2026, user)
+- Factory › RM inward › Bought-out received › Manual bought-out entry: item rows with "+" (item, spec / size, qty, unit) sharing party, invoice, WO, date, remarks (`BoManualRows`, `receiveBoughtOutManualRows`); every row is checked before anything is saved. Each row is received as before (store item found or made BOUGHT_OUT, store_moves IN).
+- RM manual entry: "Plate 145x6" / "Strip 50x5" / "PL 320x6" (word first) = flat W × T (`typedSectionKey`); before it was refused "not in the section master".
+- RM inward length minimum 1 mm (was 100 mm): RD 20 × 90 mm saves.
+- Test: bought-out manual entry, + twice, Foundation bolt 24 NOS + Washer 24 NOS → one message with both; Store › stock shows both IN. `tests/manualInwardKgm.test.ts`.
+
 ### RM inward manual entry: weight for every section (15-12-2026, user)
 - "Flat / plate 145x6" showed no kg/m: the master's label wording ("Flat / plate", "MS … mm", "(…)") is now read (`typedSectionKey`), and a section missing from the master gets its standard kg/m – flat W × T × 0.00785, round d² × 0.00617, square a² × 0.00785, pipe IS 1239 by class, equal angles / ISMC from the IS 808 table (`is808Kgm`, same values as the master); an odd / unequal angle shows "≈ … kg/m (approx)". Plates by thickness only (kg/m²) and pipes without a class stay without weight.
 - Save: such a flat / round / square / IS 808 angle or channel is added to the section master with its standard kg/m (locked, edit_logs), as the single-piece BOM does; an approx angle is still refused (ask Admin to add it).

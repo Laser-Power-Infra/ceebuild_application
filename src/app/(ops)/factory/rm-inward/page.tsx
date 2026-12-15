@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { currentRole } from '@/lib/useCanEdit';
 import { can, isFactoryLogin } from '@/lib/auth/permissions';
 import { ManualInwardForm } from '@/modules/stores/ui/ManualInwardForm';
+import { BoManualRows } from '@/modules/stores/ui/BoManualRows';
 import { checklistOf, inwardEmptyReason, openPoView, pendingLotReviews, recentReceipts, rmVendors, type InwardEmptyReason } from '@/modules/stores/server/inward';
 import { todayIst } from '@/modules/stores/server/common';
 import { boManualReceiveForm, boReceiptsFactoryForm, decideLotForm, requeueNoteForm, saveChecklistForm, saveInwardForm } from '@/app/actions/stores';
@@ -427,17 +428,14 @@ async function BoReceive({ back }: { back: string }) {
       {/* User 14-12-2026: manual bought-out entry – item not on the BOM bought-out list, typed by hand. */}
       <form action={boManualReceiveForm} className="flex flex-wrap items-end gap-2" style={{ marginTop: 12, borderTop: '1px dashed #CBD5E1', paddingTop: 8 }}>
         <input type="hidden" name="_back" value={back} />
-        <b className="text-sm" style={{ width: '100%' }}>Manual bought-out entry (item not in the list)</b>
-        <label className="text-sm">Item<br /><input name="itemName" required placeholder="Hinge 1x4 / Kabja" className={field} /></label>
-        <label className="text-sm">Spec / size<br /><input name="spec" className={field} /></label>
-        <label className="text-sm">Qty<br /><input name="qty" type="number" min={0.001} step="any" required className={field} style={{ width: 90 }} /></label>
-        <label className="text-sm">Unit<br /><select name="uom" className={field} defaultValue="NOS">{['NOS', 'SET', 'KG', 'MTR', 'PKT'].map((u) => <option key={u}>{u}</option>)}</select></label>
+        <b className="text-sm" style={{ width: '100%' }}>Manual bought-out entry (items not in the list) – "+" adds an item</b>
+        <BoManualRows field={field} />
         <label className="text-sm">Party<br /><input name="vendorName" list="bo-party-list" className={field} /><datalist id="bo-party-list">{vendors.map((v) => <option key={v.id} value={v.name} />)}</datalist></label>
         <label className="text-sm">Invoice / challan<br /><input name="invoiceNo" className={field} /></label>
         <label className="text-sm">For WO<br /><select name="orderId" className={field} defaultValue=""><option value="">–</option>{orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}</select></label>
         <label className="text-sm">Date<br /><input name="date" type="date" required defaultValue={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} className={field} /></label>
         <label className="text-sm">Remarks<br /><input name="remarks" className={field} /></label>
-        <button className={btn}>Save manual bought-out</button>
+        <button className={btn}>Save manual bought-out (all items)</button>
       </form>
     </details>
   );
