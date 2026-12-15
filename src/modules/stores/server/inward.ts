@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
-import type { AuthUser } from '@/lib/auth/server';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { archiveFile, s3Configured } from '@/lib/s3';
 import { GEMINI_MAX_INLINE_BYTES, geminiConfigured, geminiJson, geminiMimeOf, geminiVia, N8N_MAX_INLINE_BYTES } from '@/lib/gemini';
 import { AI_READ_TIMEOUT_MS, aiReadPlan, notReadNote, readFailNote, uploadMime, withTimeLimit } from '@/lib/factory/uploadFile';
@@ -984,14 +984,41 @@ async function orderWithSection(sectionKey: string): Promise<number | null> {
  * section); ordered length = length received; the lot allocation then gives the bars to the orders by priority.
  */
 /** Section typed or picked on the manual entry (key, label or plain text like "75x6 flat") -> section master key. */
-export async function resolveSectionText(text: string): Promise<string> {
+export async function resolveSectionText(text: string, user: AuthUser): Promise<string> {
   const t = String(text ?? '').trim();
   if (!t) throw new UserError('Section is required on every row.');
   const { sectionKey: toKey } = await import('@/lib/bom/parse');
-  const cand = [t, t.toUpperCase().replace(/\s+/g, ''), toKey(t) ?? ''].filter(Boolean);
+  const { typedSectionKey } = await import('@/lib/bom/itemStdWeight');
+  const typed = typedSectionKey(t).key;
+  const cand = [t, t.toUpperCase().replace(/\s+/g, ''), toKey(t) ?? '', typed ?? ''].filter(Boolean);
   const hit = await prisma.sectionMaster.findFirst({ where: { OR: [{ sectionKey: { in: cand } }, { label: { equals: t, mode: 'insensitive' } }] }, select: { sectionKey: true } });
-  if (!hit) throw new UserError(`Section "${t}" is not in the section master – type it as on the list (e.g. Flat 75x6, ISA75X75X6) or ask Admin to add it with its standard kg/m.`);
-  return hit.sectionKey;
+  if (hit) return hit.sectionKey;
+  // User 15-12-2026 ("Flat / plate 145x6" had no weight): a formula section (flat W × T × 0.00785, round d² × 0.00617,
+  // square a² × 0.00785) missing from the master is added with its formula weight – locked, logged – as the single-piece
+  // BOM does (autoBom pieceSection). Angles / channels (IS 808), pipes (IS 1239) and plates by thickness are never guessed.
+  // Angles / ISMC from the IS 808 table (user 15-12-2026 "sab section ka weight"); an angle outside the table, pipes
+  // (IS 1239) and plates by thickness are never guessed.
+  const { keyStandard } = await import('@/lib/legacy/sectionWeights');
+  const { is808Kgm } = await import('@/lib/bom/itemStdWeight');
+  const std = typed ? keyStandard(typed) : null;
+  const is808 = typed && (std?.family === 'ANGLE' || std?.family === 'CHANNEL') ? is808Kgm(typed) : null;
+  const kgm = is808 ?? (std && (std.family === 'FLAT' || std.family === 'ROUND' || std.family === 'SQUARE') ? std.formulaKgm : null);
+  if (typed && std && kgm) {
+    const dims = typed.replace(/^[A-Z]+/, '').toLowerCase();
+    const label = { FLAT: `Flat / plate ${dims}`, ROUND: `Round bar ${dims} dia`, SQUARE: `Square bar ${dims}`, ANGLE: `Angle ${dims}`, CHANNEL: `ISMC ${dims}` }[std.family as string] ?? typed;
+    const basis = is808 ? `${std.basis} table` : std.basis;
+    const made = await prisma.sectionMaster.upsert({
+      where: { sectionKey: typed },
+      create: { sectionKey: typed, label, kgPerM: kgm, approved: true, sectionType: std.family, stdBasis: basis, kgLocked: true, isRawMaterial: true, source: `auto: RM inward manual entry (${is808 ? 'IS 808 table' : 'formula weight'})` },
+      update: {},
+      select: { id: true, sectionKey: true },
+    });
+    await prisma.editLog.create({
+      data: { tableName: 'section_master', recordId: made.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ sectionKey: typed, kgPerM: kgm, basis, reason: `auto: RM inward manual entry ("${t}")` }), ...auditUser(user) },
+    });
+    return made.sectionKey;
+  }
+  throw new UserError(`Section "${t}" is not in the section master – type it as on the list (e.g. Flat 75x6, ISA75X75X6) or ask Admin to add it with its standard kg/m.`);
 }
 
 async function saveManualRows(input: { vendorId: number; sectionKey: string; orderId: number | null; date: string; receiptNo: string; invoiceNo: string | null; vehicleNo: string | null; remarks: string; rows: { lengthMm: number; pcs: number; actualKg?: number | null; sectionKey?: string | null }[] }, user: AuthUser) {
@@ -1028,7 +1055,7 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   if (!input.vendorId) throw new UserError('Pick the party.');
   // Manual entry: each row's section typed / picked (several sections on one invoice); the first one is the entry's section.
   if (input.manual) {
-    for (const r of input.rows) if (r.pcs > 0 || r.lengthMm > 0) r.sectionKey = await resolveSectionText(String(r.sectionText ?? '').trim() || input.sectionKey);
+    for (const r of input.rows) if (r.pcs > 0 || r.lengthMm > 0) r.sectionKey = await resolveSectionText(String(r.sectionText ?? '').trim() || input.sectionKey, user);
     input.sectionKey = input.rows.find((r) => r.sectionKey)?.sectionKey ?? input.sectionKey;
   }
   if (!input.sectionKey) throw new UserError('Pick the section.');

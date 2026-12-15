@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### RM inward manual entry: weight for every section (15-12-2026, user)
+- "Flat / plate 145x6" showed no kg/m: the master's label wording ("Flat / plate", "MS … mm", "(…)") is now read (`typedSectionKey`), and a section missing from the master gets its standard kg/m – flat W × T × 0.00785, round d² × 0.00617, square a² × 0.00785, pipe IS 1239 by class, equal angles / ISMC from the IS 808 table (`is808Kgm`, same values as the master); an odd / unequal angle shows "≈ … kg/m (approx)". Plates by thickness only (kg/m²) and pipes without a class stay without weight.
+- Save: such a flat / round / square / IS 808 angle or channel is added to the section master with its standard kg/m (locked, edit_logs), as the single-piece BOM does; an approx angle is still refused (ask Admin to add it).
+- Test: Factory › RM inward › + Manual entry, section "Flat / plate 145x6", 6000 mm, 10 bars → 6.83 kg/m, 409.8 kg; "ISA 65x65x6" → 5.8 kg/m. `tests/manualInwardKgm.test.ts`.
+
 ### Migrations 20261224090000_drawing_features_fishtail + 20261224091000_drawing_features_none (14-12-2026)
 - Kind check also gets NONE (M1 / M2 "no holes" row of ASSAM_DRG_1412; run #129 failed on it, undone). Both applied 14-12-2026, ASSAM_DRG_1412 applied as run #130.
 - drawing_features kind check gets FISHTAIL – ASSAM_DRG_1412 apply failed on it (run #128, undone). Apply the migration from Admin › Maintenance, then run ASSAM_DRG_1412 dry run + apply.

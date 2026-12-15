@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { sectionKey } from '@/lib/bom/parse';
+import { angleApproxKgm, is808Kgm, itemStandardKgm, typedSectionKey } from '@/lib/bom/itemStdWeight';
 
 /**
  * Manual RM inward rows (user 15-12-2026): a "+" adds a row (any number of sections on one invoice); each row's kg =
@@ -24,20 +24,30 @@ export interface ManualInwardRowsText {
   noKgm: string;
 }
 
-/** kg/m of a typed section: master by key (or label), else the flat formula; null = unknown. */
-export function kgmOf(text: string, kgPerM: Record<string, number>): number | null {
+/**
+ * kg/m of a typed section (user 15-12-2026: every section gets a weight): master by key (or label), else the standard
+ * (flat W × T × 0.00785, round d² × 0.00617, square a² × 0.00785, pipe IS 1239 by the class written, angle / ISMC
+ * from the IS 808 table), else an angle not in the table approx (A + B − T) × T × 0.00785 (approx = true). The
+ * master's own wording ("Flat / plate 145x6", "MS Flat 145 x 6 mm") is read too. kgm null = unknown.
+ */
+export function kgmInfo(text: string, kgPerM: Record<string, number>): { kgm: number | null; approx: boolean } {
   const t = text.trim();
-  if (!t) return null;
+  if (!t) return { kgm: null, approx: false };
   const direct = kgPerM[t] ?? kgPerM[t.toUpperCase().replace(/\s+/g, '')];
-  if (direct) return direct;
-  let key = sectionKey(t);
-  // "75x6 flat" (size first) -> FLAT75X6
-  const sizeFirst = /^(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(?:mm)?\s*(?:ms\s*)?(?:flat|fl|strip)$/i.exec(t);
-  if (sizeFirst) key = `FLAT${sizeFirst[1]}X${sizeFirst[2]}`;
-  if (key && kgPerM[key]) return kgPerM[key];
-  const flat = /^FLAT(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)$/.exec(key ?? '');
-  return flat ? Math.round(Number(flat[1]) * Number(flat[2]) * 0.00785 * 1000) / 1000 : null;
+  if (direct) return { kgm: direct, approx: false };
+  // "Flat / plate 145x6" (master label style) = flat 145x6; "75x6 flat" (size first) = FLAT75X6.
+  const { key, norm } = typedSectionKey(t);
+  if (key && kgPerM[key]) return { kgm: kgPerM[key], approx: false };
+  const std = itemStandardKgm(key, [norm]);
+  // A plate by thickness only is kg per m² – not a kg/m, needs the width: no auto weight.
+  if (std.kgPerM && !/^PLATE/.test(std.key ?? '')) return { kgm: std.kgPerM, approx: false };
+  const is808 = is808Kgm(key);
+  if (is808) return { kgm: is808, approx: false };
+  const approx = angleApproxKgm(key);
+  return { kgm: approx, approx: approx !== null };
 }
+
+export const kgmOf = (text: string, kgPerM: Record<string, number>): number | null => kgmInfo(text, kgPerM).kgm;
 
 export function ManualInwardRows({ formId, kgPerM, text, field, startRows = 3 }: { formId: string; kgPerM: Record<string, number>; text: ManualInwardRowsText; field: string; startRows?: number }) {
   const [rows, setRows] = useState<RowState[]>(() => Array.from({ length: startRows }, blank));
@@ -84,14 +94,14 @@ export function ManualInwardRows({ formId, kgPerM, text, field, startRows = 3 }:
           </thead>
           <tbody>
             {rows.map((r, i) => {
-              const k = kgmOf(r.sec || headSec, kgPerM);
+              const { kgm: k, approx } = kgmInfo(r.sec || headSec, kgPerM);
               const auto = autoKg(r);
               return (
                 <tr key={i}>
                   <td>{i + 1}</td>
                   <td>
                     <input name={`sec_${i}`} list="manual-sec-list" placeholder={text.same} value={r.sec} onChange={(e) => set(i, { sec: e.target.value })} className={`${field} w-40`} />
-                    {(r.sec || headSec) && <div className="small muted">{k ? `${k} kg/m` : text.noKgm}</div>}
+                    {(r.sec || headSec) && <div className="small muted">{k ? `${approx ? '≈ ' : ''}${k} kg/m${approx ? ' (approx – not in IS 808 table)' : ''}` : text.noKgm}</div>}
                   </td>
                   <td><input name={`len_${i}`} type="number" min={100} max={20000} placeholder="6000" value={r.len} onChange={(e) => set(i, { len: e.target.value })} className={`${field} w-32`} /></td>
                   <td><input name={`pcs_${i}`} type="number" min={1} value={r.pcs} onChange={(e) => set(i, { pcs: e.target.value })} className={`${field} w-24`} /></td>
