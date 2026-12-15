@@ -15,7 +15,8 @@ import { coarsePitch, detectThreading, parseThreadSize } from '../outsideJob/rul
 
 export type StageKey = 'CUT' | 'HOLES' | 'NOTCH' | 'BEND' | 'WELD' | 'ANNEAL' | 'THREAD' | 'MARK' | 'GALV';
 
-export const STAGE_KEYS: readonly StageKey[] = ['CUT', 'HOLES', 'NOTCH', 'BEND', 'WELD', 'ANNEAL', 'THREAD', 'MARK', 'GALV'];
+// Marking before bending (Puja 15-12-2026).
+export const STAGE_KEYS: readonly StageKey[] = ['CUT', 'HOLES', 'NOTCH', 'MARK', 'BEND', 'WELD', 'ANNEAL', 'THREAD', 'GALV'];
 
 export interface PartStageRow {
   no: number;

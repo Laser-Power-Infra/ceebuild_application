@@ -13,21 +13,23 @@ import type { RiskStatus } from '../cockpit/forecast';
  * threading (outside job work, G.M. Dalui) -> marking (numbering / stamping). Galvanising out and
  * later stages are tracked by mark in the galvanising / dispatch modules, not on machines.
  */
-export const STAGE_ORDER: readonly Operation[] = ['CROPPING', 'SHEARING', 'PUNCHING', 'DRILLING', 'NOTCHING', 'BENDING', 'WELDING', 'ANNEALING', 'THREADING', 'NUMBERING', 'OTHER'];
+// Marking before bending (Puja 15-12-2026: "phele marking ka hoga then bending ka hoga" – the flat / straight piece is
+// stamped, then bent / welded).
+export const STAGE_ORDER: readonly Operation[] = ['CROPPING', 'SHEARING', 'PUNCHING', 'DRILLING', 'NOTCHING', 'NUMBERING', 'BENDING', 'WELDING', 'ANNEALING', 'THREADING', 'OTHER'];
 export const CUT_STAGES: readonly string[] = ['CROPPING', 'SHEARING'];
 
 /** Stage label on cards / entry (one name per stage: NUMBERING = "Marking / numbering", from OPERATION_LABELS). */
 export const stageLabel = (op: string) => (isOperation(op) ? OPERATION_LABELS[op] : op);
 
 /**
- * Marking / numbering (hard stamping of the mark no.) is the LAST in-house stage of EVERY mark (Puja 15-12-2026: "marking
+ * Marking / numbering (hard stamping of the mark no.) is on the route of EVERY mark, before bending / welding (Puja 15-12-2026: "marking
  * me data kyu nahi aa raha – future me aisa na ho"): from marking onwards pieces are tracked by mark no. (galvanising,
  * inspection, packing, dispatch), so no route may end without it – also a cutting-only route. Old card lines get it
  * through Maintenance job MARKING_ROUTE_1512.
  */
 export const MARK_OP: Operation = 'NUMBERING';
 
-/** Route in stage order, each operation once, exactly one cutting stage first (the given cut op), marking last. */
+/** Route in stage order, each operation once, exactly one cutting stage first (the given cut op), marking always on it. */
 export function orderRoute(ops: readonly string[], cutOp: Operation): Operation[] {
   const set = new Set<Operation>([MARK_OP]);
   for (const o of ops) if (isOperation(o) && !CUT_STAGES.includes(o) && o !== 'OTHER') set.add(o);
@@ -88,7 +90,7 @@ export function markStages(required: number, unitWtKg: number | null, lines: { r
   const ops = new Set<string>();
   for (const l of lines) for (const o of l.route) ops.add(o);
   const hasOutside = lines.some((l) => l.outsideCleared !== undefined && l.outsideCleared !== null);
-  const order = [...STAGE_ORDER.filter((o) => ops.has(o) && o !== 'THREADING' && o !== 'NUMBERING'), ...(hasOutside || ops.has('THREADING') ? ['THREADING'] : []), ...(ops.has('NUMBERING') ? ['NUMBERING'] : [])];
+  const order = [...STAGE_ORDER.filter((o) => ops.has(o) && o !== 'THREADING'), ...(hasOutside || ops.has('THREADING') ? ['THREADING'] : [])];
   const kg = (n: number) => (unitWtKg === null ? null : r3(n * unitWtKg));
   return order.map((op) => {
     let done = 0;
@@ -189,5 +191,9 @@ export function cardLineMarking(l: { route: readonly { op: string; label?: strin
   const cur = l.route.map((r) => ({ op: r.op, label: r.label ?? stageLabel(r.op) }));
   if (cur.some((r) => r.op === MARK_OP)) return { action: 'HAS', route: cur, reopen: false };
   if (l.closed && !l.reopen) return { action: 'CLOSED', route: cur, reopen: false };
-  return { action: 'ADD', route: [...cur, { op: MARK_OP, label: stageLabel(MARK_OP) }], reopen: l.closed };
+  // Marking goes in stage order (before bending / welding, 15-12-2026), the other stages keep their labels.
+  const cutOp = (cur.find((r) => CUT_STAGES.includes(r.op))?.op ?? 'CROPPING') as Operation;
+  const labels = new Map(cur.map((r) => [r.op, r.label]));
+  const route = orderRoute(cur.map((r) => r.op), cutOp).map((op) => ({ op, label: labels.get(op) ?? stageLabel(op) }));
+  return { action: 'ADD', route, reopen: l.closed };
 }

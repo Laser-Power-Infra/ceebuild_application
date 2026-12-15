@@ -2279,7 +2279,7 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
       FROM production_entry WHERE map_status = 'MANUAL' AND order_id IS NOT NULL AND manual_mark_no IS NOT NULL GROUP BY 1, 2, 3`),
   ]);
   // Stage groups in shop order (user 05-12-2026: pieces move on their own to the NEXT stage they need).
-  const GROUPS: string[][] = [['CROPPING', 'SHEARING'], ['PUNCHING', 'DRILLING', 'NOTCHING'], ['BENDING'], ['WELDING'], ['NUMBERING']];
+  const GROUPS: string[][] = [['CROPPING', 'SHEARING'], ['PUNCHING', 'DRILLING', 'NOTCHING'], ['NUMBERING'], ['BENDING'], ['WELDING']]; // marking before bending (15-12-2026)
   const withMachine = new Set(machines.map((m) => m.operation));
   const here = GROUPS.findIndex((g) => g.some((o) => operations.includes(o)));
   if (here <= 0) return [];

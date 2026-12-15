@@ -241,7 +241,7 @@ export function nextStep(i: NextStepInput): NextStep {
   let next: string;
   if (HOLE_OPS.includes(first)) next = holeStepText(SHORT[first], groupsForStage(first, holeOps, i.holes));
   else if (first === OUTSIDE || first === 'THREADING') next = 'Threading – outside job work (G.M. Dalui)';
-  else if (first === 'NUMBERING') next = 'Marking only';
+  else if (first === 'NUMBERING') next = rest.length ? (SHORT[first] ?? 'Marking') : 'Marking only'; // marking before bending (15-12-2026)
   else next = SHORT[first] ?? first;
   return done(next, rest.map((o) => shortStage(o, holeOps, i.holes)));
 }

@@ -372,6 +372,9 @@ export function packStages(p: PackStageInput, m: MachineCtx): PackStageRow[] {
   }
   const notch = by.get('NOTCH');
   if (notch) out.push({ key: 'NOTCH', stage: 'Notching / coping', machine: machineFor('NOTCHING', m, p.sectionKey), instruction: notch.todo, check: notch.check, onView: true, warn: notch.warn });
+  // Marking before bending (Puja 15-12-2026): the straight piece is stamped, then bent / welded.
+  const mark = by.get('MARK');
+  out.push({ key: 'STAMP', stage: 'Hard stamping of mark no.', machine: machineFor('NUMBERING', m, p.sectionKey), instruction: mark?.todo.replace(/^Hard-stamp/, 'Stamp').replace('(spot on the view)', 'at the STAMP position on the view') ?? `Stamp ${p.mark} at the STAMP position on the view`, check: 'Legible after galvanising', onView: true, warn: false });
   const bend = by.get('BEND');
   if (bend) out.push({ key: 'BEND', stage: 'Bending', machine: machineFor('BENDING', m, p.sectionKey), instruction: bend.todo, check: bend.check, onView: true, warn: bend.warn });
   const weld = by.get('WELD');
@@ -393,8 +396,6 @@ export function packStages(p: PackStageInput, m: MachineCtx): PackStageRow[] {
   const thread = by.get('THREAD');
   if (thread) out.push({ key: 'THREAD', stage: 'Threading (outside job work)', machine: 'G.M. Dalui (outside job card + challan)', instruction: thread.todo, check: thread.check, onView: true, warn: false });
   out.push({ key: 'DEBURR', stage: 'Deburring and cleaning', machine: grinder(m), instruction: 'Remove burrs, spatter and sharp edges', check: 'Smooth edges, no spatter', onView: false, warn: false });
-  const mark = by.get('MARK');
-  out.push({ key: 'STAMP', stage: 'Hard stamping of mark no.', machine: machineFor('NUMBERING', m, p.sectionKey), instruction: mark?.todo.replace(/^Hard-stamp/, 'Stamp').replace('(spot on the view)', 'at the STAMP position on the view') ?? `Stamp ${p.mark} at the STAMP position on the view`, check: 'Legible after galvanising', onView: true, warn: false });
   if (p.painted) out.push({ key: 'PAINT', stage: 'Surface preparation and painting', machine: 'Paint bay', instruction: `${p.finishText ?? 'Paint'} – clean, prime and paint as the approved drawing / QAP`, check: 'DFT / coats as QAP', onView: false, warn: false });
   const galv = by.get('GALV');
   out.push({

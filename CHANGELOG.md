@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Marking before bending (15-12-2026, user "phele marking ka hoga then bending ka hoga")
+- Shop stage order is now cutting → punching / drilling → notching → MARKING → bending → welding → annealing → threading (STAGE_ORDER in prodStages.ts, part-drawing stage table, drawing pack STAMP, Stage entry picker, coming-to-stage groups, mark priority list). MARKING_ROUTE_1512 inserts marking in this order (before bending).
+- Test: tests/prodStages, weldRoute, cutNextStep, stageTable, drawingPack.
+
 ### Marking / numbering on every route + job MARKING_ROUTE_1512 (15-12-2026, Lanarsy PO 112 "marking me data kyu nahi aa raha")
 - What: `orderRoute` (src/lib/planning/prodStages.ts) now always ends a route with NUMBERING (marking), also cutting-only routes (`plannedRoute` CUT_ONLY = cut + marking). New production cards therefore get a Marking / numbering card line stage and card operation. `cardLineMarking` (pure) decides per old card line. `cardLineWeld` keeps an old line without marking as it was. `partStages` / `nextStep` treat cut + marking as "route not on record" as before.
 - Old cards: Admin › Maintenance › MARKING_ROUTE_1512 (po=<PO>|… optional, reopen=1 for closed lines). Dry run lists card lines + card operations; apply adds NUMBERING at the end of open lines and a Marking operation on their card (section's marking machine, else first in the master); edit_logs; Undo restores lines / cards / operations.

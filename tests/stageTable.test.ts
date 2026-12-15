@@ -52,7 +52,7 @@ test('punched + notched channel: holes grouped by dia with positions, notch ends
 test('route known: route stage without geometry shows "as per route"; geometry stage off the route is flagged', () => {
   const p = base({ holes: [{ diaMm: 18, positionMm: 100 }] });
   const rows = partStages(p, { route: ['CROPPING', 'WELDING', 'NUMBERING'] });
-  assert.deepEqual(rows.map((r) => r.key), ['CUT', 'HOLES', 'WELD', 'MARK']);
+  assert.deepEqual(rows.map((r) => r.key), ['CUT', 'HOLES', 'MARK', 'WELD']);
   const weld = rows.find((r) => r.key === 'WELD')!;
   assert.match(weld.todo, /As per route/);
   assert.equal(weld.source, 'ROUTE');
@@ -72,20 +72,20 @@ test('route known: route stage without geometry shows "as per route"; geometry s
 test('bent flat with forming: bending lists angles + first-off sample; cutting says first-off blank only', () => {
   const p = base({ mark: 'CL-12', member: 'Clamp', item: 'Clamp strip', section: 'Flat 50x6', lengthMm: 640, bends: [{ positionMm: 120, angleDeg: 90 }, { positionMm: 520, angleDeg: 90 }] });
   const rows = partStages(p);
-  assert.deepEqual(rows.map((r) => r.key), ['CUT', 'BEND', 'MARK']);
-  assert.match(rows[1].todo, /90° @ 120, 90° @ 520 mm from end A/);
-  assert.match(rows[1].todo, /first-off sample – verify blank length/);
-  assert.match(rows[1].check, /first-off sample verified/);
+  assert.deepEqual(rows.map((r) => r.key), ['CUT', 'MARK', 'BEND']);
+  assert.match(rows[2].todo, /90° @ 120, 90° @ 520 mm from end A/);
+  assert.match(rows[2].todo, /first-off sample – verify blank length/);
+  assert.match(rows[2].check, /first-off sample verified/);
   assert.match(rows[0].todo, /first-off blank/);
   // forming switched off on the mark: no sample note
-  assert.doesNotMatch(partStages(p, { needsForming: false })[1].todo, /first-off/);
+  assert.doesNotMatch(partStages(p, { needsForming: false })[2].todo, /first-off/);
 });
 
 test('threaded rod: threading is outside job work (G.M. Dalui) with the thread size, after welding, before marking', () => {
   const p = base({ mark: 'SR-2', member: 'Stay rod', item: 'Stay rod M20 x 1800', section: 'RB 20', lengthMm: 1800 });
   const rows = partStages(p);
-  assert.deepEqual(rows.map((r) => r.key), ['CUT', 'THREAD', 'MARK']);
-  const t = rows[1];
+  assert.deepEqual(rows.map((r) => r.key), ['CUT', 'MARK', 'THREAD']);
+  const t = rows[2];
   assert.equal(t.stage, 'Threading (outside)');
   assert.match(t.todo, /G\.M\. Dalui/);
   assert.match(t.todo, /M20 × 2\.5/);

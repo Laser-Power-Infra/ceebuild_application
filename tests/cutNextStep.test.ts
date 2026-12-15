@@ -25,8 +25,9 @@ test('holes with a dia: "Punch 2 × Ø18", the rest of the route in short form',
   const holes = holesFromPositions([{ diaMm: 18 }, { diaMm: 18 }]);
   const s = nextStep({ route: ['CROPPING', 'PUNCHING', 'BENDING', 'NUMBERING'], routeSource: 'DRAWING', holes });
   assert.equal(s.next, 'Punch 2 × Ø18');
-  assert.deepEqual(s.then, ['Bend', 'Marking']);
-  assert.equal(s.text, 'Punch 2 × Ø18, then Bend → Marking');
+  // marking before bending (15-12-2026)
+  assert.deepEqual(s.then, ['Marking', 'Bend']);
+  assert.equal(s.text, 'Punch 2 × Ø18, then Marking → Bend');
   // Two dias on one piece, drilling on the route (feature rows: count, else the positions counted).
   const f = holesFromFeatures([F({ diaMm: 22, count: 4 }), F({ diaMm: 18, positions: '50, 475' })]);
   assert.equal(nextStep({ route: ['SHEARING', 'DRILLING', 'NUMBERING'], holes: f }).text, 'Drill 2 × Ø18 + 4 × Ø22, then Marking');
@@ -54,7 +55,7 @@ test('punching and drilling both on the route: up to 26 mm punched, larger drill
 
 test('bend-only route, marking only, outside threading', () => {
   assert.equal(nextStep({ route: ['SHEARING', 'BENDING'], routeSource: 'REGISTER' }).text, 'Bend');
-  assert.equal(nextStep({ route: ['SHEARING', 'BENDING', 'NUMBERING'] }).text, 'Bend, then Marking');
+  assert.equal(nextStep({ route: ['SHEARING', 'BENDING', 'NUMBERING'] }).text, 'Marking, then Bend');
   assert.equal(nextStep({ route: ['CROPPING', 'NUMBERING'] }).text, 'Marking only');
   assert.equal(nextStep({ route: ['SHEARING', 'NUMBERING'], outsideProcess: 'THREADING' }).text, 'Threading – outside job work (G.M. Dalui), then Marking');
 });
@@ -97,7 +98,7 @@ test('mixed bar of two orders: each cut with its own works order no. + mark (Par
   assert.equal(g[1].head, 'Bars 2–4 (5940)');
   assert.deepEqual(g[0].cuts.map(barCutText), [
     '1476 × 3 [WO-1 4P-5 · SC-1] → Punch 2 × Ø18, then Marking',
-    '385 × 3 [WO-2 CL-12] → Bend, then Marking',
+    '385 × 3 [WO-2 CL-12] → Marking, then Bend',
     '75 × 2 [WO-1 SC-9] → Punch Ø14 holes – count: see part drawing',
   ]);
   // Rule 241 (Puja 11-12-2026): the client PO no. is never printed on a cut.

@@ -199,26 +199,26 @@ test('part page: holes not captured / taper / missing length = On hold – drawi
 
 test('stages per mark: shop order, only what the part needs, machines from the master / section map', () => {
   const angle = packStages({ mark: '4P-24', section: 'ISA 75x75x6', sectionKey: 'ISA75X75X6', lengthMm: 150, holes: [{ diaMm: 18, positionMm: 40 }, { diaMm: 18, positionMm: 110 }], cutCheck: 'Cut length 150 mm nominal', ctx: { finish: 'HDG as QAP' } }, MACHINES);
-  assert.deepEqual(angle.map((s) => s.key), ['RM', 'CUT', 'HOLES', 'DEBURR', 'STAMP', 'STAGE_QC', 'GALV', 'POST_GALV', 'BUNDLE']);
+  assert.deepEqual(angle.map((s) => s.key), ['RM', 'CUT', 'HOLES', 'STAMP', 'DEBURR', 'STAGE_QC', 'GALV', 'POST_GALV', 'BUNDLE']);
   assert.deepEqual(angle.map((s) => s.no), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
   assert.equal(angle[1].machine, 'SH-2 (section map)');
   assert.match(angle[2].machine, /PP4 \(punching\); D1/);
   assert.doesNotMatch(angle[2].machine, /PP5/); // not working
-  assert.equal(angle[3].machine, 'AG-1');
+  assert.equal(angle[4].machine, 'AG-1');
   assert.match(angle[5].check, /HOLD 4\.1/);
   // Plate, holes captured = none, painted: no holing, no galvanising, a paint stage.
   const plate = packStages({ mark: '4P-1', section: 'FLAT 475x25', lengthMm: 475, holes: [], cutCheck: 'x', painted: true, finishText: 'Painted as approved drawing / QAP', ctx: { finish: null } }, MACHINES);
-  assert.deepEqual(plate.map((s) => s.key), ['RM', 'CUT', 'DEBURR', 'STAMP', 'PAINT', 'STAGE_QC', 'BUNDLE']);
+  assert.deepEqual(plate.map((s) => s.key), ['RM', 'CUT', 'STAMP', 'DEBURR', 'PAINT', 'STAGE_QC', 'BUNDLE']);
   assert.equal(plate[1].stage, 'Cutting to size');
   // Holes not captured: a holing stage TO CONFIRM (never a plain bar silently); welded child: fit-up to its parent.
   const child = packStages({ mark: 'A1-KIT2', section: 'RD 20', lengthMm: 90, holes: null, welded: true, parentMark: 'P1', saRef: 'SA-01', weldText: `${DEFAULT_WELD} – default`, cutCheck: 'x', ctx: { finish: 'HDG' } }, MACHINES);
   const keys = child.map((s) => s.key);
-  assert.deepEqual(keys.slice(0, 4), ['RM', 'CUT', 'HOLES', 'WELD']);
+  assert.deepEqual(keys.slice(0, 5), ['RM', 'CUT', 'HOLES', 'STAMP', 'WELD']); // marking before bending / welding (15-12-2026)
   assert.equal(child[2].warn, true);
   assert.match(child[2].instruction, /TO CONFIRM/);
-  assert.equal(child[3].stage, 'Fit-up and welding to P1');
-  assert.equal(child[3].warn, true);
-  assert.equal(child[3].machine, 'MW1');
+  assert.equal(child[4].stage, 'Fit-up and welding to P1');
+  assert.equal(child[4].warn, true);
+  assert.equal(child[4].machine, 'MW1');
   // No machine of an operation in the master = TO CONFIRM, never invented.
   assert.match(machineFor('BENDING', MACHINES), /^TO CONFIRM – no bending machine in the master$/);
 });
