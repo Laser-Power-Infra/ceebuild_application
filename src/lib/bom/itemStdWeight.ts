@@ -130,7 +130,10 @@ export function typedSectionKey(text: string): { key: string | null; norm: strin
     .replace(/^\s*(?:ms|gi)\s+/i, '')
     .trim();
   const sizeFirst = /^(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(?:mm)?\s*(?:ms\s*)?(?:flat|fl|strip|plate)$/i.exec(norm);
-  return { key: sizeFirst ? `FLAT${sizeFirst[1]}X${sizeFirst[2]}` : sectionKey(norm), norm };
+  // "Plate 145x6" / "Strip 50x5" (user 15-12-2026, RM inward manual entry): word first, width × thk = a flat.
+  const plateFirst = /^(?:plate|strip|pl)\s*(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(?:mm)?$/i.exec(norm);
+  const wt = sizeFirst ?? plateFirst;
+  return { key: wt ? `FLAT${wt[1]}X${wt[2]}` : sectionKey(norm), norm };
 }
 
 /** Piece weights from kg/m: unit = kg/m × length / 1000, total = unit × total qty (3 decimals). */

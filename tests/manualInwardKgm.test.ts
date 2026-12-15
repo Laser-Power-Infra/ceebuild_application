@@ -11,6 +11,9 @@ const master: Record<string, number> = { FLAT100X6: 4.71, 'Flat / plate 100x6': 
     assert.equal(kgmOf('flat/plate 145 x 6', master), 6.83);
     assert.equal(kgmOf('MS Flat 145x6 mm', master), 6.83);
     assert.equal(kgmOf('145x6 plate', master), 6.83);
+    assert.equal(kgmOf('Plate 145x6', master), 6.83);
+    assert.equal(kgmOf('plate 605x6', master), 28.496);
+    assert.equal(kgmOf('PL 320 x 6 mm', master), 15.072);
     assert.equal(kgmOf('FL 75X6', master), 3.533);
   });
   test('master value first', () => {
