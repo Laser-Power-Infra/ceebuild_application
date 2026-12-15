@@ -55,6 +55,7 @@ import { MAP_UNMAPPED_INPUT_HELP, MAP_UNMAPPED_LABEL, runMapUnmapped1012 } from 
 import { HOLES_CAPTURE_INPUT_HELP, HOLES_CAPTURE_LABEL, runHolesCapture1012 } from './jobHolesCapture1012';
 import { WELD_ROUTE_INPUT_HELP, WELD_ROUTE_LABEL, runWeldRoute1012, undoWeldRoute } from './jobWeldRoute1012';
 import { PD_FEATURES_INPUT_HELP, PD_FEATURES_LABEL, runPdFeatures1312, undoPdFeatures } from './jobPdFeatures1312';
+import { MARKING_ROUTE_INPUT_HELP, MARKING_ROUTE_LABEL, runMarkingRoute1512, undoMarkingRoute } from './jobMarkingRoute1512';
 import { LCC_R2_FILES, LCC_R2_LABEL, runLccR2, undoLccR2 } from './jobLccR2';
 import { FENCING_PD_INPUT_HELP, FENCING_PD_LABEL, runFencingPd, undoFencingPd } from './jobFencingPd';
 import { ASSAM_DRG_LABEL, runAssamDrg1412, undoAssamDrg } from './jobAssamDrg1412';
@@ -218,6 +219,16 @@ export const JOBS = {
     tag: 'pd-features',
     input: PD_FEATURES_INPUT_HELP,
     backup: ['drawing_features', 'production_card_line', 'production_card', 'card_operation', 'bom_pieces', 'drawing_files'],
+  },
+  // Puja 15-12-2026 (Lanarsy PO 112 "marking me data kyu nahi aa raha"): marking / numbering at the end of every open card
+  // line's route + a Marking operation on its card (new cards get it from orderRoute).
+  MARKING_ROUTE_1512: {
+    label: MARKING_ROUTE_LABEL,
+    files: [] as string[],
+    run: runMarkingRoute1512,
+    tag: 'marking-route',
+    input: MARKING_ROUTE_INPUT_HELP,
+    backup: ['production_card_line', 'production_card', 'card_operation'],
   },
   // Rule 227 (Puja 11-12-2026, PO NC26Y-00008 call 01 inspected 19-09-2026): inspection call + backward trail + RM +
   // letter from the box; production_entries is copied by default (BACKUP_TABLES).
@@ -1077,6 +1088,8 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'WELD_ROUTE_1012') done.push(await undoWeldRoute(c, r.run_user, bk));
       // Part-drawing features (PD_FEATURES_1312): features of the run go, card lines / operations / BOM kg/m back.
       if (r.job === 'PD_FEATURES_1312') done.push(await undoPdFeatures(c, r.run_user, bk));
+      // Marking on every card line (MARKING_ROUTE_1512): card lines / cards / operations of the run back.
+      if (r.job === 'MARKING_ROUTE_1512') done.push(await undoMarkingRoute(c, r.run_user, bk));
       // Inspection backfill (rule 227): call / register row / galvanising lots / RM inward / lot shares / bought-out lines
       // / letter of the run go, the call / shares / lines it changed come back from the copy; its production entries go below.
       if (r.job === 'INSPECTION_BACKFILL_1112') done.push(await undoInspectionBackfill(c, r.run_user, bk));

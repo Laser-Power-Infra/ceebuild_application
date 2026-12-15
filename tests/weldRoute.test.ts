@@ -109,10 +109,10 @@ test('decision: any firm source = WELD; wording only = TO_CONFIRM; nothing = NON
 
 test('route: welding goes in stage order, after bending and before threading / marking, once', () => {
   assert.deepEqual(withWelding(['SHEARING', 'NUMBERING', 'PUNCHING'], 'SHEARING'), ['SHEARING', 'PUNCHING', 'WELDING', 'NUMBERING']);
-  assert.deepEqual(withWelding(['CROPPING', 'BENDING', 'THREADING'], 'CROPPING'), ['CROPPING', 'BENDING', 'WELDING', 'THREADING']);
-  assert.deepEqual(withWelding(['CROPPING', 'WELDING'], 'CROPPING'), ['CROPPING', 'WELDING']);
+  assert.deepEqual(withWelding(['CROPPING', 'BENDING', 'THREADING'], 'CROPPING'), ['CROPPING', 'BENDING', 'WELDING', 'THREADING', 'NUMBERING']);
+  assert.deepEqual(withWelding(['CROPPING', 'WELDING'], 'CROPPING'), ['CROPPING', 'WELDING', 'NUMBERING']);
   // Route without a cutting stage gets the given cut op first
-  assert.deepEqual(withWelding([], 'SHEARING'), ['SHEARING', 'WELDING']);
+  assert.deepEqual(withWelding([], 'SHEARING'), ['SHEARING', 'WELDING', 'NUMBERING']);
 });
 
 test('card line: welding added only to open lines where no later stage is entered', () => {
@@ -135,6 +135,9 @@ test('card line: welding added only to open lines where no later stage is entere
   assert.deepEqual(later.route, route, 'route unchanged');
   assert.equal(cardLineWeld({ route, made: {}, closed: true }).action, 'CLOSED');
   assert.equal(cardLineWeld({ route: [...route, { op: 'WELDING', label: 'Welding' }], made: {}, closed: false }).action, 'HAS');
+  // an old line without marking keeps it that way (the welding job adds only the WELDING card operation; MARKING_ROUTE_1512 adds marking)
+  const old = cardLineWeld({ route: route.filter((r) => r.op !== 'NUMBERING'), made: {}, closed: false });
+  assert.deepEqual(old.route.map((r) => r.op), ['SHEARING', 'PUNCHING', 'WELDING']);
 });
 
 test('card operations: cutting first, then shop order', () => {

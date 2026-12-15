@@ -9,12 +9,15 @@ import { supplierLength } from '../src/lib/planning/indentView';
 test('route: stage order cutting -> punching / drilling -> notching -> bending -> welding -> threading -> marking', () => {
   assert.deepEqual(orderRoute(['NUMBERING', 'WELDING', 'PUNCHING', 'BENDING', 'THREADING', 'NOTCHING', 'DRILLING'], 'CROPPING'), ['CROPPING', 'PUNCHING', 'DRILLING', 'NOTCHING', 'BENDING', 'WELDING', 'THREADING', 'NUMBERING']);
   // Duplicates / other cut ops / OTHER dropped, exactly one cutting stage first.
-  assert.deepEqual(orderRoute(['SHEARING', 'PUNCHING', 'PUNCHING', 'OTHER', 'CROPPING'], 'SHEARING'), ['SHEARING', 'PUNCHING']);
+  assert.deepEqual(orderRoute(['SHEARING', 'PUNCHING', 'PUNCHING', 'OTHER', 'CROPPING'], 'SHEARING'), ['SHEARING', 'PUNCHING', 'NUMBERING']);
+  // Marking is the last stage of EVERY route (Puja 15-12-2026), also when nobody listed it.
+  assert.deepEqual(orderRoute([], 'SHEARING'), ['SHEARING', 'NUMBERING']);
+  assert.deepEqual(orderRoute(['PUNCHING', 'BENDING'], 'SHEARING'), ['SHEARING', 'PUNCHING', 'BENDING', 'NUMBERING']);
 });
 
 test('route edit: codes parsed, ordered; unknown code rejected', () => {
   assert.deepEqual(parseRouteEdit('numbering, punching > bending', 'CROPPING'), ['CROPPING', 'PUNCHING', 'BENDING', 'NUMBERING']);
-  assert.deepEqual(parseRouteEdit(['BENDING'], 'SHEARING'), ['SHEARING', 'BENDING']);
+  assert.deepEqual(parseRouteEdit(['BENDING'], 'SHEARING'), ['SHEARING', 'BENDING', 'NUMBERING']);
   assert.throws(() => parseRouteEdit('PUNCHING, PAINTING', 'CROPPING'), /PAINTING/);
 });
 
@@ -93,8 +96,26 @@ test('QR link of a card line opens Production Entry pre-filled', () => {
 
 test('planned route of an uncarded mark: edited > drawing > register > cutting only, stage order', async () => {
   const { plannedRoute } = await import('../src/lib/planning/prodStages');
-  assert.deepEqual(plannedRoute({ cutOp: 'CROPPING', edited: ['BENDING', 'PUNCHING'], drawingOps: ['CROPPING', 'DRILLING'] }), { ops: ['CROPPING', 'PUNCHING', 'BENDING'], source: 'EDITED' });
+  assert.deepEqual(plannedRoute({ cutOp: 'CROPPING', edited: ['BENDING', 'PUNCHING'], drawingOps: ['CROPPING', 'DRILLING'] }), { ops: ['CROPPING', 'PUNCHING', 'BENDING', 'NUMBERING'], source: 'EDITED' });
   assert.deepEqual(plannedRoute({ cutOp: 'CROPPING', drawingOps: ['SHEARING', 'NUMBERING', 'DRILLING'], registerOps: ['BENDING'] }), { ops: ['SHEARING', 'DRILLING', 'NUMBERING'], source: 'DRAWING' });
-  assert.deepEqual(plannedRoute({ cutOp: 'SHEARING', registerOps: ['PUNCHING', 'BENDING'] }), { ops: ['SHEARING', 'PUNCHING', 'BENDING'], source: 'REGISTER' });
-  assert.deepEqual(plannedRoute({ cutOp: 'CROPPING' }), { ops: ['CROPPING'], source: 'CUT_ONLY' });
+  assert.deepEqual(plannedRoute({ cutOp: 'SHEARING', registerOps: ['PUNCHING', 'BENDING'] }), { ops: ['SHEARING', 'PUNCHING', 'BENDING', 'NUMBERING'], source: 'REGISTER' });
+  assert.deepEqual(plannedRoute({ cutOp: 'CROPPING' }), { ops: ['CROPPING', 'NUMBERING'], source: 'CUT_ONLY' });
+});
+
+test('card line without marking (MARKING_ROUTE_1512): marking added last, labels kept; closed lines only with reopen', async () => {
+  const { cardLineMarking } = await import('../src/lib/planning/prodStages');
+  const r = [{ op: 'SHEARING', label: 'Cutting (shearing)' }, { op: 'PUNCHING', label: 'Punching' }, { op: 'BENDING', label: 'Bending' }];
+  const add = cardLineMarking({ route: r, closed: false });
+  assert.equal(add.action, 'ADD');
+  assert.deepEqual(add.route.map((x) => x.op), ['SHEARING', 'PUNCHING', 'BENDING', 'NUMBERING']);
+  assert.equal(add.route[0].label, 'Cutting (shearing)');
+  assert.equal(add.route[3].label, 'Marking / numbering');
+  assert.equal(add.reopen, false);
+  assert.equal(cardLineMarking({ route: add.route, closed: false }).action, 'HAS');
+  assert.equal(cardLineMarking({ route: r, closed: true }).action, 'CLOSED');
+  const re = cardLineMarking({ route: r, closed: true, reopen: true });
+  assert.equal(re.action, 'ADD');
+  assert.equal(re.reopen, true);
+  // reopen never touches an open line's status.
+  assert.equal(cardLineMarking({ route: r, closed: false, reopen: true }).reopen, false);
 });

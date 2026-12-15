@@ -19,9 +19,17 @@ export const CUT_STAGES: readonly string[] = ['CROPPING', 'SHEARING'];
 /** Stage label on cards / entry (one name per stage: NUMBERING = "Marking / numbering", from OPERATION_LABELS). */
 export const stageLabel = (op: string) => (isOperation(op) ? OPERATION_LABELS[op] : op);
 
-/** Route in stage order, each operation once, exactly one cutting stage first (the given cut op). */
+/**
+ * Marking / numbering (hard stamping of the mark no.) is the LAST in-house stage of EVERY mark (Puja 15-12-2026: "marking
+ * me data kyu nahi aa raha – future me aisa na ho"): from marking onwards pieces are tracked by mark no. (galvanising,
+ * inspection, packing, dispatch), so no route may end without it – also a cutting-only route. Old card lines get it
+ * through Maintenance job MARKING_ROUTE_1512.
+ */
+export const MARK_OP: Operation = 'NUMBERING';
+
+/** Route in stage order, each operation once, exactly one cutting stage first (the given cut op), marking last. */
 export function orderRoute(ops: readonly string[], cutOp: Operation): Operation[] {
-  const set = new Set<Operation>();
+  const set = new Set<Operation>([MARK_OP]);
   for (const o of ops) if (isOperation(o) && !CUT_STAGES.includes(o) && o !== 'OTHER') set.add(o);
   return [cutOp, ...STAGE_ORDER.filter((o) => set.has(o))];
 }
@@ -166,5 +174,20 @@ export function plannedRoute(m: { cutOp: Operation; edited?: readonly string[] |
   if (m.edited?.length) return { ops: orderRoute(m.edited, (m.edited.find((o) => CUT_STAGES.includes(o)) as Operation | undefined) ?? m.cutOp), source: 'EDITED' };
   if (m.drawingOps?.length) return { ops: orderRoute(m.drawingOps, (m.drawingOps.find((o) => CUT_STAGES.includes(o)) as Operation | undefined) ?? m.cutOp), source: 'DRAWING' };
   if (m.registerOps?.length) return { ops: orderRoute(m.registerOps, m.cutOp), source: 'REGISTER' };
-  return { ops: [m.cutOp], source: 'CUT_ONLY' };
+  // No route on record: cutting, then marking (every mark is stamped) – the source stays CUT_ONLY ("route not on record").
+  return { ops: orderRoute([], m.cutOp), source: 'CUT_ONLY' };
+}
+
+export type CardLineMarkAction = 'ADD' | 'HAS' | 'CLOSED';
+
+/**
+ * A draft / released card line without marking (MARKING_ROUTE_1512): ADD = NUMBERING goes at the end of its route
+ * (labels kept); HAS = already there; CLOSED = line / card closed – left unless `reopen` (cut pieces still to be
+ * stamped: the line opens again with marking, the stages already entered stay done). Pure.
+ */
+export function cardLineMarking(l: { route: readonly { op: string; label?: string | null }[]; closed: boolean; reopen?: boolean }): { action: CardLineMarkAction; route: { op: string; label: string }[]; reopen: boolean } {
+  const cur = l.route.map((r) => ({ op: r.op, label: r.label ?? stageLabel(r.op) }));
+  if (cur.some((r) => r.op === MARK_OP)) return { action: 'HAS', route: cur, reopen: false };
+  if (l.closed && !l.reopen) return { action: 'CLOSED', route: cur, reopen: false };
+  return { action: 'ADD', route: [...cur, { op: MARK_OP, label: stageLabel(MARK_OP) }], reopen: l.closed };
 }

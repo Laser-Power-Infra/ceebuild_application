@@ -62,6 +62,9 @@ test('bend-only route, marking only, outside threading', () => {
 test('cutting-only route: cut only when the route says so; "route not on record" when nothing is known', () => {
   assert.equal(nextStep({ route: ['CROPPING'], routeSource: 'EDITED' }).text, 'Cut only – no further step');
   assert.equal(nextStep({ route: ['CROPPING'], routeSource: 'CUT_ONLY' }).text, 'Route not on record – see part drawing');
+  // a cutting-only route now ends with marking (15-12-2026): still "route not on record"; a known route says marking
+  assert.equal(nextStep({ route: ['CROPPING', 'NUMBERING'], routeSource: 'CUT_ONLY' }).text, 'Route not on record – see part drawing');
+  assert.equal(nextStep({ route: ['CROPPING', 'NUMBERING'], routeSource: 'EDITED' }).text, 'Marking only');
   assert.equal(nextStep({ route: null, holes: holesFromPositions([{ diaMm: 18 }]) }).text, 'Route not on record – see part drawing (holes on record: 1 × Ø18)');
 });
 

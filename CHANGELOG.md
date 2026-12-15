@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Marking / numbering on every route + job MARKING_ROUTE_1512 (15-12-2026, Lanarsy PO 112 "marking me data kyu nahi aa raha")
+- What: `orderRoute` (src/lib/planning/prodStages.ts) now always ends a route with NUMBERING (marking), also cutting-only routes (`plannedRoute` CUT_ONLY = cut + marking). New production cards therefore get a Marking / numbering card line stage and card operation. `cardLineMarking` (pure) decides per old card line. `cardLineWeld` keeps an old line without marking as it was. `partStages` / `nextStep` treat cut + marking as "route not on record" as before.
+- Old cards: Admin › Maintenance › MARKING_ROUTE_1512 (po=<PO>|… optional, reopen=1 for closed lines). Dry run lists card lines + card operations; apply adds NUMBERING at the end of open lines and a Marking operation on their card (section's marking machine, else first in the master); edit_logs; Undo restores lines / cards / operations.
+- Screens: Factory › Stage entry › Marking / numbering (lines appear once the stage before is entered); Ready for galvanising (4.1) now waits for the marking entry.
+- Test: tests/prodStages.test.ts, weldRoute, cutNextStep, stageTable. On the server: run MARKING_ROUTE_1512 dry run with po=LIL/SBPDCL/RDSS/GI Fabrication Material/2026-27/112, check, apply; card PC-261209-012 then shows Marking after bending.
+
 ### Galvanising OUT: hold point 4.1 not a block for now (15-12-2026, user "abhi ke liye ye block hata do")
 - New exec_settings GALV_41_HOLD (default false, `src/modules/qa/server/galv41Hold.ts`): while false, galvanising OUT (Factory › Galvanising OUT without challan, register OUT, OUT challan items) is not refused for a missing 4.1 release and the ready list shows every ready piece (no "Waiting 4.1" / "Not cleared at hold point 4.1"). The 4.1 release can still be recorded. Set GALV_41_HOLD = true (Admin › Order execution settings) to block again. Dispatch hold 7.1 unchanged.
 - Test: an order with a QAP and no 4.1 release – its ready marks are in "Send OUT (ready)", Save OUT works.

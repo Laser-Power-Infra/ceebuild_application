@@ -229,7 +229,8 @@ export function nextStep(i: NextStepInput): NextStep {
   if (i.outsideProcess) ops = [OUTSIDE, ...ops.filter((o) => o !== 'THREADING')];
   const holeOps = ops.filter((o) => HOLE_OPS.includes(o));
   const done = (next: string, then: string[] = []): NextStep => ({ next, then, text: then.length ? `${next}, then ${then.join(' → ')}` : next });
-  if (!ops.length) {
+  // Marking is on every route since 15-12-2026: a cutting-only route (no route on record) still reads as before.
+  if (!ops.length || (ops.length === 1 && ops[0] === 'NUMBERING' && i.routeSource === 'CUT_ONLY')) {
     if (!route.length || i.routeSource === 'CUT_ONLY') {
       const gs = i.holes?.groups.filter(full) ?? [];
       return done(`Route not on record – see part drawing${gs.length ? ` (holes on record: ${gs.map((g) => `${g.count} × ${fmtDia(g.diaMm!)}`).join(' + ')})` : ''}`);

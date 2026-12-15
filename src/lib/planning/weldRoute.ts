@@ -201,7 +201,10 @@ export function cardLineWeld(l: { route: readonly { op: string; label?: string |
   if (l.closed) return { action: 'CLOSED', route: cur, note: 'line / card closed – not changed' };
   const cutOp = (cur.find((r) => CUT_STAGES.includes(r.op))?.op ?? 'CROPPING') as Operation;
   const labels = new Map(cur.map((r) => [r.op, r.label]));
-  const ops = withWelding(cur.map((r) => r.op).filter(isOperation), cutOp);
+  // This job adds only the WELDING card operation: marking (always on a planned route since 15-12-2026) stays as the line
+  // has it – an old line gets marking with its card operation from MARKING_ROUTE_1512.
+  const hadMark = cur.some((r) => r.op === 'NUMBERING');
+  const ops = withWelding(cur.map((r) => r.op).filter(isOperation), cutOp).filter((op) => hadMark || op !== 'NUMBERING');
   const next = ops.map((op) => ({ op, label: labels.get(op) ?? stageLabel(op) }));
   const after = next.slice(next.findIndex((r) => r.op === 'WELDING') + 1).find((r) => (l.made[r.op] ?? 0) > 0);
   if (after) return { action: 'LATER_DONE', route: cur, note: `${after.label} already entered (${l.made[after.op]} pcs) – add welding by hand if it is still to be done` };

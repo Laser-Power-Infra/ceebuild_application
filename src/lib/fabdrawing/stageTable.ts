@@ -111,7 +111,8 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
   const routeIn = opts.route !== undefined ? opts.route : (p.route ?? null);
   const route = routeIn && routeIn.length ? routeIn.map((o) => String(o).trim().toUpperCase()) : null;
   // Cutting only = the fallback route, says nothing about the other stages: derive from the geometry.
-  const routeKnown = !!route && route.some((o) => ROUTE_KEY[o] && ROUTE_KEY[o] !== 'CUT');
+  // Marking is on every route (15-12-2026), so cutting + marking says nothing about holes / bends either.
+  const routeKnown = !!route && route.some((o) => ROUTE_KEY[o] && ROUTE_KEY[o] !== 'CUT' && ROUTE_KEY[o] !== 'MARK');
   const onRoute = new Set<StageKey>(routeKnown ? route!.map((o) => ROUTE_KEY[o]).filter((k): k is StageKey => !!k) : []);
   const finish = opts.finish !== undefined ? opts.finish : (p.ctx?.finish ?? null);
   const kerf = opts.kerfMm !== undefined ? opts.kerfMm : (p.kerfMm ?? null);

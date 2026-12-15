@@ -63,6 +63,10 @@ test('route known: route stage without geometry shows "as per route"; geometry s
   const d = partStages(p, { route: ['CROPPING'] });
   assert.deepEqual(d.map((r) => r.key), ['CUT', 'HOLES', 'MARK']);
   assert.ok(d.every((r) => !r.warn));
+  // cutting + marking (every planned route ends with marking since 15-12-2026) is still "not known"
+  const dm = partStages(p, { route: ['CROPPING', 'NUMBERING'] });
+  assert.deepEqual(dm.map((r) => r.key), ['CUT', 'HOLES', 'MARK']);
+  assert.ok(dm.every((r) => !r.warn));
 });
 
 test('bent flat with forming: bending lists angles + first-off sample; cutting says first-off blank only', () => {
