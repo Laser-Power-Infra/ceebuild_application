@@ -39,6 +39,7 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
   const { outsideCutTotals } = await import('@/modules/qa/server/outsideCut');
   const outside = await outsideCutTotals(orders.map((o) => o.orderId)).catch(() => new Map<string, { passed: number; pending: number }>());
   const { getFabReleases } = await import('@/modules/qa/server/phase2');
+  const hold41 = await import('@/modules/qa/server/galv41Hold').then((m) => m.galv41HoldOn()); // GALV_41_HOLD (off for now)
   const totals = await prisma.$queryRaw<{ orderId: number; mark: string; out: number; inn: number; with: string | null }[]>(Prisma.sql`SELECT c.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark,
       coalesce(sum(l.pieces) FILTER (WHERE c.direction = 'OUT'), 0)::int AS out,
       coalesce(sum(l.pieces) FILTER (WHERE c.direction = 'IN'), 0)::int AS inn,
@@ -71,7 +72,7 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
               bomQty: readyOut > 0 ? bomQty : null,
               sentOut: sent,
               wanted: readyOut,
-              qap41: readyOut > 0 && fab?.hasCheckpoint ? { applies: true, orderReleased: !!fab.orderReleased, released: relBy.get(key) ?? 0 } : null,
+              qap41: hold41 && readyOut > 0 && fab?.hasCheckpoint ? { applies: true, orderReleased: !!fab.orderReleased, released: relBy.get(key) ?? 0 } : null,
               receiptCheckPending: oc?.pending ?? 0,
             })
           : [];

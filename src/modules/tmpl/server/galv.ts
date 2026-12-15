@@ -57,6 +57,8 @@ export async function lotNoMap(challanIds: number[]): Promise<Map<number, string
 export async function assertOutItemsReleased(challanId: number, newItems: { markNo: string | null; pieces: number }[]) {
   const c = await prisma.galvChallan.findUnique({ where: { id: challanId }, select: { orderId: true, direction: true } });
   if (!c || c.direction !== 'OUT') return;
+  const { galv41HoldOn } = await import('@/modules/qa/server/galv41Hold');
+  if (!(await galv41HoldOn())) return; // exec_settings GALV_41_HOLD = false: 4.1 not a block for now (user 15-12-2026)
   const st = await getFabReleases(c.orderId);
   if (!st.hasQap || !st.hasCheckpoint || st.orderReleased) return;
   const [lines, items] = await Promise.all([

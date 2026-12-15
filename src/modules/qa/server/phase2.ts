@@ -464,6 +464,8 @@ async function releaseState(db: Db, orderId: number) {
 
 /** Galvanising OUT challan guard (hold point 4.1): order-level release, else releases per fab lot must cover the challan. */
 export async function assertGalvLotReleased(tx: Tx, orderId: number, lines: { markNo: string; pieces: number }[]) {
+  const { galv41HoldOn } = await import('./galv41Hold');
+  if (!(await galv41HoldOn())) return; // exec_settings GALV_41_HOLD = false: 4.1 not a block for now (user 15-12-2026)
   const st = await releaseState(tx, orderId);
   if (!st.qap || !st.hasCheckpoint || st.orderReleased) return;
   const short = galvReleaseShort(st.released, st.sent, sumByMark(lines));

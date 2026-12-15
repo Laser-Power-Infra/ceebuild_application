@@ -59,6 +59,9 @@ export const EXEC_DEFAULTS: SettingsMap = {
   RM_SUPPLY_STEP_MM: '100',
   // Puja 06-12-2026 ("for the time being"): no QAP for these orders – standard MQP annexed (src/lib/qa/qapScope.ts).
   QAP_NOT_REQUIRED_FOR: 'STATE:Bihar; STATE:Assam; PARTY:KESCO; PARTY:Kanpur Electricity',
+  // User 15-12-2026 ("abhi ke liye ye block hata do"): hold point 4.1 does not block galvanising OUT while false
+  // (src/modules/qa/server/galv41Hold.ts); true = OUT only after the 4.1 release again.
+  GALV_41_HOLD: 'false',
   // Stock earmark (rule 235, Puja 11-12-2026, src/lib/stores/earmark.ts): "<TAG>: <PO>, …; <TAG>: …". Stock flagged
   // "<TAG> – DO NOT USE FOR OTHER ORDERS", noted for a tag / listed PO or reserved to such an order is offered only to the
   // listed POs + orders naming the tag (utility / project / end client / scheme / client / PO no.).

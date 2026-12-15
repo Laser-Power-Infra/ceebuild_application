@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Galvanising OUT: hold point 4.1 not a block for now (15-12-2026, user "abhi ke liye ye block hata do")
+- New exec_settings GALV_41_HOLD (default false, `src/modules/qa/server/galv41Hold.ts`): while false, galvanising OUT (Factory › Galvanising OUT without challan, register OUT, OUT challan items) is not refused for a missing 4.1 release and the ready list shows every ready piece (no "Waiting 4.1" / "Not cleared at hold point 4.1"). The 4.1 release can still be recorded. Set GALV_41_HOLD = true (Admin › Order execution settings) to block again. Dispatch hold 7.1 unchanged.
+- Test: an order with a QAP and no 4.1 release – its ready marks are in "Send OUT (ready)", Save OUT works.
+
 ### RM inward: several bought-out items in one manual entry; "Plate 145x6" read as a flat (15-12-2026, user)
 - Factory › RM inward › Bought-out received › Manual bought-out entry: item rows with "+" (item, spec / size, qty, unit) sharing party, invoice, WO, date, remarks (`BoManualRows`, `receiveBoughtOutManualRows`); every row is checked before anything is saved. Each row is received as before (store item found or made BOUGHT_OUT, store_moves IN).
 - RM manual entry: "Plate 145x6" / "Strip 50x5" / "PL 320x6" (word first) = flat W × T (`typedSectionKey`); before it was refused "not in the section master".

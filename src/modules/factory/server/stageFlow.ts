@@ -107,6 +107,7 @@ export async function galvReadyView(): Promise<{ rows: GalvReadyLine[]; atGalvan
   const orderIds = [...new Set(rows.map((r) => r.orderId))];
   const fab = new Map(await Promise.all(orderIds.map(async (o) => [o, await getFabReleases(o).catch(() => null)] as const)));
   const prio = await markPriorityMap(orderIds).catch(() => null);
+  const hold41 = await import('@/modules/qa/server/galv41Hold').then((m) => m.galv41HoldOn());
   const out: GalvReadyLine[] = [];
   let atGalvaniser = 0;
   for (const r of rows) {
@@ -114,7 +115,7 @@ export async function galvReadyView(): Promise<{ rows: GalvReadyLine[]; atGalvan
     if (r.readyOut <= 0) continue;
     const f = fab.get(r.orderId) ?? null;
     const bm = f?.byMark.find((m) => m.markNo === r.markNo.trim().toUpperCase());
-    const hasGate = !!f?.hasQap && !!f?.hasCheckpoint;
+    const hasGate = hold41 && !!f?.hasQap && !!f?.hasCheckpoint;
     const g = galvGate({ readyOut: r.readyOut, gate: hasGate, orderReleased: !!f?.orderReleased, released: bm?.released ?? 0, sent: bm?.sent ?? 0 });
     out.push({ ...r, hasGate, orderReleased: !!f?.orderReleased, released: bm?.released ?? 0, sent: bm?.sent ?? 0, clear: g.clear, waiting: g.waiting, gateLabel: g.label, markPriority: prio ? bestMarkPriority(prio, r.orderId, r.markNo) : null });
   }

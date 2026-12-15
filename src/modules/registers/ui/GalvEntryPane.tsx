@@ -100,7 +100,7 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
   return (
     <div className="grid gap-3 text-sm">
       <div className="flex flex-wrap gap-4">
-        <label><input type="radio" checked={direction === 'OUT'} onChange={() => (setDirection('OUT'), setPick({}), setMoveKey(newMoveKey()))} /> Send OUT (ready, cleared 4.1)</label>
+        <label><input type="radio" checked={direction === 'OUT'} onChange={() => (setDirection('OUT'), setPick({}), setMoveKey(newMoveKey()))} /> Send OUT (ready)</label>
         <label><input type="radio" checked={direction === 'IN'} onChange={() => (setDirection('IN'), setPick({}), setMoveKey(newMoveKey()))} /> Receive IN (sent, not back)</label>
       </div>
       <MaterialPicker rows={pickRows} value={pick} onChange={setPick} availableLabel={direction === 'OUT' ? 'Ready to send' : 'With galvaniser'} />
@@ -142,7 +142,7 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
                 To save: {[!lines.length && 'tick a mark and its pieces', !h.vendorId && 'choose the galvaniser', basis === 'KANTA' && netKg === null && 'confirm both kanta slips (or keep the computed kg)'].filter(Boolean).join(' · ')}.
               </span>
             )}
-            <span className="text-xs text-slate-500">No challan no. here: the lot shows “Challan pending – from Tally” until the Tally job-work OUT / delivery note is linked. A packing list is made for each order. OUT only after release 4.1.</span>
+            <span className="text-xs text-slate-500">No challan no. here: the lot shows “Challan pending – from Tally” until the Tally job-work OUT / delivery note is linked. A packing list is made for each order.</span>
           </div>
         </>
       )}
