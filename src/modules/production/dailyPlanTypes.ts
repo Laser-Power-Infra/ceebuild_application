@@ -235,7 +235,7 @@ export interface DayReport {
   from: string;
   to: string;
   orderId: number | null;
-  machines: { machineCode: string; operation: string; plannedPcs: number; plannedKg: number | null; madePcs: number; madeKg: number | null; firstAt: string | null; lastAt: string | null; idleGapMin: number; entries: number }[];
+  machines: { machineCode: string; operation: string; plannedPcs: number; plannedKg: number | null; madePcs: number; madeKg: number | null; /** Pieces made with no known weight (not in madeKg). */ noWtPcs: number; firstAt: string | null; lastAt: string | null; idleGapMin: number; entries: number }[];
   entries: { id: number; at: string; date: string | null; shift: string | null; machineCode: string; cardNo: string | null; markNo: string | null; operation: string; qty: number; unplanned: boolean; mapStatus: string | null; remark: string | null; by: string | null; operator: string | null; source: string | null; photoKey: string | null; device: string | null }[];
   cards: { cardNo: string; status: string; ops: { operation: string; planned: number; made: number; balance: number }[]; barsUsed: number; barsConsumed: number; scrapPct: number }[];
   orders: { orderId: number; poNumber: string; markNo: string; bomLineId: number | null; planned: number; cut: number; lastOp: number; status: string }[];

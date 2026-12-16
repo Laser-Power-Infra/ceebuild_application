@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Home "Production" no longer 0.0 when one piece has no weight (16-12-2026, Puja)
+- What: the day report blanked a machine's whole tonnage when a single card line had no piece weight. Now each piece takes its own weight, else section kg/m × length (`src/lib/production/pieceWeight.ts`); pieces with neither are counted in "Pcs without weight" on the tile's list. Also: the "Window from" date of the Supplied backfill job is read again (wrong date pattern).
+- Test: tests/pieceWeight.test.ts; Home › Production today / this week vs Daily plan › report.
+
 ### Issued indent revised on the corrected BOM, same number – INDENT_REVISE_1612 (16-12-2026, Puja, KESCo IND-26-2)
 - What: new job on /admin/maintenance. An ISSUED indent with nothing received and no PO is planned again on the latest ✓ Correct BOM and written into the same indent. Sections named in the box are nested on the supplier's available lengths (`src/lib/rm/supplierLengths.ts`), the rest by the normal planner. Undo brings the issued lines back.
 - Test: tests/supplierLengths.test.ts; dry run with `indent=IND-26-2; lengths=Flat 50x6 @ 6100 x 1435 | Flat 50x6 @ 5900` – sheets "Lines old vs new" and "Pieces check" (all OK), then apply and open order 26 › RM indent.

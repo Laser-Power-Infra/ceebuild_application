@@ -3,7 +3,7 @@
 // current ✓ Correct BOM and written into the SAME indent (number and ISSUED status kept). Sections named in the box are
 // nested on the supplier's available lengths; every other section stays on the normal planner.
 //  Box: indent=IND-26-2; lengths=Flat 50x6 @ 6100 x 1435 | Flat 50x6 @ 5900
-//  Refused: RM received, a PO / order ref on a line, production store bars that differ from the issued plan.
+//  Refused: RM received, a PO / order ref on a line, store bars that differ from the issued plan.
 //  Undo: the indent and its lines come back from the run's copy (refused once received or ordered).
 import type { Client } from 'pg';
 import type { Prisma } from '@prisma/client';
@@ -63,8 +63,13 @@ export async function runIndentRevise1612(ctx: JobCtx): Promise<JobReport> {
       const latest = await tx.bomUpload.findFirst({ where: { orderId: ind.orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
       if (!latest || latest.status !== 'CORRECT' || latest.id !== r.input.uploadId) problems.push('The latest BOM is not ✓ Correct');
       // Store bars are reserved on Issue: a revision may not silently take or free any.
-      const stockOf = (p: unknown) => JSON.stringify((p as { stock?: unknown[] } | null)?.stock ?? []);
-      if (stockOf(ind.plan) !== stockOf(plan)) problems.push(`Store bars differ from the issued plan (issued ${stockOf(ind.plan).slice(0, 300)} / now ${stockOf(plan).slice(0, 300)})`);
+      const stockOf = (p: unknown) =>
+        ((p as { stock?: { note?: string | null; lengthMm: number; barsUsed: number }[] } | null)?.stock ?? [])
+          .filter((s) => s.barsUsed > 0)
+          .map((s) => `${/store#\d+/.exec(String(s.note ?? ''))?.[0] ?? 'store'} ${s.lengthMm} mm × ${s.barsUsed}`)
+          .sort()
+          .join(', ') || 'none';
+      if (stockOf(ind.plan) !== stockOf(plan)) problems.push(`Store bars differ from the issued plan (issued: ${stockOf(ind.plan)}; now: ${stockOf(plan)})`);
 
       // Every piece still to buy must be cut from a bar of the new plan.
       const cut = new Map<string, number>();

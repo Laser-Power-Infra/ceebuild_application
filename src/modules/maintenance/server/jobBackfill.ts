@@ -23,7 +23,7 @@ const up = (s: string | null | undefined) => (s ?? '').trim().toUpperCase().repl
 export async function runSuppliedBackfill(ctx: JobCtx): Promise<JobReport> {
   const apply = ctx.apply;
   const user = needUser(ctx);
-  const from = ctx.from && /^d{4}-d{2}-d{2}$/.test(ctx.from) ? ctx.from : new Date(Date.now() - 2 * 365 * 86400_000).toISOString().slice(0, 10);
+  const from = ctx.from && /^\d{4}-\d{2}-\d{2}$/.test(ctx.from) ? ctx.from : new Date(Date.now() - 2 * 365 * 86400_000).toISOString().slice(0, 10);
   const { prisma } = await import('@/lib/prisma');
 
   // ---- supplied orders in the window

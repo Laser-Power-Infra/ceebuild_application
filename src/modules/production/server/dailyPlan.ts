@@ -2,6 +2,7 @@ import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { repeatMessage, repeatSince } from '@/lib/dedupe';
 import { Prisma } from '@prisma/client';
+import { pieceWeightKg } from '@/lib/production/pieceWeight';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
@@ -1649,13 +1650,17 @@ export async function dayReport(q: unknown): Promise<DayReport> {
   ]);
   for (const c of cards) if (orderId) c.lines = c.lines.filter((l) => l.orderId === orderId);
   const lineIds = [...new Set([...cards.flatMap((c) => c.lines.map((l) => l.id)), ...entries.map((e) => e.cardLineId).filter((x): x is number => !!x)])];
-  const lineRows = await prisma.planCardLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, markNo: true, unitWtKg: true, poNumber: true } });
+  const lineRows = await prisma.planCardLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, markNo: true, unitWtKg: true, poNumber: true, cutLengthMm: true, card: { select: { sectionKey: true } } } });
   const lineBy = new Map(lineRows.map((l) => [l.id, l]));
   const made = await madeBy(prisma, lineIds);
+  // Puja 16-12-2026 (Home showed 0.0 MT): one line without a piece weight blanked its whole machine. Weight = the line's,
+  // else standard kg/m × length; pieces with neither are left out and counted (noWtPcs), never shown as 0 MT silently.
+  const kgm = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((s) => [s.sectionKey.toUpperCase(), s.kgPerM.toNumber()]));
+  const wtOf = (unit: number | null, section: string | null | undefined, lengthMm: number | null | undefined) => pieceWeightKg(unit, kgm.get(String(section ?? '').toUpperCase()) ?? null, lengthMm ?? null);
   const rows = new Map<string, DayReport['machines'][number] & { times: string[] }>();
   const row = (code: string, op: string) => {
     const k = `${code}|${op}`;
-    const r = rows.get(k) ?? { machineCode: code, operation: op, plannedPcs: 0, plannedKg: 0, madePcs: 0, madeKg: 0, firstAt: null, lastAt: null, idleGapMin: 0, entries: 0, times: [] };
+    const r = rows.get(k) ?? { machineCode: code, operation: op, plannedPcs: 0, plannedKg: 0, madePcs: 0, madeKg: 0, noWtPcs: 0, firstAt: null, lastAt: null, idleGapMin: 0, entries: 0, times: [] };
     rows.set(k, r);
     return r;
   };
@@ -1667,14 +1672,16 @@ export async function dayReport(q: unknown): Promise<DayReport> {
       for (const l of c.lines) {
         if (!((l.processRoute as { op: string }[]) ?? []).some((x) => x.op === o.operation)) continue;
         r.plannedPcs += l.plannedPcs;
-        r.plannedKg = r.plannedKg === null || l.unitWtKg === null ? null : r3(r.plannedKg + l.unitWtKg.toNumber() * l.plannedPcs);
+        r.plannedKg = r3((r.plannedKg ?? 0) + (wtOf(l.unitWtKg?.toNumber() ?? null, c.sectionKey, l.cutLengthMm) ?? 0) * l.plannedPcs);
       }
     }
   for (const e of entries) {
     const r = row(e.machineCode, e.operation);
     r.madePcs += e.qtyMade;
-    const uw = e.cardLineId ? (lineBy.get(e.cardLineId)?.unitWtKg ?? null) : null;
-    if (!e.unplanned || e.cardLineId) r.madeKg = r.madeKg === null || uw === null ? null : r3(r.madeKg + uw.toNumber() * e.qtyMade);
+    const ln = e.cardLineId ? lineBy.get(e.cardLineId) : undefined;
+    const uw = wtOf(ln?.unitWtKg?.toNumber() ?? null, ln?.card.sectionKey ?? e.sectionKey, ln?.cutLengthMm ?? e.lengthMm);
+    if (uw === null) r.noWtPcs += e.qtyMade;
+    else r.madeKg = r3((r.madeKg ?? 0) + uw * e.qtyMade);
     r.entries++;
     r.times.push(e.enteredAt.toISOString());
   }
