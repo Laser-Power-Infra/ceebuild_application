@@ -98,7 +98,7 @@ export async function dataHealth(staleDays: number, stockLastCount: string | nul
   const mail = [mailJob, mailThread].filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
   return [
     { key: 'tally', label: 'Tally last updated', at: tally?.lastAt ? tally.lastAt.toISOString() : null, staleDays: tally?.staleDays ?? staleDays, href: '/accounts/tally', note: tally?.to ? `vouchers up to ${tally.to}` : 'no Tally load yet' },
-    { key: 'gate', label: 'Gate sheet last synced', at: gate ? gate.toISOString() : null, staleDays, href: '/admin/maintenance', note: 'AD Report gate in / out (legacy S6)' },
+    { key: 'gate', label: 'Gate sheet last synced', at: gate ? gate.toISOString() : null, staleDays, href: '/admin/legacy', note: 'AD Report gate in / out (legacy S6)' },
     { key: 'mail', label: 'Mail last read', at: mail ? mail.toISOString() : null, staleDays, href: '/admin/scheduler', note: 'mail jobs (PO / enquiry / order mails, drawings) and order mail threads' },
     { key: 'stock', label: 'Stock last counted', at: stockLastCount, staleDays, href: '/receive?home=stock', note: 'physical count of store / lots / cut pieces' },
   ];

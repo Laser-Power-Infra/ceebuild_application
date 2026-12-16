@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Maintenance page off the menu (16-12-2026, Puja)
+- What: "Maintenance (migrations & legacy jobs)" is no longer in the Admin menu or the top search; the Home gate-sheet date opens Legacy data. The page itself stays at /admin/maintenance for an Admin who types the address, because database migrations and the Undo of earlier runs work only from it.
+- Test: Admin menu › Data imports has no Maintenance; search "Maintenance" does not list the page; /admin/maintenance still opens for Admin.
+
 ### Marking before bending (15-12-2026, user "phele marking ka hoga then bending ka hoga")
 - Shop stage order is now cutting → punching / drilling → notching → MARKING → bending → welding → annealing → threading (STAGE_ORDER in prodStages.ts, part-drawing stage table, drawing pack STAMP, Stage entry picker, coming-to-stage groups, mark priority list). MARKING_ROUTE_1512 inserts marking in this order (before bending).
 - Test: tests/prodStages, weldRoute, cutNextStep, stageTable, drawingPack.

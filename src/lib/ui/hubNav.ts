@@ -396,7 +396,6 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Tally data (imports)', '/finance/tally'),
       L('Tally coverage', '/finance/tally-coverage'),
       L('Legacy data', '/admin/legacy', ['Legacy imports']),
-      L('Maintenance (migrations & legacy jobs)', '/admin/maintenance'),
     ]),
     L('Audit trail', '/admin/audit'),
     L('Tiles without a list', '/admin/tiles', ['Tile inventory', 'Drill-down']),
