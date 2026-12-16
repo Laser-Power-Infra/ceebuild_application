@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Issued indent made from an older BOM: red notice with the difference (16-12-2026)
+- Why: KESCo N926Y-00023 – IND-26-2 was issued on 12-12, the BOM was corrected on 15-12 and no screen said the indent no longer fits (a DRAFT made from an older BOM was already refused on Issue; an ISSUED one was not checked).
+- What: Order › Indents › RM Indent shows a red notice when the issued primary indent was planned on an older BOM: per mark the size and pieces it was made for, the BOM now, kg difference, Short / Excess / Size changed. Bought-outs, not-in-PO-scope and client-supply rows left out; supplementary indents are named, not counted. Display only – the issued indent, POs and BOM are not changed (`src/lib/rm/bomDrift.ts`, `src/modules/rm/server/bomDrift.ts`, `IssuedIndentDriftNote`).
+- Test: `tests/bomDrift.test.ts`; order N926Y-00023 › RM Indent → 1-FCA-1 1,310 → 2,096 Short, 1-FCV-1 6,812 → 4,716 Excess.
+
 ### Marking before bending (15-12-2026, user "phele marking ka hoga then bending ka hoga")
 - Shop stage order is now cutting → punching / drilling → notching → MARKING → bending → welding → annealing → threading (STAGE_ORDER in prodStages.ts, part-drawing stage table, drawing pack STAMP, Stage entry picker, coming-to-stage groups, mark priority list). MARKING_ROUTE_1512 inserts marking in this order (before bending).
 - Test: tests/prodStages, weldRoute, cutNextStep, stageTable, drawingPack.

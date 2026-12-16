@@ -19,6 +19,7 @@ import { BalanceTable, IndentSummaryView } from './IndentSummary';
 import { IndentRegisterTable } from './IndentRegister';
 import { IndentLinesTable } from './IndentLinesTable';
 import { ErpIndentPanel } from './ErpIndentPanel';
+import { IssuedIndentDriftNote } from './IssuedIndentDriftNote';
 import { IndentSplitPanel } from './IndentSplitPanel';
 import { ProvisionalTag } from '@/modules/orders/ui/ProvisionalTag';
 import { isPoAwaitedNo } from '@/lib/orders/poAwaited';
@@ -138,6 +139,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
   return (
     <div className="flex flex-col gap-4">
       <SupplyHoldNote orderId={orderId} context="indent" />
+      <IssuedIndentDriftNote orderId={orderId} reloadKey={version} />
       <Card
         title="Logical RM indent"
         actions={
