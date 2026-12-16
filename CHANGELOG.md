@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Issued indent revised on the corrected BOM, same number – INDENT_REVISE_1612 (16-12-2026, Puja, KESCo IND-26-2)
+- What: new job on /admin/maintenance. An ISSUED indent with nothing received and no PO is planned again on the latest ✓ Correct BOM and written into the same indent. Sections named in the box are nested on the supplier's available lengths (`src/lib/rm/supplierLengths.ts`), the rest by the normal planner. Undo brings the issued lines back.
+- Test: tests/supplierLengths.test.ts; dry run with `indent=IND-26-2; lengths=Flat 50x6 @ 6100 x 1435 | Flat 50x6 @ 5900` – sheets "Lines old vs new" and "Pieces check" (all OK), then apply and open order 26 › RM indent.
+
 ### Maintenance page off the menu (16-12-2026, Puja)
 - What: "Maintenance (migrations & legacy jobs)" is no longer in the Admin menu or the top search; the Home gate-sheet date opens Legacy data. The page itself stays at /admin/maintenance for an Admin who types the address, because database migrations and the Undo of earlier runs work only from it.
 - Test: Admin menu › Data imports has no Maintenance; search "Maintenance" does not list the page; /admin/maintenance still opens for Admin.
