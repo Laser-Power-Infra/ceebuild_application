@@ -5,6 +5,9 @@ import { prisma } from '@/lib/prisma';
 import { factoryPeople, missingEntries, peopleUnder, type MissingEntry } from '@/modules/satya/server/access';
 import type { EntryRight } from '@/lib/factory/entryRights';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
+import { FACTORY_TASK_SOURCES } from '@/lib/factory/taskSources';
+import { pendingYardApprovals } from '@/modules/satya/server/yardApprovals';
+import { yardApprovalForm } from '@/app/actions/stores';
 import { can, isFactoryLogin } from '@/lib/auth/permissions';
 import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
 import { maskOrderRefs } from '@/lib/orders/worksOrder';
@@ -12,8 +15,6 @@ import { approvedNotSentList } from '@/modules/enquiry/server/offerQueue';
 import { offerAutoSendOn } from '@/modules/offer/server/send';
 import { ApprovedNotSentPanel } from '@/modules/enquiry/ui/OfferQueuePanels';
 
-/** admin_tasks sources that are factory to-dos without a login (shown to Factory / Admin). */
-const FACTORY_TASK_SOURCES = ['AIL1340_COUNT', 'BOM_VALIDATE', 'PART_DRAWING_VALIDATE', 'ASSEMBLY_DRAWING_VALIDATE', 'MC_INDENT_RELEASE', 'MC_PROD_RELEASE'] as const;
 
 /**
  * Where a to-do task is done: the order's BOM tab for a BOM task, the order's part drawings to validate for a part
@@ -27,6 +28,7 @@ function taskHref(t: { refTable: string | null; refId: number | null; source: st
   if (t.refTable === 'orders' && t.refId && t.source === 'MC_INDENT_RELEASE') return `/orders/${t.refId}?tab=indent`;
   if (t.source === 'MC_PROD_RELEASE') return '/factory/production-plan';
   if (t.refTable === 'orders' && t.refId) return t.source === 'BOM_VALIDATE' ? `/orders/${t.refId}?tab=bom` : `/orders/${t.refId}`;
+  if (t.refTable === 'approval_requests' && t.refId) return `#yard-${t.refId}`;
   if (t.refTable === 'rm_receipt_lots') return '/factory/rm-inward?tab=receipts';
   return null;
 }
@@ -109,7 +111,8 @@ function whereCell(m: MissingEntry, word: string) {
  * (Who does what; nothing assigned yet = every missing entry), plus their own approval requests still waiting –
  * each with the link where it is updated.
  */
-export default async function Page() {
+export default async function Page({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
+  const { msg } = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang } = await hubContext(user);
   const ppl = user ? await factoryPeople(user).catch(() => null) : null;
@@ -134,6 +137,8 @@ export default async function Page() {
     ? await prisma.adminTask.findMany({ where: { status: 'OPEN', OR: [{ assignedToUserId: { in: [user.id, ...under.userIds] } }, ...(factory ? [{ assignedToUserId: null, source: { in: [...FACTORY_TASK_SOURCES] } }] : [])] }, orderBy: [{ dueDate: 'asc' }, { id: 'asc' }], take: 100 }).catch(() => [])
     : [];
   const scrub = await factoryScrub(user?.role);
+  // Rule 258 (Puja 16-12-2026): stock against an indent – Satya sees the pieces and approves here.
+  const yard = can(user?.role, 'stock.edit') ? await pendingYardApprovals().catch(() => []) : [];
   return (
     <Screen>
       <PageHead eyebrow={tr(lang, 'My pending tasks', 'मेरे बाकी काम')} title={`${user?.name ?? ''} · ${mine.length + requests.length + notSent.length + todo.length} ${tr(lang, 'pending', 'बाकी')}`} />
@@ -141,6 +146,28 @@ export default async function Page() {
         <div style={{ marginBottom: 14 }}>
           <ApprovedNotSentPanel rows={notSent} isAdmin={isAdminRole(user?.role)} autoSendOn={autoSendOn} />
         </div>
+      )}
+      {msg && <p className="mb-3 rounded-lg border px-3 py-2 text-sm" style={{ color: msg.startsWith('ERR:') ? 'var(--bad)' : undefined }}>{msg.replace(/^ERR:/, '')}</p>}
+      {yard.length > 0 && (
+        <Card icon="stock" title={`${tr(lang, 'Stock for your approval (against the indent)', 'आपकी मंज़ूरी के लिए स्टॉक (इंडेंट के सामने)')} · ${yard.length}`} style={{ marginBottom: 14 }}>
+          {yard.map((y) => (
+            <div key={y.id} id={`yard-${y.id}`} className="mb-3">
+              <Tbl
+                head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Pcs', 'पीस')]}
+                rows={y.lines.map((l) => [y.works, <b key="m">{l.mark}</b>, `${l.section} × ${l.lengthMm} mm`, <b key="p">{l.pcs}</b>])}
+                empty=""
+              />
+              <form action={yardApprovalForm} className="mt-2 flex flex-wrap items-center gap-2">
+                <input type="hidden" name="_back" value="/my-tasks" />
+                <input type="hidden" name="id" value={y.id} />
+                <input name="remark" placeholder={tr(lang, 'Remark (needed to reject)', 'रिमार्क (रिजेक्ट के लिए ज़रूरी)')} className="rounded border px-2 py-1 text-sm" style={{ minWidth: 260 }} />
+                <button name="decision" value="APPROVE" className="rounded bg-emerald-700 px-3 py-1.5 text-sm font-semibold text-white">{tr(lang, 'Pieces seen – approve', 'पीस देखे – मंज़ूर')}</button>
+                <button name="decision" value="REJECT" className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700">{tr(lang, 'Reject', 'रिजेक्ट')}</button>
+              </form>
+            </div>
+          ))}
+          <p className="small muted">{tr(lang, 'See count, length and holes in the yard first. Approved pieces are taken off the indent; rejected ones are bought.', 'पहले यार्ड में गिनती, लंबाई और होल देखें। मंज़ूर पीस इंडेंट से घटेंगे, रिजेक्ट हुए तो खरीदे जाएँगे।')}</p>
+        </Card>
       )}
       {todo.length > 0 && (
         <Card icon="review" title={`${tr(lang, 'To do', 'करना है')} · ${todo.length}`} style={{ marginBottom: 14 }}>

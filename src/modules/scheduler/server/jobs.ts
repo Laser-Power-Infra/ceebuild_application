@@ -34,6 +34,10 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   },
   'vendor-reminders': async () => (await import('@/modules/vendor/server/notices')).runVendorReminders(),
   'wa-outbox': async () => {
+    // Rule 258 (Puja 16-12-2026): held pieces asked against the indent for Satya, then one message of what is new for him.
+    const yard = await import('@/modules/satya/server/yardApprovals');
+    await yard.raiseYardChecks().catch((e: Error) => console.error('[yard check]', e.message));
+    await yard.queueFactoryApprovalNotice((await import('@/lib/factory/taskSources')).FACTORY_TASK_SOURCES).catch((e: Error) => console.error('[factory approvals]', e.message));
     const r = await (await import('@/modules/stores/server/common')).flushOutbox(20);
     return { sent: r.filter((x) => x.ok).length, results: r };
   },

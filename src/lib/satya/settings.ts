@@ -8,6 +8,7 @@ export type SatyaSettingKey =
   | 'INSPECTION_NOTICE_MOBILE'
   | 'PUJA_NOTICE_MOBILE'
   | 'STOCK_CHECK_MOBILE'
+  | 'FACTORY_APPROVAL_MOBILE'
   | 'INSPECTION_HOLD_ON_TBA'
   | 'LCC_NOTICE_PUJA_ONLY'
   | 'LCC_CLIENT_MATCH'
@@ -31,6 +32,7 @@ export const SATYA_SETTING_DEFS: Record<SatyaSettingKey, { value: string; kind: 
   INSPECTION_NOTICE_MOBILE: { value: '', kind: 'text' },
   PUJA_NOTICE_MOBILE: { value: '', kind: 'text' },
   STOCK_CHECK_MOBILE: { value: '', kind: 'text' },
+  FACTORY_APPROVAL_MOBILE: { value: '', kind: 'text' },
   INSPECTION_HOLD_ON_TBA: { value: 'true', kind: 'bool' },
   LCC_NOTICE_PUJA_ONLY: { value: 'true', kind: 'bool' },
   LCC_CLIENT_MATCH: { value: 'LCC', kind: 'text' },
@@ -56,6 +58,8 @@ export interface SatyaSettings {
   pujaMobile: string;
   /** Rule 255: who gets the check message of stock assigned by the rule (empty = Puja). */
   stockCheckMobile: string;
+  /** Rule 258: who gets the message of approvals waiting for the factory (Satya; empty = none). */
+  factoryApprovalMobile: string;
   holdOnTba: boolean;
   lccPujaOnly: boolean;
   lccMatch: string;
@@ -87,6 +91,7 @@ export function parseSatyaSettings(rows: Partial<Record<string, string>>): Satya
     noticeMobile: v('INSPECTION_NOTICE_MOBILE'),
     pujaMobile: v('PUJA_NOTICE_MOBILE'),
     stockCheckMobile: v('STOCK_CHECK_MOBILE'),
+    factoryApprovalMobile: v('FACTORY_APPROVAL_MOBILE'),
     holdOnTba: bool(v('INSPECTION_HOLD_ON_TBA'), true),
     lccPujaOnly: bool(v('LCC_NOTICE_PUJA_ONLY'), true),
     lccMatch: v('LCC_CLIENT_MATCH'),

@@ -806,6 +806,14 @@ export async function stageFromStockForm(fd: FormData) {
   });
 }
 
+/** My tasks › Stock for your approval (rule 258): Satya / Admin approve or reject the pieces taken against an indent. */
+export async function yardApprovalForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { decideYardApproval } = await import('@/modules/satya/server/yardApprovals');
+    return decideYardApproval(id(i.id), i.decision === 'APPROVE', i.remark, u);
+  });
+}
+
 /** Zinc received at the factory (user 05-12-2026). */
 export async function addZincReceiptForm(fd: FormData) {
   await run(fd, rolesWith('galv.edit'), async (u, i) => {

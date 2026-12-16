@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Stock against an indent approved by Satya; WhatsApp for everything waiting for him (16-12-2026, Puja, rule 258)
+- What: pieces on the recheck hold are asked against the order's open marks and shown to Satya on My tasks (approve / reject). His decision makes the draft indent again. New factory approvals go to him in one WhatsApp (setting FACTORY_APPROVAL_MOBILE, seeded by migration 20261224110000). Runs with the wa-outbox job (10 min).
+- Screens: My tasks, Admin › Interim values.
+- Test: tests/yardCheck.test.ts; NC26Y-00016: request for TOP-CHNL-11KV 2 pcs, base channels left out (no approved drawing).
+
 ### Cutting entry without a card reachable from Stage entry (16-12-2026, Satya, WO-29 L1 KIT-2)
 - What: Stage entry › Cutting lists bar cards only; a mark made from old stock without a card had no way in. Link "+ Cutting entry without a card (old stock)" opens Production Entry with only the "Other / Manual" form (order, mark, cut length, pcs).
 - Screens: Factory › Stage entry › Cutting, Production Entry (?manual=1).

@@ -123,7 +123,7 @@ export async function queueWa(db: Db, m: { kind: string; to: string | null; toNa
  * HELD_AUTO_SEND_OFF rows are never sent. In development the flags stay OFF, so nothing goes out.
  */
 export async function flushOutbox(limit = 20, key?: string | null) {
-  const rows = await prisma.waOutbox.findMany({ where: { status: 'QUEUED', kind: { notIn: staffHours(new Date()) ? ['SCRAP_VOICE'] : ['SCRAP_VOICE', 'STOCK_CHECK'] } }, orderBy: { id: 'asc' }, take: limit });
+  const rows = await prisma.waOutbox.findMany({ where: { status: 'QUEUED', kind: { notIn: staffHours(new Date()) ? ['SCRAP_VOICE'] : ['SCRAP_VOICE', 'STOCK_CHECK', 'FACTORY_APPROVAL'] } }, orderBy: { id: 'asc' }, take: limit });
   const out: { id: number; ok: boolean; error?: string }[] = [];
   for (const r of rows) {
     try {
