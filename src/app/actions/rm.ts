@@ -162,7 +162,10 @@ export async function addReceiptAction(orderId: unknown, input: unknown) {
     } catch (e) {
       v = `Receipt saved, but the vendor checks did not run: ${(e as Error).message}`;
     }
-    return { ...r, warning: [r.warning, w, v].filter(Boolean).join(' ') || null };
+    // Puja 16-12-2026: cutting plan (draft cards) as soon as the material is in.
+    const { cardsOfReceipt } = await import('@/modules/production/server/cardsOnReceipt');
+    const c = await cardsOfReceipt(r.id, user);
+    return { ...r, warning: [r.warning, w, v, c].filter(Boolean).join(' ') || null };
   }, { roles: rolesWith('receipt.edit') });
 }
 /** Lot accept / reject / debit note: office decision (Production enters lots and can only request it). */

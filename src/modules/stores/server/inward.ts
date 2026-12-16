@@ -301,6 +301,12 @@ export async function saveInward(input: { vendorId: number; date: string; receip
   } catch (e) {
     console.error('[inward] rolling plan', e);
   }
+  // Puja 16-12-2026: the cutting plan is there as soon as the material is in (draft cards, never fails the receipt).
+  if (done.length) {
+    const { cardsOnReceipt } = await import('@/modules/production/server/cardsOnReceipt');
+    const note = await cardsOnReceipt(input.vendorId, input.date, user);
+    done[0].warning = [done[0].warning, note].filter(Boolean).join(' ') || null;
+  }
   return done;
 }
 

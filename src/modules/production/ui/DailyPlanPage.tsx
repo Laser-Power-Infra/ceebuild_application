@@ -329,7 +329,7 @@ export function DailyPlanPage({
                         );
                       })()}
                       <input className={field} inputMode="numeric" placeholder="Bars" value={l.qtyBars} onChange={(e) => setLine(i, 'qtyBars', e.target.value.replace(/\D/g, ''))} />
-                      <input className={field} placeholder="Remarks" value={l.remarks} onChange={(e) => setLine(i, 'remarks', e.target.value)} />
+                      <input className={field} placeholder="Remarks / CUT 3x1476+17x75" title="Type CUT 3x1476+17x75 to fix how every bar of this line is cut; else the app nests the bars" value={l.remarks} onChange={(e) => setLine(i, 'remarks', e.target.value)} />
                       <button className={`${btn} bg-slate-100`} onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [{ ...EMPTY }]))}>✕</button>
                       {s && (
                         <div className="text-xs text-slate-600 md:col-span-6">

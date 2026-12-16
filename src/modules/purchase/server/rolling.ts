@@ -330,9 +330,8 @@ export async function rollingTile(): Promise<{ ready: boolean; sections: number;
 }
 
 /**
- * RM inward saved (Puja 08-12-2026): planned rows of this supplier + the received sections are marked received, then
- * the draft cards from received material are made for today's receipts of the supplier (same cutting logic as the
- * received-material plan: OK lots first, measured bars, order priority) – they stay Draft for approval / release.
+ * RM inward saved (Puja 08-12-2026): planned rows of this supplier + the received sections are marked received. The draft
+ * cutting cards are made for every receipt by cardsOnReceipt (Puja 16-12-2026), rolling plan or not.
  */
 export async function onRollingReceived(vendorId: number, sectionKeys: string[], date: string, user: AuthUser): Promise<string | null> {
   if (!(await rollingTable())) return null;
@@ -344,16 +343,8 @@ export async function onRollingReceived(vendorId: number, sectionKeys: string[],
     await prisma.$executeRaw(sql`UPDATE rm_rolling_plan SET status = 'RECEIVED', status_reason = ${`RM inward ${date}`}, received_at = now(), updated_by_name = ${user.name}, updated_at = now() WHERE id = ${r.id} AND status = 'PLANNED'`);
     await log(r.id, 'status', 'PLANNED', { status: 'RECEIVED', by: 'RM inward', date }, user);
   }
-  let cards = '';
-  try {
-    const { generateReceiptPlan } = await import('@/modules/production/server/receiptPlan');
-    const p = await generateReceiptPlan({ vendorId, from: date, to: date }, user);
-    cards = ` Draft production cards: ${p.cards} on plan ${p.planNo} (${p.planDate.split('-').reverse().join('-')}) – for approval / release.`;
-  } catch (e) {
-    cards = ` Draft cards not made: ${(e as Error).message}`;
-  }
   await refreshForecast();
-  return `Rolling plan: ${hit.map((r) => r.section).join(', ')} received.${cards}`;
+  return `Rolling plan: ${hit.map((r) => r.section).join(', ')} received.`;
 }
 
 export { rollingDates };

@@ -15,6 +15,7 @@ import { refId } from '@/lib/planning/partCodes';
 import { barsKg, cardNo, checkEntry, defaultMachine, idleGapMinutes, planBars, routeFromRegister, sortOpen, type CutPlanOut, type OpenLine } from '@/lib/planning/dailyPlan';
 import { getPlanSettings } from '@/modules/settings/server';
 import { barsOnPlans } from '@/lib/planning/barsOnPlans';
+import { parseTypedCut, typedCutPlan, typedCutProblem } from '@/lib/planning/typedCut';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
 import { audit, type Tx } from '@/modules/rm/server/common';
@@ -676,7 +677,11 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
           for (const d of held) heldMarks.add(`${d.poNumber} ${upper(d.markNo)}`);
           avail = avail.filter((d) => !held.includes(d));
         }
-        const cut = planBars(pl.barLengthMm, pl.qtyBars, avail, s);
+        // Puja 16-12-2026: "CUT 3x1476 + 17x75" in the line's Remarks = every bar is cut that way, else the automatic nesting.
+        const typed = parseTypedCut(pl.remarks);
+        const bad = typed ? typedCutProblem(pl.barLengthMm, typed, s) : null;
+        if (bad) throw new UserError(`Line ${pl.lineNo}: ${bad}.`);
+        const cut = typed ? typedCutPlan(pl.barLengthMm, pl.qtyBars, avail, typed, s) : planBars(pl.barLengthMm, pl.qtyBars, avail, s);
         const label = pl.sectionLabel ?? pl.sectionKey;
         if (!avail.length) warnings.push(`Line ${pl.lineNo} ${label}: no open BOM balance.`);
         else if (!cut.pieces) warnings.push(`Line ${pl.lineNo} ${label}: no open cut length fits a ${pl.barLengthMm} mm bar.`);

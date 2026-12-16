@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Cutting plan made automatically when material comes in; typed cuts on a plan line (16-12-2026, Puja)
+- What: (1) a saved RM inward and a Use / Debit note decision now make the draft cutting cards of that receipt at once (before: only when the rolling plan had a matching row). Draft only – Satya validates and releases; a problem is shown as a note, the receipt is saved anyway. (2) "CUT 3x1476+17x75" in the Remarks of a plan line fixes the cut of every bar of that line.
+- Screens: Stores › RM inward, order page › RM receipt, Flags to Puja › Use / Debit note, Production plan & machines › New plan.
+- Test: tests/typedCut.test.ts; enter a receipt -> the message names the plan no. and cards; decide a waiting bar with Use -> its cards appear on the next working day's plan.
+
 ### Bars on cards counted once; SBPDCL letter 2333 closes "own sheet awaited" (16-12-2026, Puja)
 - What: (1) a card names one bar length (5940 x 545) while the received bars are 5940 and 5910; by exact length the 5910 bars looked free and were offered for a second plan. Bars a plan needs beyond its own length are now taken from the nearest received length of the section (within 2 x the supply plus tolerance, `src/lib/planning/barsOnPlans.ts`). (2) A mark approved through an item sheet that is on file (letter 2333) is approved; it is no longer counted "own SBPDCL sheet awaited".
 - Screens: Production plan & machines (bars to plan from, Plan from received material), Drawing validation banner.

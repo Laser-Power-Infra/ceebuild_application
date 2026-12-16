@@ -37,7 +37,7 @@ export async function decideLot(lotId: number, decisionIn: unknown, remarkIn: un
       }
       await tx.rmReceipt.update({ where: { id: lot.receipt.id }, data: { updatedAt: new Date() } });
       await remapOrder(tx, lot.receipt.orderId);
-      return { lotId, orderId: lot.receipt.orderId, decision: next };
+      return { lotId, receiptId: lot.receipt.id, orderId: lot.receipt.orderId, decision: next };
     },
     { timeout: 60_000, maxWait: 10_000 },
   );
@@ -49,6 +49,12 @@ export async function decideLot(lotId: number, decisionIn: unknown, remarkIn: un
     await generateProductionPlan(out.orderId, user, 'INCREMENTAL');
   } catch (e) {
     notes.push(`Reservation not updated: ${(e as Error).message}`);
+  }
+  // Use / Debit note = the bars may be cut: their draft cutting cards are made at once (Puja 16-12-2026).
+  if (out.decision !== 'REJECTED') {
+    const { cardsOfReceipt } = await import('@/modules/production/server/cardsOnReceipt');
+    const c = await cardsOfReceipt(out.receiptId, user);
+    if (c) notes.push(c);
   }
   return { ...out, note: notes.length ? notes.join(' ') : null };
 }
