@@ -36,7 +36,7 @@ import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { clearedForLine, createCardsForPlan, marksNeedingOutside, outsideInfoForLines, type MarkOutside } from '@/modules/outsideJob/server/service';
 import { checkOther, checkSplit, parseEntryHeader, sourceFromBar, validationGate, cleanListFilters, type EntryHeader } from '@/lib/planning/entryDetails';
 import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
-import { CUT_STAGES, entryUrl, markStages, offCardStageInput, orderRoute, parseRouteEdit, plannedRoute, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing } from '@/lib/planning/prodStages';
+import { CUT_STAGES, entryUrl, finishedPieces, markStages, offCardStageInput, orderRoute, parseRouteEdit, plannedRoute, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing, waitingOffCard } from '@/lib/planning/prodStages';
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
 import { sectionMachineMap } from './sectionMachines';
 import { mappedMachine } from '@/lib/factory/machineTypeBoard';
@@ -1190,6 +1190,7 @@ export async function orderMarkStages(orderId: number, opts: { forGalv?: boolean
   const bom = await prisma.$queryRaw<{ mark: string; qty: number; wt: number | null }[]>(sql`SELECT upper(btrim(p.mark_no)) AS mark, coalesce(sum(p.total_qty), 0)::float AS qty, max(p.unit_wt_kg)::float AS wt
     FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${orderId}) AND btrim(coalesce(p.mark_no, '')) <> '' AND NOT p.scope_removed AND NOT p.client_supply GROUP BY 1`);
   const bomBy = new Map(bom.map((b) => [b.mark, b]));
+  const edited = new Map((await prisma.markRouteOverride.findMany({ where: { orderId }, select: { markNo: true, route: true } }).catch(() => [])).map((r) => [upper(r.markNo), r.route]));
   const byMark = new Map<string, typeof lines>();
   for (const l of lines) byMark.set(upper(l.markNo), [...(byMark.get(upper(l.markNo)) ?? []), l]);
   return [...byMark.entries()]
@@ -1213,6 +1214,7 @@ export async function orderMarkStages(orderId: number, opts: { forGalv?: boolean
         route: ((lastLine.processRoute as { label: string }[]) ?? []).map((r) => r.label),
         stages: markStages(required, unit, input),
         cards: [...new Set(ls.map((l) => l.card.cardNo))],
+        finishedNos: finishedPieces(input, edited.get(mark) ?? null),
       };
     })
     .sort((a, b) => a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
@@ -2304,8 +2306,9 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
         coalesce(sum(pieces) FILTER (WHERE ${Prisma.raw(backfillRemarkSql('remarks'))}), 0)::int AS bf, max(section_key) AS "sectionKey", max(length_mm) AS "lengthMm"
       FROM production_entries GROUP BY 1, 2, 3`),
     // Pieces cut on card lines (those reach the later stages through their own card).
-    prisma.$queryRaw<{ orderId: number; mark: string; pcs: number }[]>(sql`SELECT l.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, coalesce(sum(e.qty_made), 0)::int AS pcs
-      FROM production_entry e JOIN production_card_line l ON l.card_line_id = e.card_line_id WHERE e.operation IN ('CROPPING', 'SHEARING') GROUP BY 1, 2`),
+    // (16-12-2026: at every stage, not cutting only – see waitingOffCard).
+    prisma.$queryRaw<{ orderId: number; mark: string; op: string; pcs: number }[]>(sql`SELECT l.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, e.operation AS op, coalesce(sum(e.qty_made), 0)::int AS pcs
+      FROM production_entry e JOIN production_card_line l ON l.card_line_id = e.card_line_id GROUP BY 1, 2, 3`),
     prisma.planCardLine.findMany({ select: { orderId: true, markNo: true, processRoute: true } }),
     prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true } }),
     prisma.machine.findMany({ where: { active: true }, select: { operation: true } }),
@@ -2320,7 +2323,15 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
   const here = GROUPS.findIndex((g) => g.some((o) => operations.includes(o)));
   if (here <= 0) return [];
   const O = new Map(orders.map((o) => [o.id, o.poNumber]));
-  const C = new Map(onCards.map((c) => [`${c.orderId}|${c.mark}`, c.pcs]));
+  const C = new Map<string, number[]>();
+  for (const c of onCards) {
+    const g = GROUPS.findIndex((x) => x.includes(c.op));
+    if (g < 0) continue;
+    const k = `${c.orderId}|${c.mark}`;
+    const n = C.get(k) ?? GROUPS.map(() => 0);
+    n[g] += c.pcs;
+    C.set(k, n);
+  }
   const R = new Map<string, Set<string>>();
   for (const r of routes) {
     const k = `${r.orderId}|${upper(r.markNo)}`;
@@ -2365,12 +2376,10 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
     // Previous stage it needs = where its pieces come from.
     let prev = here - 1;
     while (prev > 0 && !needs(prev)) prev--;
-    const outside = Math.max(0, v.done[0] - (C.get(k) ?? 0)); // only pieces cut outside a card
-    const fromPrev = prev === 0 ? outside : Math.min(outside, v.done[prev]);
-    const waiting = Math.max(0, fromPrev - v.done[here]);
+    const { waiting, doneHere, cut } = waitingOffCard(v.done, C.get(k) ?? [], prev, here);
     if (waiting <= 0) continue;
     const wt = pieceWeightKg(null, (v.sectionKey ? sm.get(v.sectionKey)?.kgPerM.toNumber() : null) ?? null, v.lengthMm);
-    out.push({ orderId: Number(oid), poNumber: O.get(Number(oid)) ?? '', markNo: mark, sectionKey: v.sectionKey, section: v.sectionKey ? (sm.get(v.sectionKey)?.label ?? v.sectionKey) : '–', lengthMm: v.lengthMm, cutPcs: v.done[0], doneHere: v.done[here], waiting, waitingKg: wt === null ? null : wt * waiting, routeKnown: known });
+    out.push({ orderId: Number(oid), poNumber: O.get(Number(oid)) ?? '', markNo: mark, sectionKey: v.sectionKey, section: v.sectionKey ? (sm.get(v.sectionKey)?.label ?? v.sectionKey) : '–', lengthMm: v.lengthMm, cutPcs: cut, doneHere, waiting, waitingKg: wt === null ? null : wt * waiting, routeKnown: known });
   }
   out.sort((a, b) => a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
   // Stage priority (backlog 3.9): P1 marks first, then the order priority (Admin's, else the forecast), with a "P1" badge.

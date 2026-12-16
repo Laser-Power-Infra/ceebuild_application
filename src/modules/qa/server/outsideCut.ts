@@ -111,7 +111,7 @@ async function markFacts(orderId: number) {
   ]);
   const { orderMarkStages } = await import('@/modules/production/server/dailyPlan');
   const stages = await orderMarkStages(orderId, { forGalv: true }).catch(() => []);
-  const made = new Map(stages.map((m) => [up(m.markNo), m.stages[m.stages.length - 1]?.doneNos ?? 0]));
+  const made = new Map(stages.map((m) => [up(m.markNo), m.finishedNos ?? m.stages[m.stages.length - 1]?.doneNos ?? 0]));
   const sentBy = new Map(sent.map((s) => [s.mark, Number(s.pcs)]));
   return bom.map((b) => ({ markNo: b.mark, bomQty: Math.floor(Number(b.qty)), unitWtKg: b.wt == null ? null : Number(b.wt), madeInHouse: made.get(b.mark) ?? 0, sentOut: sentBy.get(b.mark) ?? 0 }));
 }

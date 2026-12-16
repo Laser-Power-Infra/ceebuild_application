@@ -78,7 +78,7 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
           : [];
       if (readyOut || pendingIn || reasons.length) rows.push({ orderId: o.orderId, poNumber: o.poNumber, markNo, section, unitWtKg, readyOut, pendingIn, with: t?.with ?? null, outsideReady: oc?.passed ?? 0, reasons });
     };
-    for (const m of marks) push(m.markNo, m.section, m.unitWtKg, m.stages[m.stages.length - 1]?.doneNos ?? 0, m.required);
+    for (const m of marks) push(m.markNo, m.section, m.unitWtKg, m.finishedNos ?? m.stages[m.stages.length - 1]?.doneNos ?? 0, m.required);
     // Marks with outside-cut pieces only (no card line, e.g. cut wholly by a job worker).
     for (const [k, oc] of outside) {
       const [oid, mark] = [Number(k.split('|')[0]), k.split('|').slice(1).join('|')];

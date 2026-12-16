@@ -79,6 +79,8 @@ export interface MarkStageRow {
   route: string[];
   stages: { op: string; label: string; doneNos: number; doneKg: number | null; balanceNos: number; balanceKg: number | null }[];
   cards: string[];
+  /** Pieces done at the last in-house stage of their own card (finishedPieces) = ready for galvanising OUT, sent ones included. */
+  finishedNos?: number;
 }
 
 export interface CardOpView {

@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Old-stock pieces: next operation entry possible, finished marks offered for galvanising OUT (16-12-2026, Satya / Puja, rule 254)
+- What: (1) "Cut pieces in stock waiting for this stage (not on a card)" took pieces marked / punched on a production card off the old-stock pieces of the same mark, so they never came up (WO-29 B2 39, B3 39 shown as 12, A1-KIT 49 as 32). Card pieces are now taken off at every stage. (2) Galvanising OUT used the last stage over all cards of a mark; an older draft card with welding held back M1, M2, B2, B3 although they were finished on their own card. Each card now counts its own last stage; an edited route of the mark decides. No data changed.
+- Screens: Factory › Stage entry (every stage after cutting, Ready for galvanising), Galvanising out / in.
+- Test: tests/waitingOffCard.test.ts; WO-29 › Galvanising out lists M1 165, M2 66, B2 92, B3 27.
+
 ### BOM confirm asks the Admin note when an order check fails; bought-outs no section fault; stock asked for another order is not planned (16-12-2026, Puja)
 - What: (1) "✓ Correct BOM" said "No issues left" and then refused without a place for the note when only an order check (C2, C6 …) failed – the window now names the failed checks, asks the Admin note and shows the server's message. (2) C6 / C11 leave out bought-out rows (GI pipe, PG clamp, bolt kit). (3) Bars asked by a pending stock allocation are no longer counted as free for another order's indent (NC26Y-00016 took 5 angle bars asked for WO-2).
 - Screens: order page › BOM, order page › RM indent.

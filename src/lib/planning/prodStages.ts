@@ -70,6 +70,41 @@ export function offCardStageInput(route: readonly string[], made: Record<string,
   return { route: [...route], made: out };
 }
 
+/**
+ * Pieces cut outside a card (old stock / manual) waiting at stage group `here` (16-12-2026, Satya: "cutting entry done,
+ * next operation entry not possible"). `all` = pieces booked on the order + mark per stage group, `onCard` = the share
+ * of them booked on card lines. Card pieces are taken off at EVERY stage: before, the 92 B2 pieces marked on a card
+ * were counted as the marking of the 39 old-stock pieces, so those never came up at the next stage.
+ */
+export function waitingOffCard(all: readonly number[], onCard: readonly number[], prev: number, here: number): { cut: number; doneHere: number; waiting: number } {
+  const off = (g: number) => Math.max(0, (all[g] ?? 0) - (onCard[g] ?? 0));
+  const cut = off(0);
+  const from = prev === 0 ? cut : Math.min(cut, off(prev));
+  return { cut, doneHere: off(here), waiting: Math.max(0, from - off(here)) };
+}
+
+/**
+ * Pieces finished in-house (ready for galvanising OUT): each card line counts the pieces done at the last stage of ITS
+ * OWN route (16-12-2026, WO-29: M1 / M2 / B2 / B3 were finished on their cards, but an older draft card of the same
+ * marks still carried welding, so they never came up for galvanising). An edited route of the mark (`edited`) decides
+ * for every line. Never more than the pieces cut.
+ */
+export function finishedPieces(lines: { route: string[]; made: Record<string, number>; outsideCleared?: number | null }[], edited: readonly string[] | null = null): number {
+  let done = 0;
+  let cut = 0;
+  for (const l of lines) {
+    for (const op of CUT_STAGES) cut += l.made[op] ?? 0;
+    if (l.outsideCleared !== undefined && l.outsideCleared !== null) {
+      done += l.outsideCleared;
+      continue;
+    }
+    const route = edited?.length ? edited : l.route;
+    const last = [...STAGE_ORDER].reverse().find((o) => route.includes(o) && o !== 'THREADING');
+    if (last) done += l.made[last] ?? (CUT_STAGES.includes(last) ? CUT_STAGES.reduce((t, o) => t + (l.made[o] ?? 0), 0) : 0);
+  }
+  return cut > 0 ? Math.min(cut, done) : done;
+}
+
 export interface StageCell {
   op: string;
   label: string;
