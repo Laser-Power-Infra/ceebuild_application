@@ -363,7 +363,7 @@ export async function planOptions(): Promise<PlanOptions> {
   // "BOM not validated": orders whose latest BOM upload is still a draft (not planned).
   const drafts = await prisma.$queryRaw<{ orderId: number; poNumber: string; client: string | null; partyName: string | null; deliveryDue: string | null; kg: number | null; uploadId: number; status: string }[]>(sql`
     SELECT o.id AS "orderId", o.po_number AS "poNumber", o.client, d.party_name AS "partyName", to_char(o.delivery_due, 'YYYY-MM-DD') AS "deliveryDue", u.id AS "uploadId", u.status,
-      (SELECT sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0))::float FROM bom_pieces p WHERE p.upload_id = u.id AND NOT p.scope_removed AND NOT p.client_supply) AS kg
+      (SELECT sum(coalesce(nullif(p.unit_wt_kg, 0), m.kg_per_m * p.length_mm / 1000.0, 0) * coalesce(p.total_qty, 0))::float FROM bom_pieces p LEFT JOIN section_master m ON m.section_key = p.section_key WHERE p.upload_id = u.id AND NOT p.scope_removed AND NOT p.client_supply) AS kg
     FROM (SELECT DISTINCT ON (order_id) order_id, id, status FROM bom_uploads ORDER BY order_id, id DESC) u
     JOIN orders o ON o.id = u.order_id LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
     WHERE u.status <> 'CORRECT' AND o.cancel_status IS NULL`).catch(() => []);
@@ -1956,7 +1956,14 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
   };
   const { getPoProgressMany } = await import('@/modules/poIntake/server/poProgress');
   const pp = await getPoProgressMany(ids).catch((e) => (console.error('[summary] PO progress', e), new Map()));
-  const pieces = ups.length ? await prisma.bomPiece.findMany({ where: { uploadId: { in: ups.map((u) => u.id) }, scopeRemoved: false, clientSupply: false }, select: { uploadId: true, markNo: true, totalQty: true, unitWtKg: true, raw: true, sectionKey: true, lengthMm: true } }) : [];
+  const rawPieces = ups.length ? await prisma.bomPiece.findMany({ where: { uploadId: { in: ups.map((u) => u.id) }, scopeRemoved: false, clientSupply: false }, select: { uploadId: true, markNo: true, totalQty: true, unitWtKg: true, raw: true, sectionKey: true, lengthMm: true } }) : [];
+  // A BOM piece without its own weight weighs standard kg/m × length (Puja 16-12-2026: WO-2 stood at 0.6 MT of ~100 MT, so
+  // Material inward and Cutting of all orders were far too low).
+  const kgm = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((m) => [m.sectionKey.toUpperCase(), m.kgPerM.toNumber()]));
+  const pieces = rawPieces.map((p) => {
+    const w = pieceWeightKg(p.unitWtKg?.toNumber() ?? null, kgm.get(String(p.sectionKey ?? '').toUpperCase()) ?? null, p.lengthMm);
+    return { ...p, unitWtKg: w === null ? null : new Prisma.Decimal(w) };
+  });
   // Marks not on a card yet get their planned route (user 05-12-2026: the unexecuted chart showed no tonnage per stage).
   const overrides = new Map((await prisma.markRouteOverride.findMany({ where: { orderId: { in: ids } } }).catch(() => [])).map((r) => [`${r.orderId}|${upper(r.markNo)}`, r.route]));
   const regRoutes = new Map((await prisma.registerLine.findMany({ where: { orderId: { in: ids }, duplicateOfId: null }, select: { orderId: true, markNo: true, route: true } }).catch(() => [])).filter((r) => r.markNo && r.orderId && r.route.length).map((r) => [`${r.orderId}|${upper(r.markNo!)}`, r.route]));
@@ -2151,12 +2158,12 @@ export async function unmappedCount(): Promise<{ entries: number; pcs: number }>
 
 /** Section-wise share of the BOM weight of all open orders (Summary pie, user 05-12-2026). */
 export async function sectionShare(): Promise<{ section: string; kg: number }[]> {
-  const rows = await prisma.$queryRaw<{ section: string; kg: number }[]>(sql`SELECT coalesce(m.label, p.section_key, p.section, '–') AS section, sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0))::float AS kg
+  const rows = await prisma.$queryRaw<{ section: string; kg: number }[]>(sql`SELECT coalesce(m.label, p.section_key, p.section, '–') AS section, sum(coalesce(nullif(p.unit_wt_kg, 0), m.kg_per_m * p.length_mm / 1000.0, 0) * coalesce(p.total_qty, 0))::float AS kg
     FROM (SELECT DISTINCT ON (order_id) order_id, id FROM bom_uploads ORDER BY order_id, id DESC) u
     JOIN orders o ON o.id = u.order_id AND o.cancel_status IS NULL
     JOIN bom_pieces p ON p.upload_id = u.id AND NOT p.scope_removed AND NOT p.client_supply
     LEFT JOIN section_master m ON m.section_key = p.section_key
-    GROUP BY 1 HAVING sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0)) > 0 ORDER BY 2 DESC`).catch(() => []);
+    GROUP BY 1 HAVING sum(coalesce(nullif(p.unit_wt_kg, 0), m.kg_per_m * p.length_mm / 1000.0, 0) * coalesce(p.total_qty, 0)) > 0 ORDER BY 2 DESC`).catch(() => []);
   return rows.map((r) => ({ section: r.section, kg: Math.round(r.kg) }));
 }
 

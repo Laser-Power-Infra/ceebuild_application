@@ -76,7 +76,7 @@ async function positionInputs(orderId?: number): Promise<{ lines: PosIndentLine[
     // Live orders whose BOM has no issued indent yet (no Issued / Legacy indent; a Draft does not count – Puja 11-12-2026):
     // BOM kg by steel section (raw material only).
     prisma.$queryRaw<{ order_id: number; po_number: string; section_key: string; label: string | null; kg: number | null; note: string | null }[]>(sql`
-      SELECT o.id AS order_id, o.po_number, p.section_key, max(coalesce(sm.label, p.section)) AS label, sum(coalesce(p.total_wt_kg, 0))::float AS kg,
+      SELECT o.id AS order_id, o.po_number, p.section_key, max(coalesce(sm.label, p.section)) AS label, sum(coalesce(nullif(p.total_wt_kg, 0), sm.kg_per_m * p.length_mm / 1000.0 * p.total_qty, 0))::float AS kg,
         (CASE WHEN o.on_hold OR p.supply_hold THEN 'BOM on hold' WHEN u.status <> 'CORRECT' THEN 'BOM not confirmed'
           WHEN EXISTS (SELECT 1 FROM rm_indents d WHERE d.order_id = o.id AND d.status = 'DRAFT') THEN 'Draft indent – not issued' END) AS note
       FROM orders o JOIN bom_uploads u ON u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = o.id)

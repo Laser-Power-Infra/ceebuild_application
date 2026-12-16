@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Factory summary: BOM pieces without a weight no longer count 0 kg (16-12-2026, Puja)
+- What: Orders progress took only the pieces with a typed weight, so WO-2 stood at 0.6 MT of about 100 MT and the totals of Share by order / section, Material inward, Cutting and the later stages were too low. A piece without a weight now weighs standard kg/m x length, as Home and the stage cards already do.
+- Screens: Factory › Summary (/receive?home=summary), draft BOM tonnage on Daily plan, Purchase requirement of orders without an indent.
+- Test: WO-2 card "x of y MT received" – y is near the order page balance, not 0.6.
+
 ### Inspection call: bought-out lines out of the fabrication checks; Purchase may upload mill TCs (16-12-2026, Puja)
 - What: a BOM line marked Bought-out (rule 228 switch / Category column) is treated like a sale item on the inspection-call checklist – left out of the stage-inspection, heat no. and galvanising checks (Bihar UA25Y-00013 pipe earthing: GI pipe, bolts and washers bought). The Purchase login (Avirup) may now upload / attach mill TCs: new capability receipt.tc (factory roles + Purchase), menu Purchase › Inward follow-up › "Mill TCs – upload" (/quality/tc) and the "TC pending" rows on RM inward; RM receipt entry itself stays factory only.
 - Screens: Order › Inspection / MC (call checklist), Inspection offer, Purchase menu, Mill TCs, RM inward › TC pending.
