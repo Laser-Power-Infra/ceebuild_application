@@ -22,3 +22,22 @@ export function stepsDone(status: string | null | undefined): number {
   if (status.startsWith('Rework')) return 4;
   return 3;
 }
+
+/**
+ * % of the factory steps from the order's real kg (Puja 16-12-2026: NC26Y-00016 showed "Material in 100%" with nothing
+ * received, because one job on old stock had moved the status on). Material in = received + stock, Cut & made = average of
+ * cutting … marking, then galvanising and inspection. Null = no BOM weight to measure against (the status decides).
+ */
+export function measuredSteps(stages: { label: string; doneKg: number; stockKg?: number }[], fabKg: number): Record<number, number> | null {
+  if (!(fabKg > 0)) return null;
+  const pct = (kg: number) => Math.max(0, Math.min(100, Math.round((100 * kg) / fabKg)));
+  const at = (label: string) => stages.find((s) => s.label === label);
+  const mat = at('Material inward');
+  const made = ['Cutting', 'Holing', 'Bending', 'Welding', 'Marking / numbering'].map(at).filter((x) => x !== undefined);
+  return {
+    3: pct((mat?.doneKg ?? 0) + (mat?.stockKg ?? 0)),
+    4: made.length ? Math.round(made.reduce((t, x) => t + pct(x.doneKg), 0) / made.length) : 0,
+    5: pct(at('Galvanising')?.doneKg ?? 0),
+    6: pct(at('Inspection')?.doneKg ?? 0),
+  };
+}

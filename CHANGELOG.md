@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Order page: Material in / Cut & made / Galvanised / Inspected by real kg (16-12-2026, Puja)
+- What: "Where this order is" took every step before the order's status as 100 %, so NC26Y-00016 showed Material in 100 % with nothing received. These four steps now use the same kg as the Factory summary (received + stock; average of cutting … marking; galvanised; inspected). Fully dispatched orders stay 100 %.
+- Screens: order page. Test: /orders/10 – Material in is 0 % until steel is received.
+
 ### Factory summary: pie on top, readable pipe names (16-12-2026, Puja)
 - What: the Share by order pie stood far below its card's top beside the long order names; the total says "incl. bought-outs"; pipes read "GI pipe 100 NB (OD 115, medium)".
 - Screens: Factory › Summary. Test: open /receive?home=summary – the pie is visible without scrolling.

@@ -23,6 +23,8 @@ export interface JourneyFacts {
   contractValue: number | null;
   billed: number | null;
   collected: number | null;
+  /** Factory steps by kg (measuredSteps); null = by status. */
+  measured?: Record<number, number> | null;
 }
 
 /** "Where this order is" (App Preview): 10 steps, % per step, expected completion vs due. Every step is a link. */
@@ -30,6 +32,8 @@ export function OrderJourney({ f, lang, money, extra }: { f: JourneyFacts; lang:
   const done = stepsDone(f.status);
   const ratio = (a: number | null, b: number | null) => (a != null && b ? Math.max(0, Math.min(100, Math.round((100 * a) / b))) : null);
   const pct = (i: number): number | null => {
+    // Fully dispatched / closed orders stay 100 %; until then the factory steps follow the kg.
+    if (f.measured && done < 8 && f.measured[i] !== undefined) return f.measured[i];
     if (i < done) return 100;
     if (i > done) return 0;
     if (i === 7) return ratio(f.dispatchedMt, f.quotedMt);
@@ -56,7 +60,7 @@ export function OrderJourney({ f, lang, money, extra }: { f: JourneyFacts; lang:
         {STAGES.map((st, i) => {
           const p = pct(i);
           return (
-            <Link key={st[0]} className={`jstep ${i < done ? 'on' : i === done ? 'now' : ''}`} href={href[i]} title={`${st[0]}: ${p ?? '–'}%`}>
+            <Link key={st[0]} className={`jstep ${(f.measured && done < 8 && f.measured[i] !== undefined ? f.measured[i] >= 100 : i < done) ? 'on' : i === done ? 'now' : ''}`} href={href[i]} title={`${st[0]}: ${p ?? '–'}%`}>
               <span className="bar"><i style={{ width: `${p ?? (i === done ? 8 : 0)}%` }} /></span>
               <span className="jl">{tr(lang, st[0], st[1])}</span>
               <span className="jp">{p == null ? 'now' : `${p}%`}</span>

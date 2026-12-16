@@ -1,3 +1,5 @@
+import { measuredSteps } from '@/lib/ui/journey';
+import { orderStageProgress } from '@/modules/production/server/dailyPlan';
 import { notFound } from 'next/navigation';
 import { can, isFactoryLogin } from '@/lib/auth/permissions';
 import { factoryOrderView } from '@/lib/orders/worksOrder';
@@ -31,11 +33,12 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   // docket or project; only the Client inspection and Dispatch tabs keep the party. Office / Admin / Management unchanged.
   const factory = isFactoryLogin(role);
   // Journey card (App Preview): forecast from the cockpit, money from the finance module; each one optional.
-  const [lang, profit, completion, executed] = await Promise.all([
+  const [lang, profit, completion, executed, prog] = await Promise.all([
     hubLang(user),
     money && order.orderType !== 'REWORK' ? getOrderProfit(n).catch(() => null) : Promise.resolve(null),
     orderCompletionView(n).catch(() => null),
     orderExecuted(n).catch(() => null),
+    orderStageProgress(n).then((r) => r[0] ?? null).catch(() => null),
   ]);
   const expected = completion?.lots.map((l) => l.forecast).filter(Boolean).sort().at(-1) ?? null;
   return (
@@ -45,6 +48,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           lang={lang}
           money={money}
           f={{
+            measured: prog ? measuredSteps(prog.stages, prog.fabKg) : null,
             id: n,
             status: order.status,
             due: order.deliveryDue,

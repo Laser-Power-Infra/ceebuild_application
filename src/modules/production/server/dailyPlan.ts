@@ -1922,8 +1922,8 @@ export interface OrderProgressRow { orderId: number; poNumber: string; client: s
  *  - Testing = lots passed ÷ lots ("Limits pending approval" until limits are approved), outside the chain.
  *  - Indent / Material inward also against the fabricated kg; stock-covered kg (reserved store bars) shown apart.
  */
-export async function orderStageProgress(): Promise<OrderProgressRow[]> {
-  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, deliveryDue: true, mailStatus: true, docket: { select: { partyName: true } } }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
+export async function orderStageProgress(orderId?: number): Promise<OrderProgressRow[]> {
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null, ...(orderId ? { id: orderId } : {}) }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, deliveryDue: true, mailStatus: true, docket: { select: { partyName: true } } }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
   if (!orders.length) return [];
   const ids = orders.map((o) => o.id);
   const q = <T,>(x: Prisma.Sql) => prisma.$queryRaw<T[]>(x).catch(() => [] as T[]);
