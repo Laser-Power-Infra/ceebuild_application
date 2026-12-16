@@ -33,6 +33,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     return { ...r, mcRelease: mc };
   },
   'vendor-reminders': async () => (await import('@/modules/vendor/server/notices')).runVendorReminders(),
+  // Rule 260 (Puja 16-12-2026): every Monday all indents without a PO are clubbed into one cutting plan.
+  'merged-indent-plan': async () => (await import('@/modules/rm/server/mergedPlans')).createMergedPlan('WEEKLY', { id: 0, username: 'scheduler', name: BY, role: 'Admin' } as import('@/lib/auth/server').AuthUser),
   'wa-outbox': async () => {
     // Rule 258 (Puja 16-12-2026): held pieces asked against the indent for Satya, then one message of what is new for him.
     const yard = await import('@/modules/satya/server/yardApprovals');

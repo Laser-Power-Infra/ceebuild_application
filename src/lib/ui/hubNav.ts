@@ -187,6 +187,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   purchase: [
     G('Indents', [
       L('RM indent', '/planning/indent', ['RM Indent']),
+      L('Merged plan (all indents)', '/planning/indent/merged', ['Merged indent plan', 'Club indents', 'Reshuffle lengths']),
       L('RM purchase plan', '/planning/purchase', ['RM Purchase Plan']),
       L('Indent lines to approve', '/planning/indent/approve', ['Approve indent lines']),
       L('Indents for consumables', '/factory/stores?tab=indents'),

@@ -814,6 +814,14 @@ export async function yardApprovalForm(fd: FormData) {
   });
 }
 
+/** Merged plan over all indents without a PO (rule 260, Puja 16-12-2026). */
+export async function createMergedPlanForm(fd: FormData) {
+  await run(fd, rolesWith('indent.approve'), async (u) => {
+    const { createMergedPlan } = await import('@/modules/rm/server/mergedPlans');
+    return createMergedPlan('BUTTON', u);
+  });
+}
+
 /** Zinc received at the factory (user 05-12-2026). */
 export async function addZincReceiptForm(fd: FormData) {
   await run(fd, rolesWith('galv.edit'), async (u, i) => {

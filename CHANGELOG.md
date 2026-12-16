@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Merged plan over all indents without a PO (16-12-2026, Puja, rule 260)
+- What: weekly (Monday 7 am, job merged-indent-plan) and on a button, the lengths of all orders are reshuffled on common bars per section; shows bars to buy, cuts per bar with indent no. + mark, saving. Plan only, no indent is changed. Migration 20261224120000_rm_merged_plans.
+- Screens: Purchase › Indents › Merged plan (all indents).
+- Test: tests/mergedPlan.test.ts; press the button, the cuts per indent must equal the separate plans.
+
 ### Assam 33 sets: galvanising and L1 KIT-2 entries corrected; receipt without challan no. (16-12-2026, Puja, rule 259)
 - What: one-time correction at app start (onceFixes.ts): Solitare OUT TP-G1 moved from OZ26826-003 to OZ26D08-001 with A2 KIT 13; L1 KIT-2 50 pcs on PP3 08-12-2026; Unique OUT 11-12 and IN 14-12 (L1 8, L1 KIT-1 8, L1 KIT-2 50). Result in edit_logs (app_maintenance, once_20261216_wo29_galv). Galvanising IN can be saved without a challan no.
 - Screens: Galvanising out / in, order page of both orders.
