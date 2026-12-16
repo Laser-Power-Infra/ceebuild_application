@@ -146,7 +146,7 @@ const TOL_STATUS = ['CONFIRMED', 'TO_CONFIRM', 'NONE'];
  */
 export async function saveMarkTolerance(input: Record<string, unknown>, user: AuthUser) {
   if (!isAdminRole(user.role)) throw new UserError('Only an Admin can set a drawing tolerance.');
-  if (!(await toleranceTableReady())) throw new UserError('Drawing tolerances are not set up yet – apply migration 20261217170000_cutting_review_6am (Admin › Maintenance).');
+  if (!(await toleranceTableReady())) throw new UserError('Drawing tolerances are not set up yet – apply migration 20261217170000_cutting_review_6am (set up by the app on its next start).');
   const orderId = Number(input.orderId);
   const markNo = String(input.markNo ?? '').trim();
   if (!Number.isInteger(orderId) || orderId <= 0 || !markNo) throw new UserError('Give the order and the mark.');

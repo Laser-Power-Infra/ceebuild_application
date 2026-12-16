@@ -163,7 +163,7 @@ export async function updatePlanSettings(input: Record<string, unknown>, user: A
     const cols = await prisma
       .$queryRawUnsafe<{ c: string }[]>(`SELECT column_name AS c FROM information_schema.columns WHERE table_name = 'plan_settings' AND column_name IN ('nest_supply_plus_mm', 'stock_min_yield_pct')`)
       .catch(() => []);
-    if (cols.length < 2) throw new UserError('Nesting settings cannot be saved yet: apply migration 20261214190000_nest_plus_stock_yield (Admin › Maintenance). The defaults (20 mm, 60 %) are used meanwhile.');
+    if (cols.length < 2) throw new UserError('Nesting settings cannot be saved yet: apply migration 20261214190000_nest_plus_stock_yield (set up by the app on its next start). The defaults (20 mm, 60 %) are used meanwhile.');
   }
   await prisma.$transaction(async (tx) => {
     await tx.planSettings.upsert({

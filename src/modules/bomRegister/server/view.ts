@@ -100,7 +100,7 @@ export async function registerOrderView(orderId: number, role: string | null): P
   const src = await registerSource();
   const sheetHref = src.id ? sheetUrl(src.id) : null;
   const empty = (state: string): RegisterOrderView => ({ state, sheetHref, syncedAt: null, rows: [], onlyInRegister: [], onlyInApp: [], canApply: false });
-  if (!(await registerTablesReady())) return empty('Register not connected – the BOM Register link is not set up yet (Admin › Maintenance › Migrations).');
+  if (!(await registerTablesReady())) return empty('Register not connected – the BOM Register link is not set up yet (set up by the app on its next start).');
   const reg = await rowsOf(orderId);
   const m = await loadMapping(orderId, { sync: false }).catch(() => null);
   const app: AppLine[] = (m?.rows ?? []).map((r) => ({ pieceId: r.pieceId, markNo: r.markNo, section: r.section, lengthMm: r.lengthMm, qtyPerSet: r.qtyPerSet }));

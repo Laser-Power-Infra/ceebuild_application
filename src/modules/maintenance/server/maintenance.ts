@@ -411,6 +411,27 @@ export async function applyMigration(name: string, user: AuthUser): Promise<stri
   return `Migration ${name} applied.`;
 }
 
+/**
+ * Server start (Puja 16-12-2026 "maintenance ka process hi hata do"): pending migrations are applied in order by the app
+ * itself – nobody presses a button. Stops at the first one that fails (rolled back, logged); the app still starts.
+ */
+export async function applyPendingMigrations(): Promise<string[]> {
+  const by = { id: 0, username: 'system', name: 'system (app start)', role: 'Admin' } as AuthUser;
+  const done: string[] = [];
+  for (const m of await listMigrations()) {
+    if (m.state !== 'PENDING') continue;
+    try {
+      await applyMigration(m.name, by);
+      done.push(m.name);
+    } catch (e) {
+      console.error('[migrations]', (e as Error).message);
+      await log(by, `migration ${m.name}`, null, { failed: (e as Error).message }).catch(() => undefined);
+      break;
+    }
+  }
+  return done;
+}
+
 /** Records a migration already applied by hand (nothing is run). */
 export async function markMigrationApplied(name: string, user: AuthUser): Promise<string> {
   await ensureMaintTables();

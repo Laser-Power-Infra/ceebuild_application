@@ -162,7 +162,7 @@ export async function loadReceiptData(): Promise<RcptData> {
   return { rows, orders: orderMap, invoices, settings, migrationMissing };
 }
 
-const MIGRATION = 'Receipt links need migration 20261210150000_enquiry_auto_lost_receipts (Admin › Maintenance).';
+const MIGRATION = 'Receipt links need migration 20261210150000_enquiry_auto_lost_receipts (set up by the app on its next start).';
 
 /** Writes the link: tl_receipt_links + tl_order_links + one app collection (or the matching typed one). */
 /** tl_receipt_links is there (migration 20261210150000). */

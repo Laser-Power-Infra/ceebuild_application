@@ -316,7 +316,7 @@ async function updateApprovedVia(id: number, value: string, user: AuthUser) {
   const target = v ? all.find((x) => key(x.drawingNo) === key(v)) : null;
   if (v && !target) throw new UserError(`${v} is not an approved drawing in the library – add it first.`);
   const n = await prisma.$executeRawUnsafe(`UPDATE approved_drawings SET approved_via = $1, updated_at = now() WHERE id = $2`, target?.drawingNo ?? null, id).catch(() => -1);
-  if (n < 0) throw new UserError('Apply migration 20261213100000_approved_via_item first (Admin › Maintenance).');
+  if (n < 0) throw new UserError('Apply migration 20261213100000_approved_via_item first (set up by the app on its next start).');
   await prisma.editLog.create({ data: { tableName: 'approved_drawings', recordId: id, fieldName: 'approved_via', oldValue: via.get(id) ?? '', newValue: target?.drawingNo ?? '', ...auditUser(user) } });
   return { id };
 }
@@ -406,7 +406,7 @@ export async function updateSaleUnit(id: number, value: string, user: AuthUser) 
   const v = value.trim().toUpperCase();
   if (v && v !== 'SET' && v !== 'NOS') throw new UserError('Unit is Set or Nos (blank = normal kg / structure item).');
   const has = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT 1 AS n FROM information_schema.columns WHERE table_name = 'approved_drawings' AND column_name = 'sale_unit' LIMIT 1`);
-  if (!has.length) throw new UserError('Apply migration 20261214160000_approved_drawing_sale_unit first (Admin › Maintenance).');
+  if (!has.length) throw new UserError('Apply migration 20261214160000_approved_drawing_sale_unit first (set up by the app on its next start).');
   const old = (await saleUnitMap()).get(id) ?? '';
   await prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe(`UPDATE approved_drawings SET sale_unit = $1 WHERE id = $2::int`, v || null, id);

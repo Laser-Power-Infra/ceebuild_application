@@ -6,6 +6,7 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
   if (process.env.SCHEDULER_ENABLED !== '1' || process.env.NODE_ENV === 'test') return;
+  await (await import('./modules/maintenance/server/maintenance')).applyPendingMigrations().catch((e: Error) => console.error('[migrations]', e.message));
   const { startScheduler } = await import('./modules/scheduler/server/runner');
   startScheduler();
 }

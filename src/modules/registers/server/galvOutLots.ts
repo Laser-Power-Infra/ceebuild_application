@@ -116,7 +116,7 @@ export async function galvOutPreview(lines: PickLine[], moveKey: string | null):
  * RM-trail kg of the order), vehicle / kanta net on the challan, slips linked, packing list per order.
  */
 export async function saveGalvOutLot(input: Record<string, unknown>, lines: PickLine[], user: AuthUser): Promise<string> {
-  if (!(await galvOutLotsReady())) throw new UserError('Galvanising OUT with kanta slips is not set up on the server yet (migration 20261215090000_kanta_slips_galv_tally) – ask Admin to apply it on the Maintenance page, or type the challan no.');
+  if (!(await galvOutLotsReady())) throw new UserError('Galvanising OUT with kanta slips is not set up on the server yet (migration 20261215090000_kanta_slips_galv_tally) – set up by the app on its next start, or type the challan no.');
   const vendorId = Number(input.vendorId);
   const vendor = Number.isInteger(vendorId) && vendorId > 0 ? await prisma.partyMaster.findUnique({ where: { id: vendorId }, select: { id: true, name: true } }) : null;
   if (!vendor) throw new UserError('Pick the galvaniser.');

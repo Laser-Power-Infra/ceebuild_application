@@ -161,12 +161,12 @@ test('confirm input: <PO>#<mark>|… any PO spelling, <PO>#* = all to-confirm ma
   assert.deepEqual(parseWeldConfirm(true), []);
 });
 
-test('stage entry: empty later stage explains why, welding names the job; first-piece note never blocks', () => {
+test('stage entry: empty later stage explains why, points to the route editor; first-piece note never blocks', () => {
   const weld = emptyStageHelp(pickStage('weld'));
   assert.ok(weld);
   assert.match(weld!.text, /No released mark has welding \/ assembly in its route/);
-  assert.match(weld!.text, /WELD_ROUTE_1012/);
-  assert.deepEqual(weld!.links.map((l) => l.href), ['/factory/production-plan', '/admin/maintenance']);
+  assert.doesNotMatch(weld!.text, /WELD_ROUTE_1012/); // no maintenance job named on a screen (Puja 16-12-2026)
+  assert.deepEqual(weld!.links.map((l) => l.href), ['/factory/production-plan']);
   const bend = emptyStageHelp(pickStage('bend'));
   assert.ok(bend);
   assert.doesNotMatch(bend!.text, /WELD_ROUTE_1012/);

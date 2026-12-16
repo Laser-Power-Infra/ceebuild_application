@@ -27,7 +27,7 @@ export async function MarkPriorityBox({ orderId, canEdit, ok, err }: { orderId: 
       </summary>
       {ok && <p className="small" style={{ color: '#047857' }}>{ok}</p>}
       {err && <p className="small" style={{ color: '#b91c1c' }}>{err}</p>}
-      {!v.ready && <p className="small" style={{ color: '#b45309' }}>Apply migration {MARK_PRIORITY_MIGRATION} first (Admin › Maintenance).</p>}
+      {!v.ready && <p className="small" style={{ color: '#b45309' }}>Apply migration {MARK_PRIORITY_MIGRATION} first (set up by the app on its next start).</p>}
       <p className="small muted" style={{ margin: '4px 0 8px' }}>
         P1 marks are planned, cut and listed first on every stage – Daily plan, Stage entry (cutting, holing, notching, bending, welding, marking), Machine plan, Galvanising OUT, the new inspection call, packing and dispatch lists – with a red P1 badge. The order of a list is: the mark&apos;s priority for that stage, else its priority for all stages, else the order priority set by Admin (High / Normal / Low), else the order priority from the delivery forecast. Marks offered to the client in the first supply get P1 for all stages. Bars still nest for least wastage: priority decides which pieces go first, the left-over of each bar is filled across orders.
       </p>

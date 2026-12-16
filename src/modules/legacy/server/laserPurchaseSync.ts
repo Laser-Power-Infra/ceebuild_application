@@ -71,7 +71,7 @@ export async function fetchLaserSheet(sheetId: string): Promise<SheetFile & { vi
 export async function syncLaserPurchaseSheet(opts: { by?: string } = {}): Promise<string> {
   const sid = await laserSheetId();
   if (!sid.id) throw new Error(sid.problem ?? 'Sheet id not set');
-  if (!(await lpTablesReady())) throw new Error(syncText.error(`migration ${LASER_PURCHASE_MIGRATION} not applied (Admin › Maintenance › Migrations)`));
+  if (!(await lpTablesReady())) throw new Error(syncText.error(`migration ${LASER_PURCHASE_MIGRATION} not applied (set up by the app on its next start)`));
   let file: Awaited<ReturnType<typeof fetchLaserSheet>>;
   try {
     file = await fetchLaserSheet(sid.id);
@@ -149,7 +149,7 @@ export async function laserSyncStatus(): Promise<LaserSyncStatus> {
 /** "Sync now" on the page (Admin): the job's Run now – logged on Admin › Scheduler and in edit_logs. */
 export async function syncLaserPurchaseNow(user: AuthUser): Promise<{ status: string; text: string }> {
   const job = await prisma.scheduledJob.findUnique({ where: { jobKey: LASER_PURCHASE_SYNC_JOB } }).catch(() => null);
-  if (!job) throw new UserError(`Google Sheet sync not set up yet – apply migration ${LASER_PURCHASE_SYNC_MIGRATION} (Admin › Maintenance › Migrations).`);
+  if (!job) throw new UserError(`Google Sheet sync not set up yet – apply migration ${LASER_PURCHASE_SYNC_MIGRATION} (set up by the app on its next start).`);
   const { runJobNow } = await import('@/modules/scheduler/server/admin');
   const out = await runJobNow(LASER_PURCHASE_SYNC_JOB, user);
   return { status: out.status, text: out.result ?? out.error ?? out.reason ?? '' };

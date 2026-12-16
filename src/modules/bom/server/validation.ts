@@ -170,7 +170,7 @@ export async function acceptBomFlags(uploadId: number, items: { kind: string; ke
   return prisma.$transaction(
     async (tx) => {
       const { orderId } = await lockDraft(tx, uploadId);
-      if (!(await acceptTableReady(tx))) throw new UserError(`Accepting is not set up yet: an Admin applies migration ${ACCEPT_MIGRATION} in Admin › Maintenance.`);
+      if (!(await acceptTableReady(tx))) throw new UserError(`Accepting is not set up yet: migration ${ACCEPT_MIGRATION} is set up by the app on its next start.`);
       const { groups } = await evaluate(tx, uploadId);
       const items2 = wanted.map((w) => {
         const it = acceptableItem(groups, w.kind, w.key);

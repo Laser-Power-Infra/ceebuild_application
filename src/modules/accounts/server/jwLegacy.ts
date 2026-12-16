@@ -75,8 +75,8 @@ export async function loadJwMoves(): Promise<MoveSet> {
   const same = (a: Move, b: Move) => (a.partyId && b.partyId ? a.partyId === b.partyId : sameParty(a.party, b.party));
   const kept = dedupeMoves(moves, same);
   const notLoaded: string[] = [];
-  if (!fileMoves.some((r) => r.source === 'SERVER')) notLoaded.push('Server 242 job-work challans (not loaded – Admin → Maintenance, job "Job-work Bill Check legacy records")');
-  if (!gate.length && !fileMoves.some((r) => r.source === 'GATE')) notLoaded.push('AD Report gate sheet IN-OUT / OUT (not loaded – Admin → Maintenance, same job)');
+  if (!fileMoves.some((r) => r.source === 'SERVER')) notLoaded.push('Server 242 job-work challans (not loaded)');
+  if (!gate.length && !fileMoves.some((r) => r.source === 'GATE')) notLoaded.push('AD Report gate sheet IN-OUT / OUT (not loaded)');
   if (!tjm.length && !tdn.length) notLoaded.push('Tally job-work movements / delivery notes');
   return { moves: kept, byId: new Map(kept.map((m) => [m.id, m])), notLoaded };
 }

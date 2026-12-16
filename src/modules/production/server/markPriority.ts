@@ -129,7 +129,7 @@ async function upsertOne(tx: Prisma.TransactionClient, orderId: number, mark: st
 
 /** Set (1..5) or clear one mark's priority for a stage (empty = all stages); logged in edit_logs. */
 export async function setMarkPriority(orderId: number, input: { markNo: unknown; stage: unknown; priority: unknown; reason: unknown }, user: AuthUser): Promise<string> {
-  if (!(await ready())) throw new UserError(`Apply migration ${MARK_PRIORITY_MIGRATION} first (Admin › Maintenance).`);
+  if (!(await ready())) throw new UserError(`Apply migration ${MARK_PRIORITY_MIGRATION} first (set up by the app on its next start).`);
   const mark = markKey(String(input.markNo ?? ''));
   if (!mark) throw new UserError('Pick a mark.');
   let stage: string | null;
@@ -151,7 +151,7 @@ export async function setMarkPriority(orderId: number, input: { markNo: unknown;
 
 /** Priority 1 (all stages) for every mark of an inspection call / offer of this order; logged per mark. */
 export async function priorityOneForCall(orderId: number, callId: number, reasonIn: unknown, user: AuthUser): Promise<string> {
-  if (!(await ready())) throw new UserError(`Apply migration ${MARK_PRIORITY_MIGRATION} first (Admin › Maintenance).`);
+  if (!(await ready())) throw new UserError(`Apply migration ${MARK_PRIORITY_MIGRATION} first (set up by the app on its next start).`);
   const call = await prisma.inspectionCall.findUnique({ where: { id: callId }, select: { id: true, orderId: true, callNo: true, status: true, lines: { select: { markNo: true } } } });
   if (!call || call.orderId !== orderId) throw new UserError('Inspection call not found on this order.');
   if (call.status === 'CANCELLED') throw new UserError('This inspection call is cancelled.');

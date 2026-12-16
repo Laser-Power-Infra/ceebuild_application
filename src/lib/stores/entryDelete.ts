@@ -25,7 +25,7 @@ export const kindOfTable = (t: string | null | undefined): EntryKind | null => (
 
 export const DELETE_PENDING_LABEL = 'Delete pending approval';
 export const DELETE_HOLD_REASON = 'On hold – delete pending approval';
-export const NOT_SET_UP = 'Entry delete not set up on the server yet (migration 20261212090300_entry_delete_requests – Admin › Maintenance).';
+export const NOT_SET_UP = 'Entry delete not set up on the server yet (migration 20261212090300_entry_delete_requests – set up by the app on its next start).';
 export const MIN_REASON = 5;
 
 /** Problem with the reason, or null. A reason is mandatory for a request, a direct delete and a rejection. */

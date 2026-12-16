@@ -197,7 +197,7 @@ export type OutsideCutView = Awaited<ReturnType<typeof getOutsideCutView>>;
  * order-level release) = a 4.1 release for those pieces (qa_fab_lot_releases), linked on the check. Logged.
  */
 export async function addOutsideCutCheck(orderId: number, input: Record<string, unknown>, user: AuthUser) {
-  if (!(await outsideCutReady())) throw new UserError(`Apply migration ${OUTSIDE_CUT_MIGRATION} first (Admin › Maintenance).`);
+  if (!(await outsideCutReady())) throw new UserError(`Apply migration ${OUTSIDE_CUT_MIGRATION} first (set up by the app on its next start).`);
   const markNo = up(String(input.markNo ?? '')).slice(0, 100);
   const pcs = Number(input.pcs);
   const kg = num(input.kg) ?? 0;
@@ -264,7 +264,7 @@ export async function addOutsideCutCheck(orderId: number, input: Record<string, 
 
 /** Admin voids a check with a reason; its 4.1 release is voided too (pieces already sent stay sent). Never deleted. */
 export async function voidOutsideCutCheck(id: number, reason: unknown, user: AuthUser) {
-  if (!(await outsideCutReady())) throw new UserError(`Apply migration ${OUTSIDE_CUT_MIGRATION} first (Admin › Maintenance).`);
+  if (!(await outsideCutReady())) throw new UserError(`Apply migration ${OUTSIDE_CUT_MIGRATION} first (set up by the app on its next start).`);
   const why = String(reason ?? '').trim().slice(0, 500);
   if (why.length < 3) throw new UserError('Give a reason.');
   return prisma.$transaction(async (tx) => {

@@ -29,7 +29,7 @@ export function AnnexLink({ orderId, compact = false }: { orderId: number; compa
   if (!s) return <span className="text-[11px] text-slate-400">Annexure…</span>;
   if (!s.ads)
     return (
-      <span className="text-[11px] text-slate-500" title="Order › Drawings & mapping › Item-wise assembly drawings › Generate (or Admin › Maintenance ASSEMBLY_ANNEX_1012)">
+      <span className="text-[11px] text-slate-500" title="Order › Drawings & mapping › Item-wise assembly drawings › Generate">
         Assembly drawing annexure: not made yet
       </span>
     );

@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### No maintenance step for anyone; old-stock marks without a card reach galvanising (16-12-2026, Puja, rule 257)
+- What: (1) pending migrations are applied in order when the app starts (server only, stops at a failure, logged). (2) Every screen text that sent an Admin to Maintenance is gone; the page was already off the menu and search, its address stays for Undo. (3) A mark made only from old stock, with no production card, is listed for galvanising OUT by its planned route (WO-29 L1 KIT-2).
+- Screens: Stage entry, Galvanising out / in, all "not set up yet" notes.
+- Test: tests/weldRoute.test.ts; after a deploy with a new migration edit_logs has "migration <name>" by system (app start).
+
 ### RM inward picks the order by the indent line length; receipt move; recheck hold of cut pieces (16-12-2026, Puja, rule 256)
 - What: (1) RM inward books bars on the order whose open issued indent line fits the received length. (2) Maintenance RECEIPT_MOVE_1612 moves a receipt booked on the wrong order (546 bars of 15-12 -> IND-2-4) and makes the draft cutting cards. (3) Maintenance CUT_PIECE_HOLD_1612 puts cut pieces that may be entered twice on the count list and holds them for one order until counted.
 - Screens: Stores › RM inward, Admin › Maintenance, Stock count.

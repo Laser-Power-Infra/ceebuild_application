@@ -24,7 +24,7 @@ export async function restoreReady(): Promise<boolean> {
   ready = !!r[0]?.ok;
   return ready;
 }
-export const RESTORE_NOT_SET_UP = 'Restore is not set up on the server yet (migration 20261218090000_exceptions_to_clear – Admin › Maintenance).';
+export const RESTORE_NOT_SET_UP = 'Restore is not set up on the server yet (migration 20261218090000_exceptions_to_clear – set up by the app on its next start).';
 
 export interface DeletedStoreEntry {
   deleteId: number;

@@ -35,7 +35,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       />
       {d.migrationMissing && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          Migration 20261210150000_enquiry_auto_lost_receipts is not applied yet (Admin › Maintenance): receipts that find their order are still linked as app collections, but the advance / not-a-customer marks are only shown, not stored.
+          Migration 20261210150000_enquiry_auto_lost_receipts is not applied yet (set up by the app on its next start): receipts that find their order are still linked as app collections, but the advance / not-a-customer marks are only shown, not stored.
         </p>
       )}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-6">

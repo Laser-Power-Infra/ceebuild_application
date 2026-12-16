@@ -33,7 +33,7 @@ export async function setSectionMachine(i: { sectionKey: string; type: string; m
   const type = i.type.trim().toUpperCase();
   if (!sectionKey) throw new UserError('Section missing.');
   if (!isOperation(type) || type === 'OTHER') throw new UserError('Choose a machine type.');
-  if (!(await sectionMapReady())) throw new UserError('Section → machine mapping is not set up yet (migration 20261214120000_section_machine_map pending – Admin › Maintenance).');
+  if (!(await sectionMapReady())) throw new UserError('Section → machine mapping is not set up yet (migration 20261214120000_section_machine_map pending – set up by the app on its next start).');
   return prisma.$transaction(async (tx) => {
     const old = await tx.$queryRaw<{ id: number; machineId: number; code: string | null }[]>(sql`SELECT s.id, s.machine_id AS "machineId", m.code FROM section_machine_map s LEFT JOIN machines m ON m.id = s.machine_id
       WHERE s.section_key = ${sectionKey} AND s.machine_type = ${type}`);

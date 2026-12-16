@@ -55,7 +55,7 @@ export async function listInterimValues(role: string): Promise<InterimValue[]> {
 /** Admin: value + interim details; `confirm` = the value is confirmed (no longer interim). */
 export async function saveInterimValue(i: Record<string, unknown>, user: AuthUser) {
   if (!isAdminRole(user.role)) throw new UserError('Only an Admin edits interim values.');
-  if (!(await interimReady())) throw new UserError('Interim values are not set up on the server yet (migration 20261218090000_exceptions_to_clear – Admin › Maintenance).');
+  if (!(await interimReady())) throw new UserError('Interim values are not set up on the server yet (migration 20261218090000_exceptions_to_clear – set up by the app on its next start).');
   const key = txt(i.key, 60);
   const confirm = i.confirm === 'on' || i.confirm === true || i.confirm === 'true';
   const validTill = txt(i.validTill, 10);

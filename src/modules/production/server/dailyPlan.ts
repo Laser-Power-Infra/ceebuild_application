@@ -1193,7 +1193,21 @@ export async function orderMarkStages(orderId: number, opts: { forGalv?: boolean
   const edited = new Map((await prisma.markRouteOverride.findMany({ where: { orderId }, select: { markNo: true, route: true } }).catch(() => [])).map((r) => [upper(r.markNo), r.route]));
   const byMark = new Map<string, typeof lines>();
   for (const l of lines) byMark.set(upper(l.markNo), [...(byMark.get(upper(l.markNo)) ?? []), l]);
-  return [...byMark.entries()]
+  // Marks made from old stock only (no card at all, WO-29 L1 KIT-2, 16-12-2026): planned route of the mark, off-card pieces.
+  const loose = new Set([...offCard.keys()].filter((m) => !byMark.has(m)));
+  const extra: MarkStageRow[] = [];
+  if (loose.size) {
+    const up = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+    const ps = up ? (await prisma.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false, clientSupply: false }, select: { markNo: true, totalQty: true, unitWtKg: true, sectionKey: true, lengthMm: true } })).filter((p) => p.markNo && loose.has(upper(p.markNo))) : [];
+    const reg = await prisma.registerLine.findMany({ where: { orderId, duplicateOfId: null }, select: { markNo: true, route: true } }).catch(() => []);
+    const keyed = (m: string) => `${orderId}|${m}`;
+    const rows = up && ps.length ? await uncardedMarks(orderId, up.id, ps, new Set(byMark.keys()), new Map([...edited].map(([m, r]) => [keyed(m), r])), new Map(reg.filter((r) => r.markNo && r.route.length).map((r) => [keyed(upper(r.markNo!)), r.route]))) : [];
+    for (const r of rows) {
+      const line = offCardStageInput(r.stages.map((x) => x.op), offCard.get(upper(r.markNo)) ?? {});
+      extra.push({ ...r, stages: markStages(r.required, r.unitWtKg, [line]), finishedNos: finishedPieces([line]) });
+    }
+  }
+  const carded = [...byMark.entries()]
     .map(([mark, ls]): MarkStageRow => {
       const b = bomBy.get(mark);
       const unit = ls.find((l) => l.unitWtKg)?.unitWtKg?.toNumber() ?? b?.wt ?? null;
@@ -1216,8 +1230,8 @@ export async function orderMarkStages(orderId: number, opts: { forGalv?: boolean
         cards: [...new Set(ls.map((l) => l.card.cardNo))],
         finishedNos: finishedPieces(input, edited.get(mark) ?? null),
       };
-    })
-    .sort((a, b) => a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
+    });
+  return [...carded, ...extra].sort((a, b) => a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
 }
 
 /**

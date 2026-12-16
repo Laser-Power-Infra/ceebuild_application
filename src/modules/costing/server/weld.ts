@@ -249,7 +249,7 @@ export async function saveDocketWeld(docketId: number, input: Record<string, unk
   const drawingRef = String(input.drawingRef ?? '').trim().slice(0, 200) || null;
   const note = String(input.note ?? '').trim().slice(0, 500) || null;
   const ok = await prisma.$queryRaw<{ t: string | null }[]>`SELECT to_regclass('docket_weld_basis')::text AS t`.catch(() => [{ t: null }]);
-  if (!ok[0]?.t) throw new UserError('The welding basis table is not set up yet – apply the pending migration on Admin → Maintenance first.');
+  if (!ok[0]?.t) throw new UserError('The welding basis table is not set up yet – it is set up by the app on its next start.');
   const before = await savedBasis(docketId);
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`

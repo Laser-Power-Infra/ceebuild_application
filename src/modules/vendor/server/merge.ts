@@ -145,7 +145,7 @@ export async function vendorMergePreview(keepId: number, mergedId: number) {
 export async function mergeVendors(keepId: number, mergedId: number, reasonIn: unknown, user: AuthUser) {
   const reason = String(reasonIn ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
   if (!reason) throw new UserError('Give the reason for the merge (e.g. "same firm – old spelling").');
-  if (!(await tablesReady())) throw new UserError('The vendor merge table is not created yet (migration 20261211140000_vendor_merges – apply it from Admin › Maintenance).');
+  if (!(await tablesReady())) throw new UserError('The vendor merge table is not created yet (migration 20261211140000_vendor_merges – set up by the app on its next start).');
   const preview = await vendorMergePreview(keepId, mergedId);
   if (preview.notUndoable.length) throw new UserError(`Not merged: ${preview.notUndoable.join(', ')} has no single key, so the merge could not be undone. Ask IT.`);
   return prisma.$transaction(

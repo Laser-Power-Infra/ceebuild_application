@@ -54,7 +54,7 @@ export function VendorMergeCard({ onChanged }: { onChanged?: () => void }) {
         Suggestions only (same GSTIN, or the same name allowing one letter, e.g. ARIHANT / ARIHANTH). Nothing is merged without your click. The merge moves every record of the second vendor to the one kept,
         keeps the second as an old spelling and leaves it inactive (never deleted); Undo puts the records back.
       </p>
-      {ov && !ov.ready && <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">The merge table is not created yet (migration 20261211140000_vendor_merges – Admin › Maintenance). Candidates are shown; merge is not possible until then.</p>}
+      {ov && !ov.ready && <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">The merge table is not created yet (migration 20261211140000_vendor_merges – set up by the app on its next start). Candidates are shown; merge is not possible until then.</p>}
       <FormError error={error} />
       {msg && <p className="mb-2 text-xs font-semibold text-emerald-700">{msg}</p>}
       {!ov ? (

@@ -447,7 +447,7 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
   const { planMetFromStock, planReportText } = await import('@/modules/production/server/metFromStock');
   const planned = await planMetFromStock(orderId, user)
     .then(planReportText)
-    .catch((e: Error) => `Production planning (met from stock) not updated: ${e.message.slice(0, 200)} – run Maintenance MET_FROM_STOCK_1112.`);
+    .catch((e: Error) => `Production planning (met from stock) not updated: ${e.message.slice(0, 200)} – the app tries again.`);
   return { ...out, metFromStock: [allocated, planned].filter(Boolean).join(' ') || null };
 }
 

@@ -306,7 +306,7 @@ export async function billMatchView(filter: { status?: string | null; kind?: str
     rateUp,
     riseTol,
     windowDays,
-    notLoaded: [...mv.notLoaded, ...(giRows.length ? [] : ['GI master rate contract (Admin → Maintenance, job "Galvanising masters")'])],
+    notLoaded: [...mv.notLoaded, ...(giRows.length ? [] : ['GI master rate contract'])],
     giTol,
     aboveContract: rows.filter((r) => r.aboveContract).length,
     legacyCounts: { linked: rows.filter((r) => r.legacy?.state === 'LINKED').length, toFix: rows.filter((r) => r.legacy && (r.legacy.state === 'UNCLEAR' || r.legacy.state === 'NONE')).length },

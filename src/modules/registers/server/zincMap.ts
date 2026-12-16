@@ -164,13 +164,13 @@ export async function remapZincQuiet(partyId: number | null | undefined, byName:
 }
 
 async function needAlloc() {
-  if (!(await zincMapTables()).alloc) throw new UserError('Zinc mapping is not set up on the server yet (migration 20261215100000_zinc_issue_allocations – Admin › Maintenance).');
+  if (!(await zincMapTables()).alloc) throw new UserError('Zinc mapping is not set up on the server yet (migration 20261215100000_zinc_issue_allocations – set up by the app on its next start).');
 }
 
 /** Zinc ratio decided on a lot (Admin, reason). Blank % = back to the GI contract. */
 export async function setLotZincRatio(outId: number, rawPct: unknown, rawReason: unknown, user: AuthUser) {
   if (!isAdminRole(user.role)) throw new UserError('Only Admin can decide the zinc ratio of a lot.');
-  if (!(await zincMapTables()).ratio) throw new UserError('Lot zinc ratio is not set up on the server yet (migration 20261215100000_zinc_issue_allocations – Admin › Maintenance).');
+  if (!(await zincMapTables()).ratio) throw new UserError('Lot zinc ratio is not set up on the server yet (migration 20261215100000_zinc_issue_allocations – set up by the app on its next start).');
   const pct = optNum(rawPct, 'Zinc ratio %', { max: 30 });
   const reason = str(rawReason, 300);
   if (pct !== null && !reason) throw new UserError('Give the reason for the lot ratio.');

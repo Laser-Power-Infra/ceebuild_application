@@ -23,7 +23,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       <Msg msg={sp.msg} />
       {!v.setUp && (
         <p className="text-sm text-amber-800">
-          Not set up on the server yet: apply migration {SALE_ITEM_MIGRATION} first (Admin › Maintenance). Until then no line is taken out as a sale item.
+          Not set up on the server yet: apply migration {SALE_ITEM_MIGRATION} first (set up by the app on its next start). Until then no line is taken out as a sale item.
         </p>
       )}
       <Card title={`Categories · ${v.rows.length} (${active} active)`}>

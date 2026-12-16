@@ -196,7 +196,7 @@ const qtyOf = (v: unknown) => {
 };
 
 async function needTable() {
-  if (!(await mcTableReady())) throw new UserError('The MC register is not set up on the server yet – apply migration 20261215121000_order_mfg_clearances (Admin › Maintenance).');
+  if (!(await mcTableReady())) throw new UserError('The MC register is not set up on the server yet – apply migration 20261215121000_order_mfg_clearances (set up by the app on its next start).');
 }
 
 async function logMc(id: number, field: string, oldValue: unknown, newValue: unknown, user: AuthUser) {

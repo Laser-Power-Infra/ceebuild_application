@@ -53,7 +53,7 @@ export function BomValidationPanel({
   const open = o.rows + failed.length;
   const edit = canFix && !locked;
   const accept = canValidate && !locked && view.tableReady;
-  const acceptTitle = !view.tableReady ? `Accepting is not set up yet – an Admin applies migration ${view.migration} in Admin › Maintenance.` : undefined;
+  const acceptTitle = !view.tableReady ? `Accepting is not set up yet – migration ${view.migration} is set up by the app on its next start.` : undefined;
 
   const run = async (p: Promise<{ success: true } | { success: false; error: string }>) => {
     const r = await p;

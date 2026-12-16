@@ -207,7 +207,7 @@ export function istStamp(iso: string): string {
 
 /** The one status line on the order's Drawings & mapping tab. */
 export function autoPdStatusLine(s: AutoPdStatus | null, opts: { tableMissing?: boolean } = {}): { text: string; tone: 'slate' | 'green' | 'amber' | 'red' } {
-  if (opts.tableMissing) return { text: `Auto part drawings: not set up yet (migration ${AUTO_PD_MIGRATION} to apply in Admin › Maintenance).`, tone: 'amber' };
+  if (opts.tableMissing) return { text: `Auto part drawings: not set up yet (migration ${AUTO_PD_MIGRATION} is set up by the app on its next start).`, tone: 'amber' };
   if (!s) return { text: 'Auto part drawings: no run yet – runs when RM is indented / ordered / received / allocated or the BOM is confirmed, and daily.', tone: 'slate' };
   const when = `last run ${istStamp(s.lastRunAt)}${s.trigger ? ` (${AUTO_PD_TRIGGER_LABEL[s.trigger as AutoPdTrigger] ?? s.trigger.toLowerCase()})` : ''}`;
   if (!s.inScope) return { text: `Auto part drawings: ${when} · ${s.note ?? 'not in scope'} – nothing generated.`, tone: 'slate' };

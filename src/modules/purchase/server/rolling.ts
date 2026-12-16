@@ -28,7 +28,7 @@ export async function rollingTable(): Promise<boolean> {
   tableSeen = !!r[0]?.ok;
   return tableSeen;
 }
-const NOT_SET_UP = 'The rolling plan is not set up yet (migration 20261213090000_rm_rolling_plan – apply it on the Maintenance page).';
+const NOT_SET_UP = 'The rolling plan is not set up yet (migration 20261213090000_rm_rolling_plan – set up by the app on its next start).';
 
 interface DbRow {
   id: number;

@@ -38,7 +38,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         action={back ? <Link className="secondary" href={back}>← Back</Link> : <Link className="secondary" href="/purchase/home">Purchase home</Link>}
       />
       <Msg msg={sp.msg} />
-      {!d.ready && <p className="small" style={{ color: 'var(--bad)' }}>Not set up yet: the migration 20261213090000_rm_rolling_plan has to be applied (Admin › Maintenance).</p>}
+      {!d.ready && <p className="small" style={{ color: 'var(--bad)' }}>Not set up yet: the migration 20261213090000_rm_rolling_plan has to be applied (set up by the app on its next start).</p>}
       {d.ready && edit && (
         <Card title={editing ? `Change: ${editing.section} from ${editing.vendor}` : 'Add the mill plan'} icon="purchase">
           <form action={saveRollingForm} className="flex flex-wrap items-end gap-2 text-sm">

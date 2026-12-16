@@ -26,7 +26,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       <BackButton fallback="/home/exceptions?k=INTERIM_VALUE" />
       <PageHead eyebrow="Settings" title={<>Interim values · {interim.length} interim</>} />
       <Msg msg={sp.msg} />
-      {!ready && <p className="text-sm text-amber-800">Interim details are not set up on the server yet (migration 20261218090000_exceptions_to_clear – Admin › Maintenance). Values can still be confirmed.</p>}
+      {!ready && <p className="text-sm text-amber-800">Interim details are not set up on the server yet (migration 20261218090000_exceptions_to_clear – set up by the app on its next start). Values can still be confirmed.</p>}
       <Card>
         <div className="space-y-2">
           {rows.map((r) => (

@@ -45,7 +45,7 @@ const dmyhm = (iso: string) => {
 function SheetSync({ s, admin }: { s: LaserSyncStatus | null; admin: boolean }) {
   if (!s) return null;
   if (!s.ready)
-    return <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Google Sheet connection not set up yet – apply migration {LASER_PURCHASE_SYNC_MIGRATION} (Admin › Maintenance › Migrations).</p>;
+    return <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Google Sheet connection not set up yet – apply migration {LASER_PURCHASE_SYNC_MIGRATION} (set up by the app on its next start).</p>;
   const name = s.title ?? (s.sheetId ? `sheet ${s.sheetId}` : '–');
   const tone = s.kind === 'loaded' || s.kind === 'no-change' ? 'text-emerald-700' : s.kind ? 'text-rose-700' : 'text-slate-500';
   const result = s.lastText ? (s.lastText.length > 240 ? `${s.lastText.slice(0, 239)}…` : s.lastText) : null;
@@ -131,7 +131,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
 
   const sourceLine = (
     <p className="mb-2 text-xs text-slate-600">
-      Source: Google Sheet “{LASER_PURCHASE_SOURCE}” = Laser Power &amp; Infra&apos;s Power BI report PROJECT PURCHASE EXECUTION TRACKING – Laser&apos;s purchase orders to its vendors; Ceebuild&apos;s own orders are Laser POs with the same nos. (e.g. OZ26826-003, N926Y-00023). Read directly from the Google Sheet (daily + Sync now) and kept as dated snapshots, as-is (alternates: Admin › Maintenance › LASER_PURCHASE_HIST_1112 file upload, or n8n), never edited here; values in Rs crore as exported (0.0015 Cr = Rs 0.15 L = Rs 15,000). <RuleTag n={245} /> <RuleTag n={63} />
+      Source: Google Sheet “{LASER_PURCHASE_SOURCE}” = Laser Power &amp; Infra&apos;s Power BI report PROJECT PURCHASE EXECUTION TRACKING – Laser&apos;s purchase orders to its vendors; Ceebuild&apos;s own orders are Laser POs with the same nos. (e.g. OZ26826-003, N926Y-00023). Read directly from the Google Sheet (daily + Sync now) and kept as dated snapshots, as-is (alternate: or n8n), never edited here; values in Rs crore as exported (0.0015 Cr = Rs 0.15 L = Rs 15,000). <RuleTag n={245} /> <RuleTag n={63} />
     </p>
   );
   if (!ready || !snap || !tab || !meta) {
@@ -146,8 +146,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         </div>
         <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           {!ready
-            ? `Not loaded – migration ${LASER_PURCHASE_MIGRATION} is not applied yet (Admin › Maintenance › Migrations). Figures show “–”, never 0.`
-            : `No snapshot loaded yet – Sync now (Admin) reads the Google Sheet (or wait for the daily sync). Alternate: Admin › Maintenance: upload “${LASER_PURCHASE_FILE}” (the sheet downloaded as .xlsx), Dry run LASER_PURCHASE_HIST_1112, check the report, then Apply.`}
+            ? `Not loaded – migration ${LASER_PURCHASE_MIGRATION} is not applied yet (set up by the app on its next start). Figures show “–”, never 0.`
+            : `No snapshot loaded yet – Sync now (Admin) reads the Google Sheet (or wait for the daily sync).`}
         </p>
       </Screen>
     );

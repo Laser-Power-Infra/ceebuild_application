@@ -41,7 +41,7 @@ export async function saveAutoLostDays(raw: unknown, user: AuthUser): Promise<{ 
     });
   } catch (e) {
     console.error('[enquiry auto-lost] save', e);
-    throw new UserError('The setting is not in the database yet (migration 20261210150000_enquiry_auto_lost not applied – Admin › Maintenance).');
+    throw new UserError('The setting is not in the database yet (migration 20261210150000_enquiry_auto_lost not applied – set up by the app on its next start).');
   }
   return { days: n };
 }

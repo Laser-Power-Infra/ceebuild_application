@@ -55,7 +55,7 @@ export function BomRegisterSettings({ s }: { s: RegisterStatus }) {
       <p className="mb-3 text-xs text-slate-500">
         The app fills its own columns of the register (BOM, drawings, dispatched, balance) and reads the register back {s.enabled && s.schedule ? 'every 30 min' : '(automatic sync off – Admin › Scheduler)'}, on Sync now and after a BOM / dispatch change. The validation columns (App BOM issue, Check vs approved drawing, Approved length, Approved qty/set, Validated on) are never written by the app, and nothing in the sheet changes the BOM by itself.
       </p>
-      {!s.ready && <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Not set up yet – apply migration 20261223090000_bom_register_link (Admin › Maintenance › Migrations).</p>}
+      {!s.ready && <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Not set up yet – apply migration 20261223090000_bom_register_link (set up by the app on its next start).</p>}
       {s.notConnected && <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">{s.notConnected}</p>}
       {s.problem && <p className="mb-2 rounded bg-rose-50 px-2 py-1 text-xs text-rose-800">{s.problem}</p>}
       <div className="flex flex-wrap items-end gap-2">

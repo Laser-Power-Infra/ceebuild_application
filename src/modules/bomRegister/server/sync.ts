@@ -104,7 +104,7 @@ export async function logSync(e: { kind?: 'PULL' | 'PUSH'; val?: number; by: str
 /** One sync: sheet -> parse -> upsert / remove in bom_register_rows (one transaction) -> logged. */
 export async function syncBomRegister(opts: { by?: string } = {}): Promise<string> {
   const by = opts.by ?? SYNC_BY;
-  if (!(await registerTablesReady())) throw new Error(`BOM Register not set up – apply migration ${BOM_REGISTER_MIGRATION} (Admin › Maintenance › Migrations).`);
+  if (!(await registerTablesReady())) throw new Error(`BOM Register not set up – apply migration ${BOM_REGISTER_MIGRATION} (set up by the app on its next start).`);
   let s: Awaited<ReturnType<typeof readSheet>>;
   try {
     s = await readSheet();
@@ -172,7 +172,7 @@ export async function pushStep(by: string): Promise<string> {
 
 /** Scheduler entry (job bom-register-sync, every 30 min + Sync now): push the app columns, then pull the register. */
 export async function bomRegisterSyncJob(by = SYNC_BY): Promise<string> {
-  if (!(await registerTablesReady())) throw new Error(`BOM Register not set up – apply migration ${BOM_REGISTER_MIGRATION} (Admin › Maintenance › Migrations).`);
+  if (!(await registerTablesReady())) throw new Error(`BOM Register not set up – apply migration ${BOM_REGISTER_MIGRATION} (set up by the app on its next start).`);
   const push = await pushStep(by);
   const pull = await syncBomRegister({ by });
   if (push.startsWith('Push failed')) throw new Error(`${push} · Pull: ${pull}`);
@@ -251,7 +251,7 @@ export async function registerStatus(): Promise<RegisterStatus> {
 /** Sync now (Admin): the job's Run now – logged on Admin › Scheduler, in bom_register_syncs and edit_logs. */
 export async function syncBomRegisterNow(user: AuthUser): Promise<{ status: string; text: string }> {
   const job = await prisma.scheduledJob.findUnique({ where: { jobKey: BOM_REGISTER_JOB } }).catch(() => null);
-  if (!job) throw new UserError(`BOM Register sync not set up yet – apply migration ${BOM_REGISTER_MIGRATION} (Admin › Maintenance › Migrations).`);
+  if (!job) throw new UserError(`BOM Register sync not set up yet – apply migration ${BOM_REGISTER_MIGRATION} (set up by the app on its next start).`);
   const { runJobNow } = await import('@/modules/scheduler/server/admin');
   const out = await runJobNow(BOM_REGISTER_JOB, user);
   return { status: out.status, text: out.result ?? out.error ?? out.reason ?? '' };

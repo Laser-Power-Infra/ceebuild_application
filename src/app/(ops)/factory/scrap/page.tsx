@@ -72,7 +72,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       <Msg msg={sp.msg} />
       {!t.columns && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          Migration 20261214130000_scrap_from_stage_entries is not applied yet – scrap rows are written with kg and card, but stage / order / machine / input kg (and the totals by them) start once it is applied (Admin › Maintenance).
+          Migration 20261214130000_scrap_from_stage_entries is not applied yet – scrap rows are written with kg and card, but stage / order / machine / input kg (and the totals by them) start once it is applied (set up by the app on its next start).
         </p>
       )}
       <TemplateTiles
@@ -113,7 +113,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
 
       <Card title="Bar card → orders split (check)" id="bar-split">
         <p className="mb-2 text-xs text-slate-600">
-          Every cutting save on a bar card: bars, input kg and pieces kg of its order · mark rows must add up to the card. {chk ? `${chk.summary.saves ?? 0} save(s) checked – OK ${chk.summary.OK ?? 0}, mismatch ${chk.summary.MISMATCH ?? 0}, not booked ${chk.summary['NOT BOOKED'] ?? 0}, over card ${chk.summary['OVER CARD'] ?? 0}.` : 'Check could not run.'} Full report: Admin › Maintenance › BAR_SPLIT_CHECK_0912; entries saved before the auto-scrap: SCRAP_REBOOK_0912.
+          Every cutting save on a bar card: bars, input kg and pieces kg of its order · mark rows must add up to the card. {chk ? `${chk.summary.saves ?? 0} save(s) checked – OK ${chk.summary.OK ?? 0}, mismatch ${chk.summary.MISMATCH ?? 0}, not booked ${chk.summary['NOT BOOKED'] ?? 0}, over card ${chk.summary['OVER CARD'] ?? 0}.` : 'Check could not run.'} entries saved before the auto-scrap: SCRAP_REBOOK_0912.
         </p>
         {bad.length > 0 && (
           <TemplateTable

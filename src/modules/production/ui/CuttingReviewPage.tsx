@@ -79,7 +79,7 @@ export function CuttingReviewPage({ initial, canRun, isAdmin }: { initial: Data;
         </div>
         <FormError error={error} />
         {msg && <p className="mt-1 text-sm text-emerald-700">{msg}</p>}
-        {!data.ready && <p className="mt-1 text-xs text-amber-700">Reviews are not saved yet – migration 20261217170000_cutting_review_6am is to be applied (Admin › Maintenance). Dry runs work.</p>}
+        {!data.ready && <p className="mt-1 text-xs text-amber-700">Reviews are not saved yet – migration 20261217170000_cutting_review_6am is to be applied (set up by the app on its next start). Dry runs work.</p>}
       </Card>
 
       {!shown ? (

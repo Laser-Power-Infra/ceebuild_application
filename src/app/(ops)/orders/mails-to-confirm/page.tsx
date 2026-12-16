@@ -37,7 +37,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
         <Link href="/orders/mails-to-confirm?v=decided" className={`rounded-full border px-3 py-1 ${view === 'DECIDED' ? 'border-slate-900 font-bold' : 'border-slate-300'}`}>Decided (last 500)</Link>
       </div>
       {!ready ? (
-        <p className="text-xs text-amber-800">Not loaded – migration 20261219100000_order_mail_sync is not applied yet (Admin › Maintenance). Threads naming a PO / MC / docket no. are still linked to their order.</p>
+        <p className="text-xs text-amber-800">Not loaded – migration 20261219100000_order_mail_sync is not applied yet (set up by the app on its next start). Threads naming a PO / MC / docket no. are still linked to their order.</p>
       ) : (
         <Card>
           <Tbl

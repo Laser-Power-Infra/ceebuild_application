@@ -9,7 +9,7 @@ import { parseMaxLenMm, parseSaleCategoryInput, saleCategoryCode } from '@/lib/b
 // Raw SQL: the table comes from migration 20261214180000_sale_item_categories (not in the Prisma client).
 
 export const SALE_ITEM_MIGRATION = '20261214180000_sale_item_categories';
-const NOT_SET_UP = `Apply migration ${SALE_ITEM_MIGRATION} first (Admin › Maintenance).`;
+const NOT_SET_UP = `Apply migration ${SALE_ITEM_MIGRATION} first (set up by the app on its next start).`;
 
 export interface SaleCategoryRow {
   id: number;

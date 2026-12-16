@@ -52,7 +52,7 @@ export async function slipsReady(): Promise<boolean> {
 }
 /** file_name of a slip typed by hand with no file (weighbridge_slips.file_name is NOT NULL – no migration). */
 const MANUAL_FILE_NAME = '(typed by hand – no slip file)';
-const MIGRATION = 'Kanta slips are not set up on the server yet (migration 20261215090000_kanta_slips_galv_tally) – ask Admin to apply it on the Maintenance page.';
+const MIGRATION = 'Kanta slips are not set up on the server yet (migration 20261215090000_kanta_slips_galv_tally) – set up by the app on its next start.';
 
 type Row = { id: number; move_key: string; stage: string; kind: string; s3_key: string | null; file_name: string; slip_no: string | null; vehicle_no: string | null; weight_kg: number | null; printed_net_kg: number | null; slip_time: Date | null; ai_read: PhotoReadRaw | null; ai_note: string | null; confirmed_by: string | null; confirmed_at: Date | null; created_by: string | null };
 const view = (r: Row): SlipView => ({

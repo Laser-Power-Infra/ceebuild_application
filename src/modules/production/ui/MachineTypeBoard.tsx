@@ -155,7 +155,7 @@ export async function MachineTypeBoard({
               </Link>
             ))}
           </div>
-          {!mapReady && <p className="text-xs text-amber-800">Section → machine mapping is not set up yet (migration 20261214120000_section_machine_map pending – Admin › Maintenance).</p>}
+          {!mapReady && <p className="text-xs text-amber-800">Section → machine mapping is not set up yet (migration 20261214120000_section_machine_map pending – set up by the app on its next start).</p>}
           {rows.length === 0 ? (
             <p className="text-slate-500">No open card line{f !== 'all' ? ' with this badge' : ''}{cutOn ? ' of this section' : ''} for {typeLabel(type).toLowerCase()}.</p>
           ) : (

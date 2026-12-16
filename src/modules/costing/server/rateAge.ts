@@ -65,7 +65,7 @@ export async function overrideDocketRateAge(docketId: number, reason: string, us
   const { report } = await docketRateAge(docketId);
   if (!report.redIds.length) throw new UserError(`No rate of this costing is older than ${report.limits.redDays} days – nothing to override.`);
   const ok = await prisma.$queryRaw<{ t: string | null }[]>`SELECT to_regclass('offer_rate_overrides')::text AS t`.catch(() => [{ t: null }]);
-  if (!ok[0]?.t) throw new UserError('The override table is not set up yet – apply the pending migration on Admin → Maintenance first.');
+  if (!ok[0]?.t) throw new UserError('The override table is not set up yet – it is set up by the app on its next start.');
   const ids = report.redIds;
   const rows = await prisma.$queryRaw<{ id: number }[]>`
     INSERT INTO offer_rate_overrides (docket_id, rate_ids, reason, created_by_name) VALUES (${docketId}, ${ids}::int[], ${why}, ${user.name}) RETURNING id`;

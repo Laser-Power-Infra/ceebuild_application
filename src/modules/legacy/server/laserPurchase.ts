@@ -45,7 +45,7 @@ export async function lpTablesReady(): Promise<boolean> {
   const r = await prisma.$queryRaw<{ a: string | null; b: string | null }[]>`SELECT to_regclass('laser_purchase_snapshots')::text AS a, to_regclass('laser_purchase_rows')::text AS b`.catch(() => []);
   return !!(r[0]?.a && r[0]?.b);
 }
-const notReady = () => new UserError(`Tables not there yet – apply migration ${LASER_PURCHASE_MIGRATION} first (Admin › Maintenance › Migrations).`);
+const notReady = () => new UserError(`Tables not there yet – apply migration ${LASER_PURCHASE_MIGRATION} first (set up by the app on its next start).`);
 
 // ------------------------------------------------------------------ inputs
 

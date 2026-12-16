@@ -123,7 +123,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
       )}
       {v && tab === 'NOT_MAPPED' && v.notMappedByOrder.length > 0 && (
         <div className="rounded-lg border border-rose-200 bg-rose-50/50 px-3 py-2 text-xs">
-          <b>Not mapped by order and reason</b> <span className="text-slate-500">(auto-map by drawing no. / sheet / mark: Admin › Maintenance MAP_UNMAPPED_1012; the rest is tagged by hand – Fix line on the order&apos;s RM Indent tab, Lines to approve)</span>
+          <b>Not mapped by order and reason</b> <span className="text-slate-500">(auto-map by drawing no. / sheet / mark; the rest is tagged by hand – Fix line on the order&apos;s RM Indent tab, Lines to approve)</span>
           <ul className="mt-1 list-disc pl-5">
             {v.notMappedByOrder.map((o) => <li key={o.order}><b>{o.order}</b> – {o.marks} mark(s): {o.text}</li>)}
           </ul>

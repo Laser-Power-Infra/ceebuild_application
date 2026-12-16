@@ -386,7 +386,7 @@ export async function listFollowups(opts: { all?: boolean } = {}, now = new Date
 }
 
 async function rowOf(id: number) {
-  if (!(await followupsReady())) throw new UserError('The drawing follow-ups table is not there yet – apply migration 20261216150000_drawing_followups (Admin › Maintenance).');
+  if (!(await followupsReady())) throw new UserError('The drawing follow-ups table is not there yet – apply migration 20261216150000_drawing_followups (set up by the app on its next start).');
   const [r] = await prisma.$queryRaw<Row[]>(sql`SELECT * FROM drawing_followups WHERE id = ${id}`);
   if (!r) throw new UserError('Follow-up not found.');
   return r;

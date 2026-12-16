@@ -232,7 +232,7 @@ export async function batchEnquiryDecision(idsRaw: unknown[], decision: string, 
         done++;
       } catch (e) {
         console.error('[regret list] keep open', id, e);
-        throw new UserError('Keep open is not in the database yet (migration 20261211160000_enquiry_offer_fix31 not applied – Admin › Maintenance).');
+        throw new UserError('Keep open is not in the database yet (migration 20261211160000_enquiry_offer_fix31 not applied – set up by the app on its next start).');
       }
     }
     return { decision: d, done, skipped };

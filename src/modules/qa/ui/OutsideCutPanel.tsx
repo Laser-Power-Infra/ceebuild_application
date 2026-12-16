@@ -40,7 +40,7 @@ export function OutsideCutPanel({ orderId, role, onChanged }: { orderId: number;
     return (
       <div className={box}>
         <p className="text-sm font-bold text-slate-700">Outside-cut receipt check (hold point 4.1)</p>
-        <p className="text-xs text-amber-800">Apply migration {view.migration} first (Admin › Maintenance) – until then pieces cut outside cannot be receipt-checked here.</p>
+        <p className="text-xs text-amber-800">Apply migration {view.migration} first (set up by the app on its next start) – until then pieces cut outside cannot be receipt-checked here.</p>
       </div>
     );
   const v: Ready = view;

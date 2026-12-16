@@ -75,7 +75,7 @@ export async function listAwaitedRevisions(orderId: number): Promise<AwaitedRevi
  * the PO lines, the order remark notes it, the revision is closed APPLIED; every change in edit_logs.
  */
 export async function applyFreshPo(id: number, input: FreshPoInput, user: AuthUser): Promise<string> {
-  if (!(await ready())) throw new UserError(`Apply migration ${AWAITED_REVISION_MIGRATION} first (Admin › Maintenance).`);
+  if (!(await ready())) throw new UserError(`Apply migration ${AWAITED_REVISION_MIGRATION} first (set up by the app on its next start).`);
   const [row] = await prisma.$queryRaw<Row[]>`SELECT * FROM order_awaited_revisions WHERE id = ${id}`;
   if (!row) throw new UserError('Revision not found.');
   const rev = toRev(row);
@@ -132,7 +132,7 @@ export async function applyFreshPo(id: number, input: FreshPoInput, user: AuthUs
 
 /** Revision withdrawn (client did not confirm, rate dropped …): closed CANCELLED with the reason, nothing on the order changes. */
 export async function cancelAwaitedRevision(id: number, reason: string | null, user: AuthUser): Promise<string> {
-  if (!(await ready())) throw new UserError(`Apply migration ${AWAITED_REVISION_MIGRATION} first (Admin › Maintenance).`);
+  if (!(await ready())) throw new UserError(`Apply migration ${AWAITED_REVISION_MIGRATION} first (set up by the app on its next start).`);
   const why = (reason ?? '').trim();
   if (why.length < 5) throw new UserError('Give the reason (at least 5 characters).');
   const [rev] = await prisma.$queryRaw<{ order_id: number }[]>`SELECT order_id FROM order_awaited_revisions WHERE id = ${id}`;

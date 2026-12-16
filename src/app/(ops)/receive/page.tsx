@@ -44,7 +44,7 @@ import { isSquareBar } from '@/lib/outsideJob/rules';
 import { PrintSectionButton } from '@/components/hub/PrintSectionButton';
 import { FOUND_STAGES } from '@/lib/stores/foundStock';
 import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
-import { ENTRY_STAGES, MAINTENANCE_HREF, emptyStageHelp, pickStage, stageHrefOfOp } from '@/lib/factory/stageEntry';
+import { ENTRY_STAGES, emptyStageHelp, pickStage, stageHrefOfOp } from '@/lib/factory/stageEntry';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
 import { CardEntryTable } from '@/modules/factory/ui/CardEntryTable';
 import { LineItemTable } from '@/modules/factory/ui/LineItemTable';
@@ -521,13 +521,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <b>{tr(lang, 'Why nothing shows here', 'यहाँ कुछ क्यों नहीं')}:</b> {emptyHelp.text}
               <div className="small" style={{ marginTop: 4 }}>
                 {emptyHelp.links
-                  .filter((l) => l.href !== MAINTENANCE_HREF || isAdmin)
                   .map((l) => (
                     <Link key={l.href} className="lnk" style={{ marginRight: 12 }} href={l.href}>
                       {l.label}
                     </Link>
                   ))}
-                {!isAdmin && emptyHelp.links.some((l) => l.href === MAINTENANCE_HREF) ? <span className="muted">{tr(lang, '(WELD_ROUTE_1012 is run by the Admin)', '(WELD_ROUTE_1012 एडमिन चलाते हैं)')}</span> : null}
               </div>
             </div>
           )}
