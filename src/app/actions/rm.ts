@@ -19,6 +19,7 @@ import {
   runReplan,
   updateLot,
 } from '@/modules/rm/server/receipts';
+import { issuedIndentDrift } from '@/modules/rm/server/bomDrift';
 import { generateProductionPlan } from '@/modules/production/server/jobs';
 import { checkIndentGate } from '@/modules/drawingmap/server/validation';
 import { checkReceiptAndNotify } from '@/modules/vendor/server/notices';
@@ -28,6 +29,10 @@ const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, u
 // ---- indents
 export async function listOrderIndentsAction(orderId: unknown) {
   return read(async () => listOrderIndents(toId(orderId, 'order'), await currentCan('money.view')));
+}
+/** Issued primary indent made from an older BOM: mark-wise difference with the latest BOM (no money). */
+export async function issuedIndentDriftAction(orderId: unknown) {
+  return read(async () => issuedIndentDrift(toId(orderId, 'order')));
 }
 /** "Ordered to" on indent lines (bulk): Admin / purchase. A role without money.view cannot set the rate. */
 export async function setIndentLinesOrderedAction(lineIds: unknown, input: unknown) {
