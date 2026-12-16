@@ -42,3 +42,8 @@ test('C7 blank qty is a hard fail; C11 over the supply length; C2 finish missing
   assert.equal(c.C11.status, 'FAIL');
   assert.equal(c.C2.status, 'FAIL');
 });
+
+test('C6 / C11: a bought-out row (Category Bought-out) is never a section fault', () => {
+  const c = by(base({ pieces: [piece({}), piece({ id: 2, rowNo: 2, markNo: 'GI-PIPE-150NB', section: 'GI PIPE 150 NB', sectionKey: 'PIPE150NB', raw: { Category: 'Bought-out' } })] }));
+  assert.equal(c.C6.status, 'PASS');
+});

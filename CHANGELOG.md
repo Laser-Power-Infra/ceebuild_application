@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### BOM confirm asks the Admin note when an order check fails; bought-outs no section fault; stock asked for another order is not planned (16-12-2026, Puja)
+- What: (1) "✓ Correct BOM" said "No issues left" and then refused without a place for the note when only an order check (C2, C6 …) failed – the window now names the failed checks, asks the Admin note and shows the server's message. (2) C6 / C11 leave out bought-out rows (GI pipe, PG clamp, bolt kit). (3) Bars asked by a pending stock allocation are no longer counted as free for another order's indent (NC26Y-00016 took 5 angle bars asked for WO-2).
+- Screens: order page › BOM, order page › RM indent.
+- Test: tests/orderChecks.test.ts, tests/pendingHold.test.ts; NC26Y-00016 › ✓ Correct BOM shows C2 and the note box; its indent leaves the 6 m Angle 50x50x6 asked for WO-2.
+
 ### Office logins: project name and PO no. in place of WO-<id> (16-12-2026)
 - What: the office could not tell which order "WO-2" is. Every login that is not only Factory / QC now reads "Project · PO no." there (no PO no. = the project; no project = end client / scheme, else the client). Factory / QC logins, print-outs, PDFs and exports keep WO-<id> (rule 241); the names are never sent to a Factory / QC browser. One layer in the shell (`src/components/hub/OrderNames.tsx`), text only – links, filters and data are unchanged.
 - Screens: every screen that says WO-<id> (Stage entry, Orders progress, Daily plan, Stock, RM inward, Quality, Master plan …).

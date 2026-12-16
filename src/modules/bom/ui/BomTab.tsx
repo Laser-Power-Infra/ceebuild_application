@@ -137,6 +137,9 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
   const fresh = val && upload && val.uploadId === upload.id ? val : null;
   const openRows = fresh ? fresh.open.rows : (upload?.flagged ?? 0);
   const openBlank = fresh ? fresh.open.blankQty : 0;
+  // The server counts a failed order check like an open row (Admin note needed): the window says so and asks the note.
+  const failedChecks = (fresh?.orderChecks ?? []).filter((c) => c.status === 'FAIL');
+  const needNote = openRows > 0 || failedChecks.length > 0;
 
   const confirm = async () => {
     if (!upload) return;
@@ -350,9 +353,12 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
               <p className="font-bold text-rose-700">
                 {openBlank} row(s) have no quantity. Type the Sets or the Total qty first (step 1 of “To validate this BOM”) – a quantity is never assumed, not even with an Admin override.
               </p>
-            ) : openRows > 0 ? (
+            ) : needNote ? (
               <>
-                <p className="font-bold text-rose-700">{openRows} row(s) still have issues.</p>
+                {openRows > 0 && <p className="font-bold text-rose-700">{openRows} row(s) still have issues.</p>}
+                {failedChecks.map((c) => (
+                  <p key={c.code} className="font-bold text-rose-700">{c.code} {c.title}: {c.reason}</p>
+                ))}
                 {isAdminRole(role) ? (
                   <div>
                     <label className={labelCls} htmlFor="override-note">Admin override: why is the BOM correct anyway?</label>
@@ -367,9 +373,10 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
                 No issues left{val?.accepted.length ? ` (${val.accepted.length} accepted with a reason – they go into the log with this confirmation)` : ''}. Mark this BOM as the correct one for the order? Editing will be locked until it is reopened.
               </p>
             )}
+            <FormError error={error} />
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setConfirming(false)}>Cancel</Button>
-              <Button disabled={openBlank > 0 || (openRows > 0 && (!isAdminRole(role) || !note.trim()))} onClick={confirm}>
+              <Button disabled={openBlank > 0 || (needNote && (!isAdminRole(role) || !note.trim()))} onClick={confirm}>
                 <CheckCircle2 /> Confirm
               </Button>
             </div>

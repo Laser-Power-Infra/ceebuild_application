@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { sectionKey } from '@/lib/bom/parse';
+import { lessAsked } from '@/lib/rm/pendingHold';
 import type { StockLot, StockUse } from '@/lib/planning/cutting';
 import { stockLineKg, stockTonnage } from '@/lib/planning/indentView';
 import { nablOpenLots } from '@/modules/qa/server/service';
@@ -183,10 +184,16 @@ export async function stockLotsFor(tx: Tx, sectionKeys: string[], orderId?: numb
     ...(await (await import('@/modules/satya/server/assign')).heldStockIds(tx)),
   ];
   const rows = await tx.rmStoreStock.findMany({ where: { ...PLANNABLE_STOCK, sectionKey: { in: sectionKeys }, ...(held.length ? { id: { notIn: held } } : {}) }, orderBy: [{ lengthMm: 'desc' }, { id: 'asc' }] });
+  // Puja 16-12-2026 (NC26Y-00016: 5 of 7 free angle bars were counted although asked for WO-2): bars of a PENDING stock
+  // allocation are held for it – only the rest of the row is planned.
+  const askedRows = rows.length
+    ? await tx.stockAllocation.groupBy({ by: ['sourceId'], where: { status: 'PENDING', sourceKind: { not: 'CUT_PIECE' }, sourceId: { in: rows.map((r) => r.id) } }, _sum: { bars: true } })
+    : [];
+  const asked = new Map(askedRows.map((a) => [a.sourceId, a._sum.bars ?? 0]));
   const allocated = orderId
     ? (await tx.stockAllocation.findMany({ where: { orderId, status: 'APPROVED', reservedStockId: { not: null } }, select: { reservedStockId: true } })).map((a) => a.reservedStockId!)
     : [];
-  const { assigned, own, free } = rowsForIndent(rows, orderId ?? 0, allocated);
+  const { assigned, own, free } = rowsForIndent(lessAsked(rows, asked), orderId ?? 0, allocated);
   const lot = (r: (typeof rows)[number], mine: boolean): StockLot => ({
     sectionKey: r.sectionKey,
     lengthMm: r.lengthMm,

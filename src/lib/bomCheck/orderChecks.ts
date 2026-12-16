@@ -8,6 +8,7 @@
 import { drawingKey } from '../drawingmap/mapping';
 import { lineApprovedNo } from '../drawingmap/approvedLink';
 import { splitMark } from '../planning/jobSteps';
+import { isNotFabricated } from '../bom/checks';
 
 export type OrderCheckCode = 'C2' | 'C4' | 'C6' | 'C7' | 'C8' | 'C11';
 export const ORDER_CHECK_TITLE: Record<OrderCheckCode, string> = {
@@ -66,7 +67,8 @@ export interface OrderCheckResult {
 
 const up = (s: string | null | undefined) => String(s ?? '').trim().toUpperCase();
 const res = (code: OrderCheckCode, status: OrderCheckResult['status'], reason: string, lines: string[] = [], hardFail = false): OrderCheckResult => ({ code, title: ORDER_CHECK_TITLE[code], status, hardFail, reason, lines });
-const isBought = (p: OrderPiece) => !p.sectionKey;
+/** Bought-out line: no section, or the row's Category / switch says so (GI pipe, PG clamp, bolt kit – never a section fault). */
+const isBought = (p: OrderPiece) => !p.sectionKey || isNotFabricated(p.raw);
 const r = (p: OrderPiece) => `Row ${p.rowNo} ${p.markNo ?? ''}`.trim();
 /** A section changed on purpose: the BOM line's remark says so (e.g. "accepted by Lanarsy, mail 21-11-2026"). */
 const changedOnPurpose = (raw: unknown) => /section changed|accepted by|substitut/i.test(JSON.stringify(raw ?? ''));
