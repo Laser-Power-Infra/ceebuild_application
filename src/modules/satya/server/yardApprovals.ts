@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { can } from '@/lib/auth/permissions';
+import { drawingKey } from '@/lib/drawingmap/mapping';
 import { poNoKey } from '@/lib/orders/poNumber';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { isRecheckHeld } from '@/lib/rm/metFromStock';
@@ -43,17 +44,19 @@ export async function raiseYardChecks(): Promise<string[]> {
     }
     try {
       const { openNeeds } = await import('@/modules/production/server/openNeed');
-      const { pieceDrawingNo } = await import('@/modules/drawingmap/server/approvedRefs');
+      const { approvedRefs, pieceDrawingNo } = await import('@/modules/drawingmap/server/approvedRefs');
       const { raiseAllocationRequest } = await import('./openStock');
       const { lines, notLive } = await openNeeds({ orderIds: [o.id] });
       const raw = new Map((await prisma.bomPiece.findMany({ where: { uploadId: bom.id }, select: { id: true, raw: true, markNo: true, lengthMm: true } })).map((p) => [p.id, p]));
-      const approved = new Set((await prisma.approvedDrawing.findMany({ select: { drawingNo: true } })).map((d) => d.drawingNo.trim().toUpperCase()));
+      // The app's own lookup (drawing no. spelling, latest revision): approved = sheet on file or approval letter.
+      const refs = await approvedRefs([...raw.values()].map((p) => pieceDrawingNo(p.markNo, p.raw, p.lengthMm)), o.id);
       const m = matchYardPieces(
         mine.map((r) => ({ id: r.id, sectionKey: r.sectionKey, lengthMm: r.lengthMm, pcs: r.pcs, note: r.note })),
         lines.map((l) => {
           const p = raw.get(l.bomPieceId);
           const no = p ? pieceDrawingNo(p.markNo, p.raw, p.lengthMm) : null;
-          return { bomPieceId: l.bomPieceId, markNo: l.markNo, sectionKey: l.sectionKey, lengthMm: l.lengthMm, open: l.need.open, drawing: no && approved.has(no.trim().toUpperCase()) ? no : null };
+          const ref = no ? refs.get(drawingKey(no)) : null;
+          return { bomPieceId: l.bomPieceId, markNo: l.markNo, sectionKey: l.sectionKey, lengthMm: l.lengthMm, open: l.need.open, drawing: ref && (ref.state === 'AVAILABLE' || ref.letterNo) ? no : null };
         }),
       );
       if (!m.lines.length) {
