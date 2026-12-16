@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Kanta weight of old movements against the galvaniser's bill (16-12-2026, Puja)
+- What: weighbridge slips from before the app entries are kept per slip + challan / bill (table kanta_legacy_lines, migration 20261224130000; loaded by Maintenance job KANTA_LEGACY with dry run and Undo). The Job-work Bill Check takes the kanta weight as Received when the slip list has the same galvaniser bill no.; with no qty in the Tally bill the kg of the paper bill is compared. A shared slip is split on the document kg; zinc, purchases and sales are shown but never count as job-work material.
+- Screens: Accounts > Job-work Bill Check (Received, new section "Kanta weight vs document").
+- Test: tests/kantaLegacy.test.ts; dry run KANTA_LEGACY before apply.
+
 ### Merged plan over all indents without a PO (16-12-2026, Puja, rule 260)
 - What: weekly (Monday 7 am, job merged-indent-plan) and on a button, the lengths of all orders are reshuffled on common bars per section; shows bars to buy, cuts per bar with indent no. + mark, saving. Plan only, no indent is changed. Migration 20261224120000_rm_merged_plans.
 - Screens: Purchase › Indents › Merged plan (all indents).

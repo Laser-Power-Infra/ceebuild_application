@@ -13,6 +13,7 @@ import { accSettings, dec, Form, logCreate, sNum, sText, today, ymd } from './co
 import { partyIdForTally } from './partyMap';
 import { AUTO_LEGACY_LABEL, billChallanRefs, billQtyKg, matchBillToMoves, processLine, rateIncreases, sentFor, sourcesOf, type BillRate, type Move } from '@/lib/accounts/jwLegacyMatch';
 import { GI_ABOVE_LABEL, GI_PROCESS, parseGiBasis, pickGiContract, type GiLine } from '@/lib/accounts/giContract';
+import { kantaForBill } from '@/lib/accounts/kantaLegacy';
 import { JW_LIST, jwLinks, loadJwMoves, partyTest } from './jwLegacy';
 
 // Bill matching beyond PO / GRN (WP5, Puja 01-12-2026 mail 7B §6 + mail E). Every Tally T06 job-work bill
@@ -255,18 +256,24 @@ export async function billMatchView(filter: { status?: string | null; kind?: str
       r.legacy = { state: 'NO_RECEIPT_OK', why: `No receipt confirmed${link.label ? ` – ${link.label}` : ''}`, by: `${link.by} ${link.at}`, fixHref: jwFixHref(r.key) };
       continue;
     }
-    const linked = (link?.ids ?? []).map((i) => mv.byId.get(i)).filter((m): m is Move => !!m);
+    // The galvaniser's own bill no. is on the kanta list (Puja 16-12-2026): the weighbridge weight is the receipt. A
+    // link chosen on the Fix screen still wins.
+    const kanta = link ? null : kantaForBill(r.billNo, mv.moves, ptest);
+    const linked = kanta ? [kanta] : (link?.ids ?? []).map((i) => mv.byId.get(i)).filter((m): m is Move => !!m);
     if (linked.length) {
       const recv = Math.round(linked.reduce((a, m) => a + m.kg, 0) * 1000) / 1000;
       const sent = sentFor(linked, mv.moves, { windowDays, partyOk: ptest, receivedBlackKg: recv });
       const sentKg = sent.length ? Math.round(sent.reduce((a, m) => a + m.kg, 0) * 1000) / 1000 : null;
-      const m = matchJobBill({ receivedQty: recv, sentQty: r.kind === 'GALV' ? null : sentKg, billedQty: r.billedKg, billedAmount: r.billedAmount, contractRate: r.contractRate, deductions: [], tol, contract: r.contractCheck });
+      // No qty in the Tally bill: the kg of the paper bill (kanta list) is compared, so a short weight shows.
+      const paperKg = r.billedKg === null ? (kanta?.docKg ?? null) : null;
+      const m = matchJobBill({ receivedQty: recv, sentQty: r.kind === 'GALV' ? null : sentKg, billedQty: r.billedKg ?? paperKg, billedAmount: r.billedAmount, contractRate: r.contractRate, deductions: [], tol, contract: r.contractCheck });
       r.aboveContract = m.deductions.some((d) => d.code === 'RATE' && d.label === GI_ABOVE_LABEL);
       Object.assign(r, { receivedQty: recv, sentQty: sentKg, receivedSource: sourcesOf(linked), sentSource: sent.length ? sourcesOf(sent) : null, expectedAmount: m.expectedAmount, billRate: m.billRate, deductions: m.deductions, debitNote: m.debitNote, status: m.status, label: BILL_MATCH_LABEL[m.status], basis: 'legacy receipt weight (as recorded)' });
       r.matchedChallans = linked.map((x) => x.challanNo ?? x.id);
       r.notes = [...m.notes, ...r.notes.filter((n) => !/not found among|No challan no\./.test(n)), `Receipts: ${linked.map((x) => `${x.challanNo ?? '–'} ${x.date} ${x.kg} kg (${sourcesOf([x])})`).join('; ')}`];
+      if (paperKg) r.notes.push(`Billed ${paperKg} kg as per the bill copy (no qty in Tally bill)`);
       if (sent.length) r.notes.push(`Sent = out challans of the party in the window (${sent.length}), not challan-linked`);
-      r.legacy = { state: 'LINKED', why: link!.label ?? 'linked', by: `${link!.by} ${link!.at}`, fixHref: jwFixHref(r.key) };
+      r.legacy = { state: 'LINKED', why: link?.label ?? 'Kanta slip of this bill no.', by: link ? `${link.by} ${link.at}` : 'Kanta slip', fixHref: jwFixHref(r.key) };
       continue;
     }
     const res = matchBillToMoves({ partyId: r.partyId, party: r.party, date: r.date, kg: r.billedKg ?? 0, kind: r.kind === 'GALV' ? 'GALV' : 'JOBWORK' }, mv.moves, { windowDays, tolPct: tol.qtyPct, used, partyOk: ptest });

@@ -7,10 +7,10 @@
 // Also: bill rate increases per party + process between bill dates (tile on the page). Pure; tests in
 // tests/jwLegacyMatch.test.ts. Window / tolerance come from acc_settings, never constants.
 
-export type MoveSource = 'APP' | 'GATE' | 'SERVER' | 'TALLY';
-export const MOVE_SOURCE_LABEL: Record<MoveSource, string> = { APP: 'App', GATE: 'Gate sheet', SERVER: 'Server', TALLY: 'Tally' };
+export type MoveSource = 'KANTA' | 'APP' | 'GATE' | 'SERVER' | 'TALLY';
+export const MOVE_SOURCE_LABEL: Record<MoveSource, string> = { KANTA: 'Kanta slip', APP: 'App', GATE: 'Gate sheet', SERVER: 'Server', TALLY: 'Tally' };
 /** Priority when the same challan is in several records (lower = preferred). */
-export const MOVE_SOURCE_RANK: Record<MoveSource, number> = { APP: 0, GATE: 1, SERVER: 2, TALLY: 3 };
+export const MOVE_SOURCE_RANK: Record<MoveSource, number> = { KANTA: 0, APP: 1, GATE: 2, SERVER: 3, TALLY: 4 };
 export const AUTO_LEGACY_LABEL = 'Auto - legacy match';
 
 export interface Move {
@@ -25,6 +25,8 @@ export interface Move {
   challanNo: string | null;
   /** GALV = galvanising, JOBWORK = other job work, null = not known. */
   kind: 'GALV' | 'JOBWORK' | null;
+  /** KANTA only: kg written on the challan / bill (kg = the weighbridge net). */
+  docKg?: number | null;
 }
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -121,14 +123,18 @@ export const billQtyKg = (kg: number | null | undefined, minKg: number): number 
 
 /**
  * The same physical challan in several records (same party, direction, challan no., dates within 3 days) is kept
- * once, from the preferred source (App > Gate sheet > Server > Tally).
+ * once, from the preferred source (Kanta slip > App > Gate sheet > Server > Tally). A kanta slip also covers a record of
+ * the same party and days with the same document kg (the gate sheet writes the challan no. its own way).
  */
 export function dedupeMoves(moves: Move[], sameParty: (a: Move, b: Move) => boolean): Move[] {
   const sorted = [...moves].sort((a, b) => MOVE_SOURCE_RANK[a.source] - MOVE_SOURCE_RANK[b.source] || a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   const kept: Move[] = [];
   for (const m of sorted) {
     const c = normChallan(m.challanNo);
-    const dup = c && kept.some((k) => k.dir === m.dir && k.source !== m.source && normChallan(k.challanNo) === c && Math.abs(day(k.date) - day(m.date)) <= 3 && sameParty(k, m));
+    const dup = kept.some((k) => {
+      if (k.dir !== m.dir || k.source === m.source || Math.abs(day(k.date) - day(m.date)) > 3 || !sameParty(k, m)) return false;
+      return (!!c && normChallan(k.challanNo) === c) || (k.source === 'KANTA' && !!k.docKg && Math.abs(k.docKg - m.kg) <= 1);
+    });
     if (!dup) kept.push(m);
   }
   return kept;
@@ -159,13 +165,13 @@ const MAX_RUN = 8;
 /**
  * Receipts (IN) behind a bill: same party, dated bill date − windowDays … bill date, not used by another bill,
  * total kg within tolPct of the billed kg. Sets tried: one challan, then runs of consecutive challans (date order)
- * – the way job workers bill a period. Exactly one set = AUTO.
+ * – the way job workers bill a period. Exactly one set = AUTO. Kanta receipts go by their bill no. only (kantaForBill).
  */
 export function matchBillToMoves(bill: BillForMatch, moves: Move[], o: { windowDays: number; tolPct: number; used?: Set<string>; partyOk: (m: Move) => boolean }): LegacyMatch {
   const to = day(bill.date);
   const from = to - o.windowDays;
   const pool = moves
-    .filter((m) => m.dir === 'IN' && m.kg > 0 && !o.used?.has(m.id) && (m.kind === null || m.kind === bill.kind) && day(m.date) >= from && day(m.date) <= to && o.partyOk(m))
+    .filter((m) => m.dir === 'IN' && m.source !== 'KANTA' && m.kg > 0 && !o.used?.has(m.id) && (m.kind === null || m.kind === bill.kind) && day(m.date) >= from && day(m.date) <= to && o.partyOk(m))
     .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
     .slice(-MAX_POOL);
   if (!pool.length) return { state: 'NONE', near: [], why: `No receipt of this party in the ${o.windowDays} days before the bill` };

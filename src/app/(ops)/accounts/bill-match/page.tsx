@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { billMatchView } from '@/modules/accounts/server/billMatch';
+import { kantaLegacyDocs } from '@/modules/accounts/server/kantaLegacy';
+import { KANTA_FLOW_LABEL } from '@/lib/accounts/kantaLegacy';
 import { filterHref } from '@/lib/ui/drillFilter';
 import { FilterHead } from '@/components/hub/FilterHead';
 import { AForm, AccountsHeader, Badge, F, Hidden, Kpi, Section, Sel, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
@@ -21,7 +23,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const status = get('status') ?? null;
   const kind = get('kind') ?? null;
   const above = get('above') === '1';
-  const v = await billMatchView({ status, kind, above });
+  const [v, kanta] = await Promise.all([billMatchView({ status, kind, above }), kantaLegacyDocs()]);
   const show = get('show') ?? null;
   // Tile filters on the bill list (Puja 06-12-2026 tile rule): open = not matched and no action yet; legacy = legacy-receipt state.
   const open = get('open') === '1';
@@ -71,7 +73,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <AForm op="bill.legacyRun" back={BACK} canEdit={edit} className="inline">
           <Submit>Re-run legacy match (all bills)</Submit>
         </AForm>
-        <span>Bills with no app challan: receipts of the same party {v.windowDays} days before the bill, weight within {v.tol.qtyPct} % – one fit links by itself (Auto - legacy match), the rest go to Fix. Sources: App → Gate sheet (AD Report) → Server 242 → Tally.</span>
+        <span>Bills with no app challan: receipts of the same party {v.windowDays} days before the bill, weight within {v.tol.qtyPct} % – one fit links by itself (Auto - legacy match), the rest go to Fix. Sources: Kanta slip → App → Gate sheet (AD Report) → Server 242 → Tally.</span>
         {v.notLoaded.length > 0 && <span className="text-amber-700">Not loaded: {v.notLoaded.join('; ')}.</span>}
       </div>
       {show === 'rates' && (
@@ -182,6 +184,30 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           ))}
         </Tbl>
       </Section>
+      {kanta.length > 0 && (
+        <Section title={`Kanta weight vs document (${kanta.length})`}>
+          <Tbl head={['Date', 'Movement', 'Party', 'Challan / bill / invoice', 'Document kg', 'Kanta kg', 'Document − kanta', 'Kanta slips', 'Vehicle']} empty={false}>
+            {kanta.map((d) => {
+              const diff = d.docKg === null ? null : Math.round((d.docKg - d.kg) * 100) / 100;
+              const over = diff !== null && diff > (d.kg * v.tol.qtyPct) / 100;
+              return (
+                <tr key={d.id} className={over ? 'bg-rose-50' : ''}>
+                  <Td>{d.docDate}</Td>
+                  <Td>{KANTA_FLOW_LABEL[d.flow]}</Td>
+                  <Td>{d.party}</Td>
+                  <Td>{d.docNo}</Td>
+                  <Td r>{rs(d.docKg)}</Td>
+                  <Td r>{rs(d.kg)}</Td>
+                  <Td r>{rs(diff)}</Td>
+                  <Td>{d.slips.join(', ')}</Td>
+                  <Td>{d.vehicles.join(', ') || '–'}</Td>
+                </tr>
+              );
+            })}
+          </Tbl>
+          <div className="mt-1 text-[11px] text-slate-500">Red = document more than {v.tol.qtyPct} % above the weighbridge. A slip shared by several documents is split on the document kg.</div>
+        </Section>
+      )}
     </div>
   );
 }

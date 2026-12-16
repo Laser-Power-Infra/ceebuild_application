@@ -4,8 +4,11 @@ import { prisma } from '@/lib/prisma';
 import { sameParty } from '@/lib/stores/tallyIncoming';
 import type { Move } from '@/lib/accounts/jwLegacyMatch';
 import { dedupeMoves } from '@/lib/accounts/jwLegacyMatch';
+import { kantaDocs, kantaMoves } from '@/lib/accounts/kantaLegacy';
+import { kantaLegacyLines } from './kantaLegacy';
 
 // Movements behind the Job-work Bill Check from every record (Puja 06-12-2026), in priority order:
+//   KANTA weighbridge slips of old movements (kanta_legacy_lines, Puja 16-12-2026) – the actual weight
 //   APP   galv_challans (OUT black / IN galvanised) + outside job-work challans
 //   GATE  AD Report Ceebuild gate sheet (lg_s6_movement: OUT = sent to the galvaniser / job worker, IN-OUT = back)
 //   SERVER server 242 job-work challans (to Jul 2025) – jw_legacy_moves source SERVER (Maintenance job JW_LEGACY)
@@ -26,7 +29,7 @@ export interface MoveSet {
 }
 
 export async function loadJwMoves(): Promise<MoveSet> {
-  const [parties, galv, outside, gate, tjm, tdn, fileMoves] = await Promise.all([
+  const [parties, galv, outside, gate, tjm, tdn, fileMoves, kanta] = await Promise.all([
     prisma.partyMaster.findMany({ select: { id: true, name: true } }),
     safe(prisma.$queryRaw<{ id: number; challan_no: string; direction: string; challan_date: Date; black: number | null; galv: number | null; vendor_id: number | null }[]>(sql`
       SELECT id, challan_no, direction, challan_date, black_wt_kg::float AS black, galv_wt_kg::float AS galv, vendor_id FROM galv_challans`)),
@@ -48,9 +51,10 @@ export async function loadJwMoves(): Promise<MoveSet> {
       FROM tl_delivery_note`)),
     safe(prisma.$queryRaw<{ id: number; source: string; direction: string; move_date: Date; challan_no: string | null; party_raw: string | null; party_id: number | null; kind: string | null; kg: number }[]>(sql`
       SELECT id, source, direction, move_date, challan_no, party_raw, party_id, kind, kg::float AS kg FROM jw_legacy_moves`)),
+    kantaLegacyLines(),
   ]);
   const pname = new Map(parties.map((p) => [p.id, p.name]));
-  const moves: Move[] = [];
+  const moves: Move[] = kantaMoves(kantaDocs(kanta));
   for (const g of galv) {
     const out = g.direction === 'OUT';
     const kg = out ? (g.black ?? g.galv) : (g.galv ?? g.black);
@@ -78,7 +82,7 @@ export async function loadJwMoves(): Promise<MoveSet> {
   if (!fileMoves.some((r) => r.source === 'SERVER')) notLoaded.push('Server 242 job-work challans (not loaded)');
   if (!gate.length && !fileMoves.some((r) => r.source === 'GATE')) notLoaded.push('AD Report gate sheet IN-OUT / OUT (not loaded)');
   if (!tjm.length && !tdn.length) notLoaded.push('Tally job-work movements / delivery notes');
-  return { moves: kept, byId: new Map(kept.map((m) => [m.id, m])), notLoaded };
+  return { moves: kept, byId: new Map(moves.map((m) => [m.id, m])), notLoaded };
 }
 
 /** Party test of a move against the bill's party (master id first, else the name). */
