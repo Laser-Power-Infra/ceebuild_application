@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import type { AuthUser } from '@/lib/auth/server';
 import { HubShell } from '@/components/hub/HubShell';
+import { OrderNames } from '@/components/hub/OrderNames';
+import type { OrderNames as Names } from '@/lib/orders/orderNames';
 import type { HubContext } from '@/lib/ui/hubServer';
 import { can } from '@/lib/auth/permissions';
 import { AssistantPanel } from '@/modules/assistant/ui/AssistantPanel';
@@ -9,7 +11,7 @@ import { PageHelp } from '@/components/ui/template/PageHelp';
 import { TemplateContextMenu } from '@/components/ui/template/TemplateContextMenu';
 
 /** Shell for the order-to-execution screens. Viewing is public; edits need sign-in. */
-export function OpsShell({ user, hub, assistant = null, children }: { user: AuthUser | null; hub: HubContext; assistant?: PanelInfo | null; children: ReactNode }) {
+export function OpsShell({ user, hub, assistant = null, orderNames = null, children }: { user: AuthUser | null; hub: HubContext; assistant?: PanelInfo | null; orderNames?: Names | null; children: ReactNode }) {
   return (
     <HubShell user={user ? { name: user.name, role: user.role } : null} role={hub.role} realRole={hub.realRole} screens={hub.screens} lang={hub.lang} empty={hub.empty}>
       {/* Fonts of the Ceebuild UI (App Preview); the page falls back to system fonts if they cannot load. */}
@@ -28,6 +30,8 @@ export function OpsShell({ user, hub, assistant = null, children }: { user: Auth
       <TemplateContextMenu money={can(user?.role ?? 'Guest', 'money.view')} />
       {/* Ask Ceebuild assistant (spec 7D, 02-12-2026): chat button + side panel on every page. */}
       <AssistantPanel info={assistant} />
+      {/* Office logins: project · PO no. where a screen says WO-<id>. */}
+      {orderNames && <OrderNames names={orderNames} />}
     </HubShell>
   );
 }

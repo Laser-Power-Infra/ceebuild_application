@@ -49,7 +49,7 @@ export function EntryLog({ rows, admin, canMap = false, deletable = false }: { r
       <div className="flex flex-wrap items-center gap-1">
         <input type="date" value={f.from} onChange={set('from')} className={fld} title="From" />
         <input type="date" value={f.to} onChange={set('to')} className={fld} title="To" />
-        <select value={f.order} onChange={set('order')} className={fld}><option value="">Order: all</option>{opts('order').map((x) => <option key={x}>{x}</option>)}</select>
+        <select value={f.order} onChange={set('order')} className={fld}><option value="">Order: all</option>{opts('order').map((x) => <option key={x} value={x}>{x}</option>)}</select>
         <select value={f.section} onChange={set('section')} className={fld}><option value="">Section: all</option>{opts('section').map((x) => <option key={x}>{x}</option>)}</select>
         <input value={f.mark} onChange={set('mark')} placeholder="Mark / part code" className={`${fld} w-28`} />
         <select value={f.stage} onChange={set('stage')} className={fld}><option value="">Stage: all</option>{opts('stage').map((x) => <option key={x}>{x}</option>)}</select>

@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Office logins: project name and PO no. in place of WO-<id> (16-12-2026)
+- What: the office could not tell which order "WO-2" is. Every login that is not only Factory / QC now reads "Project · PO no." there (no PO no. = the project; no project = end client / scheme, else the client). Factory / QC logins, print-outs, PDFs and exports keep WO-<id> (rule 241); the names are never sent to a Factory / QC browser. One layer in the shell (`src/components/hub/OrderNames.tsx`), text only – links, filters and data are unchanged.
+- Screens: every screen that says WO-<id> (Stage entry, Orders progress, Daily plan, Stock, RM inward, Quality, Master plan …).
+- Test: tests/orderNames.test.ts; Admin / Office login → project · PO; Factory login or "view as Factory" → WO-<id>; print preview → WO-<id>.
+
 ### Cutting plan made automatically when material comes in; typed cuts on a plan line (16-12-2026, Puja)
 - What: (1) a saved RM inward and a Use / Debit note decision now make the draft cutting cards of that receipt at once (before: only when the rolling plan had a matching row). Draft only – Satya validates and releases; a problem is shown as a note, the receipt is saved anyway. (2) "CUT 3x1476+17x75" in the Remarks of a plan line fixes the cut of every bar of that line.
 - Screens: Stores › RM inward, order page › RM receipt, Flags to Puja › Use / Debit note, Production plan & machines › New plan.
