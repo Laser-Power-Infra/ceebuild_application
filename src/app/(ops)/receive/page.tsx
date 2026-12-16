@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { ToValidateStrip } from '@/modules/drawingValidation/ui/ToValidateStrip';
 import { BomChip } from '@/components/BomChip';
 import { isAdminRole } from '@/lib/auth/session';
@@ -157,7 +158,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
   // Work waiting per stage (user 05-12-2026): pieces ready on released cards + cut stock waiting outside cards; 0 = idle.
   const stageWork = home === 'summary'
-    ? await Promise.all(STAGES.filter((x) => x.ops.length).map(async (x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ready: summary.find((y) => y.key === x.key)?.ready ?? 0, fromStock: (await cutWaiting(x.ops).catch(() => [])).reduce((t, w) => t + w.waiting, 0) })))
+    ? await Promise.all(
+        STAGES.filter((x) => x.ops.length).map(async (x) => {
+          const c = summary.find((y) => y.key === x.key);
+          const cut = await cutWaiting(x.ops).catch(() => []);
+          return {
+            key: x.key,
+            label: tr(lang, x.en, x.hi),
+            ready: c?.ready ?? 0,
+            fromStock: cut.reduce((t, w) => t + w.waiting, 0),
+            kg: (c?.readyKg ?? 0) + cut.reduce((t, w) => t + (w.waitingKg ?? 0), 0),
+            noWt: (c?.noWtPcs ?? 0) + cut.reduce((t, w) => t + (w.waitingKg === null ? w.waiting : 0), 0),
+          };
+        }),
+      )
     : [];
   // User 05-12-2026: "Who entered what" shows each user only their own entries; Admin sees everyone.
   const auditWho = isAdminRole(user?.role) ? (Number(sp.who) || null) : (user?.id ?? -1);
@@ -875,14 +889,21 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         </>
       )}
       {home === 'summary' && stageWork.length > 0 && (
-        <div className="grid" style={{ gridTemplateColumns: `repeat(${stageWork.length},minmax(0,1fr))`, gap: 8, marginBottom: 12 }}>
+        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(132px,1fr))', gap: 8, marginBottom: 12 }}>
           {stageWork.map((w) => {
             const total = w.ready + w.fromStock;
             return (
               <Link key={w.key} href={`/receive?home=production&stage=${w.key}`} className="rounded-xl p-3" style={{ background: total ? '#ecfdf5' : '#fef2f2', border: `1px solid ${total ? '#86efac' : '#fca5a5'}`, textDecoration: 'none' }}>
                 <div style={{ fontWeight: 700, fontSize: 13, color: '#0f172a' }}>{w.label}</div>
                 <div style={{ fontSize: 22, fontWeight: 800, color: total ? '#166534' : '#b91c1c' }}>{total ? `${total.toLocaleString('en-IN')} pcs` : tr(lang, 'No work', 'काम नहीं')}</div>
-                <div className="small muted">{total ? `${w.ready} ${tr(lang, 'on cards', 'कार्ड पर')}${w.fromStock ? ` + ${w.fromStock} ${tr(lang, 'cut stock', 'कटा स्टॉक')}` : ''}` : tr(lang, 'idle – plan work for this stage', 'खाली – काम प्लान करें')}</div>
+                {/* Puja 16-12-2026: tonnage on every stage card; pieces without a known weight are named, never counted as 0. */}
+                {total > 0 && (
+                  <div style={{ fontSize: 14, fontWeight: 700, color: '#166534' }}>
+                    {w.noWt >= total ? tr(lang, 'weight not known', 'वज़न पता नहीं') : `${(w.kg / 1000).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MT`}
+                    {w.noWt > 0 && w.noWt < total && <span className="small muted" style={{ fontWeight: 400 }}> · {w.noWt.toLocaleString('en-IN')} {tr(lang, 'pcs without weight', 'पीस बिना वज़न')}</span>}
+                  </div>
+                )}
+                <div className="small muted">{total ? `${w.ready.toLocaleString('en-IN')} ${tr(lang, 'on cards', 'कार्ड पर')}${w.fromStock ? ` + ${w.fromStock.toLocaleString('en-IN')} ${tr(lang, 'cut stock', 'कटा स्टॉक')}` : ''}` : tr(lang, 'idle – plan work for this stage', 'खाली – काम प्लान करें')}</div>
               </Link>
             );
           })}
@@ -894,6 +915,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         const asOn = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10).split('-').reverse().join('-');
         const total = progress.reduce((t, o) => t + o.bomKg, 0);
         const mtf = (kg: number) => (kg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 });
+        // Puja 16-12-2026: party name (with its state / project) in place of the WO no.; the WO no. is added only when a party
+        // has more than one order in hand. A factory / QC login keeps the WO no. (rule 241: no client names on the floor).
+        const partyCount = new Map<string, number>();
+        for (const o of progress) if (o.client) partyCount.set(o.client, (partyCount.get(o.client) ?? 0) + 1); // party-ok: shown to office logins only
+        const orderName = (o: (typeof progress)[number]) =>
+          !showOrderNo || !o.client ? worksOrderNo(o.orderId) : (partyCount.get(o.client) ?? 0) > 1 ? `${o.client} · ${worksOrderNo(o.orderId)}` : o.client; // party-ok: factory / QC logins get the WO no.
         const COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#64748b'];
         const pie = (items: { label: string; kg: number; href?: string | null }[], othersLabel: string) => {
           const sorted = items.filter((x) => x.kg > 0).sort((a, b) => b.kg - a.kg);
@@ -912,16 +939,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           });
           return (
             <div className="flex flex-wrap items-center gap-4">
-              <svg width="180" height="180" viewBox="0 0 200 200" role="img">
+              <svg width="180" height="180" viewBox="0 0 200 200" role="img" style={{ flex: 'none' }}>
                 {arcs.map((x) => <path key={x.label} d={x.d} fill={x.color} stroke="#fff" strokeWidth="1"><title>{`${x.label}: ${x.pct}%`}</title></path>)}
               </svg>
-              <div className="grid" style={{ gap: 3 }}>
+              <div className="grid" style={{ gap: 3, minWidth: 0, flex: '1 1 180px' }}>
                 {arcs.map((x) => (
-                  <div key={x.label} className="flex items-center gap-2 text-sm">
-                    <span style={{ width: 12, height: 12, background: x.color, borderRadius: 2, display: 'inline-block' }} />
-                    {mgmt && x.href ? <Link className="lnk" href={x.href}>{x.label}</Link> : <span>{x.label}</span>}
-                    <b>{x.pct}%</b>
-                    <span className="small muted">{mtf(x.kg)} MT</span>
+                  <div key={x.label} className="flex items-start gap-2 text-sm">
+                    <span style={{ width: 12, height: 12, background: x.color, borderRadius: 2, flex: 'none', marginTop: 4 }} />
+                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{mgmt && x.href ? <Link className="lnk" href={x.href}>{x.label}</Link> : x.label}</span>
+                    <b style={{ whiteSpace: 'nowrap' }}>{x.pct}%</b>
+                    <span className="small muted" style={{ whiteSpace: 'nowrap' }}>{mtf(x.kg)} MT</span>
                   </div>
                 ))}
               </div>
@@ -952,7 +979,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           }
           return { label, done, base, stockKg: Math.min(stockKg, Math.max(0, base - done)), needed, pendingLimits };
         });
-        const W = (v: number) => (fabTotal ? (380 * v) / fabTotal : 0);
+        const W = (v: number) => (fabTotal ? Math.min(100, (100 * v) / fabTotal) : 0); // % of the bar
         const undefinedKg = progress.reduce((t, o) => t + o.routingUndefinedKg, 0);
         const sb = sp.sb && labels.includes(sp.sb) ? sp.sb : null;
         const breakup = sb
@@ -971,34 +998,33 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             {/* User 05-12-2026: the three charts side by side in one row. */}
             <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(340px,1fr))', gap: 12, marginBottom: 12 }}>
               <Card title={`${tr(lang, 'Share by order', 'ऑर्डर वार हिस्सा')} · ${mtf(total)} MT · ${asOn}`} icon="order">
-                {pie(progress.map((o) => ({ label: worksOrderNo(o.orderId), kg: o.bomKg, href: factoryOrderHref(o.orderId) })), tr(lang, 'Others', 'अन्य'))}
+                {pie(progress.map((o) => ({ label: orderName(o), kg: o.bomKg, href: factoryOrderHref(o.orderId) })), tr(lang, 'Others', 'अन्य'))}
               </Card>
               <Card title={tr(lang, 'Share by section', 'सेक्शन वार हिस्सा')} icon="stock">
                 {secShare.length ? pie(secShare.map((x) => ({ label: x.section, kg: x.kg })), tr(lang, 'Other sections', 'अन्य सेक्शन')) : <span className="small muted">–</span>}
               </Card>
               <Card title={`${tr(lang, 'Unexecuted as on', 'बाकी काम')} ${asOn}: ${mtf(fabTotal)} MT (${tr(lang, 'ordered', 'ऑर्डर')} ${mtf(orderedTotal)} MT · ${tr(lang, 'dispatched', 'डिस्पैच')} ${mtf(dispTotal)} MT)`} icon="plan">
-                <svg width="100%" height={bars.length * 24 + 34} viewBox={`0 0 600 ${bars.length * 24 + 34}`} role="img" aria-label="Tonnage reached per stage against the total fabricated BOM">
-                  {bars.map((b, n) => {
-                    const y = n * 24 + 2;
+                {/* Rows, not one drawing: the name and the figures keep their own column and wrap, nothing is drawn over or cut off. */}
+                <div role="img" aria-label="Tonnage reached per stage against the unexecuted balance" style={{ display: 'grid', gridTemplateColumns: 'minmax(84px,max-content) minmax(70px,1fr) minmax(96px,38%)', columnGap: 8, rowGap: 6, alignItems: 'center', fontSize: 12 }}>
+                  {bars.map((b) => {
+                    const href = `/receive?home=summary&sb=${encodeURIComponent(b.label)}#stage-breakup`;
                     return (
-                      <a key={b.label} href={`/receive?home=summary&sb=${encodeURIComponent(b.label)}#stage-breakup`}>
-                        <text x="104" y={y + 13} textAnchor="end" fontSize="11" fill={sb === b.label ? '#0f172a' : '#334155'} fontWeight={sb === b.label ? 700 : 400}>{b.label}</text>
-                        <rect x="110" y={y} width={W(b.needed ? b.base : 0)} height="17" fill="#f59e0b"><title>{`${b.label}: not done ${mtf(Math.max(0, b.base - b.done))} MT`}</title></rect>
-                        {b.needed && <rect x="110" y={y} width={W(b.done)} height="17" fill="#16a34a"><title>{`${b.label}: done ${mtf(b.done)} MT`}</title></rect>}
-                        <text x="496" y={y + 13} fontSize="10" fill="#475569">{b.pendingLimits && !b.needed ? 'Limits pending approval' : b.needed ? `${mtf(b.done)} / ${mtf(b.base)} MT (${b.base ? Math.round((100 * b.done) / b.base) : 0}%)${b.stockKg > 0 ? ` +${mtf(b.stockKg)} stock` : ''}${fabTotal && b.base < fabTotal * 0.995 ? ` · ${Math.round((100 * b.base) / fabTotal)}% of bal.` : ''}` : '–'}</text>
-                      </a>
+                      <Fragment key={b.label}>
+                        <a href={href} style={{ textAlign: 'right', color: sb === b.label ? '#0f172a' : '#334155', fontWeight: sb === b.label ? 700 : 400 }}>{b.label}</a>
+                        <a href={href} aria-label={b.label} title={b.needed ? `${b.label}: done ${mtf(b.done)} MT, not done ${mtf(Math.max(0, b.base - b.done))} MT` : b.label} style={{ display: 'block', height: 17, background: '#f1f5f9' }}>
+                          <span style={{ display: 'block', height: '100%', width: `${W(b.needed ? b.base : 0)}%`, background: '#f59e0b' }}>
+                            {b.needed && <span style={{ display: 'block', height: '100%', width: `${b.base ? Math.min(100, (100 * b.done) / b.base) : 0}%`, background: '#16a34a' }} />}
+                          </span>
+                        </a>
+                        <span style={{ color: '#475569', fontVariantNumeric: 'tabular-nums' }}>{b.pendingLimits && !b.needed ? 'Limits pending approval' : b.needed ? `${mtf(b.done)} / ${mtf(b.base)} MT (${b.base ? Math.round((100 * b.done) / b.base) : 0}%)${b.stockKg > 0 ? ` +${mtf(b.stockKg)} stock` : ''}${fabTotal && b.base < fabTotal * 0.995 ? ` · ${Math.round((100 * b.base) / fabTotal)}% of bal.` : ''}` : '–'}</span>
+                      </Fragment>
                     );
                   })}
                   {/* Tonnage axis (user 05-12-2026): total unexecuted MT across. */}
-                  <line x1="110" x2="490" y1={bars.length * 24 + 4} y2={bars.length * 24 + 4} stroke="#94a3b8" strokeWidth="0.8" />
-                  {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-                    <g key={f}>
-                      <line x1={110 + 380 * f} x2={110 + 380 * f} y1={bars.length * 24 + 2} y2={bars.length * 24 + 8} stroke="#94a3b8" strokeWidth="0.8" />
-                      <text x={110 + 380 * f} y={bars.length * 24 + 20} fontSize="9.5" fill="#64748b" textAnchor="middle">{mtf(fabTotal * f)}</text>
-                    </g>
-                  ))}
-                  <text x="496" y={bars.length * 24 + 20} fontSize="9.5" fill="#64748b">MT</text>
-                </svg>
+                  <span />
+                  <span style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #94a3b8', color: '#64748b', fontSize: 11 }}><span>0</span><span>{mtf(fabTotal / 2)}</span><span>{mtf(fabTotal)}</span></span>
+                  <span style={{ color: '#64748b', fontSize: 11 }}>MT</span>
+                </div>
                 {undefinedKg > 0 && <p className="small" style={{ margin: '4px 0', color: '#64748b' }}>{tr(lang, `Routing not defined: ${mtf(undefinedKg)} MT (production drawings not validated / no production card yet) – not counted in the production stage rows`, `रूटिंग तय नहीं: ${mtf(undefinedKg)} MT`)}</p>}
                 <div className="flex flex-wrap gap-3 small" style={{ marginTop: 4 }}>
                   <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#16a34a', borderRadius: 2 }} /> {tr(lang, 'Done', 'हुआ')}</span>

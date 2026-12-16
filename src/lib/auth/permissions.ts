@@ -13,7 +13,7 @@
  *  - Purchase    the purchaser (05-12-2026): the Purchase section only – indents to order, enquiries to vendors, quotes,
  *                Tally PO no. + PO annexure, alternate sizes, close requests, delivery follow-up; stock and vendors read-only.
  *                No client money, client PO copies, dockets, costing or billing.
- *  - Guest       not signed in. Viewing is public (src/proxy.ts), so a guest sees what a Viewer sees.
+ *  - Guest       not signed in: only the paths in src/lib/auth/publicPaths.ts open (src/proxy.ts).
  *
  * Writes default to Admin + User (write() in src/lib/actionResult.ts): an action opens to Production
  * only when it passes `roles: rolesWith('<capability>')`.

@@ -2,6 +2,15 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Factory summary: overlapping figures, pieces counted twice, party name (16-12-2026, Puja)
+- What: (1) the stage tonnage chart is rows with their own columns – names and figures wrap, no bar runs over the text. (2) A mark's weight = its BOM kg ÷ its BOM pieces: a mark with two cut lengths took one weight for all, so Marking stood above the total balance. (3) "Cut stock" at Holing and at Notching was the same pieces; notching is its own stage and only for marks whose route has it. (4) "Share by order" shows the party name (WO no. added when a party has several orders); factory / QC logins keep the WO no. (5) Every stage card shows the tonnage waiting (piece weight, else section kg/m × length; pieces without a weight are named).
+- Screens: Factory › Summary (/receive?home=summary), Stage entry › Holing / Notching cut-stock list.
+- Test: no stage above the "Unexecuted" total; Holing + Notching cut stock not the same pieces; narrow the window – nothing overlaps.
+
+### Sign-in for every page and file (16-12-2026, Puja "haan, sab par login")
+- What: pages, PDFs, attachments and API reads used to open without a login inside the office network. Now no session = login page (then back to the page asked for); files / API = 401. Still open: login / sign-up, /api/health, n8n (own key), vendor acknowledgement, approval and client-report links (own token) – `src/lib/auth/publicPaths.ts`. Cloudflare users are signed in by themselves as before.
+- Test: tests/publicPaths.test.ts; private window: /orders → login → /orders; /api/quotation/1 → 401; an approval link opens.
+
 ### Home "Production" no longer 0.0 when one piece has no weight (16-12-2026, Puja)
 - What: the day report blanked a machine's whole tonnage when a single card line had no piece weight. Now each piece takes its own weight, else section kg/m × length (`src/lib/production/pieceWeight.ts`); pieces with neither are counted in "Pcs without weight" on the tile's list. Also: the "Window from" date of the Supplied backfill job is read again (wrong date pattern).
 - Test: tests/pieceWeight.test.ts; Home › Production today / this week vs Daily plan › report.

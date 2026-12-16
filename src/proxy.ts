@@ -2,11 +2,13 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 import { can, homeForRole, landingFor, pageInRoleView, pathCapability } from '@/lib/auth/permissions';
 import { pageInRoleMenu } from '@/lib/ui/menuAccess';
+import { isPublicPath } from '@/lib/auth/publicPaths';
 import { hiddenModules, isPathHidden } from '@/lib/moduleVisibility';
 
 /**
- * Gatekeeper for API writes. Viewing is public: every page and every GET works without login.
+ * Gatekeeper. Every page, file and API read needs a sign-in (Puja 16-12-2026); open without one: src/lib/auth/publicPaths.ts.
  *
+ *  - Page without a session   -> /login?next=<page>; API or server action -> 401.
  *  - Writes (POST/PUT/PATCH/DELETE) without a NextAuth session -> 401.
  *  - Cross-origin writes      -> 403 (basic CSRF protection on top of SameSite=Lax).
  *  - Viewer role              -> read-only (no POST/PUT/PATCH/DELETE).
@@ -41,6 +43,14 @@ export async function proxy(req: NextRequest) {
   // secureCookie: false = the plain cookie name set by authOptions.useSecureCookies (LAN http + https).
   const session = await getToken({ req, secret: process.env.AUTH_SECRET, secureCookie: false });
 
+  // Sign-in for everything else (Puja 16-12-2026).
+  if (!session && !isPublicPath(pathname)) {
+    if (pathname.startsWith('/api/') || !SAFE_METHODS.has(method)) return jsonError('Not signed in. Please sign in again.', 401);
+    const login = new URL('/login', req.url);
+    login.searchParams.set('next', pathname + req.nextUrl.search);
+    return NextResponse.redirect(login);
+  }
+
   // App start (App Preview 03-12-2026): a plain "/" (after sign-in) opens the role's home screen in the new UI.
   // "/?tab=…" (dockets, terms, logs, master) stays the dockets dashboard.
   if (pathname === '/' && SAFE_METHODS.has(method) && !req.nextUrl.searchParams.has('tab') && !req.headers.get('next-action')) {
@@ -60,7 +70,7 @@ export async function proxy(req: NextRequest) {
   }
 
   // Role rules for whole pages / API reads (src/lib/auth/permissions.ts), e.g. Production has no quotation,
-  // costing, billing or audit log. Guests are not limited here: viewing is public.
+  // costing, billing or audit log.
   if (session?.role) {
     const cap = pathCapability(pathname, req.nextUrl.searchParams);
     if (cap && !can(session.role, cap)) {
@@ -79,7 +89,7 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  // Public read access: pages and safe methods need no login.
+  // Reads: signed in (or a public path) by now.
   if (!pathname.startsWith('/api/') || SAFE_METHODS.has(method)) return NextResponse.next();
 
   if (!session) return jsonError('Not authenticated', 401);
@@ -109,10 +119,11 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // Everything except Next.js internals and static files in /public.
+  // Everything except Next.js internals and static files in /public; the second entry keeps /api files with an image
+  // name (attachments/<key>.png) under the sign-in too.
   // /api/n8n/* is left out: n8n calls it with its own API key (checked in the route), and its PO
   // payloads (base64 files) are larger than the proxy body limit.
-  matcher: ['/((?!api/n8n/|_next/static|_next/image|favicon\\.ico|icon\\.png|ceebuild-logo\\.png|.*\\.(?:png|jpg|jpeg|gif|svg|ico|webp|woff2?)$).*)'],
+  matcher: ['/((?!api/n8n/|_next/static|_next/image|favicon\\.ico|icon\\.png|ceebuild-logo\\.png|.*\\.(?:png|jpg|jpeg|gif|svg|ico|webp|woff2?)$).*)', '/api/((?!n8n/).*)'],
 };
 
 // LEGACY (custom cookie auth, replaced by NextAuth on 2026-11-17). Kept for reference only; not used.

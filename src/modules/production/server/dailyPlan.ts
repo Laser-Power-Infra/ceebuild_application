@@ -1848,10 +1848,13 @@ export async function recentStageEntries(operations: string[] | null, limit = 50
 /** Operations in progress per stage group: open lines, planned / made / ready pieces, made today. */
 export async function stageSummary(groups: { key: string; label: string; ops: string[] }[]) {
   const today = istToday();
-  const out: { key: string; label: string; openLines: number; planned: number; made: number; ready: number; today: number }[] = [];
+  const out: { key: string; label: string; openLines: number; planned: number; made: number; ready: number; /** Weight of the ready pieces. */ readyKg: number; /** Ready pieces with no known weight (not in readyKg). */ noWtPcs: number; today: number }[] = [];
+  const kgm = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((s) => [s.sectionKey.toUpperCase(), s.kgPerM.toNumber()]));
   for (const g of groups) {
     if (!g.ops.length) continue;
     const ls = await entryLines({ operations: g.ops }).catch(() => [] as EntryLine[]);
+    const waiting = ls.filter((l) => l.ready > 0);
+    const wl = new Map((await prisma.planCardLine.findMany({ where: { id: { in: waiting.map((l) => l.cardLineId) } }, select: { id: true, unitWtKg: true, cutLengthMm: true, card: { select: { sectionKey: true } } } })).map((l) => [l.id, pieceWeightKg(l.unitWtKg?.toNumber() ?? null, kgm.get(l.card.sectionKey.toUpperCase()) ?? null, l.cutLengthMm)]));
     const t = await prisma.cardEntry.aggregate({ where: { operation: { in: g.ops }, enteredAt: { gte: new Date(`${today}T00:00:00+05:30`) } }, _sum: { qtyMade: true } });
     out.push({
       key: g.key,
@@ -1860,6 +1863,8 @@ export async function stageSummary(groups: { key: string; label: string; ops: st
       planned: ls.reduce((a, l) => a + l.plannedPcs, 0),
       made: ls.reduce((a, l) => a + l.made, 0),
       ready: ls.reduce((a, l) => a + l.ready, 0),
+      readyKg: waiting.reduce((a, l) => a + l.ready * (wl.get(l.cardLineId) ?? 0), 0),
+      noWtPcs: waiting.reduce((a, l) => a + (wl.get(l.cardLineId) == null ? l.ready : 0), 0),
       today: t._sum.qtyMade ?? 0,
     });
   }
@@ -1955,13 +1960,27 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
     const boKg = bo.reduce((t, p) => t + wt(p), 0);
     const unitOf = new Map(fab.filter((p) => p.markNo).map((p) => [upper(p.markNo!), Number(p.unitWtKg ?? 0)]));
     const qtyOf = new Map(fab.filter((p) => p.markNo).map((p) => [upper(p.markNo!), Number(p.totalQty ?? 0)]));
+    // Weight of one piece of a mark = its BOM kg ÷ its BOM pieces (16-12-2026: a mark with two cut lengths took the long
+    // piece's weight for all its pieces – Marking showed 445 MT of 413). A carded mark not on the BOM (removed / bought-out)
+    // is not in the order's fabricated kg, so it weighs nothing here.
+    const markWt = new Map<string, { kg: number; pcs: number }>();
+    for (const p of fab) if (p.markNo) {
+      const k = upper(p.markNo);
+      const x = markWt.get(k) ?? { kg: 0, pcs: 0 };
+      markWt.set(k, { kg: x.kg + wt(p), pcs: x.pcs + Number(p.totalQty ?? 0) });
+    }
+    const wOf = (m: MarkStageRow) => {
+      const x = markWt.get(upper(m.markNo));
+      if (x && x.pcs > 0 && x.kg > 0) return x.kg / x.pcs;
+      return bomFab > 0 ? 0 : (m.unitWtKg ?? 0);
+    };
     const carded = await orderMarkStages(o.id).catch(() => [] as MarkStageRow[]);
     const marks = [...carded, ...(u ? await uncardedMarks(o.id, u.id, fab, new Set(carded.map((m) => upper(m.markNo))), overrides, regRoutes) : [])];
     // Part level: kg reached at each production stage; a stage the part does not need = done for that part.
     const partKg = groups.map(([, ops]) => {
       let done = 0;
       for (const m of marks) {
-        const w = m.unitWtKg ?? unitOf.get(upper(m.markNo)) ?? 0;
+        const w = wOf(m);
         const cells = m.stages.filter((s) => ops.includes(s.op));
         const laterMax = Math.max(0, ...m.stages.filter((s) => STAGE_ORDER.indexOf(s.op as never) > Math.max(...ops.map((x) => STAGE_ORDER.indexOf(x as never)))).map((s) => s.doneNos));
         const own = cells.length ? Math.max(...cells.map((s) => s.doneNos)) : m.stages.length ? Math.max(...m.stages.map((s) => s.doneNos)) : 0; // not needed → as far as the part got
@@ -2014,14 +2033,14 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
     // Production stages: base = unexecuted kg of the parts whose routing needs the stage (parts on cards carry their
     // routing); parts without a routing are reported apart. Dispatched share is taken off pro rata.
     const ratio = fabKg > 0 ? unexec / fabKg : 0;
-    const routedKg = marks.reduce((t, m) => t + m.required * (m.unitWtKg ?? unitOf.get(upper(m.markNo)) ?? 0), 0);
+    const routedKg = marks.reduce((t, m) => t + m.required * wOf(m), 0);
     const routingUndefinedKg = Math.max(0, fabKg - routedKg) * ratio;
     const prodCells = groups.map(([label, ops], n) => {
       let base = 0;
       let reached = 0;
       for (const m of marks) {
         if (!m.stages.some((s) => ops.includes(s.op))) continue;
-        const w = m.unitWtKg ?? unitOf.get(upper(m.markNo)) ?? 0;
+        const w = wOf(m);
         const laterMax = Math.max(0, ...m.stages.filter((s) => STAGE_ORDER.indexOf(s.op as never) > Math.max(...ops.map((x) => STAGE_ORDER.indexOf(x as never)))).map((s) => s.doneNos));
         const own = Math.max(...m.stages.filter((s) => ops.includes(s.op)).map((s) => s.doneNos));
         base += m.required * w;
@@ -2259,7 +2278,7 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
   return { machines, cards: sortStageRows(cards) };
 }
 
-export interface CutWaitingRow { orderId: number; poNumber: string; markNo: string; sectionKey: string | null; section: string; lengthMm: number | null; cutPcs: number; doneHere: number; waiting: number; routeKnown: boolean; markPriority?: number | null; priorityWhy?: string }
+export interface CutWaitingRow { orderId: number; poNumber: string; markNo: string; sectionKey: string | null; section: string; lengthMm: number | null; cutPcs: number; doneHere: number; waiting: number; /** Weight of the waiting pieces (section kg/m × length), null = not known. */ waitingKg: number | null; routeKnown: boolean; markPriority?: number | null; priorityWhy?: string }
 
 /**
  * Cut pieces (assigned to an order) waiting for this stage that are NOT on a production card line (old stock / catch-up /
@@ -2286,7 +2305,7 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
       FROM production_entry WHERE map_status = 'MANUAL' AND order_id IS NOT NULL AND manual_mark_no IS NOT NULL GROUP BY 1, 2, 3`),
   ]);
   // Stage groups in shop order (user 05-12-2026: pieces move on their own to the NEXT stage they need).
-  const GROUPS: string[][] = [['CROPPING', 'SHEARING'], ['PUNCHING', 'DRILLING', 'NOTCHING'], ['NUMBERING'], ['BENDING'], ['WELDING']]; // marking before bending (15-12-2026)
+  const GROUPS: string[][] = [['CROPPING', 'SHEARING'], ['PUNCHING', 'DRILLING'], ['NOTCHING'], ['NUMBERING'], ['BENDING'], ['WELDING']]; // marking before bending (15-12-2026); notching apart (16-12-2026: the same pieces stood at Holing and at Notching)
   const withMachine = new Set(machines.map((m) => m.operation));
   const here = GROUPS.findIndex((g) => g.some((o) => operations.includes(o)));
   if (here <= 0) return [];
@@ -2324,14 +2343,14 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
   // Rule 227: backfilled (already inspected) pieces count as done at every later stage – never "waiting".
   for (const e of by.values()) e.done = liftBackfilled(e.done, e.bfAt, e.bf);
   const keys = [...new Set([...by.values()].map((v) => v.sectionKey).filter((x): x is string => !!x))];
-  const sm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true } })).map((x) => [x.sectionKey, x.label]));
+  const sm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true, kgPerM: true } })).map((x) => [x.sectionKey, x]));
   const out: CutWaitingRow[] = [];
   for (const [k, v] of by) {
     const [oid, mark] = k.split('|');
     const route = R.get(k);
     const known = !!route?.size;
-    // The stages this mark goes through: its card route, else every stage that has a working machine.
-    const needs = (g: number) => g === 0 || (known ? GROUPS[g].some((o) => route!.has(o)) : GROUPS[g].some((o) => withMachine.has(o)));
+    // The stages this mark goes through: its card route, else every stage that has a working machine (notching only when the route says so).
+    const needs = (g: number) => g === 0 || (known ? GROUPS[g].some((o) => route!.has(o)) : !GROUPS[g].includes('NOTCHING') && GROUPS[g].some((o) => withMachine.has(o)));
     if (!needs(here)) continue;
     // Previous stage it needs = where its pieces come from.
     let prev = here - 1;
@@ -2340,7 +2359,8 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
     const fromPrev = prev === 0 ? outside : Math.min(outside, v.done[prev]);
     const waiting = Math.max(0, fromPrev - v.done[here]);
     if (waiting <= 0) continue;
-    out.push({ orderId: Number(oid), poNumber: O.get(Number(oid)) ?? '', markNo: mark, sectionKey: v.sectionKey, section: v.sectionKey ? (sm.get(v.sectionKey) ?? v.sectionKey) : '–', lengthMm: v.lengthMm, cutPcs: v.done[0], doneHere: v.done[here], waiting, routeKnown: known });
+    const wt = pieceWeightKg(null, (v.sectionKey ? sm.get(v.sectionKey)?.kgPerM.toNumber() : null) ?? null, v.lengthMm);
+    out.push({ orderId: Number(oid), poNumber: O.get(Number(oid)) ?? '', markNo: mark, sectionKey: v.sectionKey, section: v.sectionKey ? (sm.get(v.sectionKey)?.label ?? v.sectionKey) : '–', lengthMm: v.lengthMm, cutPcs: v.done[0], doneHere: v.done[here], waiting, waitingKg: wt === null ? null : wt * waiting, routeKnown: known });
   }
   out.sort((a, b) => a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
   // Stage priority (backlog 3.9): P1 marks first, then the order priority (Admin's, else the forecast), with a "P1" badge.
