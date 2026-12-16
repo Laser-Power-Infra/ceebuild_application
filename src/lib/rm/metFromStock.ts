@@ -59,6 +59,11 @@ export function upclEarmark(text: string | null | undefined): string | null {
 /** Galvanised made part ([GALVANISED]): assigned by the rule like other ready stock (rule 255, Puja 16-12-2026); only a piece shorter than the BOM goes to Puja. */
 export const isGalvanisedText = (text: string | null | undefined) => String(text ?? '').toUpperCase().includes('[GALVANISED]');
 
+/** Pieces that may be entered twice, held for one order until the yard count (CUT_PIECE_HOLD_1612, Puja 16-12-2026). */
+const RECHECK_TAG = '[RECHECK]';
+export const isRecheckHeld = (note: string | null | undefined, countPending = true) => countPending && String(note ?? '').includes(RECHECK_TAG);
+export const recheckNote = (po: string, before: string | null | undefined) => `${RECHECK_TAG} [KEEP FOR ${po}] held until the yard count (may be entered twice)${before ? ` · ${before}` : ''}`.slice(0, 1000);
+
 // ------------------------------------------------------------------ decision
 
 export const sourceKey = (kind: string, id: number) => `${kind === 'CUT_PIECE' ? 'C' : 'S'}|${id}`;

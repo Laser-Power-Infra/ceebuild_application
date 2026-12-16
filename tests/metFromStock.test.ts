@@ -1,3 +1,4 @@
+import { isRecheckHeld, recheckNote } from '../src/lib/rm/metFromStock';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -191,4 +192,12 @@ test('plan marker: one draft plan per order', () => {
   assert.equal(parseMfsMarker('Met from stock – PO OZ26D08-001 (rule 237) [MFS o=29]'), 29);
   assert.equal(parseMfsMarker('From received material [RCPT v=0 f=2026-12-10 t=2026-12-11]'), null);
   assert.equal(parseMfsMarker(null), null);
+});
+
+test('recheck hold: kept for its order until the yard count, free for it afterwards', () => {
+  const n = recheckNote('NC26Y-00016', 'added 16-12');
+  assert.match(n, /\[KEEP FOR NC26Y-00016\]/);
+  assert.equal(isRecheckHeld(n, true), true);
+  assert.equal(isRecheckHeld(n, false), false);
+  assert.equal(isRecheckHeld('added 16-12', true), false);
 });

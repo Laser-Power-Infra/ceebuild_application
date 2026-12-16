@@ -2,6 +2,7 @@ import 'server-only';
 import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { getPlanSettings } from '@/modules/settings/server';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { archiveFile, s3Configured } from '@/lib/s3';
@@ -980,7 +981,8 @@ async function orderWithSection(sectionKey: string): Promise<number | null> {
   const r = await prisma.$queryRaw<{ id: number }[]>(Prisma.sql`SELECT o.id FROM orders o
     WHERE o.cancel_status IS NULL AND EXISTS (SELECT 1 FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id)
       AND p.section_key = ${sectionKey} AND NOT p.scope_removed AND NOT p.client_supply)
-    ORDER BY o.id DESC LIMIT 1`);
+    ORDER BY ((SELECT u.status FROM bom_uploads u WHERE u.order_id = o.id ORDER BY u.id DESC LIMIT 1) = 'CORRECT') DESC,
+      (SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id) AND p.section_key = ${sectionKey} AND NOT p.scope_removed) DESC NULLS LAST, o.id DESC LIMIT 1`);
   return r[0]?.id ?? null;
 }
 
@@ -1041,10 +1043,19 @@ async function saveManualRows(input: { vendorId: number; sectionKey: string; ord
   let n = 0;
   for (const [sec, rs] of bySec) {
     const inBom = input.orderId ? await prisma.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT count(*)::int n FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${input.orderId}) AND p.section_key = ${sec} AND NOT p.scope_removed`) : [{ n: 0 }];
-    const orderId = input.orderId && inBom[0].n > 0 ? input.orderId : await orderWithSection(sec);
+    // No works order picked (Puja 16-12-2026): the issued indent whose open lines have these lengths decides, then a live
+    // order with the section in its BOM (✓ Correct BOM first) – never just the newest order.
+    const [{ pickReceiptOrder }, { openIndentLines }, { supplyStepMm }] = await Promise.all([import('@/lib/rm/receiptOrderPick'), import('@/modules/rm/server/openIndentLines'), import('@/modules/rm/server/receiptWeight')]);
+    const openLines = await openIndentLines([sec]);
+    const own = input.orderId && inBom[0].n > 0 ? input.orderId : null;
+    const pick = pickReceiptOrder(rs.map((x) => ({ sectionKey: sec, lengthMm: x.lengthMm, pcs: x.pcs })), own ? openLines.filter((l) => l.orderId === own) : openLines, (await getPlanSettings()).tolPlusMm, await supplyStepMm().catch(() => 0));
+    const orderId = own ?? pick?.orderId ?? (await orderWithSection(sec));
+    const lineOf = (k: number) => pick?.lines[k] ?? null;
+    const indentIds = [...new Set(rs.map((_, k) => lineOf(k)?.indentId).filter((x): x is number => !!x))];
+    const onIndent = indentIds.length === 1;
     if (!orderId) throw new UserError(`No live order has ${sec} in its BOM – pick the works order (WO) the material is for.`);
     n++;
-    const r = await addReceipt(orderId, { receiptNo: n === 1 ? input.receiptNo : `${input.receiptNo}-${n}`, indentId: null, vendorId: input.vendorId, date: input.date, vehicleNo: input.vehicleNo, invoiceNo: input.invoiceNo, remarks: `${input.remarks} · Manual entry (no PO line)`.slice(0, 1000), lots: rs.map((x) => ({ section: sec, orderedLengthMm: x.lengthMm, measuredLengthMm: x.lengthMm, nos: x.pcs, wtKg: x.actualKg ?? null })) }, user, { partDrawings: false });
+    const r = await addReceipt(orderId, { receiptNo: n === 1 ? input.receiptNo : `${input.receiptNo}-${n}`, indentId: onIndent ? indentIds[0] : null, vendorId: input.vendorId, date: input.date, vehicleNo: input.vehicleNo, invoiceNo: input.invoiceNo, remarks: `${input.remarks} · Manual entry (${onIndent ? 'matched to the indent by length' : 'no PO line'})`.slice(0, 1000), lots: rs.map((x, k) => ({ section: sec, orderedLengthMm: (onIndent ? lineOf(k)?.lengthMm : null) ?? x.lengthMm, measuredLengthMm: x.lengthMm, nos: x.pcs, wtKg: x.actualKg ?? null, indentLineId: onIndent ? (lineOf(k)?.lineId ?? null) : null })) }, user, { partDrawings: false });
     const notes: string[] = r.warning ? [r.warning] : [];
     try {
       await generateProductionPlan(orderId, user, 'INCREMENTAL');

@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### RM inward picks the order by the indent line length; receipt move; recheck hold of cut pieces (16-12-2026, Puja, rule 256)
+- What: (1) RM inward books bars on the order whose open issued indent line fits the received length. (2) Maintenance RECEIPT_MOVE_1612 moves a receipt booked on the wrong order (546 bars of 15-12 -> IND-2-4) and makes the draft cutting cards. (3) Maintenance CUT_PIECE_HOLD_1612 puts cut pieces that may be entered twice on the count list and holds them for one order until counted.
+- Screens: Stores › RM inward, Admin › Maintenance, Stock count.
+- Test: tests/receiptOrderPick.test.ts, tests/metFromStock.test.ts; dry run both jobs before apply.
+
 ### Ready unassigned stock assigned by the rule, with a check WhatsApp (16-12-2026, Puja, rule 255)
 - What: galvanised made parts / cut pieces in free stock no longer wait for Puja's approval (a piece shorter than the BOM, earmarked or kept stock still does). One check message per assignment is queued in the WhatsApp outbox (Mon–Sat 9 am – 7 pm) to setting STOCK_CHECK_MOBILE, else Puja's notice mobile. Migration 20261224100000_stock_check_mobile seeds the setting.
 - Screens: RM indent issue (met from stock), Admin › Maintenance ABS_PARTS_REUSE, Planning settings.
