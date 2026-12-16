@@ -6,7 +6,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { archiveFile } from '@/lib/s3';
 import { autoMapHeaders, findHeaderRow, parsePieces, sectionKeyWithMaster, sectionMasterIndex, toNum, PIECE_FIELDS, type ColumnMap } from '@/lib/bom/parse';
-import { checkPieces, type SectionStd } from '@/lib/bom/checks';
+import { checkPieces, isNotFabricated, type SectionStd } from '@/lib/bom/checks';
 import { readWorkbook, sheetCells } from './workbook';
 import { saleItemOfRaw, tagSalePieces } from '@/lib/bom/saleItems';
 import { afterOrderBomSaved, loadSaleItemRules } from './saleItems';
@@ -335,11 +335,14 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser,
 
     // Fresh flags under the lock (the section master may have changed since the last re-check).
     await recheckUpload(tx, uploadId);
-    const [{ flagged, blank, nolen }] = await tx.$queryRaw<{ flagged: number; blank: number; nolen: number }[]>(sql`SELECT
+    const [{ flagged, blank }] = await tx.$queryRaw<{ flagged: number; blank: number }[]>(sql`SELECT
         count(*) FILTER (WHERE flag_mark_length OR flag_blank_qty OR flag_kgm OR flag_fractional_sets OR flag_section)::int AS flagged,
-        count(*) FILTER (WHERE flag_blank_qty)::int AS blank,
-        count(*) FILTER (WHERE section_key IS NOT NULL AND length_mm IS NULL AND NOT client_supply AND coalesce(total_qty, 1) <> 0)::int AS nolen
+        count(*) FILTER (WHERE flag_blank_qty)::int AS blank
       FROM bom_pieces WHERE upload_id = ${uploadId} AND NOT scope_removed`); // rule 228: a removed row is not checked
+    // Cut length: steel rows only – a bought-out (PG clamp, bolt kit) has none (16-12-2026, NC26Y-00016).
+    const noLen = await tx.$queryRaw<{ raw: unknown }[]>(sql`SELECT raw FROM bom_pieces WHERE upload_id = ${uploadId} AND NOT scope_removed
+        AND section_key IS NOT NULL AND length_mm IS NULL AND NOT client_supply AND coalesce(total_qty, 1) <> 0`);
+    const nolen = noLen.filter((r) => !isNotFabricated(r.raw)).length;
     const overrideNote = note.trim().slice(0, 1000);
     // Order BOM checks C2 / C4 / C6 / C7 / C8 / C11 (Puja 13-12-2026): a failed check counts like an open row (Admin
     // override with a note); the hard ones (section missing, quantity blank) are already refused by the flags above.

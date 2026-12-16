@@ -13,7 +13,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Test: tests/waitingOffCard.test.ts; WO-29 › Galvanising out lists M1 165, M2 66, B2 92, B3 27.
 
 ### BOM confirm asks the Admin note when an order check fails; bought-outs no section fault; stock asked for another order is not planned (16-12-2026, Puja)
-- What: (1) "✓ Correct BOM" said "No issues left" and then refused without a place for the note when only an order check (C2, C6 …) failed – the window now names the failed checks, asks the Admin note and shows the server's message. (2) C6 / C11 leave out bought-out rows (GI pipe, PG clamp, bolt kit). (3) Bars asked by a pending stock allocation are no longer counted as free for another order's indent (NC26Y-00016 took 5 angle bars asked for WO-2).
+- What: (1) "✓ Correct BOM" said "No issues left" and then refused without a place for the note when only an order check (C2, C6 …) failed – the window now names the failed checks, asks the Admin note and shows the server's message. (2) C6 / C11 leave out bought-out rows (GI pipe, PG clamp, bolt kit), and the "no cut length" stop counts steel rows only. (3) Bars asked by a pending stock allocation are no longer counted as free for another order's indent (NC26Y-00016 took 5 angle bars asked for WO-2).
 - Screens: order page › BOM, order page › RM indent.
 - Test: tests/orderChecks.test.ts, tests/pendingHold.test.ts; NC26Y-00016 › ✓ Correct BOM shows C2 and the note box; its indent leaves the 6 m Angle 50x50x6 asked for WO-2.
 
