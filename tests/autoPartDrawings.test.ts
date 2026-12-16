@@ -74,12 +74,13 @@ test('trigger: BOM confirmed (✓ Correct) runs; a reopened (draft) BOM does not
 const mf = (p: Partial<MarkFacts> = {}): MarkFacts => ({ mark: 'L1', section: 'ISA 65x65x6', lengthMm: 3000, member: 'Leg', item: 'DP structure', boughtOut: false, hasPartDrawing: false, holesCaptured: false, gate: null, ...p });
 
 test('marks: same rules as PART_DRAWINGS_1012; standard holes are never assumed on the automatic path', () => {
+  // Holes / bends / welds not captured = on hold (cannot), so the drawable marks carry holesCaptured.
   const p = planAutoMarks([
-    mf({ mark: 'L1' }),
+    mf({ mark: 'L1', holesCaptured: true }),
     mf({ mark: 'L2', hasPartDrawing: true }),
     mf({ mark: 'BR1', member: 'Bracing', section: 'ISA 50x50x6', lengthMm: 1200 }),
     mf({ mark: 'X1', lengthMm: null }),
-    mf({ mark: 'W1', gate: 'waits – assembly drawing CB/CEE-000531/AD-4P R0 not yet approved by the client' }),
+    mf({ mark: 'W1', holesCaptured: true, gate: 'waits – assembly drawing CB/CEE-000531/AD-4P R0 not yet approved by the client' }),
     mf({ mark: 'BO-1', boughtOut: true }),
   ]);
   assert.deepEqual(p.generate, ['L1']);
@@ -94,7 +95,7 @@ test('marks: same rules as PART_DRAWINGS_1012; standard holes are never assumed 
 });
 
 test('idempotent: a second run makes nothing, writes nothing and keeps the one task', () => {
-  const marks = [mf({ mark: 'L1' }), mf({ mark: 'L2' }), mf({ mark: 'X1', lengthMm: null })];
+  const marks = [mf({ mark: 'L1', holesCaptured: true }), mf({ mark: 'L2', holesCaptured: true }), mf({ mark: 'X1', lengthMm: null })];
   // Run 1: two drawings made, one task for Satya.
   const run1 = planAutoMarks(marks);
   assert.deepEqual(run1.generate, ['L1', 'L2']);

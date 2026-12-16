@@ -74,7 +74,7 @@ test('moved items: Admin / Management see them, everyone finds them by search, p
 });
 
 test('stage entry: picker over every stage, old stage keys open the same screen', () => {
-  assert.deepEqual(LOT_STAGES.map((s) => s.key), ['cut', 'hole', 'notch', 'bend', 'weld', 'anneal', 'mark']);
+  assert.deepEqual(LOT_STAGES.map((s) => s.key), ['cut', 'hole', 'notch', 'mark', 'bend', 'weld', 'anneal']);
   // Fix 23: Notching in the picker, one name "Marking / numbering" everywhere.
   assert.deepEqual(pickStage('notch').ops, ['NOTCHING']);
   assert.equal(pickStage('mark').en, 'Marking / numbering');
