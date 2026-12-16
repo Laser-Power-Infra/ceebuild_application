@@ -79,14 +79,16 @@ test('stock no longer free as the draft counted → GONE (nothing moves, generat
   assert.equal(decideMetFromStock([cp], facts({ freeNow: new Map([[sourceKey('CUT_PIECE', 45), 3]]) }))[0].verdict, 'GONE');
 });
 
-test('UPCL-earmarked / kept stock, galvanised part → Puja decides', () => {
+test('UPCL-earmarked / kept stock, short galvanised part → Puja decides; a full-length galvanised part is assigned (rule 255)', () => {
   const k = sourceKey('FREE_BAR', 12);
   const up = decideMetFromStock([line()], facts({ earmark: new Map([[k, 'UPCL-earmarked stock (NC26Y00008)']]) }))[0];
   assert.equal(up.verdict, 'PUJA');
   assert.deepEqual(up.reasons, ['UPCL-earmarked stock (NC26Y00008) – Puja decides']);
-  const g = decideMetFromStock([line({ sourceKind: 'CUT_PIECE', sourceId: 45, sourceLengthMm: 1210, leftoverMm: 10 })], facts({ freeNow: new Map([[sourceKey('CUT_PIECE', 45), 9]]), galvanised: new Set([sourceKey('CUT_PIECE', 45)]) }))[0];
-  assert.equal(g.verdict, 'PUJA');
-  assert.match(g.reasons[0], /^Galvanised made part/);
+  const g = decideMetFromStock([line({ sourceKind: 'CUT_PIECE', sourceId: 45, sourceLengthMm: 1460, leftoverMm: 10 })], facts({ freeNow: new Map([[sourceKey('CUT_PIECE', 45), 9]]), galvanised: new Set([sourceKey('CUT_PIECE', 45)]) }))[0];
+  assert.equal(g.verdict, 'AUTO');
+  const s = decideMetFromStock([line({ sourceKind: 'CUT_PIECE', sourceId: 45, sourceLengthMm: line().cutLengthMm - 2, leftoverMm: 0 })], facts({ freeNow: new Map([[sourceKey('CUT_PIECE', 45), 9]]), galvanised: new Set([sourceKey('CUT_PIECE', 45)]) }))[0];
+  assert.equal(s.verdict, 'PUJA');
+  assert.match(s.reasons[0], /^Galvanised made part 2 mm shorter/);
 });
 
 test('not open by the open-qty netting (lines of one BOM piece together) → Puja', () => {

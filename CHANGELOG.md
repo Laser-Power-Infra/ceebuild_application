@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Ready unassigned stock assigned by the rule, with a check WhatsApp (16-12-2026, Puja, rule 255)
+- What: galvanised made parts / cut pieces in free stock no longer wait for Puja's approval (a piece shorter than the BOM, earmarked or kept stock still does). One check message per assignment is queued in the WhatsApp outbox (Mon–Sat 9 am – 7 pm) to setting STOCK_CHECK_MOBILE, else Puja's notice mobile. Migration 20261224100000_stock_check_mobile seeds the setting.
+- Screens: RM indent issue (met from stock), Admin › Maintenance ABS_PARTS_REUSE, Planning settings.
+- Test: tests/metFromStock.test.ts, tests/stockCheckMsg.test.ts.
+
 ### Old-stock pieces: next operation entry possible, finished marks offered for galvanising OUT (16-12-2026, Satya / Puja, rule 254)
 - What: (1) "Cut pieces in stock waiting for this stage (not on a card)" took pieces marked / punched on a production card off the old-stock pieces of the same mark, so they never came up (WO-29 B2 39, B3 39 shown as 12, A1-KIT 49 as 32). Card pieces are now taken off at every stage. (2) Galvanising OUT used the last stage over all cards of a mark; an older draft card with welding held back M1, M2, B2, B3 although they were finished on their own card. Each card now counts its own last stage; an edited route of the mark decides. No data changed.
 - Screens: Factory › Stage entry (every stage after cutting, Ready for galvanising), Galvanising out / in.

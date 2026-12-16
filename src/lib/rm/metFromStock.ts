@@ -56,7 +56,7 @@ export function upclEarmark(text: string | null | undefined): string | null {
   return /UPCL/.test(t) ? 'UPCL-earmarked stock' : null;
 }
 
-/** Galvanised made part ([GALVANISED]): goes to a mark only through an allocation Puja approves (CLAUDE.md, 09-12-2026). */
+/** Galvanised made part ([GALVANISED]): assigned by the rule like other ready stock (rule 255, Puja 16-12-2026); only a piece shorter than the BOM goes to Puja. */
 export const isGalvanisedText = (text: string | null | undefined) => String(text ?? '').toUpperCase().includes('[GALVANISED]');
 
 // ------------------------------------------------------------------ decision
@@ -109,7 +109,7 @@ export function decideMetFromStock<L extends Pick<MatchedAlloc, 'sourceKind' | '
     const reasons: string[] = [];
     const em = f.earmark.get(k);
     if (em) reasons.push(`${em} – Puja decides`);
-    if (f.galvanised.has(k)) reasons.push('Galvanised made part – old mark to new mark only on Puja’s approval');
+    if (f.galvanised.has(k) && l.sourceLengthMm < l.cutLengthMm) reasons.push(`Galvanised made part ${l.cutLengthMm - l.sourceLengthMm} mm shorter than the BOM – QC check, Puja decides`);
     if (!f.order.live) reasons.push('Order not live');
     if (f.order.bomStatus !== 'CORRECT') reasons.push(f.order.bomStatus ? 'BOM not validated (draft)' : 'No BOM');
     if (holds.has(markKey(l.markNo))) reasons.push(`Supply hold on ${l.markNo} – client confirmation awaited`);

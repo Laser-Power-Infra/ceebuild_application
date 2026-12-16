@@ -187,12 +187,43 @@ export async function autoDecideStockAssign(requestId: number, opts: { apply: bo
  * the stock-assign rule and the met-from-stock rule (rule 237, STOCK_ALLOCATION). Never throws (a failure is logged).
  */
 export async function recordAutoReview(requestId: number, targetLabel: string, rule: string): Promise<void> {
+  await queueStockCheck(requestId);
   try {
     const { saveFix } = await import('@/modules/fix/server/records');
     const f = await saveFix({ listKey: STOCK_AUTO_LIST, rowKey: `req:${requestId}`, action: 'LINK', ruleOk: true, ruleNote: REVIEW_NOTE, targetRef: `req:${requestId}`, targetLabel: targetLabel.slice(0, 300), reason: rule.slice(0, 500), owner: 'Puja' }, AUTO_RULE_USER);
     await prisma.$executeRaw`UPDATE fix_records SET ai_applied = true WHERE id = ${f.id}`.catch(() => null);
   } catch (e) {
     await prisma.editLog.create({ data: { tableName: 'approval_requests', recordId: requestId, fieldName: 'auto_review', oldValue: null, newValue: `Review record not saved (${(e as Error).message})`.slice(0, 500), ...auditUser(AUTO_RULE_USER) } }).catch(() => null);
+  }
+}
+
+/**
+ * Check WhatsApp of stock the rule assigned (rule 255, Puja 16-12-2026) – one per request, queued in the outbox (sent by
+ * the wa-outbox job in staff hours). Mobile = STOCK_CHECK_MOBILE, else Puja's notice mobile; none set = NO_NUMBER in the
+ * outbox. Never throws.
+ */
+export async function queueStockCheck(requestId: number): Promise<void> {
+  try {
+    if (await prisma.waOutbox.findFirst({ where: { kind: 'STOCK_CHECK', refTable: 'approval_requests', refId: requestId }, select: { id: true } })) return;
+    const r = await prisma.approvalRequest.findUnique({ where: { id: requestId }, select: { orderId: true, type: true, payload: true } });
+    if (!r?.orderId) return;
+    const { getSatyaSettings } = await import('./settings');
+    const { stockCheckText } = await import('@/lib/rm/stockCheckMsg');
+    const { worksOrderNo } = await import('@/lib/orders/worksOrder');
+    const { isGalvanisedText } = await import('@/lib/rm/metFromStock');
+    const allocs = r.type === 'STOCK_ALLOCATION' ? await prisma.stockAllocation.findMany({ where: { approvalRequestId: requestId }, select: { markNo: true, sectionKey: true, cutLengthMm: true, pcs: true, sourceKind: true, sourceId: true } }) : [];
+    const cutIds = allocs.filter((a) => a.sourceKind === 'CUT_PIECE').map((a) => a.sourceId);
+    const galv = new Set((cutIds.length ? await prisma.cutPieceStock.findMany({ where: { id: { in: cutIds } }, select: { id: true, note: true } }) : []).filter((c) => isGalvanisedText(c.note)).map((c) => c.id));
+    const p = obj(r.payload);
+    const lines = allocs.length
+      ? allocs.map((a) => ({ markNo: a.markNo, section: a.sectionKey, lengthMm: a.cutLengthMm, pcs: a.pcs, galvanised: a.sourceKind === 'CUT_PIECE' && galv.has(a.sourceId) }))
+      : [{ markNo: null, section: String(p.section ?? 'bars'), lengthMm: numOrNull(p.lengthMm), pcs: numOrNull(p.pcs) ?? 0 }];
+    const s = await getSatyaSettings();
+    const to = s.stockCheckMobile || s.pujaMobile || null;
+    const { queueWa } = await import('@/modules/stores/server/common');
+    await queueWa(prisma, { kind: 'STOCK_CHECK', to, toName: s.stockCheckMobile ? 'Stock check' : 'Puja', body: stockCheckText(worksOrderNo(r.orderId), lines, requestId), refTable: 'approval_requests', refId: requestId, autoSend: true, byName: AUTO_RULE_NAME });
+  } catch (e) {
+    console.error('[stock check message]', requestId, (e as Error).message);
   }
 }
 

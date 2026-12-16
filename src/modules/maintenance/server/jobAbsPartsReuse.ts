@@ -353,7 +353,7 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
             type: 'STOCK_ALLOCATION',
             orderId,
             reason: `Galvanised parts from store for ${po} (${ABS_APPROVED}): ${as.map((a) => `${markWithEx(a.newMark, exMarkText(a.takes))}`).join('; ')} = ${pcs} pcs / ${kg} kg (${ABS_WEIGHT_NOTE}).${shortTxt.length ? ` ${shortTxt.join('; ')}.` : ''} On approval they count as cut for these marks; then Admin › Maintenance ${ABS_JOB_TAG} again: cutting jobs / cards and Draft indent reduced, hold point 4.1 released, rework items started.`.slice(0, 1000),
-            payload: { allocationIds: ids, pcs, kg, job: ABS_JOB_TAG, source: ABS_SOURCE, pujaDecides: `Puja decides – galvanised parts reuse (${ABS_APPROVED})`, lines },
+            payload: { allocationIds: ids, pcs, kg, job: ABS_JOB_TAG, source: ABS_SOURCE, ...(shortTxt.length ? { pujaDecides: `Puja decides – ${shortTxt.join('; ')}`.slice(0, 500) } : {}), lines },
           },
           au!,
         );
@@ -375,6 +375,20 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
         });
         await log(prisma, 'rework_items', w.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ itemNo: w.itemNo, kind: 'REASSIGN_MODIFY', po, mark: a.newMark, pieces: a.pcs, request: reqId }));
         applied.push({ Step: '3 Rework / QC item', 'PO no.': po, Mark: markWithEx(a.newMark, exMarkText(a.takes)), Result: `${w.itemNo} OPEN (Factory › Rework) – ${reworkSteps(drawing).join(' → ')}` });
+      }
+      // Rule 255 (Puja 16-12-2026): ready, unassigned, full-length parts are assigned at once by the rule; a check
+      // WhatsApp goes out (recordAutoReview) and "not OK" in her review takes them back. A short piece waits for her.
+      if (!shortTxt.length) {
+        const rule = 'Rule 255: ready unassigned stock, full length, open pieces of the order';
+        try {
+          const { decideApprovalRequest } = await import('@/modules/approvalRequests/server');
+          const { AUTO_RULE_USER, recordAutoReview } = await import('@/modules/satya/server/stockAssignAuto');
+          await decideApprovalRequest(reqId, true, rule, AUTO_RULE_USER);
+          await recordAutoReview(reqId, `${as.map((a) => `${a.newMark} ${a.pcs}`).join(', ')} → ${po}`, rule);
+          applied.push({ Step: '4 Assigned', 'PO no.': po, Mark: as.map((a) => a.newMark).join(', '), Result: `request #${reqId} approved by the rule – check WhatsApp queued` });
+        } catch (e) {
+          applied.push({ Step: '4 Assigned', 'PO no.': po, Mark: '–', Result: `request #${reqId} waits on Approvals: ${(e as Error).message}` });
+        }
       }
     }
   }
