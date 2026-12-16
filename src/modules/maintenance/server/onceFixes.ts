@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { Prisma } from '@prisma/client';
 import { GALV_29, isTheMisbookedOut } from '@/lib/registers/galv29Fix';
+import { A1375, GI_NOTE, rows1375, rowsFor, YARD_1612 } from '@/lib/stores/aanchal1375';
 
 // One-time data corrections run by the app at start (Puja 16-12-2026 "backend se code ke through update karna hai").
 // Each has a name claimed once in app_maintenance_migrations; every step checks the data first, skips when it is already
@@ -27,6 +28,8 @@ export async function runOnceFixes() {
     return out;
   });
   await once('once_20261216_wo29_labour', 'Assam 33 sets (OZ26D08-001): L1 KIT-2 cutting is in-house labour', async () => [await l1Kit2InHouse()]);
+  await once('once_20261216_aanchal_1375', 'Aanchal invoice AIL/P/26-27/1375: receipt and kanta slips entered', async () => [await receipt1375()]);
+  await once('once_20261216_yard_check', 'Old cut pieces: yard check by Satya (STOCK_VERIFICATION.xlsx) put on the stock', yardCheck1612);
 }
 
 const orderOk = async () => {
@@ -123,4 +126,85 @@ async function uniqueIn(): Promise<string> {
   const v = await vendor('UNIQUE GALVANIZING WORKS');
   const { saveGalvEntries } = await import('@/modules/registers/server/galvReady');
   return saveGalvEntries({ direction: 'IN', challanNo: '', date: '2026-12-14', vendorId: v.id, remarks: 'As per Satya 16-12-2026', lines: GALV_29.unique.map((l) => ({ orderId: o.id, ...l })) }, BY);
+}
+
+/** Four rows of invoice 1375 through the normal inward entry (stock, indent balance, draft cards), kanta slips confirmed. */
+async function receipt1375(): Promise<string> {
+  const v = await prisma.partyMaster.findMany({ where: { name: { equals: A1375.vendor, mode: 'insensitive' }, active: true }, select: { id: true } });
+  if (v.length !== 1) throw new Error(`${A1375.vendor} found ${v.length} times`);
+  const had = await prisma.rmReceipt.findFirst({ where: { OR: [{ invoiceNo: { contains: '/1375' } }, { receiptNo: { contains: '/1375' } }] }, select: { receiptNo: true } });
+  if (had) return `receipt ${had.receiptNo} is already there – nothing entered`;
+  const { openPoLines, saveInward } = await import('@/modules/stores/server/inward');
+  const rows = rows1375(await openPoLines(v[0].id));
+  const w = A1375.waiting;
+  const remarks = `Entered for Satya by the system (he typed the kg in MT); e-way bill ${A1375.ewayBill}; invoice date 2026-12-15; invoice file ${A1375.invoiceFile}; kanta net ${A1375.slip.netKg} kg for the whole truck; still to enter: ${w.nos} pcs, invoice length ${w.invoiceMm} mm, ${w.kg} kg – measured length awaited`;
+  const done = await saveInward({ vendorId: v[0].id, date: A1375.date, receiptNo: A1375.invoiceNo, vehicleNo: A1375.vehicleNo, invoiceNo: A1375.invoiceNo, remarks, rows }, BY);
+  let kanta = 'kanta slips linked';
+  try {
+    const { confirmSlip, linkMovement, movementView } = await import('@/modules/factory/server/kantaSlips');
+    const s = A1375.slip;
+    for (const slip of (await movementView(A1375.moveKey)).slips) {
+      const loaded = slip.kind === 'LOADED';
+      await confirmSlip(slip.id, { weightKg: loaded ? s.loadedKg : s.emptyKg, printedNetKg: loaded ? null : s.netKg, slipNo: s.no, vehicleNo: A1375.vehicleNo, slipTime: loaded ? s.loadedAt : s.emptyAt }, BY);
+    }
+    const n = await linkMovement(A1375.moveKey, 'RM_RECEIPT', done.map((d) => d.receiptId), BY);
+    if (!n) kanta = 'kanta slips NOT linked';
+  } catch (e) {
+    kanta = `kanta slips NOT done – ${msg(e)}`;
+  }
+  return `${A1375.invoiceNo}: ${rows.length} rows, ${rows.reduce((t, r) => t + r.nos, 0)} bars received (${done.length} receipt); ${kanta}; ${w.nos} pcs of ${w.invoiceMm} mm wait for the measured length. ${done.map((d) => d.warning).filter(Boolean).join(' ')}`;
+}
+
+/** Satya's yard answers on the stock rows: galvanised with holes = own mark only; black plain = counted; not found = Puja approves. */
+async function yardCheck1612(): Promise<string[]> {
+  const [cut, store] = await Promise.all([
+    prisma.cutPieceStock.findMany({ where: { active: true, pcs: { gt: 0 } } }),
+    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, kind: 'OFFCUT', reservedIndentNo: null } }),
+  ]);
+  const all = [
+    ...cut.map((c) => ({ id: c.id, sectionKey: c.sectionKey, label: c.sectionLabel, lengthMm: c.lengthMm, pcs: c.pcs })),
+    ...store.map((r) => ({ id: -r.id, sectionKey: r.sectionKey, label: r.section, lengthMm: r.lengthMm, pcs: r.qty })), // minus = store row
+  ];
+  const n = { gi: 0, plain: 0, asked: 0 };
+  const skipped: string[] = [];
+  const touched: number[] = [];
+  for (const a of YARD_1612) {
+    const m = rowsFor(a, all);
+    if (m.why) {
+      skipped.push(`${a.family} ${m.why}`);
+      continue;
+    }
+    for (const r of m.rows) {
+      try {
+        if (a.state === 'NOT_FOUND') {
+          const { requestStockScrap } = await import('@/modules/satya/server/scrap');
+          await requestStockScrap({ source: r.id > 0 ? 'CUT_PIECE' : 'STORE_OFFCUT', stockId: Math.abs(r.id), pcs: r.pcs, outReason: 'NOT_FOUND', reason: 'Yard check by Satya 16-12-2026: not available' }, BY);
+          n.asked += r.pcs;
+          continue;
+        }
+        const gi = a.state === 'GI_HOLES';
+        await prisma.$transaction(async (tx) => {
+          let old: unknown;
+          if (r.id > 0) {
+            const c = cut.find((x) => x.id === r.id)!;
+            old = { note: c.note, countPending: c.physicalVerificationPending };
+            const note = gi && !String(c.note ?? '').includes(GI_NOTE) ? `${GI_NOTE}${c.note ? ` | ${c.note}` : ''}`.slice(0, 1000) : c.note;
+            await tx.cutPieceStock.update({ where: { id: r.id }, data: { note, physicalVerificationPending: false, updatedAt: new Date() } });
+          } else {
+            const x = store.find((q) => q.id === -r.id)!;
+            old = { notToCut: x.notToCut };
+            if (gi) await tx.rmStoreStock.update({ where: { id: -r.id }, data: { notToCut: GI_NOTE.slice(0, 200), updatedByName: BY.name } });
+          }
+          await tx.editLog.create({ data: { tableName: r.id > 0 ? 'cut_piece_stock' : 'rm_store_stock', recordId: Math.abs(r.id), fieldName: 'physical count', oldValue: JSON.stringify(old), newValue: `found ${r.pcs}, ${gi ? 'galvanised with holes – not for other parts' : 'black, plain – usable'}`, ...auditUser(BY) } });
+        });
+        touched.push(r.id);
+        if (gi) n.gi += r.pcs;
+        else n.plain += r.pcs;
+      } catch (e) {
+        skipped.push(`${a.family} ${a.lengthMm} mm row ${r.id}: ${msg(e).slice(0, 120)}`);
+      }
+    }
+  }
+  const held = await prisma.stockAllocation.findMany({ where: { sourceKind: 'CUT_PIECE', sourceId: { in: touched.filter((i) => i > 0) }, status: 'PENDING' }, select: { id: true, sourceId: true, bars: true } });
+  return [`galvanised with holes ${n.gi} pcs kept for their own mark`, `black plain ${n.plain} pcs counted, usable`, `not found ${n.asked} pcs sent to Puja for approval`, `waiting allocations on these pieces: ${held.length ? held.map((h) => `#${h.id} (${h.bars} pcs of row ${h.sourceId})`).join(', ') : 'none'}`, `not touched: ${skipped.join('; ') || 'none'}`];
 }

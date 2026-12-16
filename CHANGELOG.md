@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Aanchal invoice 1375 and the yard check of old cut pieces, entered once for Satya (16-12-2026, Puja)
+- What: one-time at app start (onceFixes.ts): receipt AIL/P/26-27/1375 (Angle 50x50x6, 4 measured rows on IND-2-4, 5.74 MT) with both kanta slips (net 7,070 kg); the 5820 mm row waits for its measured length. Yard check: galvanised pieces with holes only for their own mark, black plain counted, not-found pieces to Puja for approval.
+- Screens: RM inward, Stock, Approvals, Change log (once_20261216_…).
+- Test: tests/aanchal1375.test.ts.
+
 ### Kanta weight of old movements against the galvaniser's bill (16-12-2026, Puja)
 - What: weighbridge slips from before the app entries are kept per slip + challan / bill (table kanta_legacy_lines, migration 20261224130000; loaded by Maintenance job KANTA_LEGACY with dry run and Undo). The Job-work Bill Check takes the kanta weight as Received when the slip list has the same galvaniser bill no.; with no qty in the Tally bill the kg of the paper bill is compared. A shared slip is split on the document kg; zinc, purchases and sales are shown but never count as job-work material.
 - Screens: Accounts > Job-work Bill Check (Received, new section "Kanta weight vs document").
