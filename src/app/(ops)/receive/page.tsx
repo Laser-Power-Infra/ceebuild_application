@@ -938,7 +938,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             return { ...x, d, color: COLORS[n % COLORS.length], pct: Math.round(frac * 1000) / 10 };
           });
           return (
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="flex flex-wrap items-start gap-4">
               <svg width="180" height="180" viewBox="0 0 200 200" role="img" style={{ flex: 'none' }}>
                 {arcs.map((x) => <path key={x.label} d={x.d} fill={x.color} stroke="#fff" strokeWidth="1"><title>{`${x.label}: ${x.pct}%`}</title></path>)}
               </svg>
@@ -997,7 +997,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             )}
             {/* User 05-12-2026: the three charts side by side in one row. */}
             <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(340px,1fr))', gap: 12, marginBottom: 12 }}>
-              <Card title={`${tr(lang, 'Share by order', 'ऑर्डर वार हिस्सा')} · ${mtf(total)} MT · ${asOn}`} icon="order">
+              <Card title={`${tr(lang, 'Share by order', 'ऑर्डर वार हिस्सा')} · ${mtf(total)} MT ${tr(lang, 'incl. bought-outs', 'बॉट-आउट सहित')} · ${asOn}`} icon="order">
                 {pie(progress.map((o) => ({ label: orderName(o), kg: o.bomKg, href: factoryOrderHref(o.orderId) })), tr(lang, 'Others', 'अन्य'))}
               </Card>
               <Card title={tr(lang, 'Share by section', 'सेक्शन वार हिस्सा')} icon="stock">

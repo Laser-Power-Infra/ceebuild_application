@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Factory summary: pie on top, readable pipe names (16-12-2026, Puja)
+- What: the Share by order pie stood far below its card's top beside the long order names; the total says "incl. bought-outs"; pipes read "GI pipe 100 NB (OD 115, medium)".
+- Screens: Factory › Summary. Test: open /receive?home=summary – the pie is visible without scrolling.
+
 ### Factory summary: BOM pieces without a weight no longer count 0 kg (16-12-2026, Puja)
 - What: Orders progress took only the pieces with a typed weight, so WO-2 stood at 0.6 MT of about 100 MT and the totals of Share by order / section, Material inward, Cutting and the later stages were too low. A piece without a weight now weighs standard kg/m x length, as Home and the stage cards already do.
 - Screens: Factory › Summary (/receive?home=summary), draft BOM tonnage on Daily plan, Purchase requirement of orders without an indent.

@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { isBoughtOut, isNotFabricated } from '@/lib/bom/checks';
+import { sectionText } from '@/lib/sectionText';
 import { clientLabel, orderClientLabel } from '@/lib/orders/clientRef';
 import { maskOrderRefs, worksOrderNo } from '@/lib/orders/worksOrder';
 import { cutStep } from '@/lib/planning/jobSteps';
@@ -2164,7 +2165,7 @@ export async function sectionShare(): Promise<{ section: string; kg: number }[]>
     JOIN bom_pieces p ON p.upload_id = u.id AND NOT p.scope_removed AND NOT p.client_supply
     LEFT JOIN section_master m ON m.section_key = p.section_key
     GROUP BY 1 HAVING sum(coalesce(nullif(p.unit_wt_kg, 0), m.kg_per_m * p.length_mm / 1000.0, 0) * coalesce(p.total_qty, 0)) > 0 ORDER BY 2 DESC`).catch(() => []);
-  return rows.map((r) => ({ section: r.section, kg: Math.round(r.kg) }));
+  return rows.map((r) => ({ section: sectionText(r.section), kg: Math.round(r.kg) }));
 }
 
 export interface StageCardLineItem {
