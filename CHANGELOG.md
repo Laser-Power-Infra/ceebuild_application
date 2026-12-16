@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Cutting entry without a card reachable from Stage entry (16-12-2026, Satya, WO-29 L1 KIT-2)
+- What: Stage entry › Cutting lists bar cards only; a mark made from old stock without a card had no way in. Link "+ Cutting entry without a card (old stock)" opens Production Entry with only the "Other / Manual" form (order, mark, cut length, pcs).
+- Screens: Factory › Stage entry › Cutting, Production Entry (?manual=1).
+- Test: open the link, choose SH1, Other / Manual, WO-29, L1 KIT-2 – the pieces then wait at the next stage.
+
 ### No maintenance step for anyone; old-stock marks without a card reach galvanising (16-12-2026, Puja, rule 257)
 - What: (1) pending migrations are applied in order when the app starts (server only, stops at a failure, logged). (2) Every screen text that sent an Admin to Maintenance is gone; the page was already off the menu and search, its address stays for Undo. (3) A mark made only from old stock, with no production card, is listed for galvanising OUT by its planned route (WO-29 L1 KIT-2).
 - Screens: Stage entry, Galvanising out / in, all "not set up yet" notes.

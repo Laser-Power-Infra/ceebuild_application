@@ -45,7 +45,7 @@ const lsSet = (k: string, v: string) => {
   }
 };
 
-export function ProductionEntryPage({ role, showOldEntries = true }: { role: string; showOldEntries?: boolean }) {
+export function ProductionEntryPage({ role, showOldEntries = true, manual = false }: { role: string; showOldEntries?: boolean; manual?: boolean }) {
   // Shop floor only (Production / Admin) – no production entry at office level (user 05-12-2026).
   const canEdit = can(role, 'productionEntry.edit');
   const [machines, setMachines] = useState<EntryMachine[]>([]);
@@ -280,6 +280,7 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
       {machine && lines.length === 0 && <p className="rounded bg-slate-50 p-3 text-sm text-slate-600">No released card for {machine.code}. Only “Other (not planned)” work can be entered, with a remark.</p>}
 
       {canEdit &&
+        !manual &&
         groups.map(([gk, ls]) => {
           const sp = split[gk];
           const sum = ls.reduce((a, l) => a + Number(sp?.pcs[l.cardLineId] || 0), 0);
@@ -313,7 +314,7 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
           );
         })}
 
-      {lines.map((l) => {
+      {!manual && lines.map((l) => {
         const k = key(l);
         const s = st[k];
         return (

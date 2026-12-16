@@ -619,6 +619,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               ) : (
                 <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} tests={stageTestLines} undo={undoCtx} msg={sp.msg ?? null} openLine={sp.ln ?? null} />
               )}
+              {/* 16-12-2026 (Satya, WO-29 L1 KIT-2 "cutting entry ho nahi pa raha"): a mark without a card had no way in from here. */}
+              {stage.key === 'cut' && canEntry && <p style={{ margin: '6px 0 0' }}><Lnk href="/production/daily?manual=1">{tr(lang, '+ Cutting entry without a card (old stock): order, mark, length, pcs', '+ बिना कार्ड कटिंग एंट्री (पुराना स्टॉक): ऑर्डर, मार्क, लंबाई, पीस')}</Lnk></p>}
               <p className="small muted" style={{ margin: '6px 0 0' }}>{tr(lang, 'Work older than 60 days?', '60 दिन से पुराना काम?')} <Lnk href="/production/late-entry">{tr(lang, 'Late entry with proof – Puja approves →', 'लेट एंट्री (प्रूफ के साथ) →')}</Lnk></p>
               {sCards.machines.length > 0 && (
                 <p className="small" style={{ margin: '6px 0 0' }}>{tr(lang, 'Job card per machine (print):', 'मशीन जॉब कार्ड (प्रिंट):')} {sCards.machines.map((m) => <Link key={m.id} className="lnk" style={{ marginRight: 10 }} href={`/machine-card?m=${m.id}`} target="_blank">{m.code}</Link>)}</p>
