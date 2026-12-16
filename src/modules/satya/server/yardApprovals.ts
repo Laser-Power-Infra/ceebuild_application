@@ -21,9 +21,12 @@ const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (
 export async function raiseYardChecks(): Promise<string[]> {
   const rows = (await prisma.cutPieceStock.findMany({ where: { active: true, pcs: { gt: 0 }, physicalVerificationPending: true, note: { contains: '[RECHECK]' } } })).filter((r) => isRecheckHeld(r.note, r.physicalVerificationPending));
   if (!rows.length) return [];
-  const asked = new Set((await prisma.stockAllocation.findMany({ where: { sourceKind: 'CUT_PIECE', sourceId: { in: rows.map((r) => r.id) } }, select: { sourceId: true } })).map((a) => a.sourceId));
+  // Already with someone (pending), or rejected by the yard before: not asked again. Older withdrawn / refused asks do not count.
+  const before = await prisma.stockAllocation.findMany({ where: { sourceKind: 'CUT_PIECE', sourceId: { in: rows.map((r) => r.id) }, status: { in: ['PENDING', 'REJECTED'] } }, select: { sourceId: true, status: true, approvalRequestId: true } });
+  const yardReqs = new Set((await prisma.approvalRequest.findMany({ where: { id: { in: before.map((a) => a.approvalRequestId).filter((x): x is number => !!x) } }, select: { id: true, payload: true } })).filter((q) => obj(q.payload).yardCheck === true).map((q) => q.id));
+  const asked = new Set(before.filter((a) => a.status === 'PENDING' || (a.approvalRequestId && yardReqs.has(a.approvalRequestId))).map((a) => a.sourceId));
   const free = rows.filter((r) => !asked.has(r.id));
-  if (!free.length) return [];
+  if (!free.length) return [`${rows.length} held row(s) already asked or rejected`];
   const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true } });
   const out: string[] = [];
   for (const o of orders) {
@@ -34,12 +37,15 @@ export async function raiseYardChecks(): Promise<string[]> {
       prisma.bomUpload.findFirst({ where: { orderId: o.id }, orderBy: { id: 'desc' }, select: { id: true, status: true } }),
       prisma.approvalRequest.count({ where: { orderId: o.id, type: { in: ['STOCK_ALLOCATION', 'STOCK_ASSIGN'] }, status: { in: ['PENDING', 'APPLYING'] } } }),
     ]);
-    if (bom?.status !== 'CORRECT' || pending) continue;
+    if (bom?.status !== 'CORRECT' || pending) {
+      out.push(`${worksOrderNo(o.id)}: not asked – ${pending ? 'another stock request is pending' : 'BOM not ✓ Correct'}`);
+      continue;
+    }
     try {
       const { openNeeds } = await import('@/modules/production/server/openNeed');
       const { pieceDrawingNo } = await import('@/modules/drawingmap/server/approvedRefs');
       const { raiseAllocationRequest } = await import('./openStock');
-      const { lines } = await openNeeds({ orderIds: [o.id] });
+      const { lines, notLive } = await openNeeds({ orderIds: [o.id] });
       const raw = new Map((await prisma.bomPiece.findMany({ where: { uploadId: bom.id }, select: { id: true, raw: true, markNo: true, lengthMm: true } })).map((p) => [p.id, p]));
       const approved = new Set((await prisma.approvedDrawing.findMany({ select: { drawingNo: true } })).map((d) => d.drawingNo.trim().toUpperCase()));
       const m = matchYardPieces(
@@ -50,7 +56,11 @@ export async function raiseYardChecks(): Promise<string[]> {
           return { bomPieceId: l.bomPieceId, markNo: l.markNo, sectionKey: l.sectionKey, lengthMm: l.lengthMm, open: l.need.open, drawing: no && approved.has(no.trim().toUpperCase()) ? no : null };
         }),
       );
-      if (!m.lines.length) continue;
+      if (!m.lines.length) {
+        const same = lines.filter((l) => mine.some((c) => c.sectionKey === l.sectionKey && c.lengthMm === l.lengthMm));
+        out.push(`${worksOrderNo(o.id)}: no open mark fits – ${notLive[0]?.why ?? (same.map((l) => `${l.markNo} open ${l.need.open}`).join(', ') || `no line of ${mine[0].sectionKey} x ${mine[0].lengthMm}`)}${m.noDrawing.length ? `; no approved drawing: ${m.noDrawing.join(', ')}` : ''}`);
+        continue;
+      }
       const by = new Map(mine.map((r) => [r.id, r]));
       const kgm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(mine.map((r) => r.sectionKey))] } }, select: { sectionKey: true, kgPerM: true } })).map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
       const text = m.lines.map((l) => `${l.markNo} ${l.pcs} pcs (${by.get(l.rowId)!.sectionLabel ?? by.get(l.rowId)!.sectionKey} x ${by.get(l.rowId)!.lengthMm} mm)`).join(', ');
@@ -69,6 +79,7 @@ export async function raiseYardChecks(): Promise<string[]> {
       out.push(`${worksOrderNo(o.id)}: request #${r.requestId}, ${r.pcs} pcs`);
     } catch (e) {
       console.error('[yard check]', o.id, (e as Error).message);
+      out.push(`${worksOrderNo(o.id)}: failed – ${(e as Error).message}`.slice(0, 300));
     }
   }
   return out;
