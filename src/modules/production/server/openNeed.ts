@@ -96,6 +96,18 @@ async function onIndentByMark(ids: number[], bom: Map<number, { markNo: string; 
       }
     }
   }
+  // Clubbed indents (rule 260): pieces of this order cut from a bar bought on another order's indent are on indent too.
+  const shared = inds.flatMap((i) => ((i.plan as { clubbed?: { sectionKey: string; fromOthers: { homeIndent: string; markNo: string; pcs: number }[] }[] } | null)?.clubbed ?? []).flatMap((c) => c.fromOthers.map((f) => ({ ...f, orderId: i.orderId, sectionKey: c.sectionKey }))));
+  if (shared.length) {
+    const homes = await prisma.$queryRaw<{ indent_no: string; section_key: string; bars: number; nos: number }[]>(sql`SELECT i.indent_no, l.section_key, sum(l.bars)::int AS bars,
+      sum(coalesce((SELECT sum(x.nos) FROM rm_receipt_lots x WHERE x.indent_line_id = l.id AND x.decision <> 'REJECTED'), 0))::int AS nos
+      FROM rm_indent_lines l JOIN rm_indents i ON i.id = l.indent_id WHERE i.status = 'ISSUED' AND i.indent_no IN (${Prisma.join([...new Set(shared.map((x) => x.homeIndent))])}) GROUP BY 1, 2`);
+    for (const x of shared) {
+      const h = homes.find((y) => y.indent_no === x.homeIndent && y.section_key === x.sectionKey);
+      const n = h && h.bars > 0 ? x.pcs - Math.round(x.pcs * Math.min(1, h.nos / h.bars)) : 0;
+      if (n > 0) out.set(orderMarkKey(x.orderId, x.markNo), (out.get(orderMarkKey(x.orderId, x.markNo)) ?? 0) + n);
+    }
+  }
   return out;
 }
 

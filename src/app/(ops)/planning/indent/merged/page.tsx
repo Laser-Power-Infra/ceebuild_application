@@ -1,9 +1,9 @@
 import { Card, Lnk, PageHead, Screen, Tbl } from '@/components/hub/ui';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
-import { createMergedPlanForm } from '@/app/actions/stores';
-import { currentMergedPlan } from '@/modules/rm/server/mergedPlans';
-import { barText, buyList } from '@/lib/rm/mergedPlan';
+import { approveClubbedIndentForm, createMergedPlanForm, undoClubbedIndentForm } from '@/app/actions/stores';
+import { clubbedIndents, currentMergedPlan } from '@/modules/rm/server/mergedPlans';
+import { barText, buyList, clubShares } from '@/lib/rm/mergedPlan';
 
 export const metadata = { title: 'Merged indent plan · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -12,7 +12,7 @@ const kg = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 1 }
 
 /** Rule 260 (Puja 16-12-2026): all indents without a PO in one cutting plan – weekly, and now with the button. Indent nos. only. */
 export default async function Page({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
-  const [{ msg }, p, role] = await Promise.all([searchParams, currentMergedPlan(), currentRole()]);
+  const [{ msg }, p, role, clubs] = await Promise.all([searchParams, currentMergedPlan(), currentRole(), clubbedIndents()]);
   return (
     <Screen>
       <PageHead eyebrow="Indents" title="Merged plan (all indents without a PO)" />
@@ -26,12 +26,53 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         )}
         <span className="text-sm text-slate-600">Made by itself every Monday 7 am. Lengths of all orders are reshuffled; a section that is already ordered or received is never touched.</span>
       </div>
+      {p && (
+        <div className="mb-3">
+          <Card title={p.club.length ? `Clubbed indent to approve · ${p.club.length} section(s) · ${kg(p.club.reduce((t, s) => t + s.savedKg, 0))} kg saved` : 'Clubbed indent: nothing to club now'}>
+            {p.club.length ? (
+              <>
+                <p className="mb-2 text-sm">On approval these lines replace the lines of the issued indents below. Every bar is bought on one indent; a shared bar also gives pieces to the other one.</p>
+                <Tbl
+                  head={['Section', 'Indent', 'Bars to buy', 'Gets from another indent']}
+                  rows={p.club.flatMap((s) => clubShares(s).map((x) => [s.section, x.indentNo, x.lines.map((l) => `${l.bars} x ${l.barLengthMm}`).join(', ') || 'none', x.fromOthers.map((f) => `${f.pcs} x ${f.markNo} ${f.lengthMm} (${f.homeIndent})`).join(', ') || '–']))}
+                  empty="–"
+                />
+                {role === 'Admin' ? (
+                  <form action={approveClubbedIndentForm} className="mt-2">
+                    <input type="hidden" name="_back" value="/planning/indent/merged" />
+                    <input type="hidden" name="planId" value={p.id} />
+                    <button className="rounded bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">Approve – make the clubbed indent</button>
+                  </form>
+                ) : (
+                  <p className="mt-2 text-sm">Waiting for Admin approval.</p>
+                )}
+              </>
+            ) : (
+              <p className="text-sm">It needs a section on two or more ISSUED indents without a PO where sharing bars saves steel. Drafts join once they are issued.</p>
+            )}
+          </Card>
+        </div>
+      )}
+      {clubs.map((c) => (
+        <div key={c.id} className="mb-3">
+          <Card title={`${c.clubNo} · approved by ${c.by ?? '–'} · ${new Date(c.at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}`}>
+            <Tbl head={['Section', 'Bar mm', 'Bars', 'Bought on', 'Cuts on one bar']} rows={c.sections.flatMap((s) => s.bars.map((b) => [s.section, b.barLengthMm, b.count, b.home ?? '–', barText(b)]))} empty="–" />
+            {role === 'Admin' && (
+              <form action={undoClubbedIndentForm} className="mt-2">
+                <input type="hidden" name="_back" value="/planning/indent/merged" />
+                <input type="hidden" name="clubId" value={c.id} />
+                <button className="rounded border px-3 py-1.5 text-sm">Undo (only before a PO or receipt)</button>
+              </form>
+            )}
+          </Card>
+        </div>
+      ))}
       {!p ? (
         <Card title="No merged plan yet"><p className="text-sm">Press “Create a merged plan now”.</p></Card>
       ) : (
         <>
           <Card title={`${p.planNo} · ${p.beforeBars} → ${p.afterBars} bars · ${kg(p.beforeKg)} → ${kg(p.afterKg)} kg`}>
-            <p className="mb-2 text-sm">{new Date(p.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {p.trigger === 'WEEKLY' ? 'weekly' : `by ${p.by ?? '–'}`} · <b>{kg(p.beforeKg - p.afterKg)} kg less to buy</b>. A plan to check: the indents themselves are not changed by it. <Lnk href="/planning/indent">RM indent →</Lnk></p>
+            <p className="mb-2 text-sm">{new Date(p.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {p.trigger === 'WEEKLY' ? 'weekly' : `by ${p.by ?? '–'}`} · <b>{kg(p.beforeKg - p.afterKg)} kg less to buy</b>. A plan to check; only an approved clubbed indent changes the indents. <Lnk href="/planning/indent">RM indent →</Lnk></p>
             <Tbl
               head={['Section', 'Indents', 'Separate: bars', 'Separate: kg', 'Merged: bars', 'Merged: kg', 'Saved kg', 'Bars to buy']}
               rows={p.sections.map((s) => [<a key="s" href={`#${encodeURIComponent(s.sectionKey)}`} className="text-blue-700 underline">{s.section}</a>, s.indents.join(', '), s.beforeBars, kg(s.beforeKg), s.afterBars, kg(s.afterKg), s.merged ? <b key="k">{kg(s.savedKg)}</b> : 'same', buyList(s).map((b) => `${b.bars} x ${b.lengthMm}`).join(', ')])}

@@ -11,21 +11,22 @@ import { GALV_29, isTheMisbookedOut } from '@/lib/registers/galv29Fix';
 const BY = { id: 0, username: 'system', name: 'Satya Nayak report 16-12-2026 (entered by system for Puja)', role: 'Admin' } as AuthUser;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 400);
 
-async function once(name: string, run: () => Promise<string[]>) {
+async function once(name: string, title: string, run: () => Promise<string[]>) {
   const n = await prisma.$executeRaw`INSERT INTO app_maintenance_migrations (name, applied_by, how) VALUES (${name}, ${BY.name}, 'one-time data correction') ON CONFLICT (name) DO NOTHING`;
   if (!n) return;
   const out = await run().catch((e: unknown) => [`stopped: ${msg(e)}`]);
   await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: name.slice(0, 100), oldValue: null, newValue: out.join(' | ').slice(0, 4000), ...auditUser(BY) } }).catch(() => null);
-  await prisma.adminTask.create({ data: { title: 'Assam 33 sets (OZ26D08-001): galvanising and L1 KIT-2 entries corrected', details: out.join(' | ').slice(0, 2000), status: 'CLOSED', source: 'ONCE_FIX', refTable: 'orders', refId: GALV_29.order, createdByName: BY.name, closedAt: new Date(), closedByName: BY.name } }).catch(() => null);
+  await prisma.adminTask.create({ data: { title, details: out.join(' | ').slice(0, 2000), status: 'CLOSED', source: 'ONCE_FIX', refTable: 'orders', refId: GALV_29.order, createdByName: BY.name, closedAt: new Date(), closedByName: BY.name } }).catch(() => null);
   console.log(`[once] ${name}:`, out.join(' | '));
 }
 
 export async function runOnceFixes() {
-  await once('once_20261216_wo29_galv', async () => {
+  await once('once_20261216_wo29_galv', 'Assam 33 sets (OZ26D08-001): galvanising and L1 KIT-2 entries corrected', async () => {
     const out: string[] = [];
     for (const [label, step] of [['Solitare OUT', moveSolitareOut], ['L1 KIT-2 cutting', bookL1Kit2], ['Unique OUT', uniqueOut], ['Unique IN', uniqueIn]] as const) out.push(`${label}: ${await step().catch((e: unknown) => `NOT done – ${msg(e)}`)}`);
     return out;
   });
+  await once('once_20261216_wo29_labour', 'Assam 33 sets (OZ26D08-001): L1 KIT-2 cutting is in-house labour', async () => [await l1Kit2InHouse()]);
 }
 
 const orderOk = async () => {
@@ -87,6 +88,25 @@ async function bookL1Kit2(): Promise<string> {
   const { saveOther } = await import('@/modules/production/server/dailyPlan');
   const r = await saveOther({ machineId: m.id, operation: cutStep(p[0].sectionKey).op, pieces: 50, orderId: o.id, manualMarkNo: p[0].markNo, lengthMm: p[0].lengthMm, sectionKey: p[0].sectionKey, date: '2026-12-08', shift: 'A', materialSource: 'OLD_STOCK', remark: 'Old stock, made on PP3 on 08-12-2026 as per Satya 16-12-2026; in-house / contractor not stated' }, BY);
   return `50 pcs entered on PP3, 08-12-2026 (entry #${r.entryId}${r.autoMapped ? '' : ', to be mapped'}); labour not stated`;
+}
+
+/** Puja 16-12-2026: the 50 pcs L1 KIT-2 on PP3 (08-12-2026) were cut in-house. */
+async function l1Kit2InHouse(): Promise<string> {
+  const o = await orderOk();
+  const date = new Date('2026-12-08T00:00:00Z');
+  const mark = { equals: 'L1 KIT-2', mode: 'insensitive' as const };
+  const card = await prisma.cardEntry.findMany({ where: { orderId: o.id, manualMarkNo: mark, entryDate: date, machineCode: 'PP3', qtyMade: 50, labourBy: null }, select: { id: true } });
+  const prod = await prisma.productionEntry.findMany({ where: { orderId: o.id, markNo: mark, entryDate: date, pieces: 50, labourBy: null, machine: { code: 'PP3' } }, select: { id: true } });
+  if (card.length > 1 || prod.length > 1 || card.length + prod.length === 0) throw new Error(`L1 KIT-2 entry without labour found ${card.length} / ${prod.length} times`);
+  await prisma.$transaction(async (tx) => {
+    for (const [tableName, rows] of [['production_entry', card], ['production_entries', prod]] as const)
+      for (const r of rows) {
+        if (tableName === 'production_entry') await tx.cardEntry.update({ where: { id: r.id }, data: { labourBy: 'INHOUSE' } });
+        else await tx.productionEntry.update({ where: { id: r.id }, data: { labourBy: 'INHOUSE' } });
+        await tx.editLog.create({ data: { tableName, recordId: r.id, fieldName: 'labour_by', oldValue: null, newValue: 'INHOUSE (Puja 16-12-2026)', ...auditUser(BY) } });
+      }
+  });
+  return `L1 KIT-2 50 pcs on PP3, 08-12-2026: in-house (${card.length} card, ${prod.length} production entry)`;
 }
 
 async function uniqueOut(): Promise<string> {

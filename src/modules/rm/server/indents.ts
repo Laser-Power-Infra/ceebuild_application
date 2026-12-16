@@ -460,6 +460,8 @@ export async function cancelIndent(id: number, reason: unknown, user: AuthUser) 
   const was = await prisma.$transaction(async (tx) => {
     const ind = await lockIndent(tx, id);
     if (ind.status === 'CANCELLED') throw new UserError('Already cancelled.');
+    const club = ((await tx.rmIndent.findUnique({ where: { id }, select: { plan: true } }))?.plan as { clubbed?: { no: string }[] } | null)?.clubbed?.[0];
+    if (club) throw new UserError(`${ind.indentNo} shares bars with other indents (clubbed indent ${club.no}). Undo ${club.no} under Purchase › Indents › Merged plan first.`);
     await tx.rmIndent.update({ where: { id }, data: { status: 'CANCELLED', remarks: why } });
     await audit(tx, user, 'rm_indents', id, 'status', ind.status, `CANCELLED: ${why}`);
     return { indentNo: ind.indentNo, status: ind.status };

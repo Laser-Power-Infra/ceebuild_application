@@ -822,6 +822,14 @@ export async function createMergedPlanForm(fd: FormData) {
   });
 }
 
+/** Clubbed indent from the merged plan (rule 260, Puja 16-12-2026): Admin approves / undoes. */
+export async function approveClubbedIndentForm(fd: FormData) {
+  await run(fd, ['Admin'], async (u) => (await import('@/modules/rm/server/mergedPlans')).approveClubbedIndent(Number(fd.get('planId')), u));
+}
+export async function undoClubbedIndentForm(fd: FormData) {
+  await run(fd, ['Admin'], async (u) => (await import('@/modules/rm/server/mergedPlans')).undoClubbedIndent(Number(fd.get('clubId')), u));
+}
+
 /** Zinc received at the factory (user 05-12-2026). */
 export async function addZincReceiptForm(fd: FormData) {
   await run(fd, rolesWith('galv.edit'), async (u, i) => {
