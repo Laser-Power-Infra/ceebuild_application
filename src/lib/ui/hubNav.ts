@@ -202,6 +202,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     G('Inward follow-up', [
       L('Material inwards pending', '/receive?home=purchase&tab=enter'),
       L('Purchase / fasteners inward', '/factory/stores?tab=inward'),
+      // Puja 16-12-2026: Avirup uploads the mill TCs he gets from suppliers (new and old receipts).
+      L('Mill TCs – upload', '/quality/tc', ['TC upload', 'Upload TC']),
     ]),
   ],
   // FACTORY – screen button "Factory entry" (/receive)

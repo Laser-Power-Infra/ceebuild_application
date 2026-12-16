@@ -117,9 +117,10 @@ export function parseHeatNos(text: string | null | undefined): string[] {
 
 /**
  * Who may upload / attach a mill TC (Puja 10-12-2026 "when the factory person adds the TC, it is not added"): the RM
- * receipt right – Factory (Production) included. Used by the TC actions and the receipt upload route.
+ * receipt right – Factory (Production) included – and the Purchase login (Puja 16-12-2026). Used by the TC actions and the
+ * receipt upload route.
  */
-export const TC_UPLOAD_CAP = 'receipt.edit' as const;
+export const TC_UPLOAD_CAP = 'receipt.tc' as const;
 /** Staged receipt files (TC, invoice, material photos) live under this prefix; a key from anywhere else is refused. */
 export const RM_RECEIPT_FILE_PREFIX = 'rm-receipts/';
 export const isRmReceiptFileKey = (k: unknown): k is string => typeof k === 'string' && k.startsWith(RM_RECEIPT_FILE_PREFIX) && !k.includes('..') && k.length <= 400;

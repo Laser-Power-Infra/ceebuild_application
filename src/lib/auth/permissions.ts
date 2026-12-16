@@ -75,6 +75,9 @@ export const CAPABILITIES = {
   'productionEntry.edit': FLOOR_ENTRY, // production entries (daily / card / other / stage from stock) – shop floor only, never office
   'stock.edit': SHOP_FLOOR, // store stock: add, correct, return remnants, mark short
   'receipt.edit': SHOP_FLOOR, // RM receipt: enter lots, re-plan on received RM
+  // Puja 16-12-2026: mill TC upload also for the purchaser (Avirup gets the TC from the supplier and uploads it –
+  // also for old / legacy receipts), besides the factory.
+  'receipt.tc': [...SHOP_FLOOR, 'Purchase'] as readonly AppRole[],
   'stage.edit': QC_EDIT, // stage inspection
   'galv.edit': SHOP_FLOOR, // galvanising register (send / receive)
   'inspectionCall.raise': QC_EDIT, // raise an inspection call

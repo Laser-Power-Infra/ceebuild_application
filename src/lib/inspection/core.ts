@@ -212,7 +212,7 @@ export interface CheckItem {
 }
 
 export interface ChecklistInput {
-  /** saleItem = per-piece sale item (supplied separately): not fabricated, so no stage / heat / galvanising check. */
+  /** saleItem = per-piece sale item (supplied separately) or a bought-out BOM line: not fabricated / galvanised here, so no stage / heat / galvanising check. */
   lines: { markNo: string; inspQty: number; drawingNo: string | null; sectionKey: string | null; saleItem?: boolean }[];
   /** Order-level drawing approval: PO says approved, or approval letter on the PO. */
   orderDrawingApproved: boolean;
@@ -252,7 +252,7 @@ export function evaluateChecklist(i: ChecklistInput): CheckItem[] {
 
   // Sale items (supplied separately, never fabricated / galvanised here) are left out of the stage, heat and galvanising checks.
   const fab = lines.filter((l) => !l.saleItem);
-  const saleNote = fab.length < lines.length ? ` Sale item(s) ${list(lines.filter((l) => l.saleItem).map((l) => l.markNo))} not checked here (supplied separately).` : '';
+  const saleNote = fab.length < lines.length ? ` Sale / bought-out item(s) ${list(lines.filter((l) => l.saleItem).map((l) => l.markNo))} not checked here (not fabricated / galvanised by us).` : '';
   const short = (m: Map<string, number>) => fab.filter((l) => (m.get(up(l.markNo)) ?? 0) < l.inspQty).map((l) => `${l.markNo} (${m.get(up(l.markNo)) ?? 0}/${l.inspQty})`);
   const stageShort = short(i.stageAccepted);
   items.push({ key: 'stage', label: 'Stage inspection done for the lot qty', ok: lines.length > 0 && stageShort.length === 0, manual: false, detail: (stageShort.length ? `Stage-accepted below lot qty: ${list(stageShort)}.` : 'Stage inspection covers every mark.') + saleNote });

@@ -1300,9 +1300,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       {tab === 'tc' && (
         <Card title={tr(lang, 'TC pending – NABL test to be arranged', 'TC बाकी – NABL टेस्ट')} icon="tc" right={<Link className="lnk small" href="/quality/tc">{tr(lang, 'Upload TC', 'TC अपलोड')} →</Link>}>
           <Tbl
-            head={[tr(lang, 'Receipt', 'रसीद'), tr(lang, 'Date', 'तारीख'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), ...(edit ? [tr(lang, 'Attach TC', 'TC लगाएँ')] : [])]}
+            head={[tr(lang, 'Receipt', 'रसीद'), tr(lang, 'Date', 'तारीख'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), ...(can(myRole, 'receipt.tc') ? [tr(lang, 'Attach TC', 'TC लगाएँ')] : [])]}
             // Puja 10-12-2026 ("TC not added"): attach the TC right here – photo / PDF saved when picked; closes "TC not received".
-            rows={tcPending.map((r) => [r.receiptNo, r.date ?? '–', r.supplier ?? '–', r.lots, ...(edit ? [<TcUploadBox key="tc" receiptId={r.id} receiptNo={r.receiptNo} compact />] : [])])}
+            rows={tcPending.map((r) => [r.receiptNo, r.date ?? '–', r.supplier ?? '–', r.lots, ...(can(myRole, 'receipt.tc') ? [<TcUploadBox key="tc" receiptId={r.id} receiptNo={r.receiptNo} compact />] : [])])}
             empty={tr(lang, 'No TC pending.', 'कोई TC बाकी नहीं।')}
           />
           <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Material may go to production; the flag must be closed before the inspection offer.', 'माल उत्पादन में जा सकता है; इंस्पेक्शन से पहले TC/NABL ज़रूरी।')}</p>

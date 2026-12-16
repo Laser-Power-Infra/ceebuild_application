@@ -31,7 +31,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const sp = await searchParams;
   const role = await currentRole();
   if (sp.view === 'store') return <StoreLots role={role} msg={sp.msg} />;
-  const edit = can(role, 'receipt.edit');
+  const edit = can(role, 'receipt.tc');
   const reviewer = can(role, 'lot.decide');
   const q = sp.q ?? '';
   const back = `/quality/tc?q=${encodeURIComponent(q)}${sp.order ? `&order=${sp.order}` : ''}`;

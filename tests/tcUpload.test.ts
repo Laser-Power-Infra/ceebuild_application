@@ -26,10 +26,13 @@ test('a TC on the receipt closes "TC not received" (mill purchase); open market 
   assert.ok(nablAfterTc({ openMarket: false, nablStatus: 'TO_BE_ARRANGED' }, 'x'.repeat(300))!.nablRef.length <= 120);
 });
 
-test('Factory login (Production) may upload / attach a TC: capability, actions and upload route pass the roles', async () => {
+test('Factory login (Production) and the Purchase login may upload / attach a TC: capability, actions and upload route pass the roles', async () => {
   const { can, rolesWith } = await import('../src/lib/auth/permissions');
-  assert.equal(TC_UPLOAD_CAP, 'receipt.edit');
+  assert.equal(TC_UPLOAD_CAP, 'receipt.tc');
   assert.ok(can('Production', TC_UPLOAD_CAP));
+  // Puja 16-12-2026: Avirup (Purchase) uploads the TCs he gets from suppliers.
+  assert.ok(can('Purchase', TC_UPLOAD_CAP));
+  assert.ok(!can('Purchase', 'receipt.edit'), 'Purchase gets TC upload only, not RM receipt entry');
   assert.ok(rolesWith(TC_UPLOAD_CAP).includes('Production'));
   assert.ok(rolesWith('qa.edit').includes('Production'), 'QA records (mill TC / NABL report) – Factory too');
   const actions = src('src/app/actions/stores.ts');

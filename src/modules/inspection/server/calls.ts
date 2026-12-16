@@ -29,6 +29,7 @@ import {
 } from '@/lib/inspection/core';
 import { annexureXlsx, renderCallLetterPdf, type CallLetterData } from '@/lib/inspection/callLetter';
 import { structureKg } from '@/lib/bom/saleItems';
+import { isBoughtOut } from '@/lib/bom/checks';
 import { saleMarksOfOrder } from '@/modules/bom/server/saleItems';
 import { getInspectionSettings, todayIst } from './settings';
 import { noticeShortfall } from '@/lib/qap/rules';
@@ -143,6 +144,12 @@ async function loadOrderFacts(db: Db, orderId: number) {
     bom,
     /** Sale-item marks (supplied separately, never structure kg): mark -> tag text. */
     saleMarks: new Map(bom.filter((b) => b.saleItem).map((b) => [b.markNo, b.saleItem as string])),
+    /**
+     * Bought-out marks (rule 228 switch / Category column on the BOM row; Puja 16-12-2026, Bihar UA25Y-00013 GI pipe
+     * earthing sets: GI pipe bought galvanised, bolts / washers bought): not fabricated or galvanised here, so – like
+     * sale items – left out of the stage, heat and galvanising checks of an inspection call.
+     */
+    boughtOutMarks: new Set(pieces.filter((p) => p.markNo?.trim() && isBoughtOut(p.raw)).map((p) => up(p.markNo))),
     parts,
     stage: stage.map((s) => ({ stage: s.stage, markNo: s.markNo, accepted: s.piecesAccepted })),
     galvIn,
@@ -196,7 +203,7 @@ function checklistFor(
   for (const c of calledRows(facts, call.id)) other.set(up(c.markNo), (other.get(up(c.markNo)) ?? 0) + (c.acceptedQty ?? c.inspQty));
   const less = (m: Map<string, number>) => new Map([...m].map(([k, v]) => [k, Math.max(0, v - (other.get(k) ?? 0))]));
   return evaluateChecklist({
-    lines: call.lines.map((l) => ({ ...l, saleItem: facts.saleMarks.has(up(l.markNo)) })),
+    lines: call.lines.map((l) => ({ ...l, saleItem: facts.saleMarks.has(up(l.markNo)) || facts.boughtOutMarks.has(up(l.markNo)) })),
     orderDrawingApproved,
     stageAccepted: less(stageAcceptedByMark(facts.stage)),
     galvanised: less(facts.galvIn),

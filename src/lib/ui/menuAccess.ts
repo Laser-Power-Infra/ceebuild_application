@@ -30,7 +30,7 @@ export const SCREEN_DETAIL_PAGES: Partial<Record<HubScreen, string[]>> = {
   quality: ['/quality', '/factory/lab', '/factory/lot-test-manual', '/production/qa-checks', '/production/ncr', '/production/instruments', '/inspection'],
   inspection: ['/inspection', '/factory/qc', '/production/qc', '/quality/inspectors', '/execution'],
   dispatch: ['/execution', '/logistics'],
-  purchase: ['/purchase', '/planning/indent', '/planning/purchase', '/admin/vendors', '/factory/stores'],
+  purchase: ['/purchase', '/planning/indent', '/planning/purchase', '/admin/vendors', '/factory/stores', '/quality/tc'],
   money: ['/accounts', '/finance', '/billing', '/dispatch', '/money'],
 };
 

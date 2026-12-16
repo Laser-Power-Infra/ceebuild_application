@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Inspection call: bought-out lines out of the fabrication checks; Purchase may upload mill TCs (16-12-2026, Puja)
+- What: a BOM line marked Bought-out (rule 228 switch / Category column) is treated like a sale item on the inspection-call checklist – left out of the stage-inspection, heat no. and galvanising checks (Bihar UA25Y-00013 pipe earthing: GI pipe, bolts and washers bought). The Purchase login (Avirup) may now upload / attach mill TCs: new capability receipt.tc (factory roles + Purchase), menu Purchase › Inward follow-up › "Mill TCs – upload" (/quality/tc) and the "TC pending" rows on RM inward; RM receipt entry itself stays factory only.
+- Screens: Order › Inspection / MC (call checklist), Inspection offer, Purchase menu, Mill TCs, RM inward › TC pending.
+- Test: tests/tcUpload.test.ts, tests/roleMenus7.test.ts; on order UA25Y-00013 switch HBN / PW / SW to Bought-out on the BOM – the call's stage / heat / galvanising checks no longer list them.
+
 ### Aanchal invoice 1375 and the yard check of old cut pieces, entered once for Satya (16-12-2026, Puja)
 - What: one-time at app start (onceFixes.ts): receipt AIL/P/26-27/1375 (Angle 50x50x6, 4 measured rows on IND-2-4, 5.74 MT) with both kanta slips (net 7,070 kg); the 5820 mm row waits for its measured length. Yard check: galvanised pieces with holes only for their own mark, black plain counted, not-found pieces to Puja for approval.
 - Screens: RM inward, Stock, Approvals, Change log (once_20261216_…).
