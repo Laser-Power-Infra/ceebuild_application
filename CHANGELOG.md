@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Bars on cards counted once; SBPDCL letter 2333 closes "own sheet awaited" (16-12-2026, Puja)
+- What: (1) a card names one bar length (5940 x 545) while the received bars are 5940 and 5910; by exact length the 5910 bars looked free and were offered for a second plan. Bars a plan needs beyond its own length are now taken from the nearest received length of the section (within 2 x the supply plus tolerance, `src/lib/planning/barsOnPlans.ts`). (2) A mark approved through an item sheet that is on file (letter 2333) is approved; it is no longer counted "own SBPDCL sheet awaited".
+- Screens: Production plan & machines (bars to plan from, Plan from received material), Drawing validation banner.
+- Test: tests/barsOnPlans.test.ts; ISMC 75x40 shows 106 free of 5940 + 5910, Flat 50x8 no free 5680 / 5525; banner without "own SBPDCL sheet awaited".
+
 ### Factory summary: overlapping figures, pieces counted twice, party name (16-12-2026, Puja)
 - What: (1) the stage tonnage chart is rows with their own columns – names and figures wrap, no bar runs over the text. (2) A mark's weight = its BOM kg ÷ its BOM pieces: a mark with two cut lengths took one weight for all, so Marking stood above the total balance. (3) "Cut stock" at Holing and at Notching was the same pieces; notching is its own stage and only for marks whose route has it. (4) "Share by order" shows the party name (WO no. added when a party has several orders); factory / QC logins keep the WO no. (5) Every stage card shows the tonnage waiting (piece weight, else section kg/m × length; pieces without a weight are named).
 - Screens: Factory › Summary (/receive?home=summary), Stage entry › Holing / Notching cut-stock list.

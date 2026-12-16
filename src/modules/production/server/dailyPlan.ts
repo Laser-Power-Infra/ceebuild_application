@@ -14,6 +14,7 @@ import { isOperation, OPERATION_LABELS, type Operation } from '@/lib/planning/ma
 import { refId } from '@/lib/planning/partCodes';
 import { barsKg, cardNo, checkEntry, defaultMachine, idleGapMinutes, planBars, routeFromRegister, sortOpen, type CutPlanOut, type OpenLine } from '@/lib/planning/dailyPlan';
 import { getPlanSettings } from '@/modules/settings/server';
+import { barsOnPlans } from '@/lib/planning/barsOnPlans';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
 import { audit, type Tx } from '@/modules/rm/server/common';
@@ -267,11 +268,15 @@ export async function barStock(db: Db, keys: string[], excludePlanId: number | n
     const [sk, len] = k.split('|');
     if (nos > 0) add(sk, Number(len), nos, 'reserved new bar');
   }
+  // Two bars of one supply differ by up to the plus tolerance each way.
+  const nearMm = 2 * (await getPlanSettings()).tolPlusMm;
   for (const [k, list] of out) {
-    for (const b of list) {
-      b.onPlans = planned.find((p) => p.sectionKey === k && p.len === b.lengthMm)?.bars ?? 0;
-      b.available = Math.max(0, b.nos - b.onPlans);
-    }
+    // A card names one bar length; the bars may be of the next received length (5940 / 5910) – never counted free twice.
+    const on = barsOnPlans(list.map((b) => ({ lengthMm: b.lengthMm, nos: b.nos, received: b.source.includes('reserved new bar') })), planned.filter((p) => p.sectionKey === k).map((p) => ({ lengthMm: p.len, bars: p.bars })), nearMm);
+    list.forEach((b, i) => {
+      b.onPlans = on[i];
+      b.available = Math.max(0, b.nos - on[i]);
+    });
     list.sort((a, b) => b.lengthMm - a.lengthMm);
   }
   return out;

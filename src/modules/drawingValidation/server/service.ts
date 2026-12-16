@@ -1240,8 +1240,10 @@ export async function partApprovalView(orderId: number, user: AuthUser): Promise
     const apprFile = r0.approved?.file ?? null;
     // Approved via (item) (Puja 09-12-2026): the item sheet stands in for the drawing's own sheet, which is still awaited.
     const viaItem = r0.approved?.via ?? null;
-    const approvedDrawing = apprFile ? { label: viaItem ? `${viaItem} r${apprFile.revision} (validated via item – own sheet ${r0.approved!.drawingNo} awaited) · mark ${r0.approved!.mark}` : `${r0.approved!.drawingNo} r${apprFile.revision}${apprFile.sheet ? ` · sheet ${apprFile.sheet}` : ''} · mark ${r0.approved!.mark}`, url: `/api/drawings/open?id=${apprFile.id}` } : null;
-    const ownSheet = viaItem ? { drawingNo: r0.approved!.drawingNo, via: viaItem, utility: r0.approved!.utility ?? null } : null;
+    const approvedDrawing = apprFile ? { label: viaItem ? `${viaItem} r${apprFile.revision} (client's approved item sheet for ${r0.approved!.drawingNo}) · mark ${r0.approved!.mark}` : `${r0.approved!.drawingNo} r${apprFile.revision}${apprFile.sheet ? ` · sheet ${apprFile.sheet}` : ''} · mark ${r0.approved!.mark}`, url: `/api/drawings/open?id=${apprFile.id}` } : null;
+    // Puja 16-12-2026: the client's approval with the item sheet is on file (SBPDCL letter 2333, told to Lanarsy on 09-12 as the
+    // inspection basis) = approved, no own sheet is awaited. Only an item approval without its sheet is still chased.
+    const ownSheet = viaItem && !apprFile ? { drawingNo: r0.approved!.drawingNo, via: viaItem, utility: r0.approved!.utility ?? null } : null;
     // Backlog 1.6: bought-outs need no drawing; a not-mapped mark says why (no drawing no. / not in the library / mark not
     // on the sheet / sheet not on file / part drawing not generated).
     const boughtOut = rows.every((x) => x.boughtOut);
