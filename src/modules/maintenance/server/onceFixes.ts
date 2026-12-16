@@ -1,0 +1,106 @@
+import 'server-only';
+import { prisma } from '@/lib/prisma';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
+import { Prisma } from '@prisma/client';
+import { GALV_29, isTheMisbookedOut } from '@/lib/registers/galv29Fix';
+
+// One-time data corrections run by the app at start (Puja 16-12-2026 "backend se code ke through update karna hai").
+// Each has a name claimed once in app_maintenance_migrations; every step checks the data first, skips when it is already
+// right, and writes edit_logs. The record names Satya as the source and says that the system entered it for Puja.
+
+const BY = { id: 0, username: 'system', name: 'Satya Nayak report 16-12-2026 (entered by system for Puja)', role: 'Admin' } as AuthUser;
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 400);
+
+async function once(name: string, run: () => Promise<string[]>) {
+  const n = await prisma.$executeRaw`INSERT INTO app_maintenance_migrations (name, applied_by, how) VALUES (${name}, ${BY.name}, 'one-time data correction') ON CONFLICT (name) DO NOTHING`;
+  if (!n) return;
+  const out = await run().catch((e: unknown) => [`stopped: ${msg(e)}`]);
+  await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: name.slice(0, 100), oldValue: null, newValue: out.join(' | ').slice(0, 4000), ...auditUser(BY) } }).catch(() => null);
+  await prisma.adminTask.create({ data: { title: 'Assam 33 sets (OZ26D08-001): galvanising and L1 KIT-2 entries corrected', details: out.join(' | ').slice(0, 2000), status: 'CLOSED', source: 'ONCE_FIX', refTable: 'orders', refId: GALV_29.order, createdByName: BY.name, closedAt: new Date(), closedByName: BY.name } }).catch(() => null);
+  console.log(`[once] ${name}:`, out.join(' | '));
+}
+
+export async function runOnceFixes() {
+  await once('once_20261216_wo29_galv', async () => {
+    const out: string[] = [];
+    for (const [label, step] of [['Solitare OUT', moveSolitareOut], ['L1 KIT-2 cutting', bookL1Kit2], ['Unique OUT', uniqueOut], ['Unique IN', uniqueIn]] as const) out.push(`${label}: ${await step().catch((e: unknown) => `NOT done – ${msg(e)}`)}`);
+    return out;
+  });
+}
+
+const orderOk = async () => {
+  const o = await prisma.order.findUnique({ where: { id: GALV_29.order }, select: { id: true, poNumber: true } });
+  if (!o || o.poNumber !== GALV_29.po) throw new Error(`order ${GALV_29.po} not found as expected`);
+  return o;
+};
+const vendor = async (name: string) => {
+  const v = await prisma.partyMaster.findMany({ where: { name: { equals: name, mode: 'insensitive' }, vendorTypes: { hasSome: ['GALVANISER', 'JOB_WORKER'] } }, select: { id: true, name: true } });
+  if (v.length !== 1) throw new Error(`galvaniser "${name}" found ${v.length} times`);
+  return v[0];
+};
+/** Pieces of the marks already sent / received on the order. */
+const booked = async (direction: 'OUT' | 'IN', marks: string[]) => {
+  const r = await prisma.$queryRaw<{ n: number }[]>`SELECT coalesce(sum(l.pieces), 0)::int AS n FROM galv_challan_lines l JOIN galv_challans c ON c.id = l.challan_id WHERE c.order_id = ${GALV_29.order} AND c.direction = ${direction} AND upper(btrim(l.mark_no)) IN (${Prisma.join(marks)})`;
+  return r[0]?.n ?? 0;
+};
+
+/** TP-G1 (Solitare, 15-12-2026) from the 100-set order to the 33-set order, A2 KIT 13 added; challan, lot, packing list together. */
+async function moveSolitareOut(): Promise<string> {
+  const o = await orderOk();
+  if (await booked('OUT', ['A1', 'A2', 'A3', 'A2 KIT'])) return 'already on the 33-set order – left as it is';
+  const c = await prisma.galvChallan.findFirst({ where: { challanNo: 'TP-G1', direction: 'OUT', orderId: GALV_29.wrongOrder }, include: { lines: true } });
+  if (!c || !isTheMisbookedOut({ worker: c.jobWorker, date: c.challanDate.toISOString().slice(0, 10), lines: c.lines })) throw new Error('TP-G1 is not as expected (order, galvaniser, date or pieces changed)');
+  const lots = await prisma.$queryRaw<{ id: number; challan_ids: number[]; packing_list_ids: number[]; black_basis: string; weight_detail: Record<string, unknown> | null }[]>`SELECT id, challan_ids, packing_list_ids, black_basis, weight_detail FROM galv_out_lots WHERE ${c.id} = ANY(challan_ids)`;
+  if (lots.length !== 1 || lots[0].challan_ids.length !== 1) throw new Error('the OUT is shared with another order');
+  const lot = lots[0];
+  const { galvOutWeights } = await import('@/modules/registers/server/galvOutLots');
+  const w = await galvOutWeights(GALV_29.solitare.map((l) => ({ orderId: o.id, markNo: l.markNo, pieces: l.pieces })));
+  const kg = lot.black_basis === 'RM_TRAIL' ? (w.kg ?? c.blackWtKg?.toNumber() ?? null) : (c.blackWtKg?.toNumber() ?? null);
+  await prisma.$transaction(async (tx) => {
+    await tx.galvChallan.update({ where: { id: c.id }, data: { orderId: o.id, blackWtKg: kg, remarks: `${c.remarks ?? ''}; moved from OZ26826-003 to ${o.poNumber}, A2 KIT 13 added (Satya 16-12-2026)`.slice(0, 1000), lines: { create: [{ markNo: 'A2 KIT', pieces: 13 }] } } });
+    await tx.editLog.create({ data: { tableName: 'galv_challans', recordId: c.id, fieldName: 'order_id / lines', oldValue: JSON.stringify({ orderId: c.orderId, blackKg: c.blackWtKg, lines: c.lines.map((l) => [l.markNo, l.pieces]) }), newValue: JSON.stringify({ orderId: o.id, blackKg: kg, added: ['A2 KIT', 13] }), ...auditUser(BY) } });
+    await tx.$executeRaw`UPDATE galv_out_lots SET rm_trail_kg = ${w.kg}, weight_detail = ${JSON.stringify({ ...(lot.weight_detail ?? {}), marks: w.marks })}::jsonb WHERE id = ${lot.id}`;
+    for (const id of lot.packing_list_ids) {
+      const p = await tx.packingList.findUnique({ where: { id }, select: { orderId: true, listNo: true } });
+      if (!p || p.orderId !== GALV_29.wrongOrder) continue;
+      const listNo = `PL/${o.poNumber}/G${lot.id}`;
+      await tx.packingListLine.deleteMany({ where: { packingListId: id } });
+      await tx.packingList.update({ where: { id }, data: { orderId: o.id, listNo, lines: { create: w.marks.map((m, i) => ({ slNo: i + 1, markNo: m.markNo, lengthMm: m.lengthMm, pieces: m.pieces, unitWtKg: m.kg !== null && m.pieces ? Math.round((m.kg / m.pieces) * 1000) / 1000 : null, blackKg: m.kg, bundleNo: `B-${i + 1}` })) } } });
+      await tx.editLog.create({ data: { tableName: 'packing_lists', recordId: id, fieldName: 'order_id / list_no', oldValue: JSON.stringify(p), newValue: JSON.stringify({ orderId: o.id, listNo, lines: w.marks.map((m) => [m.markNo, m.pieces]) }), ...auditUser(BY) } });
+    }
+  });
+  await (await import('@/modules/registers/server/zincMap')).remapZincQuiet(c.vendorId, BY.name);
+  return `TP-G1 moved to ${o.poNumber}, A2 KIT 13 added, ${kg ?? '–'} kg black`;
+}
+
+/** 50 pcs L1 KIT-2 made from old stock on PP3 on 08-12-2026; in-house / contractor not stated. */
+async function bookL1Kit2(): Promise<string> {
+  const o = await orderOk();
+  const done = await prisma.productionEntry.count({ where: { orderId: o.id, markNo: { equals: 'L1 KIT-2', mode: 'insensitive' } } });
+  if (done) return 'already entered – left as it is';
+  const up = await prisma.bomUpload.findFirst({ where: { orderId: o.id }, orderBy: { id: 'desc' }, select: { id: true } });
+  const p = up ? await prisma.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false, markNo: { equals: 'L1 KIT-2', mode: 'insensitive' } }, select: { sectionKey: true, lengthMm: true, markNo: true } }) : [];
+  if (p.length !== 1 || !p[0].sectionKey || !p[0].lengthMm) throw new Error(`L1 KIT-2 found ${p.length} times on the BOM or without section / length`);
+  const m = await prisma.machine.findFirst({ where: { code: 'PP3', active: true }, select: { id: true } });
+  if (!m) throw new Error('machine PP3 not found');
+  const { cutStep } = await import('@/lib/planning/jobSteps');
+  const { saveOther } = await import('@/modules/production/server/dailyPlan');
+  const r = await saveOther({ machineId: m.id, operation: cutStep(p[0].sectionKey).op, pieces: 50, orderId: o.id, manualMarkNo: p[0].markNo, lengthMm: p[0].lengthMm, sectionKey: p[0].sectionKey, date: '2026-12-08', shift: 'A', materialSource: 'OLD_STOCK', remark: 'Old stock, made on PP3 on 08-12-2026 as per Satya 16-12-2026; in-house / contractor not stated' }, BY);
+  return `50 pcs entered on PP3, 08-12-2026 (entry #${r.entryId}${r.autoMapped ? '' : ', to be mapped'}); labour not stated`;
+}
+
+async function uniqueOut(): Promise<string> {
+  const o = await orderOk();
+  if (await booked('OUT', ['L1', 'L1 KIT-1', 'L1 KIT-2'])) return 'already entered – left as it is';
+  const v = await vendor('UNIQUE GALVANIZING WORKS');
+  const { saveGalvOutLot } = await import('@/modules/registers/server/galvOutLots');
+  return saveGalvOutLot({ vendorId: v.id, date: '2026-12-11', remarks: 'As per Satya 16-12-2026' }, GALV_29.unique.map((l) => ({ orderId: o.id, markNo: l.markNo, pieces: l.pieces })), BY);
+}
+
+async function uniqueIn(): Promise<string> {
+  const o = await orderOk();
+  if (await booked('IN', ['L1', 'L1 KIT-1', 'L1 KIT-2'])) return 'already entered – left as it is';
+  const v = await vendor('UNIQUE GALVANIZING WORKS');
+  const { saveGalvEntries } = await import('@/modules/registers/server/galvReady');
+  return saveGalvEntries({ direction: 'IN', challanNo: '', date: '2026-12-14', vendorId: v.id, remarks: 'As per Satya 16-12-2026', lines: GALV_29.unique.map((l) => ({ orderId: o.id, ...l })) }, BY);
+}

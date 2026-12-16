@@ -101,7 +101,13 @@ export async function saveGalvEntries(input: Record<string, unknown>, user: Auth
     const { saveGalvOutLot } = await import('./galvOutLots');
     return saveGalvOutLot(input, clean, user);
   }
-  if (!String(input.challanNo ?? '').trim()) throw new UserError('Challan no. is required for a receipt IN.');
+  // 16-12-2026 (Puja): a receipt whose challan no. is not known yet is saved as "AWAITED-IN-…"; the no. is added later.
+  if (!String(input.challanNo ?? '').trim()) {
+    const vendorId = Number(input.vendorId);
+    if (!(vendorId > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(input.date ?? ''))) throw new UserError('Pick the galvaniser and the date.');
+    const { awaitedChallanNo } = await import('@/lib/registers/galv29Fix');
+    input = { ...input, challanNo: awaitedChallanNo(vendorId, String(input.date)), remarks: ['Challan no. awaited', String(input.remarks ?? '').trim()].filter(Boolean).join('; ') };
+  }
   const byOrder = new Map<number, typeof clean>();
   for (const l of clean) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l]);
   const ids: number[] = [];

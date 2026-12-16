@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Assam 33 sets: galvanising and L1 KIT-2 entries corrected; receipt without challan no. (16-12-2026, Puja, rule 259)
+- What: one-time correction at app start (onceFixes.ts): Solitare OUT TP-G1 moved from OZ26826-003 to OZ26D08-001 with A2 KIT 13; L1 KIT-2 50 pcs on PP3 08-12-2026; Unique OUT 11-12 and IN 14-12 (L1 8, L1 KIT-1 8, L1 KIT-2 50). Result in edit_logs (app_maintenance, once_20261216_wo29_galv). Galvanising IN can be saved without a challan no.
+- Screens: Galvanising out / in, order page of both orders.
+- Test: tests/galv29Fix.test.ts.
+
 ### Stock against an indent approved by Satya; WhatsApp for everything waiting for him (16-12-2026, Puja, rule 258)
 - What: pieces on the recheck hold are asked against the order's open marks and shown to Satya on My tasks (approve / reject). His decision makes the draft indent again. New factory approvals go to him in one WhatsApp (setting FACTORY_APPROVAL_MOBILE, seeded by migration 20261224110000). Runs with the wa-outbox job (10 min).
 - Screens: My tasks, Admin › Interim values.

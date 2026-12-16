@@ -18,6 +18,28 @@ import { AUTO_RULE_USER } from './stockAssignAuto';
 export const YARD_TASK_SOURCE = 'STOCK_YARD_CHECK';
 const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
+const awaitedMarks = (payload: unknown): string[] => {
+  const v = obj(payload).drawingAwaited;
+  return Array.isArray(v) ? v.map(String) : [];
+};
+
+/**
+ * Marks of the order whose pieces were taken from stock before their approved drawing came and still have none: the
+ * order's indent is not issued (purchase blocked, Puja 16-12-2026). Read live – clears by itself when the drawing is in.
+ */
+export async function drawingAwaitedMarks(orderId: number): Promise<string[]> {
+  const rs = await prisma.approvalRequest.findMany({ where: { orderId, type: 'STOCK_ALLOCATION', status: { in: ['PENDING', 'APPLYING', 'APPROVED'] } }, select: { payload: true } });
+  const marks = [...new Set(rs.filter((x) => obj(x.payload).yardCheck === true).flatMap((x) => awaitedMarks(x.payload)))];
+  if (!marks.length) return [];
+  const bom = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  if (!bom) return marks;
+  const { approvedRefs, pieceDrawingNo } = await import('@/modules/drawingmap/server/approvedRefs');
+  const ps = (await prisma.bomPiece.findMany({ where: { uploadId: bom.id }, select: { markNo: true, raw: true, lengthMm: true } })).filter((p) => p.markNo && marks.includes(p.markNo));
+  const refs = await approvedRefs(ps.map((p) => pieceDrawingNo(p.markNo, p.raw, p.lengthMm)), orderId);
+  const ok = new Set(ps.filter((p) => { const no = pieceDrawingNo(p.markNo, p.raw, p.lengthMm); const ref = no ? refs.get(drawingKey(no)) : null; return !!ref && (ref.state === 'AVAILABLE' || !!ref.letterNo); }).map((p) => p.markNo!));
+  return marks.filter((m) => !ok.has(m));
+}
+
 /** Held pieces without a request yet → one request per order for Satya. Never throws per order (logged). */
 export async function raiseYardChecks(): Promise<string[]> {
   const rows = (await prisma.cutPieceStock.findMany({ where: { active: true, pcs: { gt: 0 }, physicalVerificationPending: true, note: { contains: '[RECHECK]' } } })).filter((r) => isRecheckHeld(r.note, r.physicalVerificationPending));
@@ -74,9 +96,9 @@ export async function raiseYardChecks(): Promise<string[]> {
           const w = kgm.get(c.sectionKey);
           return { orderId: o.id, poNumber: o.poNumber, bomPieceId: l.bomPieceId, markNo: l.markNo, partCode: null, cutLengthMm: c.lengthMm, sourceKind: 'CUT_PIECE' as const, sourceId: c.id, sourceLengthMm: c.lengthMm, sectionKey: c.sectionKey, bars: l.pcs, pcs: l.pcs, kg: w ? Math.round(((c.lengthMm * w) / 1000) * l.pcs * 10) / 10 : null, leftoverMm: 0, grade: c.grade, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: true, sourceLabel: `cut piece #${c.id}` };
         }),
-        `From stock against the indent, yard check by Satya (rule 258): ${text}${m.noDrawing.length ? `. No approved drawing yet, left out: ${m.noDrawing.join(', ')}` : ''}`,
+        `From stock against the indent, yard check by Satya (rule 258): ${text}${m.noDrawing.length ? `. Approved drawing awaited (holes to be checked against it, indent not issued until then): ${m.noDrawing.join(', ')}` : ''}`,
         AUTO_RULE_USER,
-        { yardCheck: true },
+        { yardCheck: true, drawingAwaited: m.noDrawing },
       );
       await prisma.adminTask.create({ data: { title: `Stock approval ${worksOrderNo(o.id)}: ${text}`.slice(0, 300), details: 'See the pieces in the yard (count, length, holes), then approve or reject on My tasks.', status: 'OPEN', source: YARD_TASK_SOURCE, refTable: 'approval_requests', refId: r.requestId, createdByName: AUTO_RULE_USER.name } });
       out.push(`${worksOrderNo(o.id)}: request #${r.requestId}, ${r.pcs} pcs`);
@@ -88,14 +110,14 @@ export async function raiseYardChecks(): Promise<string[]> {
   return out;
 }
 
-export interface YardApprovalRow { id: number; orderId: number; works: string; lines: { mark: string; section: string; lengthMm: number; pcs: number }[]; askedAt: string }
+export interface YardApprovalRow { id: number; orderId: number; works: string; lines: { mark: string; section: string; lengthMm: number; pcs: number; drawingAwaited: boolean }[]; askedAt: string }
 
 export async function pendingYardApprovals(): Promise<YardApprovalRow[]> {
   const rs = (await prisma.approvalRequest.findMany({ where: { type: 'STOCK_ALLOCATION', status: 'PENDING' }, orderBy: { id: 'asc' }, select: { id: true, orderId: true, payload: true, requestedAt: true } })).filter((r) => obj(r.payload).yardCheck === true && r.orderId);
   if (!rs.length) return [];
   const al = await prisma.stockAllocation.findMany({ where: { approvalRequestId: { in: rs.map((r) => r.id) }, status: 'PENDING' }, orderBy: { id: 'asc' } });
   const label = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(al.map((a) => a.sectionKey))] } }, select: { sectionKey: true, label: true } })).map((s) => [s.sectionKey, s.label]));
-  return rs.map((r) => ({ id: r.id, orderId: r.orderId!, works: worksOrderNo(r.orderId!), askedAt: r.requestedAt.toISOString().slice(0, 10), lines: al.filter((a) => a.approvalRequestId === r.id).map((a) => ({ mark: a.markNo, section: label.get(a.sectionKey) ?? a.sectionKey, lengthMm: a.cutLengthMm, pcs: a.pcs })) }));
+  return rs.map((r) => ({ id: r.id, orderId: r.orderId!, works: worksOrderNo(r.orderId!), askedAt: r.requestedAt.toISOString().slice(0, 10), lines: al.filter((a) => a.approvalRequestId === r.id).map((a) => ({ mark: a.markNo, section: label.get(a.sectionKey) ?? a.sectionKey, lengthMm: a.cutLengthMm, pcs: a.pcs, drawingAwaited: awaitedMarks(r.payload).includes(a.markNo) })) }));
 }
 
 /** Satya (or Admin) decides a yard-check request; then the order's draft indent is made again. Only requests marked yardCheck. */

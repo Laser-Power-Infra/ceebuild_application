@@ -151,7 +151,7 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
           {/* Puja 09-12-2026: kanta slips on the return too – the net fills Galv kg (check it before saving). */}
           <KantaSlips stage="GALV_IN" moveKey={moveKey} onChange={(m) => m.net.state === 'COMPLETE' && m.net.netKg !== null && setH((x) => ({ ...x, galvWtKg: String(m.net.netKg) }))} />
           <div className="flex flex-wrap gap-2">
-            <input className={field} placeholder="Challan no." value={h.challanNo} onChange={(e) => setH({ ...h, challanNo: e.target.value })} />
+            <input className={field} placeholder="Challan no. (blank = awaited)" value={h.challanNo} onChange={(e) => setH({ ...h, challanNo: e.target.value })} />
             <input type="date" className={field} value={h.date} onChange={(e) => setH({ ...h, date: e.target.value })} />
             <select className={field} value={h.vendorId} onChange={(e) => setH({ ...h, vendorId: e.target.value })}>
               <option value="">Galvaniser (vendor master)</option>
@@ -160,12 +160,12 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
             <input className={`${field} w-28`} placeholder="Black kg" inputMode="decimal" value={h.blackWtKg} onChange={(e) => setH({ ...h, blackWtKg: e.target.value })} />
             <input className={`${field} w-28`} placeholder="Galv kg" inputMode="decimal" value={h.galvWtKg} onChange={(e) => setH({ ...h, galvWtKg: e.target.value })} />
             <input className={field} placeholder="Remarks" value={h.remarks} onChange={(e) => setH({ ...h, remarks: e.target.value })} />
-            <button className="h-9 rounded bg-blue-600 px-3 font-semibold text-white disabled:opacity-50" disabled={busy || !Object.keys(pick).length || !h.challanNo || !h.vendorId} onClick={() => void save()}>
+            <button className="h-9 rounded bg-blue-600 px-3 font-semibold text-white disabled:opacity-50" disabled={busy || !Object.keys(pick).length || !h.vendorId} onClick={() => void save()}>
               Save IN challan
             </button>
-            {(!Object.keys(pick).length || !h.challanNo || !h.vendorId) && (
+            {(!Object.keys(pick).length || !h.vendorId) && (
               <span className="self-center text-xs font-semibold text-amber-800">
-                To save: {[!Object.keys(pick).length && 'tick a mark', !h.challanNo && 'the challan no.', !h.vendorId && 'the galvaniser'].filter(Boolean).join(' · ')}.
+                To save: {[!Object.keys(pick).length && 'tick a mark', !h.vendorId && 'the galvaniser'].filter(Boolean).join(' · ')}.
               </span>
             )}
           </div>

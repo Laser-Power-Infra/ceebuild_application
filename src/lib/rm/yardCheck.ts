@@ -10,24 +10,22 @@ export interface YardLine { rowId: number; bomPieceId: number; markNo: string; p
 export const heldForKeys = (note: string | null) => keepForOf(note);
 
 /**
- * Held pieces → the order's open marks of the same section and length. Only marks with an approved drawing: the pieces
- * are finished (holes made, galvanised), so a mark whose holes are not known yet gets none – listed in `noDrawing`.
+ * Held pieces → the order's open marks of the same section and length; marks with an approved drawing first. The pieces
+ * are finished (holes made, galvanised): a mark without an approved drawing takes them too for now (Puja 16-12-2026 "jod
+ * do abhi ke liye, purchase blocked rahegi tab tak"), listed in `noDrawing` – the order's indent is not issued until then.
  */
 export function matchYardPieces(rows: HeldRow[], open: OpenPiece[]): { lines: YardLine[]; noDrawing: string[] } {
   const lines: YardLine[] = [];
   const noDrawing = new Set<string>();
   const left = new Map(rows.map((r) => [r.id, r.pcs]));
-  for (const p of open) {
+  for (const p of [...open].sort((a, b) => Number(!a.drawing) - Number(!b.drawing))) {
     let need = Math.floor(p.open);
     const fit = rows.filter((r) => r.sectionKey === p.sectionKey && r.lengthMm === p.lengthMm);
     if (need <= 0 || !fit.length) continue;
-    if (!p.drawing) {
-      noDrawing.add(p.markNo);
-      continue;
-    }
     for (const r of fit) {
       const n = Math.min(need, left.get(r.id) ?? 0);
       if (n <= 0) continue;
+      if (!p.drawing) noDrawing.add(p.markNo);
       lines.push({ rowId: r.id, bomPieceId: p.bomPieceId, markNo: p.markNo, pcs: n });
       left.set(r.id, (left.get(r.id) ?? 0) - n);
       need -= n;

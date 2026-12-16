@@ -154,7 +154,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
             <div key={y.id} id={`yard-${y.id}`} className="mb-3">
               <Tbl
                 head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Pcs', 'पीस')]}
-                rows={y.lines.map((l) => [y.works, <b key="m">{l.mark}</b>, `${l.section} × ${l.lengthMm} mm`, <b key="p">{l.pcs}</b>])}
+                rows={y.lines.map((l) => [y.works, <span key="m"><b>{l.mark}</b>{l.drawingAwaited && <div className="small" style={{ color: 'var(--bad)' }}>{tr(lang, 'approved drawing awaited – holes to be checked when it comes', 'अप्रूव्ड ड्रॉइंग बाकी – आने पर होल चेक करें')}</div>}</span>, `${l.section} × ${l.lengthMm} mm`, <b key="p">{l.pcs}</b>])}
                 empty=""
               />
               <form action={yardApprovalForm} className="mt-2 flex flex-wrap items-center gap-2">

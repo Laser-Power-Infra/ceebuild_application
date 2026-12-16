@@ -408,6 +408,9 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
     const latest = await prisma.bomUpload.findFirst({ where: { orderId: pre.orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
     if (!latest || latest.id !== pre.bomUploadId || latest.status !== 'CORRECT') throw new UserError('The BOM changed after this draft was made. Generate a new indent from the current BOM.');
   }
+  // Rule 258 (Puja 16-12-2026): pieces taken from stock for a mark whose approved drawing is awaited – no purchase until it is in.
+  const awaited = await (await import('@/modules/satya/server/yardApprovals')).drawingAwaitedMarks(pre.orderId);
+  if (awaited.length) throw new UserError(`Purchase blocked: approved drawing awaited for ${awaited.join(', ')} (pieces taken from stock before the drawing). Upload the drawing, then issue ${pre.indentNo}.`);
   const { allocateOnIssue } = await import('./metFromStock');
   const allocated = await allocateOnIssue(id, user);
   // R96: a miss blocks the issue and goes to Puja's approval list (Approve there issues it with the override logged).
