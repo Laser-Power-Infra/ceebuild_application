@@ -29,3 +29,11 @@ test('stage QC statement: the sample text replaces "to be arranged" or is added,
   assert.equal(withSampleStatement(null), SAMPLE_STATEMENT);
   assert.ok(!/\d+ mm/.test(SAMPLE_STATEMENT), 'no length is invented');
 });
+
+test('pre-galvanised material flag on a BOM row (GI pipe bought galvanised)', async () => {
+  const { isPreGalvanised, PRE_GALV_KEY } = await import('../src/lib/bom/preGalv');
+  assert.equal(isPreGalvanised({ [PRE_GALV_KEY]: true }), true);
+  assert.equal(isPreGalvanised({ [PRE_GALV_KEY]: 'true' }), true);
+  assert.equal(isPreGalvanised({ Description: 'GI pipe' }), false, 'never from wording');
+  assert.equal(isPreGalvanised(null), false);
+});

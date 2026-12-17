@@ -41,6 +41,11 @@ export async function runOnceFixes() {
     const { backwardMapping } = await import('./backwardMapping');
     return backwardMapping();
   }, { by: { id: 0, username: 'system', name: 'Backward mapping 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
+  // Puja 16/17-12-2026: Bihar UA25Y-00013 pipe earthing call (600 sets, 22-12-2026) – bought-out bolts, GI pipe, drilling accepted.
+  await once('once_20261217_bihar_pipe_call', 'Bihar UA25Y-00013: HBN / PW / SW bought-out, PI from GI pipe, 600 PI accepted at drilling', async () => {
+    const { biharPipeCall } = await import('./biharPipeCall');
+    return biharPipeCall();
+  }, { by: { id: 0, username: 'system', name: 'Puja Agarwal statement 16/17-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: 17 });
 }
 
 const orderOk = async () => {

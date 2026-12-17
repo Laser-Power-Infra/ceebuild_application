@@ -30,6 +30,7 @@ import {
 import { annexureXlsx, renderCallLetterPdf, type CallLetterData } from '@/lib/inspection/callLetter';
 import { structureKg } from '@/lib/bom/saleItems';
 import { isBoughtOut } from '@/lib/bom/checks';
+import { isPreGalvanised } from '@/lib/bom/preGalv';
 import { saleMarksOfOrder } from '@/modules/bom/server/saleItems';
 import { getInspectionSettings, todayIst } from './settings';
 import { noticeShortfall } from '@/lib/qap/rules';
@@ -138,6 +139,13 @@ async function loadOrderFacts(db: Db, orderId: number) {
   const exMarks = reuse.get(orderId) ?? new Map<string, { ex: string; pcs: number }>();
   const galvIn = new Map(galv.map((g) => [up(g.mark), g.pcs]));
   for (const [mark, r] of exMarks) galvIn.set(mark, (galvIn.get(mark) ?? 0) + r.pcs);
+  // Material supplied already galvanised (BOM row flag, src/lib/bom/preGalv.ts – e.g. GI pipe only drilled here): never
+  // sent to the galvaniser, so its stage-accepted pieces count as galvanised.
+  const preGalvMarks = new Set(pieces.filter((p) => p.markNo?.trim() && isPreGalvanised(p.raw)).map((p) => up(p.markNo)));
+  if (preGalvMarks.size) {
+    const acc = stageAcceptedByMark(stage.map((s) => ({ stage: s.stage, markNo: s.markNo, accepted: s.piecesAccepted })));
+    for (const m of preGalvMarks) galvIn.set(m, Math.max(galvIn.get(m) ?? 0, acc.get(m) ?? 0));
+  }
   return {
     orderId,
     hasBom: !!upload,
