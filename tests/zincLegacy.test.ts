@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { legacyFactoryStock, legacyZincAccounts, netZincDue, readZincRows, type StoredZincLine } from '../src/lib/registers/zincLegacy';
 
-const H = ['Key', 'Flow', 'Party', 'Doc no', 'Date', 'Description', 'Black kg', 'Zinc %', 'Zinc kg', 'Nos', 'Rate', 'Remarks'];
-const row = (key: string, flow: string, doc: string, date: string, black: number | null, pct: number | null, zinc: number | null, nos: number | null = null) => [key, flow, 'GALV A', doc, date, '', black, pct, zinc, nos, null, ''];
+const H = ['Key', 'Flow', 'Party', 'Doc no', 'Date', 'Description', 'Black kg', 'Register %', 'Contract %', 'Zinc kg', 'Nos', 'Rate', 'Remarks'];
+const row = (key: string, flow: string, doc: string, date: string, black: number | null, pct: number | null, zinc: number | null, nos: number | null = null) => [key, flow, 'GALV A', doc, date, '', black, pct, null, zinc, nos, null, ''];
 const stored = (rows: unknown[][]): StoredZincLine[] => readZincRows([H, ...rows]).lines.map((l, i) => ({ ...l, id: i + 1, partyId: 5 }));
 
 test('balance = opening due + required - sent; zinc goes on the oldest challan first', () => {
@@ -31,4 +31,11 @@ test('factory stock: opening + bought - sent, zinc back adds up; bad rows are sk
   const f = legacyFactoryStock(readZincRows([H, ...rows]).lines);
   assert.deepEqual([f.kg, f.nos, f.to], [295, 12, '2026-04-04']);
   assert.deepEqual(readZincRows([H, row('x', 'BLACK', 'C', '2026-04-01', null, 4, null), rows[0], rows[0]]).skipped.map((s) => s.why), ['No black kg', 'Same key twice']);
+});
+
+test('contract % or the % used, whichever is lower; above the contract is shown, not counted', () => {
+  const line = (key: string, reg: number, con: number) => [key, 'BLACK', 'GALV A', key, '2026-04-02', '', 1000, reg, con, null, null, null, ''];
+  const [a] = legacyZincAccounts(stored([line('OVER', 6, 4), line('UNDER', 3, 4)]));
+  assert.deepEqual([a.requiredKg, a.aboveContractKg], [70, 20]);
+  assert.deepEqual(a.lots.map((l) => [l.docNo, l.zincPct, l.aboveKg]), [['OVER', 4, 20], ['UNDER', 3, 0]]);
 });

@@ -2,6 +2,8 @@
 // backward mapped in the app). Pure, client-safe; tests in tests/zincLegacy.test.ts.
 //   OPENING_DUE   zinc we still owed the galvaniser at the start
 //   BLACK         steel sent for galvanising: zinc required = black kg × its zinc % (minus = returned without galvanising)
+//                 zinc % counted = the lower of the contract % and the % used in the register; what the register has above
+//                 the contract is shown as a question, never counted
 //   ISSUE         zinc sent to the galvaniser (minus = zinc back to the factory)
 //   STOCK_OPENING / STOCK_IN   zinc at the factory at the start / bought
 // Old zinc issues go on the old challans oldest first (same rule as live lots, zincMap.ts). The balance is carried to the
@@ -20,7 +22,10 @@ export interface ZincLegacyLine {
   date: string;
   description: string | null;
   blackKg: number | null;
+  /** % counted: the lower of contract and register (registerPct alone when no contract line fits). */
   zincPct: number | null;
+  registerPct: number | null;
+  contractPct: number | null;
   zincKg: number | null;
   nos: number | null;
   rate: number | null;
@@ -39,8 +44,11 @@ const num = (v: unknown): number | null => {
   const t = String(v ?? '').replace(/[,\s]/g, '');
   return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null;
 };
-const COLS = { lineKey: 'KEY', flow: 'FLOW', party: 'PARTY', docNo: 'DOCNO', date: 'DATE', description: 'DESCRIPTION', blackKg: 'BLACKKG', zincPct: 'ZINC%', zincKg: 'ZINCKG', nos: 'NOS', rate: 'RATE', remarks: 'REMARKS' } as const;
-const MUST = ['lineKey', 'flow', 'party', 'date'] as const;
+const COLS = { lineKey: 'KEY', flow: 'FLOW', party: 'PARTY', docNo: 'DOCNO', date: 'DATE', description: 'DESCRIPTION', blackKg: 'BLACKKG', registerPct: 'REGISTER%', contractPct: 'CONTRACT%', zincKg: 'ZINCKG', nos: 'NOS', rate: 'RATE', remarks: 'REMARKS' } as const;
+const MUST = ['lineKey', 'flow', 'party', 'date', 'registerPct', 'contractPct'] as const;
+
+/** Contract % or the % used, whichever is lower (Puja 17-12-2026); no % in the register = not known. */
+export const countedPct = (registerPct: number | null, contractPct: number | null) => (registerPct === null ? null : contractPct === null ? registerPct : Math.min(registerPct, contractPct));
 
 /** Rows of the file (first row = headers) → lines + skipped rows with the reason. */
 export function readZincRows(rows: unknown[][]): { lines: ZincLegacyLine[]; skipped: { rowNo: number; why: string }[] } {
@@ -68,9 +76,10 @@ export function readZincRows(rows: unknown[][]): { lines: ZincLegacyLine[]; skip
       : null;
     if (why || seen.has(lineKey)) return void skipped.push({ rowNo, why: why ?? 'Same key twice' });
     seen.add(lineKey);
+    const [registerPct, contractPct] = flow === 'BLACK' ? [num(get('registerPct')), num(get('contractPct'))] : [null, null];
     lines.push({
       lineKey, flow, party, date: date!, docNo: txt(get('docNo')) || null, description: txt(get('description')) || null,
-      blackKg: flow === 'BLACK' ? blackKg : null, zincPct: flow === 'BLACK' ? num(get('zincPct')) : null, zincKg: flow === 'BLACK' ? null : num(get('zincKg')),
+      blackKg: flow === 'BLACK' ? blackKg : null, zincPct: countedPct(registerPct, contractPct), registerPct, contractPct, zincKg: flow === 'BLACK' ? null : num(get('zincKg')),
       nos: num(get('nos')), rate: num(get('rate')), remarks: txt(get('remarks')) || null,
     });
   });
@@ -80,6 +89,9 @@ export function readZincRows(rows: unknown[][]): { lines: ZincLegacyLine[]; skip
 /** Zinc required of a BLACK line; null = its zinc % is not known (counted and shown, never guessed). */
 export const zincRequired = (l: Pick<ZincLegacyLine, 'blackKg' | 'zincPct'>) => (l.blackKg === null || l.zincPct === null ? null : r3((l.blackKg * l.zincPct) / 100));
 
+/** Zinc the register has above the contract on a BLACK line (0 = within the contract). */
+export const aboveContract = (l: Pick<ZincLegacyLine, 'blackKg' | 'registerPct' | 'zincPct'>) => (l.blackKg === null || l.registerPct === null || l.zincPct === null ? 0 : r3((l.blackKg * (l.registerPct - l.zincPct)) / 100));
+
 export interface LegacyLot {
   id: number;
   docNo: string | null;
@@ -87,6 +99,9 @@ export interface LegacyLot {
   description: string | null;
   blackKg: number | null;
   zincPct: number | null;
+  registerPct: number | null;
+  contractPct: number | null;
+  aboveKg: number;
   requiredKg: number | null;
   mappedKg: number;
   shortKg: number;
@@ -101,6 +116,8 @@ export interface LegacyZincAccount {
   blackKg: number;
   requiredKg: number;
   issuedKg: number;
+  /** Zinc of the register above the contract: not counted, to be asked. */
+  aboveContractKg: number;
   /** Opening due + required − issued: plus = we still have to send it, minus = it lies with the galvaniser. */
   dueKg: number;
   linesWithoutPct: number;
@@ -143,10 +160,10 @@ export function legacyZincAccounts(lines: StoredZincLine[], skip: (l: StoredZinc
     const dates = all.map((l) => l.date).sort();
     return {
       partyId: all[0].partyId, party: all[0].party, from: dates[0], to: dates[dates.length - 1],
-      openingDueKg, blackKg: sum(black.map((l) => l.blackKg)), requiredKg, issuedKg, dueKg: r3(openingDueKg + requiredKg - issuedKg),
+      openingDueKg, blackKg: sum(black.map((l) => l.blackKg)), requiredKg, issuedKg, aboveContractKg: sum(black.map(aboveContract)), dueKg: r3(openingDueKg + requiredKg - issuedKg),
       linesWithoutPct: noPct.length, kgWithoutPct: sum(noPct.map((l) => l.blackKg)),
       lots: base.map(({ l, required }) => ({
-        id: l.id, docNo: l.docNo ?? (l.flow === 'OPENING_DUE' ? 'Opening balance' : null), date: l.date, description: l.description, blackKg: l.blackKg, zincPct: l.zincPct, requiredKg: required,
+        id: l.id, docNo: l.docNo ?? (l.flow === 'OPENING_DUE' ? 'Opening balance' : null), date: l.date, description: l.description, blackKg: l.blackKg, zincPct: l.zincPct, registerPct: l.registerPct, contractPct: l.contractPct, aboveKg: aboveContract(l), requiredKg: required,
         mappedKg: map.lots.get(l.id)?.mappedKg ?? 0, shortKg: map.lots.get(l.id)?.shortKg ?? 0,
         from: map.allocations.filter((a) => a.lotId === l.id).map((a) => ({ issueId: a.issueId, docNo: docOf.get(a.issueId) ?? null, kg: a.kg })),
       })).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id),

@@ -15,8 +15,8 @@ export async function runZincLegacy(ctx: JobCtx): Promise<JobReport> {
   if (!file) throw new Error(`Upload ${ZINC_LEGACY_FILES.zinc} first.`);
   const { prisma } = await import('@/lib/prisma');
   const { resolveVendorByName } = await import('@/modules/vendor/server/master');
-  const ready = await prisma.$queryRaw<{ t: string | null }[]>(sql`SELECT to_regclass('zinc_legacy_lines')::text AS t`);
-  if (!ready[0]?.t) throw new Error('Table zinc_legacy_lines is not set up yet (migration 20261224190000, applied when the app starts).');
+  const ready = await prisma.$queryRaw<{ t: string | null }[]>(sql`SELECT (SELECT column_name FROM information_schema.columns WHERE table_name = 'zinc_legacy_lines' AND column_name = 'contract_pct' LIMIT 1)::text AS t`);
+  if (!ready[0]?.t) throw new Error('Table zinc_legacy_lines is not set up yet (migration 20261224200000, applied when the app starts).');
 
   const wb = XLSX.read(file, { type: 'buffer', cellDates: true });
   const { lines, skipped } = readZincRows(XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: null, raw: true }));
@@ -30,8 +30,8 @@ export async function runZincLegacy(ctx: JobCtx): Promise<JobReport> {
       async (tx) => {
         for (const l of fresh)
           await tx.$executeRaw(sql`
-            INSERT INTO zinc_legacy_lines (line_key, flow, party_raw, party_id, doc_no, doc_date, description, black_kg, zinc_pct, zinc_kg, nos, rate, remarks, file_name, created_by_name)
-            VALUES (${l.lineKey}, ${l.flow}, ${l.party}, ${pid.get(l.party) ?? null}, ${l.docNo}, ${l.date}::date, ${l.description}, ${l.blackKg}, ${l.zincPct}, ${l.zincKg}, ${l.nos}, ${l.rate}, ${l.remarks}, ${ZINC_LEGACY_FILES.zinc}, ${user!.name})
+            INSERT INTO zinc_legacy_lines (line_key, flow, party_raw, party_id, doc_no, doc_date, description, black_kg, zinc_pct, register_pct, contract_pct, zinc_kg, nos, rate, remarks, file_name, created_by_name)
+            VALUES (${l.lineKey}, ${l.flow}, ${l.party}, ${pid.get(l.party) ?? null}, ${l.docNo}, ${l.date}::date, ${l.description}, ${l.blackKg}, ${l.zincPct}, ${l.registerPct}, ${l.contractPct}, ${l.zincKg}, ${l.nos}, ${l.rate}, ${l.remarks}, ${ZINC_LEGACY_FILES.zinc}, ${user!.name})
             ON CONFLICT (line_key) DO NOTHING`);
         await tx.editLog.create({ data: { tableName: 'zinc_legacy_lines', recordId: 0, fieldName: 'load', oldValue: null, newValue: `${fresh.length} old zinc lines loaded`, userId: user!.id, userName: user!.name } });
       },
@@ -51,8 +51,8 @@ export async function runZincLegacy(ctx: JobCtx): Promise<JobReport> {
       { item: 'Zinc at the factory nos', value: f.nos ?? '–' },
       { item: 'Party not in the vendor master (matched by name)', value: [...pid].filter(([, v]) => !v).map(([k]) => k).join(', ') || 'none' },
     ],
-    'By galvaniser': acc.map((a) => ({ galvaniser: a.party, 'opening due kg': a.openingDueKg, 'black kg': a.blackKg, 'zinc required kg': a.requiredKg, 'zinc sent kg': a.issuedKg, 'due (+) / lying (-) kg': a.dueKg, 'lines without zinc %': a.linesWithoutPct, 'kg without zinc %': a.kgWithoutPct })),
-    Mapping: acc.flatMap((a) => a.lots.map((l) => ({ galvaniser: a.party, challan: l.docNo ?? '', date: l.date, 'black kg': l.blackKg ?? '', 'zinc %': l.zincPct ?? '', 'required kg': l.requiredKg ?? '', 'mapped kg': l.mappedKg, 'short kg': l.shortKg, 'from zinc challans': l.from.map((x) => `${x.docNo ?? '?'} ${x.kg} kg`).join(' · ') }))),
+    'By galvaniser': acc.map((a) => ({ galvaniser: a.party, 'opening due kg': a.openingDueKg, 'black kg': a.blackKg, 'zinc required kg': a.requiredKg, 'zinc sent kg': a.issuedKg, 'register above contract kg': a.aboveContractKg, 'due (+) / lying (-) kg': a.dueKg, 'lines without zinc %': a.linesWithoutPct, 'kg without zinc %': a.kgWithoutPct })),
+    Mapping: acc.flatMap((a) => a.lots.map((l) => ({ galvaniser: a.party, challan: l.docNo ?? '', date: l.date, 'black kg': l.blackKg ?? '', 'register %': l.registerPct ?? '', 'contract %': l.contractPct ?? '', 'counted %': l.zincPct ?? '', 'above contract kg': l.aboveKg, 'required kg': l.requiredKg ?? '', 'mapped kg': l.mappedKg, 'short kg': l.shortKg, 'from zinc challans': l.from.map((x) => `${x.docNo ?? '?'} ${x.kg} kg`).join(' · ') }))),
     Skipped: skipped.map((s) => ({ row: s.rowNo, why: s.why })),
   };
 }

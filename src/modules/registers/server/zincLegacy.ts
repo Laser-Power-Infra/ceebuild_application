@@ -6,11 +6,11 @@ import { legacyFactoryStock, legacyZincAccounts, netZincDue, type LegacyZincAcco
 // Zinc account per galvaniser: old register (zinc_legacy_lines, Maintenance job ZINC_LEGACY) + app lots and zinc issues.
 
 export async function zincLegacyLines(): Promise<StoredZincLine[]> {
-  const ready = await prisma.$queryRaw<{ t: string | null }[]>(Prisma.sql`SELECT to_regclass('zinc_legacy_lines')::text AS t`);
+  const ready = await prisma.$queryRaw<{ t: string | null }[]>(Prisma.sql`SELECT (SELECT column_name FROM information_schema.columns WHERE table_name = 'zinc_legacy_lines' AND column_name = 'contract_pct' LIMIT 1)::text AS t`);
   if (!ready[0]?.t) return [];
   return (await prisma.$queryRaw<(Omit<StoredZincLine, 'flow'> & { flow: string })[]>(Prisma.sql`
     SELECT id, line_key AS "lineKey", flow, party_raw AS party, party_id AS "partyId", doc_no AS "docNo", doc_date::text AS date, description,
-      black_kg::float8 AS "blackKg", zinc_pct::float8 AS "zincPct", zinc_kg::float8 AS "zincKg", nos, rate::float8 AS rate, remarks
+      black_kg::float8 AS "blackKg", zinc_pct::float8 AS "zincPct", register_pct::float8 AS "registerPct", contract_pct::float8 AS "contractPct", zinc_kg::float8 AS "zincKg", nos, rate::float8 AS rate, remarks
     FROM zinc_legacy_lines ORDER BY doc_date, id`)).map((l) => ({ ...l, flow: l.flow as ZincFlow }));
 }
 
