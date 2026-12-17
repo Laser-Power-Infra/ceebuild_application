@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Indent mapping check, once (17-12-2026, Puja "indent ki mapping check kro firse")
+- What: read-only check of every issued indent against the BOM of today (R96), lines without a mark, receipts without an indent line, and bolts / fittings on a BOM not marked bought-out. Nothing is changed.
+- Test: result at /admin/audit?q=once_20261217_indent_mapping_check.
+
 ### Bought-out items on the indent (17-12-2026, Puja "isme jo bought out items h indent m kyun ni dikhata h")
 - Why: the RM indent held bars only, and the bought-out purchase lines were made only by the button "Refresh bought-out lines from the BOMs", which nobody had pressed – the list was empty, so bolts / fittings showed nowhere.
 - What: bought-out BOM lines of live orders with an issued indent (or a Correct BOM of bought-outs only) come to the purchase list by themselves and are listed under the indent no. on RM Indent and on the order's RM Indent tab, in nos. with to buy / ordered / received; before the issue the tab lists them in its own card. kg shown per row, not in the steel MT totals. Manual bought-out receipts of the same order and item count on the line.

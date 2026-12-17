@@ -88,6 +88,11 @@ export async function runOnceFixes() {
     const { stockHoldOff } = await import('./stockHoldOff');
     return stockHoldOff(holdBy);
   }, { by: holdBy, refId: null });
+  // Puja 17-12-2026 ("indent ki mapping check kro firse"): read only, the result is the audit entry (one line each).
+  await once('once_20261217_indent_mapping_check', 'Indent mapping check: issued indents against BOM, marks and receipts (read only)', async () => {
+    const { indentMappingCheck } = await import('@/modules/rm/server/indentMappingCheck');
+    return indentMappingCheck();
+  }, { by: { id: 0, username: 'system', name: 'Indent mapping check 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
 }
 
 const orderOk = async () => {
