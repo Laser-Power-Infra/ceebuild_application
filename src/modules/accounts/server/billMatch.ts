@@ -266,7 +266,7 @@ export async function billMatchView(filter: { status?: string | null; kind?: str
       const sentKg = sent.length ? Math.round(sent.reduce((a, m) => a + m.kg, 0) * 1000) / 1000 : null;
       // No qty in the Tally bill: the kg of the paper bill (kanta list) is compared, so a short weight shows.
       const paperKg = r.billedKg === null ? (kanta?.docKg ?? null) : null;
-      const m = matchJobBill({ receivedQty: recv, sentQty: r.kind === 'GALV' ? null : sentKg, billedQty: r.billedKg ?? paperKg, billedAmount: r.billedAmount, contractRate: r.contractRate, deductions: [], tol, contract: r.contractCheck });
+      const m = matchJobBill({ receivedQty: recv, sentQty: r.kind === 'GALV' ? null : sentKg, kanta: !!kanta, billedQty: r.billedKg ?? paperKg, billedAmount: r.billedAmount, contractRate: r.contractRate, deductions: [], tol, contract: r.contractCheck });
       r.aboveContract = m.deductions.some((d) => d.code === 'RATE' && d.label === GI_ABOVE_LABEL);
       Object.assign(r, { receivedQty: recv, sentQty: sentKg, receivedSource: sourcesOf(linked), sentSource: sent.length ? sourcesOf(sent) : null, expectedAmount: m.expectedAmount, billRate: m.billRate, deductions: m.deductions, debitNote: m.debitNote, status: m.status, label: BILL_MATCH_LABEL[m.status], basis: 'legacy receipt weight (as recorded)' });
       r.matchedChallans = linked.map((x) => x.challanNo ?? x.id);

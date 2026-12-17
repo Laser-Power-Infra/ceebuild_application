@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { kantaDocs, kantaForBill, kantaMoves, readKantaRows } from '../src/lib/accounts/kantaLegacy';
+import { matchJobBill } from '../src/lib/accounts/billMatch';
 import { dedupeMoves, matchBillToMoves, type Move } from '../src/lib/accounts/jwLegacyMatch';
 
 // Invented numbers only (the repository holds no business data).
@@ -40,4 +41,13 @@ test('the bill takes the kanta receipt of its own bill no., the gate record of t
   assert.equal(kantaForBill('502/26-27', kept, () => true), null);
   // Never used to guess another bill by weight.
   assert.equal(matchBillToMoves({ partyId: 7, party: 'TEST GALV', date: '2026-11-20', kg: 980, kind: 'GALV' }, kept, { windowDays: 60, tolPct: 1, partyOk: () => true }).state, 'NONE');
+});
+
+test('a bill below the kanta weight is matched; above it is a difference with its debit note, also at 0 % tolerance', () => {
+  const run = (billedQty: number, kanta: boolean) => matchJobBill({ receivedQty: 1000, sentQty: null, billedQty, billedAmount: billedQty * 4, contractRate: null, deductions: [], tol: { qtyPct: 0, ratePct: 1 }, kanta });
+  assert.equal(run(980, true).status, 'MATCHED');
+  assert.equal(run(1010, true).status, 'DIFFERENCE');
+  assert.equal(run(1010, true).debitNote, 40);
+  // Other records (gate sheet, Tally) keep the two-way check: a lower bill may mean the wrong receipt.
+  assert.equal(run(980, false).status, 'DIFFERENCE');
 });

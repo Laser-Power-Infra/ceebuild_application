@@ -189,7 +189,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           <Tbl head={['Date', 'Movement', 'Party', 'Challan / bill / invoice', 'Document kg', 'Kanta kg', 'Document − kanta', 'Kanta slips', 'Vehicle']} empty={false}>
             {kanta.map((d) => {
               const diff = d.docKg === null ? null : Math.round((d.docKg - d.kg) * 100) / 100;
-              const over = diff !== null && diff > (d.kg * v.tol.qtyPct) / 100;
+              const over = diff !== null && Math.round(diff) > 0 && diff > (d.kg * v.tol.qtyPct) / 100;
               return (
                 <tr key={d.id} className={over ? 'bg-rose-50' : ''}>
                   <Td>{d.docDate}</Td>

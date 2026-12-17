@@ -64,6 +64,8 @@ export interface JobBillInput {
   tol: { qtyPct: number; ratePct: number };
   /** Contract check from the GI master (Puja 06-12-2026): own tolerance (0 %) and label of the excess. */
   contract?: { tolPct: number; label: string; source: string } | null;
+  /** Received = weighbridge weight: a bill for less than it is in our favour – noted, never a difference (Puja 17-12-2026). */
+  kanta?: boolean;
 }
 
 /** Three-way: challan / received / bill. */
@@ -88,7 +90,8 @@ export function matchJobBill(x: JobBillInput): { status: BillMatchStatus; expect
   if (x.contractRate === null) notes.push('No rate contract in force – rate not checked');
   if (x.billedQty !== null && !within(x.billedQty, x.receivedQty, x.tol.qtyPct)) {
     const diff = r3(x.billedQty - x.receivedQty);
-    notes.push(`Billed ${x.billedQty} vs received ${x.receivedQty}`);
+    if (x.kanta && diff < 0) notes.push(`Bill is ${-diff} kg below the kanta weight – no debit note`);
+    else notes.push(`Billed ${x.billedQty} vs received ${x.receivedQty}`);
     if (diff > 0) ded.push({ code: 'QTY', label: 'Billed more than received', kg: diff, amount: billRate === null ? null : r2(diff * billRate), note: `${diff} × bill rate ${billRate ?? '–'}` });
   }
   if (x.contractRate !== null && billRate !== null && !within(billRate, x.contractRate, rateTol)) {
