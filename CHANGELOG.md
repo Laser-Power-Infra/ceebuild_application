@@ -5,6 +5,10 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 
 
 
+
+### Inspection call letter: Ceebuild logo, contact Mr. Soumitra Dey (17-12-2026, Laser via Arpan)
+- What: the call letter header carries the Ceebuild logo on the left (name / address / mail right-aligned), as on our earlier call letters; text header only when the logo file is missing. Contact person of inspection calls = Mr. Soumitra Dey, +91 74065 62455 – default in inspection settings and the open calls (once_20261217_call_contact_soumitra, edit_logs).
+- Test: Order 17 › Inspection plan › Call letter PDF of CCPL/0001/2026-27 – logo in the header, contact Mr. Soumitra Dey.
 ### Mill TC with the purchase line (17-12-2026, Puja)
 - What: on Mill TCs (Purchase › Inward follow-up › Mill TCs – upload) a card "Mill TC with the purchase" takes a TC for an order + section before or without an RM receipt (GI pipe bought galvanised, ready-made items): file, TC no., heat nos, supplier, our PO ref (table purchase_tcs, migration 20261224210000, additive). It counts for the inspection call's "Mill TC / heat no" check, and is attached by itself to the RM receipt of that order + section without a TC (now, and after every receipt – `attachPurchaseTcs`, through `addTcToReceipt` so the TC is read as usual). Logged in edit_logs.
 - Test: upload a TC for WO-17 / 40NB pipe – the Bihar call's mill TC item turns green; enter a receipt of that section – the TC shows on it.

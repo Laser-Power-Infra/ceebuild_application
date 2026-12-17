@@ -2,7 +2,7 @@
 // call as data, returns bytes. Layout follows Ceebuild's call letter (CCPL/0033/2025-26, Sasaram):
 // page 1 covering letter, page 2+ Annexure-A mark list with totals.
 
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, type PDFImage } from 'pdf-lib';
 import * as XLSX from 'xlsx';
 import { GREY, Sheet } from '../fabdrawing/primitives';
 import { drawingRefLabel } from '../drawings/drawingRef';
@@ -56,6 +56,8 @@ export interface CallLetterData {
   contactMobile: string | null;
   planningNo: string | null;
   lines: CallLetterLine[];
+  /** public/ceebuild-logo.png bytes for the letterhead (null / missing = text header). */
+  logoPng?: Uint8Array | null;
   /** Item name in the summary table; default ITEM_NAME (fabricated structure). See callItemName. */
   itemName?: string;
 }
@@ -150,7 +152,23 @@ const MR = 192;
 const BLUE = rgb(0.12, 0.29, 0.55);
 const SHADE = rgb(0.8, 0.86, 0.93);
 
-function letterhead(s: Sheet) {
+/**
+ * Letterhead. With the Ceebuild logo (Puja / Laser 17-12-2026: "Ceebuild logo is missing from the header" – as on our
+ * existing call letter) the logo sits on the left and the name / address / mail are right-aligned beside it; without a
+ * logo file the old centred text header is used.
+ */
+function letterhead(s: Sheet, logo?: PDFImage | null) {
+  if (logo) {
+    const hMm = 13;
+    const wMm = (logo.width / logo.height) * hMm;
+    const PT = 72 / 25.4;
+    s.page.drawImage(logo, { x: ML * PT, y: (H - 10 - hMm) * PT, width: wMm * PT, height: hMm * PT });
+    s.text(COMPANY, MR, H - 15, { size: 12.5, bold: true, align: 'right', color: BLUE });
+    s.text(COMPANY_ADDRESS, MR, H - 21, { size: 6.8, bold: true, align: 'right', color: BLUE });
+    s.text(`Email : ${COMPANY_EMAIL}`, MR, H - 26, { size: 7.5, align: 'right', color: BLUE });
+    s.line(ML, H - 28.5, MR, H - 28.5, { w: 0.5, color: BLUE });
+    return H - 38;
+  }
   s.text(COMPANY, W / 2, H - 20, { size: 17, bold: true, align: 'center', color: BLUE });
   s.text(COMPANY_ADDRESS, W / 2, H - 27, { size: 8.5, bold: true, align: 'center', color: BLUE });
   s.text(`Email : ${COMPANY_EMAIL}`, MR, H - 32, { size: 7.5, align: 'right', color: BLUE });
@@ -219,16 +237,24 @@ export async function renderCallLetterPdf(d: CallLetterData): Promise<Uint8Array
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const newSheet = () => new Sheet(pdf.addPage([W * (72 / 25.4), H * (72 / 25.4)]), font, bold);
+  let logo: PDFImage | null = null;
+  if (d.logoPng) {
+    try {
+      logo = await pdf.embedPng(d.logoPng);
+    } catch {
+      logo = null; // bad logo file: text header
+    }
+  }
   const totals = callTotals(d.lines);
   const width = MR - ML;
 
   // ---------------- page 1: covering letter
   let s = newSheet();
-  let y = letterhead(s);
+  let y = letterhead(s, logo);
   const ensure = (need: number) => {
     if (y - need < 18) {
       s = newSheet();
-      y = letterhead(s);
+      y = letterhead(s, logo);
     }
   };
   s.text(d.callNo, ML, y, { size: 9.5, bold: true });
@@ -323,7 +349,7 @@ export async function renderCallLetterPdf(d: CallLetterData): Promise<Uint8Array
   const cellText = (v: string | number, i: number) => (typeof v === 'number' ? (i === 9 || i === 11 || i === 7 ? String(v) : kgFmt(v)) : v);
   const startAnnexure = (first: boolean) => {
     s = newSheet();
-    y = letterhead(s);
+    y = letterhead(s, logo);
     s.text(first ? `Annexure - A - ${d.project}` : `Annexure - A - ${d.project} (continued)`, W / 2, y, { size: 11, bold: true, align: 'center' });
     y -= 4;
     s.text(`Ref: ${d.callNo}   Date: ${ddmmyyyy(d.callDate)}`, W / 2, y, { size: 8, align: 'center', color: GREY });

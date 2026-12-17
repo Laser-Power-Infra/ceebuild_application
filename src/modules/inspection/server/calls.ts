@@ -32,6 +32,7 @@ import { structureKg } from '@/lib/bom/saleItems';
 import { isBoughtOut } from '@/lib/bom/checks';
 import { isPreGalvanised } from '@/lib/bom/preGalv';
 import { callItemName } from '@/lib/inspection/callLetter';
+import { ceebuildLogoPng } from '@/lib/ceebuildLogo';
 import { syncCallPackingList } from '@/modules/packing/server';
 import { saleMarksOfOrder } from '@/modules/bom/server/saleItems';
 import { getInspectionSettings, todayIst } from './settings';
@@ -873,6 +874,7 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
       exMark: exOf?.get(up(l.markNo))?.ex || null,
     })),
   };
+  data.logoPng = ceebuildLogoPng();
   data.itemName = callItemName(
     call.lines.map((l) => ({
       section: l.section,

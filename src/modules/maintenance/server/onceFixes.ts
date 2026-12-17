@@ -77,6 +77,11 @@ export async function runOnceFixes() {
     const { labInstruments } = await import('./labInstruments');
     return labInstruments();
   }, { by: { id: 0, username: 'system', name: 'Satya list 02-12-2026 (entered by system on Puja\'s instruction)', role: 'Admin' } as AuthUser, refId: null });
+  // Laser 17-12-2026 (Arpan): contact person on inspection calls = Mr. Soumitra Dey.
+  await once('once_20261217_call_contact_soumitra', 'Inspection calls: contact person Mr. Soumitra Dey (Laser mail 17-12-2026)', async () => {
+    const { callContactSoumitra } = await import('./callContact');
+    return callContactSoumitra();
+  }, { by: { id: 0, username: 'system', name: 'Laser mail 17-12-2026 (Arpan) – entered by system for Puja', role: 'Admin' } as AuthUser, refId: null });
 }
 
 const orderOk = async () => {
