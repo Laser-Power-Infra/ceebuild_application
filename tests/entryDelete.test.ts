@@ -17,7 +17,7 @@ import {
   usedMessage,
 } from '../src/lib/stores/entryDelete';
 import { isRequestType, payloadProblem, requestSummary } from '../src/lib/approvalRequests';
-import { isFree, isHeld, stockFigures, stockHoldReason } from '../src/lib/factory/stockFigures';
+import { isFree, stockFigures, stockRemark } from '../src/lib/factory/stockFigures';
 
 test('entry delete: who may request, who may delete directly', () => {
   const satya = { id: 7, name: 'Satya', isAdmin: false };
@@ -110,15 +110,13 @@ test('entry delete: kinds, tables and the approval request type', () => {
   assert.match(requestSummary('ENTRY_DELETE', { kind: 'STORE_STOCK', refId: 12, details: d }), /^Delete #12 – Store stock entry: ANGLE 50X50X6.*not used anywhere/);
 });
 
-test('entry delete: a pending delete puts the row on hold (never free)', () => {
-  const h = stockHoldReason({ deletePending: true });
-  assert.equal(h, 'On hold – delete pending approval');
-  const row = { group: 'UNCUT_FREE', kg: 189, hold: h };
-  assert.equal(isHeld(row), true);
-  assert.equal(isFree(row), false);
-  const f = stockFigures([row, { group: 'UNCUT_FREE', kg: 100, hold: null }]);
-  assert.equal(f.freeKg, 100);
-  assert.equal(f.holdKg, 189);
+test('entry delete: a pending delete is a remark on the row', () => {
+  const h = stockRemark({ deletePending: true });
+  assert.equal(h, 'Delete asked – with Admin');
+  const row = { group: 'UNCUT_FREE', kg: 189, remark: h };
+  assert.equal(isFree(row), true);
+  const f = stockFigures([row, { group: 'UNCUT_FREE', kg: 100 }]);
+  assert.equal(f.freeKg, 289);
   assert.equal(f.totalKg, 289);
-  assert.equal(stockHoldReason({}), null);
+  assert.equal(stockRemark({}), null);
 });

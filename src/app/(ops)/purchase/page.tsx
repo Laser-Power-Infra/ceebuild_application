@@ -52,9 +52,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
   const sp = await searchParams;
   const box = sp.box as Box | undefined;
   const rows = sum?.rows ?? [];
-  // Rows on hold (Not to be cut – wrong material / to return, or proposed for an order) are never free (fix list 13).
-  const inBox = (b: Box) => rows.filter((r) => BOX_OF[r.group] === b && !(b.endsWith('0') && r.hold));
-  const held = rows.filter((r) => r.hold);
+  // Every row is in one of the 4 boxes; there is no "on hold" stock (Puja 17-12-2026).
+  const inBox = (b: Box) => rows.filter((r) => BOX_OF[r.group] === b);
   const kg = (rs: SectionListRow[]) => rs.reduce((t, r) => t + r.kg, 0);
   const shown = box ? inBox(box) : rows;
   const total = kg(rows);
@@ -92,7 +91,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
         <span className="sbh sbr">{tr(lang, 'Uncut', 'बिना कटा')}<span className="small muted" style={{ display: 'block', fontWeight: 400 }}>{tr(lang, 'full bars as received', 'पूरा बार')}</span></span>
         {boxBtn('uncut-1')}{boxBtn('uncut-0')}
       </div>
-      {held.length > 0 && <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'On hold, not in Free', 'होल्ड, फ्री में नहीं')}: {mt(kg(held))} · {held.length} {tr(lang, 'lots', 'लॉट')} (<Link className="lnk" href="/factory/stock?f=hold#stock-list">{tr(lang, 'list', 'सूची')}</Link>)</p>}
       {box && <div className="pill-row" style={{ margin: '10px 0' }}><Chip s={box.endsWith('1') ? 'amber' : 'green'}>{BOXES.find((b) => b[0] === box)?.[1]}</Chip><Link className="lnk small" href="/purchase#stock-card">{tr(lang, 'Show all', 'सब दिखाएँ')}</Link></div>}
       <div style={{ height: 10 }} />
       <Tbl
@@ -106,7 +104,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
             Math.round(r.kg).toLocaleString('en-IN'),
             <span key="b"><Chip s="grey">{b.startsWith('cut') ? tr(lang, 'Cut', 'कटा') : tr(lang, 'Uncut', 'बिना कटा')}</Chip> {(() => {
               const nos = indentOf(r);
-              if (nos === null) return r.hold ? <Chip s="red">{tr(lang, 'On hold', 'होल्ड')}</Chip> : <Chip s="green">{tr(lang, 'Free', 'फ्री')}</Chip>;
+              if (nos === null) return <Chip s="green">{tr(lang, 'Free', 'फ्री')}</Chip>;
               return nos.length ? <Lnk href={indentRegisterHref(nos)}><Chip s="amber">{nos.join(', ')}</Chip></Lnk> : <Chip s="amber">{NO_ISSUED}</Chip>;
             })()}{r.keyway ? <> <Chip s="grey">keyway bin</Chip></> : null}</span>,
             [r.partCode, r.markNo].filter(Boolean).join(' · ') || '–',

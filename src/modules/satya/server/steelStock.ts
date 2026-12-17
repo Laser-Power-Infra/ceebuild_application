@@ -5,8 +5,8 @@ import { summaryData } from './summary';
 import type { SectionListRow } from '../types';
 
 // Steel stock – ONE function for the Home "Steel stock" tile, its drill list and Factory › Stock (Puja 06-12-2026,
-// fix list 12: Home 41.7 MT vs Stock page 39.1 MT). Rows = the Stock page section list; figures and the free / on hold
-// split from src/lib/factory/stockFigures.ts. Money is never part of it (rows only).
+// fix list 12: Home 41.7 MT vs Stock page 39.1 MT). Rows = the Stock page section list; figures and the free /
+// assigned split from src/lib/factory/stockFigures.ts. Money is never part of it (rows only).
 
 export interface SteelStock extends StockFigures {
   rows: SectionListRow[];

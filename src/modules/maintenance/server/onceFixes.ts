@@ -82,6 +82,12 @@ export async function runOnceFixes() {
     const { callContactSoumitra } = await import('./callContact');
     return callContactSoumitra();
   }, { by: { id: 0, username: 'system', name: 'Laser mail 17-12-2026 (Arpan) – entered by system for Puja', role: 'Admin' } as AuthUser, refId: null });
+  // Puja 17-12-2026 ("in sabko hold se hatao", "hold bolkar koi stock nahi hoga").
+  const holdBy = { id: 0, username: 'system', name: 'Puja Agarwal instruction 17-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+  await once('once_20261217_stock_hold_off', 'Stock: every row taken off "on hold" – to its order or free', async () => {
+    const { stockHoldOff } = await import('./stockHoldOff');
+    return stockHoldOff(holdBy);
+  }, { by: holdBy, refId: null });
 }
 
 const orderOk = async () => {

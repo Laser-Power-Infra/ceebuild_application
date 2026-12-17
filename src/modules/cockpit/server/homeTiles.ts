@@ -31,7 +31,7 @@ export const CUT_OPS = ['CROPPING', 'SHEARING', 'CUTTING'];
 /** Marking / stamping = the last shop stage (pieces made). */
 export const MADE_OPS = ['NUMBERING'];
 
-export interface StockTile { mt: number; verifiedPct: number | null; verifiedText: string; noCheck: boolean; stockFrom: string | null; freeMt: number; assignedMt: number; holdMt: number; lastCount: string | null }
+export interface StockTile { mt: number; verifiedPct: number | null; verifiedText: string; noCheck: boolean; stockFrom: string | null; freeMt: number; assignedMt: number; lastCount: string | null }
 export interface ProdFigures { cutKg: number; cutPlanKg: number; madeKg: number; madePlanKg: number }
 export interface ProdTile { today: ProdFigures | null; week: ProdFigures; weekFrom: string; to: string }
 export interface GapPart { key: string; label: string; open: number | null; escalated: number; href: string; note?: string }
@@ -40,13 +40,13 @@ export interface ApprovalsTile { n: number; escalated: number; bySource: { label
 export interface HealthItem { key: string; label: string; at: string | null; staleDays: number; href: string; note: string }
 
 export async function stockTile(): Promise<StockTile> {
-  // Fix list 12 (Puja 06-12-2026: Home 41.7 MT vs Stock page 39.1 MT): the figure, free / assigned / on hold come from
-  // steelStock() – the same function and rows as Factory › Stock "All stock" and the drill list. Fix 13: rows on hold
-  // (Not to be cut – wrong material / to return, or proposed for an order) are never free.
+  // Fix list 12 (Puja 06-12-2026: Home 41.7 MT vs Stock page 39.1 MT): the figure and free / assigned come from
+  // steelStock() – the same function and rows as Factory › Stock "All stock" and the drill list. No "on
+  // hold" stock (Puja 17-12-2026): every row is free or on an order.
   const [st, { summary }] = await Promise.all([steelStock(), stockCheckView()]);
   // Verified % stays from the stock check (physical counts from the opening-stock date); none = "No physical check yet".
   const v = verifiedText(summary);
-  return { mt: st.totalKg / 1000, verifiedPct: summary.verifiedPct, verifiedText: v.text, noCheck: v.noCheck, stockFrom: summary.stockFrom, freeMt: st.freeKg / 1000, assignedMt: st.assignedKg / 1000, holdMt: st.holdKg / 1000, lastCount: summary.lastCount };
+  return { mt: st.totalKg / 1000, verifiedPct: summary.verifiedPct, verifiedText: v.text, noCheck: v.noCheck, stockFrom: summary.stockFrom, freeMt: st.freeKg / 1000, assignedMt: st.assignedKg / 1000, lastCount: summary.lastCount };
 }
 
 const figures = (machines: { operation: string; plannedKg: number | null; madeKg: number | null }[]): ProdFigures => {

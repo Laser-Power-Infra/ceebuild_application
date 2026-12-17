@@ -4,10 +4,10 @@ import { dayRangeText, filterStockList, hasStockListFilter, parseStockListQuery,
 import { dateAfter, dateDay, fifoChunks, istDay, markEntryChunks, markGroupDates, remnantBookingDay, remnantJobNo, storeParentId, storeRowDates, uncutLotsSince } from '../src/lib/factory/stockDates';
 
 const rows = [
-  { group: 'READY', section: 'Flat 50x6', lengthMm: 1445, poNumber: null, markNo: 'STP-SC-1', partCode: null, note: 'GALV-SrNo-346', hold: null },
-  { group: 'UNCUT_ASSIGNED', section: 'Flat 50x6', lengthMm: 6000, poNumber: 'N926Y-00023', markNo: 'FH-1', partCode: null, note: null, hold: null },
-  { group: 'CUT_NOT_ASSIGNED', section: 'Angle 75x75x6', lengthMm: 2324, poNumber: null, markNo: '108A3', partCode: null, note: null, hold: 'drawing check – 16 mm short' },
-  { group: 'UNCUT_FREE', section: 'Flat 40x5', lengthMm: null, poNumber: null, markNo: null, partCode: null, note: null, hold: null },
+  { group: 'READY', section: 'Flat 50x6', lengthMm: 1445, poNumber: null, markNo: 'STP-SC-1', partCode: null, note: 'GALV-SrNo-346', remark: null },
+  { group: 'UNCUT_ASSIGNED', section: 'Flat 50x6', lengthMm: 6000, poNumber: 'N926Y-00023', markNo: 'FH-1', partCode: null, note: null, remark: null },
+  { group: 'CUT_NOT_ASSIGNED', section: 'Angle 75x75x6', lengthMm: 2324, poNumber: null, markNo: '108A3', partCode: null, note: null, remark: 'drawing check – 16 mm short' },
+  { group: 'UNCUT_FREE', section: 'Flat 40x5', lengthMm: null, poNumber: null, markNo: null, partCode: null, note: null, remark: null },
 ];
 
 test('query from the URL: blanks and bad numbers ignored', () => {
@@ -18,16 +18,16 @@ test('query from the URL: blanks and bad numbers ignored', () => {
   assert.ok(!hasStockListFilter(parseStockListQuery({})));
 });
 
-test('filters: section, length range, group, order / free / hold, words', () => {
+test('filters: section, length range, group, order / free, words', () => {
   const f = (sp: Record<string, string>) => filterStockList(rows, parseStockListQuery(sp)).map((r) => r.markNo);
   assert.deepEqual(f({ sec: 'Flat 50x6' }), ['STP-SC-1', 'FH-1']);
   assert.deepEqual(f({ lmin: '1000', lmax: '3000' }), ['STP-SC-1', '108A3']);
   assert.deepEqual(f({ grp: 'READY' }), ['STP-SC-1']);
   assert.deepEqual(f({ ord: 'N926Y-00023' }), ['FH-1']);
-  assert.deepEqual(f({ ord: 'FREE' }), ['STP-SC-1', null]);
-  assert.deepEqual(f({ ord: 'HOLD' }), ['108A3']);
+  assert.deepEqual(f({ ord: 'FREE' }), ['STP-SC-1', '108A3', null]);
+  assert.deepEqual(f({ ord: 'HOLD' }), ['STP-SC-1', 'FH-1', '108A3', null], 'old link: no such filter');
   assert.deepEqual(f({ q: 'galv 346' }), ['STP-SC-1']);
-  // "Available only" = no order and not on hold; combines with the others.
+  // "Available only" = no order and nothing to settle; combines with the others.
   assert.deepEqual(f({ av: '1' }), ['STP-SC-1', null]);
   assert.deepEqual(f({ av: '1', sec: 'Flat 50x6' }), ['STP-SC-1']);
   // A length filter leaves out rows without a length (they cannot be placed in the range).
@@ -37,17 +37,16 @@ test('filters: section, length range, group, order / free / hold, words', () => 
 test('options and the filter line', () => {
   const o = stockListOptions(rows);
   assert.deepEqual(o.sections.map((s) => s[0]), ['Angle 75x75x6', 'Flat 40x5', 'Flat 50x6']);
-  assert.equal(o.free, 2);
-  assert.equal(o.hold, 1);
+  assert.equal(o.free, 3);
   assert.equal(o.groups[0][1], 'Uncut free');
   assert.equal(stockListFilterText(parseStockListQuery({ sec: 'Flat 50x6', lmin: '1000', ord: 'FREE', q: 'FH' })), 'Flat 50x6 · 1000–… mm · free · "FH"');
 });
 
 test('order filter by works order no. (rule 241): WO-26 picks the order, choices are WO nos., the PO is never echoed', () => {
   const wo = [
-    { group: 'UNCUT_ASSIGNED', section: 'Flat 50x6', lengthMm: 6000, orderId: 26, poNumber: 'N926Y-00023', markNo: 'FH-1', partCode: null, note: null, hold: null },
-    { group: 'CUT_ASSIGNED', section: 'Flat 50x6', lengthMm: 1445, orderId: 9, poNumber: 'OZ26826-003', markNo: 'G-1', partCode: null, note: null, hold: null },
-    { group: 'UNCUT_FREE', section: 'Flat 40x5', lengthMm: 6000, orderId: null, poNumber: null, markNo: null, partCode: null, note: null, hold: null },
+    { group: 'UNCUT_ASSIGNED', section: 'Flat 50x6', lengthMm: 6000, orderId: 26, poNumber: 'N926Y-00023', markNo: 'FH-1', partCode: null, note: null, remark: null },
+    { group: 'CUT_ASSIGNED', section: 'Flat 50x6', lengthMm: 1445, orderId: 9, poNumber: 'OZ26826-003', markNo: 'G-1', partCode: null, note: null, remark: null },
+    { group: 'UNCUT_FREE', section: 'Flat 40x5', lengthMm: 6000, orderId: null, poNumber: null, markNo: null, partCode: null, note: null, remark: null },
   ];
   const f = (sp: Record<string, string>) => filterStockList(wo, parseStockListQuery(sp)).map((r) => r.markNo);
   assert.deepEqual(f({ ord: 'WO-26' }), ['FH-1']);

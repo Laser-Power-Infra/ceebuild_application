@@ -21,7 +21,7 @@ import { mt } from '@/lib/ui/format';
 import { FilterHead } from '@/components/hub/FilterHead';
 import { Screen, PageHead, Card, Chip, Tbl, Lnk } from '@/components/hub/ui';
 import { fixHref } from '@/lib/ui/fixHref';
-import { STOCK_FILTERS, STOCK_PAGE, rowsOfFilter, stockFilterHref, stockFilterOf, stockTotals } from '@/lib/factory/stockFilter';
+import { STOCK_FILTERS, STOCK_PAGE, STORE_REGISTER, rowsOfFilter, stockFilterHref, stockFilterOf, stockTotals } from '@/lib/factory/stockFilter';
 import { dayRangeText, filterStockList, hasStockListFilter, parseStockListQuery, stockListFilterText, stockListOptions } from '@/lib/factory/stockListFilter';
 import { ddmmyyyy } from '@/lib/ui/drill';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
@@ -30,9 +30,8 @@ export const metadata = { title: 'Stock · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 /**
- * Stock (Puja 06-12-2026, Factory menu restructure): one page with filter chips instead of the six stock views
- * (Assigned, Unassigned, Offcuts, Ready, Semi-finished, Offcut stock (store)). The filter is in the URL (?f=), every
- * chip shows its total, the list starts with the filter line (tile rule) and ends with the total line. No money.
+ * Stock (Puja 06-12-2026 one page; 17-12-2026 only her 4 boxes, rule 44): cut or uncut, for an order or free. No "on
+ * hold" stock; the store register (add / edit offcuts) is a link in the head. The box is in the URL (?f=), every box shows its total, the list starts with the filter line (tile rule) and ends with the total line. No money.
  */
 export default async function Page({ searchParams }: { searchParams: Promise<{ f?: string; msg?: string } & Record<string, string | string[] | undefined>> }) {
   let readErr: string | null = null;
@@ -47,7 +46,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   const { lang } = await hubContext(user);
   const sel = stockFilterOf(sp.f);
   const rows = sum?.rows ?? [];
-  // List filters (Puja 11-12-2026): section, length range, stock type, order / free / on hold, words, "Available only";
+  // List filters (Puja 11-12-2026): section, length range, stock type, order / free, words, "Available only";
   // on top of the chip, in the URL (src/lib/factory/stockListFilter.ts).
   const lq = parseStockListQuery(sp);
   const chipRows = rowsOfFilter(rows, sel);
@@ -75,10 +74,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
     return d ? <span className="flex flex-col gap-1">{a}{d}</span> : a;
   };
   const baseAction = (r: SectionListRow) => {
-    // Where each hold is cleared: not-to-be-cut = Edit on the store rows; the rest are approvals (Puja / Admin).
-    if (r.hold) {
-      const href = /not to be cut/i.test(r.hold) ? fixHref(role, '/factory/stock?f=store') : approvalsHref;
-      return <span className="flex flex-col gap-1"><Chip s="red">{r.hold}</Chip>{href ? <Lnk href={href}>{/not to be cut/i.test(r.hold) ? 'Edit store row →' : 'Approvals →'}</Lnk> : <span className="muted">with Puja / Admin</span>}</span>;
+    // What is still to be settled on the row and where (Puja 17-12-2026: a remark, not a separate stock).
+    if (r.remark) {
+      const cut = /not to be cut/i.test(r.remark);
+      const href = cut ? fixHref(role, '/factory/stock?f=store') : /with (Puja|Admin)/.test(r.remark) ? approvalsHref : null;
+      return <span className="flex flex-col gap-1"><Chip s="amber">{r.remark}</Chip>{href ? <Lnk href={href}>{cut ? 'Edit store row →' : 'Approvals →'}</Lnk> : null}</span>;
     }
     const assign = r.key.startsWith('STORE|') && r.sourceId ? <Lnk href={`/stock/assign?id=${r.sourceId}`}>{tr(lang, 'Assign to order', 'ऑर्डर पर दें')}</Lnk> : null;
     // Store bars reserved to an order (Puja 09-12-2026): reassign to another order goes through Puja's approval.
@@ -88,31 +88,25 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
     if (r.divertiblePcs > 0 && r.canGoTo.length) return <Lnk href={`/factory/summary?order=${r.orderId ?? ''}`}>{tr(lang, 'Reassign (Puja approves)', 'दूसरे ऑर्डर पर (पूजा जी)')}</Lnk>;
     return <span className="muted">{r.status}</span>;
   };
-  const chip = (key: string | null, label: string, color: string, t: { kg: number; pcs: number; sections: number } | null) => {
+  const chip = (key: string | null, label: string, color: string, t: { kg: number; pcs: number; sections: number }) => {
     const on = (sel?.key ?? null) === key;
     return (
       <Link key={key ?? 'all'} href={stockFilterHref(key)} className="rounded-xl p-3 text-white" style={{ background: color, outline: on ? '3px solid #0f172a' : 'none', textDecoration: 'none' }} aria-current={on ? 'page' : undefined}>
         <div style={{ fontWeight: 700, fontSize: 14 }}>{label}</div>
-        {t ? (
-          <>
-            <div style={{ fontSize: 22, fontWeight: 800 }}>{mt(t.kg)}</div>
-            <div style={{ fontSize: 12, opacity: 0.9 }}>{t.pcs.toLocaleString('en-IN')} {tr(lang, 'pcs', 'पीस')} · {t.sections} {tr(lang, 'sections', 'सेक्शन')}</div>
-          </>
-        ) : (
-          <div style={{ fontSize: 12, opacity: 0.9, marginTop: 6 }}>{tr(lang, 'store register – offcuts kept for new indents', 'स्टोर रजिस्टर')}</div>
-        )}
+        <div style={{ fontSize: 22, fontWeight: 800 }}>{mt(t.kg)}</div>
+        <div style={{ fontSize: 12, opacity: 0.9 }}>{t.pcs.toLocaleString('en-IN')} {tr(lang, 'pcs', 'पीस')} · {t.sections} {tr(lang, 'sections', 'सेक्शन')}</div>
       </Link>
     );
   };
 
   return (
     <Screen>
-      <PageHead eyebrow={tr(lang, 'Factory · Stock', 'फैक्ट्री · स्टॉक')} title={tr(lang, 'Stock', 'स्टॉक')} action={<span className="flex gap-2"><Link className="secondary" href="/stock/assign?auto=1">{tr(lang, 'Auto-assign free stock', 'फ्री स्टॉक ऑटो-असाइन')}</Link><Link className="secondary" href="/factory/stock/deleted">{tr(lang, 'Deleted entries', 'हटाई गई एंट्री')}</Link></span>} />
+      <PageHead eyebrow={tr(lang, 'Factory · Stock', 'फैक्ट्री · स्टॉक')} title={tr(lang, 'Stock', 'स्टॉक')} action={<span className="flex gap-2"><Link className="secondary" href="/stock/assign?auto=1">{tr(lang, 'Auto-assign free stock', 'फ्री स्टॉक ऑटो-असाइन')}</Link><Link className="secondary" href={stockFilterHref(STORE_REGISTER.key)}>{tr(lang, STORE_REGISTER.en, STORE_REGISTER.hi)}</Link><Link className="secondary" href="/factory/stock/deleted">{tr(lang, 'Deleted entries', 'हटाई गई एंट्री')}</Link></span>} />
       <Msg msg={sp.msg} />
       {pop && <StorePopups sections={pop.sections} lines={pop.lines} back={back} />}
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(170px,1fr))', gap: 10, marginBottom: 14 }}>
         {chip(null, tr(lang, 'All stock', 'पूरा स्टॉक'), '#0f172a', stockTotals(rows))}
-        {STOCK_FILTERS.map((f) => chip(f.key, tr(lang, f.en, f.hi), f.color, f.groups ? stockTotals(rowsOfFilter(rows, f)) : null))}
+        {STOCK_FILTERS.map((f) => chip(f.key, tr(lang, f.en, f.hi), f.color, stockTotals(rowsOfFilter(rows, f))))}
       </div>
       {sel && !sel.groups ? (
         <Card id="stock-list" title={tr(lang, sel.en, sel.hi)} icon="stock" right={<Link className="lnk small" href={STOCK_PAGE}>{tr(lang, 'All stock', 'पूरा स्टॉक')}</Link>}>
@@ -168,7 +162,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
               <select name="ord" defaultValue={lq.ord ?? ''}>
                 <option value="">{tr(lang, 'All', 'सब')}</option>
                 <option value="FREE">{`${tr(lang, 'Free (no order)', 'फ्री')} (${opts.free})`}</option>
-                <option value="HOLD">{`${tr(lang, 'On hold', 'होल्ड')} (${opts.hold})`}</option>
                 {opts.orders.map(([wo, n]) => (
                   <option key={wo} value={wo}>{`${wo} (${n})`}</option>
                 ))}
@@ -232,7 +225,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                       ) : null}
                     </span>
                   ) : (
-                    <span>{r.hold ? tr(lang, 'on hold', 'होल्ड') : tr(lang, 'free', 'फ्री')}</span>
+                    <span>{tr(lang, 'free', 'फ्री')}</span>
                   )}
                   {/* Stock first (Puja 10-12-2026): reserved / allocated to an order – WO no. + mark. */}
                   {refsOf(r).map((t) => (

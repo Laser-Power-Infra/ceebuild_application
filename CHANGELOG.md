@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Stock: only the 4 boxes, no "on hold" stock (17-12-2026, Puja "maine itni categories krwae ni thi", "hold bolkr koi stock ni hoga")
+- What: Factory › Stock shows All stock + cut / uncut × for an order / free (rule 44). "Ready" is part of Cut · for an order; "Offcut stock (store register)" is a link in the head; the "On hold" tile, filter and figure are gone here, on Purchase, Home and the steel stock drill. A row with something to settle (not to be cut, delete asked, chosen for an order, length to be measured) stays in its box with a remark. Old links ?f=rd open Cut · for an order, ?f=hold All stock. Planning still never gives a piece chosen for one order to another, and never matches a piece without a length.
+- Data (once_20261217_stock_hold_off): pieces chosen on 10-12 (allocations #10–13, #17–20) go to their order when long enough and still needed, else free with the reason; 65x65x6 "not as per drawing" bars free; GALV sheet rows without a length free, "to be measured".
+- Test: tests/holdOff, homeCollectedStock, stockReservation, stockListFilter, factoryMenu, entryDelete; Factory › Stock = 5 tiles, the 4 boxes add up to All stock; result at /admin/audit?q=once_20261217_stock_hold_off.
+
 
 
 

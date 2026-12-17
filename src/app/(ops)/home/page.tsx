@@ -192,13 +192,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           src={stock ? 'Factory › Stock – All stock (same figure)' : 'Stock not loaded'}
           info={
             <>
-              Same figure as Factory › Stock &quot;All stock&quot;: store bars and offcuts, received steel on orders not yet cut, cut pieces, pieces in process / ready not dispatched. Free = bars, offcuts and cut pieces with no order and not on hold; on hold = marked &quot;Not to be cut&quot; (wrong material / to return) or proposed for an order waiting for approval – never free; assigned = on an order. Verified % = kg of store bars, lots and cut pieces physically counted since the opening stock{stock?.stockFrom ? ` (${stock.stockFrom.split('-').reverse().join('-')})` : ''}; &quot;No physical check yet&quot; until the first count. &quot;as of&quot; = last physical count.{' '}
+              Same figure as Factory › Stock &quot;All stock&quot;: store bars and offcuts, received steel on orders not yet cut, cut pieces, pieces in process / ready not dispatched. Free = bars, offcuts and cut pieces with no order; assigned = on an order. Verified % = kg of store bars, lots and cut pieces physically counted since the opening stock{stock?.stockFrom ? ` (${stock.stockFrom.split('-').reverse().join('-')})` : ''}; &quot;No physical check yet&quot; until the first count. &quot;as of&quot; = last physical count.{' '}
               <Link href="/factory/stock">Stock →</Link> · <Link href="/receive?home=stock">Physical stock check →</Link>
             </>
           }
         >
           {stock && <span className="delta" style={stock.noCheck ? { color: '#b45309' } : undefined}>{stock.noCheck ? 'No physical check yet – count →' : stock.verifiedText}</span>}
-          {stock && <span className="delta">free {stock.freeMt.toFixed(1)} · assigned {stock.assignedMt.toFixed(1)}{stock.holdMt > 0 ? ` · on hold ${stock.holdMt.toFixed(1)}` : ''}</span>}
+          {stock && <span className="delta">free {stock.freeMt.toFixed(1)} · assigned {stock.assignedMt.toFixed(1)}</span>}
         </DrillTile>
         <DrillTile
           {...t}

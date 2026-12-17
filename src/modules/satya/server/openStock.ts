@@ -56,7 +56,7 @@ async function loadSources(): Promise<(StockSource & { label: string })[]> {
     const nos = c.pcs - (heldBy.get(`C|${c.id}`) ?? 0);
     // Finished parts ([FINISHED]) only for the same mark, [ON HOLD] rows never (Puja 09-12-2026, readyParts.ts).
     const use = cutPieceUse(c.note);
-    if (nos <= 0 || use === 'HOLD' || isRecheckHeld(c.note, c.physicalVerificationPending)) continue; // on the recheck list: held until counted
+    if (nos <= 0 || c.lengthMm <= 0 || use === 'HOLD' || isRecheckHeld(c.note, c.physicalVerificationPending)) continue; // on the recheck list: held until counted
     // [KEEP FOR …] (GALV sheet rows for UPCL NC26Y-00008 / NC26Y-00016, Puja 11-12-2026): never matched to another order.
     out.push({ kind: 'CUT_PIECE', id: c.id, sectionKey: c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, nos, partCode: c.partCode, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, markNo: c.markNo, use, keepFor: keepForOf(c.note), onlyOrderIds: onlyFor(c.note), label: `${use === 'SAME_MARK' ? 'Finished part' : 'Cut piece'} #${c.id} ${c.sectionLabel ?? c.sectionKey} ${c.lengthMm} mm${c.markNo ? ` ${c.markNo}` : ''}${c.partCode ? ` ${c.partCode}` : ''}` });
   }

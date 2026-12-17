@@ -411,7 +411,7 @@ async function steelStockDrill(): Promise<DrillList> {
   const label = new Map<string, string>(STOCK_GROUPS.map((g) => [g.key, g.label]));
   return {
     tile: 'Steel stock',
-    filter: 'Factory › Stock – all stock (free · assigned · on hold)',
+    filter: 'Factory › Stock – all stock (free · assigned)',
     unit: 'mt',
     noun: ['stock line', 'stock lines'],
     cols: [
@@ -424,13 +424,13 @@ async function steelStockDrill(): Promise<DrillList> {
     ],
     rows: st.rows.map((r) => ({
       href: r.orderId ? `/orders/${r.orderId}` : '/factory/stock',
-      cells: { section: r.section, group: label.get(r.group) ?? r.group, len: r.lengthMm, pcs: r.pcs, onOrder: r.poNumber ? `PO ${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}` : (r.hold ?? 'Free'), mt: r.kg / 1000 },
+      cells: { section: r.section, group: label.get(r.group) ?? r.group, len: r.lengthMm, pcs: r.pcs, onOrder: r.poNumber ? `PO ${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}` : (r.remark ? `Free – ${r.remark}` : 'Free'), mt: r.kg / 1000 },
       value: r.kg / 1000,
-      tone: r.hold ? 'red' : null,
+      tone: r.remark ? 'amber' : null,
     })),
     asOf: chk?.summary.lastCount ?? null,
     whyZero: 'Factory › Stock has no steel line (store, received uncut, cut pieces, in process / ready).',
-    basis: `Factory › Stock "All stock" (same rows as the tile). Free ${(st.freeKg / 1000).toFixed(1)} MT · assigned ${(st.assignedKg / 1000).toFixed(1)} MT · on hold ${(st.holdKg / 1000).toFixed(1)} MT (red = Not to be cut / to return / proposed for an order – never free).`,
+    basis: `Factory › Stock "All stock" (same rows as the tile). Free ${(st.freeKg / 1000).toFixed(1)} MT · assigned ${(st.assignedKg / 1000).toFixed(1)} MT. Amber = something to settle on the row (see its remark).`,
     tileFigure: st.totalKg / 1000,
   };
 }

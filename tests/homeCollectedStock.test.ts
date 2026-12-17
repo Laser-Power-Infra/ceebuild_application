@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { collectionsByMonth, isCustomerReceipt, lastMonths, prevMonth } from '../src/lib/finance/collections';
-import { stockFigures, stockHoldReason, isFree } from '../src/lib/factory/stockFigures';
+import { stockFigures, stockRemark, isFree } from '../src/lib/factory/stockFigures';
 import { rowsOfFilter, stockFilterOf, stockTotals } from '../src/lib/factory/stockFilter';
 import { steelGapsFrom } from '../src/lib/finance/gapMarks';
 
@@ -27,32 +27,30 @@ test('fix 11: collected per month = all customer receipts, matched to an order o
   assert.equal(lastMonths(new Map(), '2026-12', 2).every((x) => x.collected === 0), true);
 });
 
-test('fix 12/13: one stock definition – total = free + assigned + on hold; on hold is never free', () => {
+test('fix 12/13: one stock definition – total = free + assigned; no "on hold" stock (Puja 17-12-2026)', () => {
   const rows = [
-    { group: 'UNCUT_FREE', kg: 1000, pcs: 2, section: 'ISA 50', hold: null },
-    { group: 'UNCUT_FREE', kg: 13339, pcs: 30, section: 'Flat 75x8', hold: stockHoldReason({ notToCut: 'Wrong material – to return' }) },
-    { group: 'CUT_NOT_ASSIGNED', kg: 50, pcs: 4, section: 'ISA 50', hold: stockHoldReason({ assignPending: true }) },
+    { group: 'UNCUT_FREE', kg: 1000, pcs: 2, section: 'ISA 50', remark: null },
+    { group: 'UNCUT_FREE', kg: 13339, pcs: 30, section: 'Flat 75x8', remark: stockRemark({ notToCut: 'Wrong material – to return' }) },
+    { group: 'CUT_NOT_ASSIGNED', kg: 50, pcs: 4, section: 'ISA 50', remark: stockRemark({ assignPending: true }) },
     { group: 'CUT_NOT_ASSIGNED', kg: 20, pcs: 1, section: 'Flat 25x3' },
     { group: 'UNCUT_ASSIGNED', kg: 5000, pcs: 0, section: 'All sections' },
     { group: 'READY', kg: 700, pcs: 10, section: 'ISA 50' },
   ];
   const f = stockFigures(rows);
   assert.equal(f.totalKg, 20109);
-  assert.equal(f.freeKg, 1020);
-  assert.equal(f.holdKg, 13389);
-  assert.equal(f.holdRows, 2);
+  assert.equal(f.freeKg, 14409);
   assert.equal(f.assignedKg, 5700);
-  assert.equal(f.totalKg, f.freeKg + f.assignedKg + f.holdKg);
+  assert.equal(f.totalKg, f.freeKg + f.assignedKg);
   // Stock page "All stock" chip = the Home tile figure.
   assert.equal(stockTotals(rows).kg, f.totalKg);
-  assert.equal(isFree(rows[1]), false);
-  assert.match(stockHoldReason({ notToCut: ' Wrong material ' })!, /not to be cut: Wrong material$/);
-  assert.equal(stockHoldReason({ notToCut: '  ' }), null);
-  // Free filters leave held rows out; the On hold chip lists only them.
-  assert.equal(rowsOfFilter(rows, stockFilterOf('un')).length, 1);
-  assert.equal(rowsOfFilter(rows, stockFilterOf('of')).length, 1);
-  assert.equal(rowsOfFilter(rows, stockFilterOf('hold')).map((r) => r.section).join(','), 'Flat 75x8,ISA 50');
-  const chips = ['as', 'un', 'of', 'rd', 'sf', 'hold'].reduce((t, k) => t + stockTotals(rowsOfFilter(rows, stockFilterOf(k))).kg, 0);
+  assert.equal(isFree(rows[1]), true);
+  assert.match(stockRemark({ notToCut: ' Wrong material ' })!, /^Not to be cut: Wrong material$/);
+  assert.equal(stockRemark({ notToCut: '  ' }), null);
+  // A row with a remark stays in its box; an old ?f=hold link opens All stock.
+  assert.equal(rowsOfFilter(rows, stockFilterOf('un')).length, 2);
+  assert.equal(rowsOfFilter(rows, stockFilterOf('of')).length, 2);
+  assert.equal(stockFilterOf('hold'), null);
+  const chips = ['as', 'un', 'of', 'sf'].reduce((t, k) => t + stockTotals(rowsOfFilter(rows, stockFilterOf(k))).kg, 0);
   assert.equal(chips, f.totalKg, 'chips add up to All stock');
 });
 

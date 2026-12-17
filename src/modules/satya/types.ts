@@ -35,8 +35,8 @@ export interface SectionListRow {
   scrapRequestId?: number | null;
   /** Square bar (keyway bin) – never scrap. */
   keyway?: boolean;
-  /** On hold (not free): "Not to be cut" reason (wrong material / to return) or pending stock-assign (src/lib/factory/stockFigures.ts). */
-  hold?: string | null;
+  /** Something to settle on the row (wrong material, delete asked, chosen for an order, to be measured); it stays in its box – no "on hold" stock (Puja 17-12-2026). */
+  remark?: string | null;
   /** Since when the material is in stock (YYYY-MM-DD, IST; null = not on record) – src/lib/factory/stockDates.ts. */
   inStockSince?: string | null;
   /** Latest production entry date of the pieces in the row; null for bars / lots / pieces not made by a production entry. */

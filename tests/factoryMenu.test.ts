@@ -93,7 +93,8 @@ test('stock filters: URL keys = old ?t= values, totals per filter', () => {
   assert.equal(legacyStockHref('/purchase', 'zz'), null);
   assert.equal(legacyStockHref('/purchase', null), null);
   assert.equal(legacyStockHref('/planning/store-stock'), '/factory/stock?f=store');
-  assert.equal(stockFilterHref('rd'), '/factory/stock?f=rd#stock-list');
+  assert.equal(stockFilterHref('sf'), '/factory/stock?f=sf#stock-list');
+  assert.equal(stockFilterOf('rd')?.key, 'sf', 'old Ready link = cut, for an order');
   assert.equal(stockFilterHref(null), '/factory/stock#stock-list');
   const rows = [
     { group: 'UNCUT_FREE', kg: 100.5, pcs: 2, section: 'ISA 50' },
@@ -105,7 +106,7 @@ test('stock filters: URL keys = old ?t= values, totals per filter', () => {
   assert.deepEqual(stockTotals(rowsOfFilter(rows, sf)), { kg: 14, pcs: 6, rows: 2, sections: 2 });
   assert.equal(rowsOfFilter(rows, null).length, 3);
   assert.equal(rowsOfFilter(rows, stockFilterOf('store')).length, 3, 'store register has its own list');
-  assert.equal(STOCK_FILTERS.length, 7, 'six old views + On hold (fix list 13)');
+  assert.equal(STOCK_FILTERS.length, 4, 'cut / uncut x for an order / free (rule 44)');
 });
 
 test('section release: three steps, old pages map to their step', () => {

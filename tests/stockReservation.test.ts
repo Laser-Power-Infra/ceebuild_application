@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { assignedIndentNo, assignedOrderId, netOpenByBars, reservationOrderId, reservedToOrder, reservedToOther, rowsForIndent, uncutLotKg } from '../src/lib/stores/stockReservation';
 import { planIndent, type CutSettings, type PlanPiece, type SectionInfo, type StockLot } from '../src/lib/planning/cutting';
 import { STOCK_ASSIGNED_LABEL, summariseIndent } from '../src/lib/planning/indentView';
-import { STOCK_FILTERS, rowsOfFilter, stockFilterOf } from '../src/lib/factory/stockFilter';
+import { rowsOfFilter, stockFilterOf } from '../src/lib/factory/stockFilter';
 import { stockFigures } from '../src/lib/factory/stockFigures';
 
 test('reservation codes: IND-<order>-STOCK = assigned, IND-<order>-<n> = kept for an indent', () => {
@@ -105,24 +105,20 @@ test('assign candidates: open pieces less what the order’s assigned bars alrea
   assert.deepEqual(netOpenByBars([{ len: 1000, open: 2 }], [], 0, 3), [{ len: 1000, open: 2 }]);
 });
 
-test('Stock page: an assigned store row is in "Assigned (uncut, on an order)" and in the totals', () => {
+test('Stock page: an assigned store row is in "Uncut · for an order" and in the totals', () => {
   assert.equal(uncutLotKg(500, 800), 0);
   assert.equal(uncutLotKg(1000, 400), 600);
   const rows = [
-    { group: 'UNCUT_FREE', kg: 1000, pcs: 5, section: 'Flat 50x6', hold: null },
-    { group: 'UNCUT_ASSIGNED', kg: 94.2, pcs: 10, section: 'Flat 40x5', hold: null, poNumber: 'N926Y-00023' },
-    { group: 'UNCUT_ASSIGNED', kg: 50, pcs: 2, section: 'Flat 40x5', hold: 'On hold – proposed for an order, waiting for approval' },
+    { group: 'UNCUT_FREE', kg: 1000, pcs: 5, section: 'Flat 50x6' },
+    { group: 'UNCUT_ASSIGNED', kg: 94.2, pcs: 10, section: 'Flat 40x5', poNumber: 'N926Y-00023' },
+    { group: 'UNCUT_ASSIGNED', kg: 50, pcs: 2, section: 'Flat 40x5', remark: 'Delete asked – with Admin' },
   ];
   const as = rowsOfFilter(rows, stockFilterOf('as'));
-  assert.deepEqual(as.map((r) => r.kg), [94.2]);
-  const hold = rowsOfFilter(rows, stockFilterOf('hold'));
-  assert.deepEqual(hold.map((r) => r.kg), [50], 'an assigned row on hold is listed under On hold');
+  assert.deepEqual(as.map((r) => r.kg), [94.2, 50], 'a remark never moves the row to another box');
   const f = stockFigures(rows);
   assert.equal(f.totalKg, 1144.2);
-  assert.equal(f.assignedKg, 94.2);
-  assert.equal(f.holdKg, 50);
-  // Every row in exactly one of free / assigned / hold chips: chip totals = tile.
-  const chips = ['un', 'of', 'as', 'rd', 'sf', 'hold'].map((k) => rowsOfFilter(rows, stockFilterOf(k)).reduce((a, r) => a + r.kg, 0));
+  assert.equal(f.assignedKg, 144.2);
+  // Every row in exactly one of the 4 boxes: chip totals = tile.
+  const chips = ['un', 'of', 'as', 'sf'].map((k) => rowsOfFilter(rows, stockFilterOf(k)).reduce((a, r) => a + r.kg, 0));
   assert.equal(Math.round(chips.reduce((a, b) => a + b, 0) * 1000) / 1000, f.totalKg);
-  assert.ok(STOCK_FILTERS.find((x) => x.key === 'hold')!.groups!.includes('UNCUT_ASSIGNED'));
 });

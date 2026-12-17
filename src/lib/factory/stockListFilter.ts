@@ -17,7 +17,8 @@ export interface StockListRow {
   markNo: string | null;
   partCode: string | null;
   note: string | null;
-  hold?: string | null;
+  /** Something to settle on the row (src/lib/factory/stockFigures.ts); the row stays in its box. */
+  remark?: string | null;
   status?: string | null;
   /** YYYY-MM-DD; null = not on record. */
   inStockSince?: string | null;
@@ -30,10 +31,10 @@ export interface StockListQuery {
   lmin: number | null;
   lmax: number | null;
   grp: string | null;
-  /** Works order no. "WO-29" (an old link's PO no. still matches), "FREE" (no order, not on hold) or "HOLD". */
+  /** Works order no. "WO-29" (an old link's PO no. still matches), or "FREE" (no order). */
   ord: string | null;
   q: string | null;
-  /** "Available only" toggle (Puja 11-12-2026): free stock – no order, not on hold. */
+  /** "Available only" toggle (Puja 11-12-2026): no order and nothing to settle on the row. */
   av: boolean;
   /** In stock since – from / to (YYYY-MM-DD, both days included). */
   sf: string | null;
@@ -68,7 +69,7 @@ export function parseStockListQuery(sp: Record<string, string | string[] | undef
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k]![0] : sp[k]);
   const [sf, st] = range(parseDay(one('sf')), parseDay(one('st')));
   const [pf, pt] = range(parseDay(one('pf')), parseDay(one('pt')));
-  return { sec: str(one('sec')), lmin: num(one('lmin')), lmax: num(one('lmax')), grp: str(one('grp')), ord: str(one('ord')), q: str(one('q')), av: ['1', 'on', 'true'].includes(String(one('av') ?? '')), sf, st, pf, pt };
+  return { sec: str(one('sec')), lmin: num(one('lmin')), lmax: num(one('lmax')), grp: str(one('grp')), ord: str(one('ord')) === 'HOLD' ? null : str(one('ord')), q: str(one('q')), av: ['1', 'on', 'true'].includes(String(one('av') ?? '')), sf, st, pf, pt };
 }
 
 export const hasStockListFilter = (q: StockListQuery) => !!(q.sec || q.lmin !== null || q.lmax !== null || q.grp || q.ord || q.q || q.av || q.sf || q.st || q.pf || q.pt);
@@ -89,15 +90,14 @@ export function filterStockList<R extends StockListRow>(rows: R[], q: StockListQ
     if (q.lmin !== null && (r.lengthMm === null || r.lengthMm < q.lmin)) return false;
     if (q.lmax !== null && (r.lengthMm === null || r.lengthMm > q.lmax)) return false;
     if (q.grp && r.group !== q.grp) return false;
-    if (q.av && (r.poNumber || r.hold)) return false;
-    if (q.ord === 'FREE' && (r.poNumber || r.hold)) return false;
-    if (q.ord === 'HOLD' && !r.hold) return false;
-    if (q.ord && q.ord !== 'FREE' && q.ord !== 'HOLD' && !isOrder(r, q.ord)) return false;
+    if (q.av && (r.poNumber || r.remark)) return false;
+    if (q.ord === 'FREE' && r.poNumber) return false;
+    if (q.ord && q.ord !== 'FREE' && !isOrder(r, q.ord)) return false;
     if (!inDays(r.inStockSince, q.sf, q.st)) return false;
     if (!inDays(r.lastEntryDate, q.pf, q.pt)) return false;
     if (words.length) {
       // Words match the works order no. and (typed by someone who knows it) the PO no. – only the WO no. is shown.
-      const hay = [r.section, r.orderId ? worksOrderNo(r.orderId) : null, r.poNumber, r.markNo, r.partCode, r.note, r.hold, r.status, r.lengthMm != null ? String(r.lengthMm) : null].filter(Boolean).join(' ').toUpperCase();
+      const hay = [r.section, r.orderId ? worksOrderNo(r.orderId) : null, r.poNumber, r.markNo, r.partCode, r.note, r.remark, r.status, r.lengthMm != null ? String(r.lengthMm) : null].filter(Boolean).join(' ').toUpperCase();
       if (!words.every((w) => hay.includes(w))) return false;
     }
     return true;
@@ -129,8 +129,7 @@ export function stockListOptions(rows: StockListRow[]) {
     sections,
     groups: groups.map(([k, n]) => [k, groupLabel(k), n] as const),
     orders,
-    free: rows.filter((r) => !r.poNumber && !r.hold).length,
-    hold: rows.filter((r) => !!r.hold).length,
+    free: rows.filter((r) => !r.poNumber).length,
     /** Rows with an "in stock since" date / a production entry date, with the earliest and latest. */
     since: dateSpan(rows.map((r) => r.inStockSince)),
     entry: dateSpan(rows.map((r) => r.lastEntryDate)),
@@ -155,7 +154,7 @@ export function stockListFilterText(q: StockListQuery): string | null {
     q.grp ? groupLabel(q.grp) : null,
     q.av ? 'available only' : null,
     // An old link's PO no. is never echoed on the factory screen (rule 241): "one order".
-    q.ord === 'FREE' ? 'free' : q.ord === 'HOLD' ? 'on hold' : q.ord ? (parseWorksOrderNo(q.ord) ? worksOrderNo(parseWorksOrderNo(q.ord)) : 'one order') : null,
+    q.ord === 'FREE' ? 'free' : q.ord ? (parseWorksOrderNo(q.ord) ? worksOrderNo(parseWorksOrderNo(q.ord)) : 'one order') : null,
     since ? `in stock since ${since}` : null,
     entry ? `production entry ${entry}` : null,
     q.q ? `"${q.q}"` : null,

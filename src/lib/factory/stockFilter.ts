@@ -15,27 +15,32 @@ export interface StockFilter {
   /** Groups of the section list in this filter; null = the store-stock register (Offcut stock, its own list). */
   groups: StockRowGroup[] | null;
   color: string;
-  /** Only rows on hold (src/lib/factory/stockFigures.ts); every other group filter leaves them out. */
-  hold?: boolean;
 }
 
-/** Keys = the old `/purchase?t=` values, so old links map 1:1. */
+/**
+ * Puja's 4 boxes (rule 44, asked again 17-12-2026): cut or uncut, for an order or free. Nothing else is a tile: "Ready"
+ * is cut stock of an order, "on hold" does not exist, and the store register (add / edit offcuts) is a link, not stock.
+ */
 export const STOCK_FILTERS: StockFilter[] = [
-  { key: 'as', en: 'Assigned (uncut, on an order)', hi: 'ऑर्डर पर (बिना कटा)', groups: ['UNCUT_ASSIGNED'], color: '#1d4ed8' },
-  { key: 'un', en: 'Unassigned (uncut, free)', hi: 'फ्री (बिना कटा)', groups: ['UNCUT_FREE'], color: '#15803d' },
-  { key: 'of', en: 'Offcuts (cut, no order)', hi: 'ऑफकट (बिना ऑर्डर)', groups: ['CUT_NOT_ASSIGNED'], color: '#475569' },
-  { key: 'rd', en: 'Ready', hi: 'तैयार', groups: ['READY'], color: '#0f766e' },
-  { key: 'sf', en: 'Semi-finished (cut, in process)', hi: 'अधूरा (कटा, काम चालू)', groups: ['CUT_ASSIGNED', 'FOR_MODIFICATION'], color: '#7e22ce' },
-  { key: 'store', en: 'Offcut stock (store register)', hi: 'ऑफकट स्टॉक (स्टोर)', groups: null, color: '#92400e' },
-  // Fix list 13 (Puja 06-12-2026): not to be cut (wrong material / to return) or proposed for an order – never free.
-  // Puja 09-12-2026: a store row reserved to an order can be on hold too (reassign pending / delete pending).
-  { key: 'hold', en: 'On hold (not free)', hi: 'होल्ड (फ्री नहीं)', groups: ['UNCUT_FREE', 'CUT_NOT_ASSIGNED', 'UNCUT_ASSIGNED'], color: '#b91c1c', hold: true },
+  { key: 'as', en: 'Uncut · for an order', hi: 'बिना कटा · ऑर्डर का', groups: ['UNCUT_ASSIGNED'], color: '#1d4ed8' },
+  { key: 'un', en: 'Uncut · free', hi: 'बिना कटा · फ्री', groups: ['UNCUT_FREE'], color: '#15803d' },
+  { key: 'sf', en: 'Cut · for an order', hi: 'कटा · ऑर्डर का', groups: ['CUT_ASSIGNED', 'FOR_MODIFICATION', 'READY'], color: '#7e22ce' },
+  { key: 'of', en: 'Cut · free', hi: 'कटा · फ्री', groups: ['CUT_NOT_ASSIGNED'], color: '#475569' },
 ];
+
+/** The store register's own list (?f=store), opened by a link. */
+export const STORE_REGISTER: StockFilter = { key: 'store', en: 'Store register (add / edit offcuts)', hi: 'स्टोर रजिस्टर', groups: null, color: '#92400e' };
+
+/** Old link values that are part of a box now. */
+const OLD_KEYS: Record<string, string> = { rd: 'sf' };
 
 export const STOCK_PAGE = '/factory/stock';
 
 /** The filter of a URL value (unknown = none, i.e. all section-list rows). */
-export const stockFilterOf = (key: string | null | undefined): StockFilter | null => STOCK_FILTERS.find((f) => f.key === key) ?? null;
+export const stockFilterOf = (key: string | null | undefined): StockFilter | null => {
+  const k = OLD_KEYS[key ?? ''] ?? key;
+  return [...STOCK_FILTERS, STORE_REGISTER].find((f) => f.key === k) ?? null;
+};
 
 /** Link of a filter chip (none = all) + the list anchor. */
 export const stockFilterHref = (key: string | null) => (key ? `${STOCK_PAGE}?f=${key}#stock-list` : `${STOCK_PAGE}#stock-list`);
@@ -60,7 +65,7 @@ export function stockTotals(rows: { kg: number; pcs: number; section: string }[]
 }
 
 /** Rows of a filter (none / the store register = every section-list row). */
-export function rowsOfFilter<R extends { group: string; hold?: string | null }>(rows: R[], f: StockFilter | null): R[] {
+export function rowsOfFilter<R extends { group: string }>(rows: R[], f: StockFilter | null): R[] {
   if (!f || !f.groups) return rows;
-  return rows.filter((r) => (f.groups as string[]).includes(r.group) && !!r.hold === !!f.hold);
+  return rows.filter((r) => (f.groups as string[]).includes(r.group));
 }
