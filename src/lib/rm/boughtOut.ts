@@ -39,6 +39,7 @@ export interface BoIndentIn {
   orderId: number;
   indentId: number;
   indentNo: string;
+  indentKind: 'PRIMARY' | 'SUPPLEMENTARY';
   item: string;
   markNo: string | null;
   qty: number;
@@ -66,7 +67,7 @@ export function boughtOutRow(b: BoIndentIn): RegisterRow {
     orderId: b.orderId,
     indentId: b.indentId,
     indentNo: b.indentNo,
-    indentKind: 'PRIMARY',
+    indentKind: b.indentKind,
     indentStatus: 'ISSUED',
     indentStatusLabel: 'Issued',
     sectionKey: `BO:${word(b.item)}`,

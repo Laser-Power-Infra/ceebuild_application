@@ -77,13 +77,13 @@ export async function indentRegister(opts: { orderId?: number } = {}): Promise<R
     };
     rows.push(...registerRows(ind, (ref, i) => lotAudit(ref, i, facts)));
   }
-  // Bought-out items of the order's BOM (Puja 17-12-2026) under its issued primary indent, in nos.
-  const primary = new Map(heads.filter((h) => keep.includes(h.id) && h.kind === 'PRIMARY').map((h) => [h.orderId, h.id]));
+  // Bought-out items of the order's BOM (Puja 17-12-2026) under its issued indent (the primary, else the latest supplementary), in nos.
+  const headOf = new Map(inds.map((d) => [d.indentNo, d]));
   const bo = await purchaseLines({ includeClosed: true }).catch((e) => (console.error('[indent register] bought-outs', e), []));
   for (const l of bo) {
-    const indentId = l.src === 'BO' && !l.superseded && l.status !== 'CANCELLED' ? primary.get(l.orderId) : undefined;
-    if (!indentId || !l.indentNo) continue;
-    rows.push(boughtOutRow({ id: l.id, orderId: l.orderId, indentId, indentNo: l.indentNo, item: l.item, markNo: l.markNo, qty: l.qty, unit: l.qtyUnit, kg: l.kg, receivedQty: l.receivedQty, vendor: l.vendorName, poRef: l.tallyPo, deliveryDate: l.deliveryDate, closed: l.status === 'CLOSED' || l.status === 'SHORT_CLOSED', hold: holdOf.get(l.orderId) ?? null }));
+    const head = l.src === 'BO' && !l.superseded && l.status !== 'CANCELLED' && l.indentNo ? headOf.get(l.indentNo) : undefined;
+    if (!head) continue;
+    rows.push(boughtOutRow({ id: l.id, orderId: l.orderId, indentId: head.id, indentNo: head.indentNo, indentKind: head.kind, item: l.item, markNo: l.markNo, qty: l.qty, unit: l.qtyUnit, kg: l.kg, receivedQty: l.receivedQty, vendor: l.vendorName, poRef: l.tallyPo, deliveryDate: l.deliveryDate, closed: l.status === 'CLOSED' || l.status === 'SHORT_CLOSED', hold: holdOf.get(l.orderId) ?? null }));
   }
   return sortRegister(rows);
 }

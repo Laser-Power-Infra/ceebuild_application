@@ -1,5 +1,6 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { isBoughtOut } from '@/lib/bom/checks';
 import { currentIndentIds } from '@/lib/rm/indentRegister';
 import { indentCheckFor } from './indents';
@@ -45,4 +46,33 @@ export async function indentMappingCheck(): Promise<string[]> {
     if (bo.length || un.length) out.push(`WO-${o} BOM: ${bo.length} bought-out${un.length ? `, ${un.length} look bought-out but are not marked: ${un.slice(0, 8).map((p) => `${p.markNo ?? '–'} ${(p.description ?? p.section ?? '').slice(0, 40)}`).join('; ')}` : ''}`);
   }
   return out;
+}
+
+/**
+ * Received rows without an indent line are tied to the line of the same order's issued indent: same section and length
+ * with one line that fits, else the section's only line when the bars are longer and the nos. are the line's (the extra
+ * length is noted). Nothing else of the receipt changes; several fits = left, named in the result.
+ */
+export async function linkLooseReceipts(by: AuthUser): Promise<string[]> {
+  const lots = await prisma.rmReceiptLot.findMany({ where: { indentLineId: null, decision: { not: 'REJECTED' }, receipt: { order: { cancelStatus: null, rmIndents: { some: { status: 'ISSUED' } } } } }, select: { id: true, sectionKey: true, sectionLabel: true, measuredLengthMm: true, nos: true, remarks: true, receiptId: true, receipt: { select: { orderId: true, receiptNo: true, indentId: true } } } });
+  const out: string[] = [];
+  for (const l of lots) {
+    const name = `${l.receipt.receiptNo} ${l.sectionLabel ?? l.sectionKey} ${l.measuredLengthMm} x ${l.nos}`;
+    const lines = await prisma.rmIndentLine.findMany({ where: { sectionKey: l.sectionKey, lineType: { not: 'STOCK' }, indent: { orderId: l.receipt.orderId, status: 'ISSUED' } }, select: { id: true, indentId: true, barLengthMm: true, bars: true, indent: { select: { indentNo: true } } } });
+    const exact = lines.filter((x) => x.barLengthMm === l.measuredLengthMm);
+    const longer = lines.length === 1 && lines[0].barLengthMm < l.measuredLengthMm && lines[0].bars === l.nos ? lines[0] : null;
+    const to = exact.length === 1 ? exact[0] : longer;
+    if (!to) {
+      out.push(`${name}: left – ${lines.length} line(s) of the section, none fits alone`);
+      continue;
+    }
+    const note = longer ? `Ordered ${to.barLengthMm} mm, received ${l.measuredLengthMm} mm` : null;
+    await prisma.$transaction([
+      prisma.rmReceiptLot.update({ where: { id: l.id }, data: { indentLineId: to.id, ...(note ? { remarks: [l.remarks, note].filter(Boolean).join(' | ').slice(0, 500) } : {}) } }),
+      ...(l.receipt.indentId ? [] : [prisma.rmReceipt.update({ where: { id: l.receiptId }, data: { indentId: to.indentId } })]),
+      prisma.editLog.create({ data: { tableName: 'rm_receipt_lots', recordId: l.id, fieldName: 'indent_line_id', oldValue: null, newValue: `${to.id} (${to.indent.indentNo}, ${to.barLengthMm} mm${note ? ` – ${note}` : ''})`, ...auditUser(by) } }),
+    ]);
+    out.push(`${name} -> ${to.indent.indentNo} line ${to.barLengthMm} mm x ${to.bars}`);
+  }
+  return out.length ? out : ['no received row without an indent line'];
 }

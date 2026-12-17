@@ -93,6 +93,11 @@ export async function runOnceFixes() {
     const { indentMappingCheck } = await import('@/modules/rm/server/indentMappingCheck');
     return indentMappingCheck();
   }, { by: { id: 0, username: 'system', name: 'Indent mapping check 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
+  const linkBy = { id: 0, username: 'system', name: 'Indent mapping 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser;
+  await once('once_20261217_receipt_indent_line', 'Received rows without an indent line tied to their line', async () => {
+    const { linkLooseReceipts } = await import('@/modules/rm/server/indentMappingCheck');
+    return linkLooseReceipts(linkBy);
+  }, { by: linkBy, refId: null });
 }
 
 const orderOk = async () => {

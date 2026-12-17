@@ -207,7 +207,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
         </Card>
       )}
 
-      {bo.length > 0 && !issuedPrimary && (
+      {bo.length > 0 && !indents.some((i) => i.status === 'ISSUED') && (
         // Puja 17-12-2026: bought-outs belong to the indent too – here until it is issued, then on the register above.
         <Card title={`Bought-out items of this order – ${bo.length} to buy with the indent`}>
           <SimpleTable head={['Mark', 'Item', 'Nos', 'kg']} align={['left', 'left', 'right', 'right']} rows={bo.map((b) => [b.mark ?? '–', b.item, fmtNum(b.qty, 0), b.kg ? fmtNum(b.kg, 1) : '–'])} />

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { boReceivedByLine, boughtOutRow } from '../src/lib/rm/boughtOut';
 import { registerExcelRow, registerTotals } from '../src/lib/rm/indentRegister';
 
-const base = { id: 4, orderId: 5, indentId: 9, indentNo: 'IND-5-1', item: 'Foundation bolt M24', markNo: 'FB-1', qty: 72, unit: 'Nos', kg: 144, receivedQty: 0, vendor: null, poRef: null, deliveryDate: null, closed: false, hold: null };
+const base = { id: 4, orderId: 5, indentId: 9, indentNo: 'IND-5-1', indentKind: 'SUPPLEMENTARY' as const, item: 'Foundation bolt M24', markNo: 'FB-1', qty: 72, unit: 'Nos', kg: 144, receivedQty: 0, vendor: null, poRef: null, deliveryDate: null, closed: false, hold: null };
 
 test('a bought-out line is a row of the indent in nos.; its kg is never in the steel total', () => {
   const r = boughtOutRow(base);

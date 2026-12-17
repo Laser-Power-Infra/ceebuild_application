@@ -94,7 +94,7 @@ const BO_BY = { id: 0, username: 'system', name: 'Bought-out items from the BOM 
 /**
  * Bought-out BOM lines (latest BOM) -> bo_indent_lines, by itself on every read of the purchase lists and the RM indent
  * register (Puja 17-12-2026; before, only a button made them and the list stayed empty). Orders: live ones (not
- * dispatched / billed / closed) whose primary indent is ISSUED – a draft indent buys nothing – and orders whose ✓ Correct
+ * dispatched / billed / closed) with an ISSUED indent (LCC PO 42008150 has a supplementary one only) – a draft indent buys nothing – and orders whose ✓ Correct
  * BOM has bought-outs only (they never get a bar indent). Writes only what changed. A line no longer wanted is
  * superseded; one with a Tally PO or a receipt on it stays.
  */
@@ -104,7 +104,7 @@ export async function syncBoLines(): Promise<number> {
       WITH latest AS (SELECT DISTINCT ON (u.order_id) u.order_id, u.id, u.status FROM bom_uploads u JOIN orders o ON o.id = u.order_id WHERE o.cancel_status IS NULL ORDER BY u.order_id, u.id DESC)
       SELECT p.id, p.upload_id, p.order_id, p.mark_no, p.part_no, p.description, p.section,
         coalesce(p.total_qty, p.qty_per_set * p.sets, p.qty_per_set)::float AS qty, p.total_wt_kg::float AS wt, p.raw,
-        EXISTS (SELECT 1 FROM rm_indents i WHERE i.order_id = p.order_id AND i.kind = 'PRIMARY' AND i.status = 'ISSUED') AS issued, l.status = 'CORRECT' AS correct
+        EXISTS (SELECT 1 FROM rm_indents i WHERE i.order_id = p.order_id AND i.status = 'ISSUED') AS issued, l.status = 'CORRECT' AS correct
       FROM bom_pieces p JOIN latest l ON l.id = p.upload_id
       WHERE NOT p.scope_removed AND NOT p.client_supply`);
     // Rule 228: removed / client-supply rows are never bought by us; the Bought-out <-> Fabricated switch decides (isBoughtOut reads it first).
@@ -237,7 +237,7 @@ export async function purchaseLines(opts: { includeClosed?: boolean } = {}): Pro
       prisma.$queryRaw<{ id: number; order_id: number; po_number: string; client: string | null; cancel_status: string | null; mark_no: string | null; part_no: string | null; description: string; spec: string | null; qty: number; unit: string; wt_kg: number | null; superseded: boolean; vendor_id: number | null; ordered_to_name: string | null; order_ref: string | null; order_date: Date | null; order_rate: number | null; rate_unit: string | null; order_qty: number | null; delivery_date: Date | null; received_qty: number; indent_no: string | null }[]>(sql`
         SELECT b.id, b.order_id, o.po_number, o.client, o.cancel_status, b.mark_no, b.part_no, b.description, b.spec, b.qty::float AS qty, b.unit, b.wt_kg::float AS wt_kg, b.superseded,
           b.vendor_id, b.ordered_to_name, b.order_ref, b.order_date, b.order_rate::float AS order_rate, b.rate_unit, b.order_qty::float AS order_qty, b.delivery_date, b.received_qty::float AS received_qty,
-          (SELECT i.indent_no FROM rm_indents i WHERE i.order_id = b.order_id AND i.kind = 'PRIMARY' AND i.status = 'ISSUED' ORDER BY i.id DESC LIMIT 1) AS indent_no
+          (SELECT i.indent_no FROM rm_indents i WHERE i.order_id = b.order_id AND i.status = 'ISSUED' ORDER BY (i.kind = 'PRIMARY') DESC, i.id DESC LIMIT 1) AS indent_no
         FROM bo_indent_lines b JOIN orders o ON o.id = b.order_id WHERE NOT b.superseded OR b.order_ref IS NOT NULL`),
       prisma.purchaseLineState.findMany(),
       // Bought-outs typed by hand at RM inward (stores record) count on the line they name.
