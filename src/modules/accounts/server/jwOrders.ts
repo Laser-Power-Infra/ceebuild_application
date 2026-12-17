@@ -9,6 +9,7 @@ import { buildRefIndex, orderRefKeys, type SmOrder } from '@/lib/finance/salesOr
 import { sameParty } from '@/lib/stores/tallyIncoming';
 import { billChallanRefs } from '@/lib/accounts/jwLegacyMatch';
 import { JW_AUTO_LABEL, JW_RULE_LABEL, costPerOrder, gainBand, matchJwBill, perGalvaniser, type JwBill, type JwLinkedBill, type JwMatch, type JwOrderMove, type JwSale } from '@/lib/accounts/jwOrderMatch';
+import { assignDockets, type MoveDocket } from '@/lib/accounts/movementMap';
 import { accSettings, dec, sNum, ymd } from './common';
 import { partyIdForTally } from './partyMap';
 
@@ -37,6 +38,8 @@ export interface JwoRow {
   state: 'LINKED' | 'AUTO' | 'NO_ORDER' | 'PENDING';
   orderId: number | null;
   linkedBy: string | null;
+  /** Orders of the saved links with their share (one truck, several orders). */
+  parts: { orderId: number; share: number }[];
   noOrderReason: string | null;
   match: JwMatch | null;
 }
@@ -49,6 +52,10 @@ export interface JwoData {
   moves: JwOrderMove[];
   settings: { salesDays: number; windowDays: number; kgTolPct: number };
   notLoaded: string[];
+  dockets: MoveDocket[];
+  /** Linked bills whose returned docket names other orders (old links to look at again; never changed by the app). */
+  differs: { key: string; party: string; billNo: string; date: string; linked: number[]; movement: number[]; docket: string }[];
+  agree: number;
 }
 
 export async function loadJwoData(): Promise<JwoData> {
@@ -147,12 +154,14 @@ export async function loadJwoData(): Promise<JwoData> {
     return !last || Date.parse(last) >= Date.parse(date) - settings.windowDays * 86_400_000;
   };
 
+  const dockets = await movementDockets(ordersOfRef);
+
   // Bills (party + bill no., as the job-work bill check groups them).
   const groups = new Map<string, JwoRow & { gstin: string | null; challans: Set<string>; narrs: Set<string>; hasKg: boolean }>();
   for (const b of bills) {
     const billNo = b.supplierInvoiceNo ?? b.voucherNo ?? b.guid;
     const key = `${String(b.partyName ?? '').toUpperCase().trim()}|${normRef(billNo)}`;
-    const g = groups.get(key) ?? { key, party: b.partyName ?? '–', partyId: null, gstin: b.partyGstin ?? null, billNo, date: ymd(b.voucherDate)!, lineIds: [], refs: [], challans: new Set<string>(), narrs: new Set<string>(), orderRef: null, kg: null, hasKg: false, amount: 0, process: '', galv: false, state: 'PENDING' as const, orderId: null, linkedBy: null, noOrderReason: null, match: null };
+    const g = groups.get(key) ?? { key, party: b.partyName ?? '–', partyId: null, gstin: b.partyGstin ?? null, billNo, date: ymd(b.voucherDate)!, lineIds: [], refs: [], challans: new Set<string>(), narrs: new Set<string>(), orderRef: null, kg: null, hasKg: false, amount: 0, process: '', galv: false, state: 'PENDING' as const, orderId: null, linkedBy: null, parts: [], noOrderReason: null, match: null };
     g.lineIds.push(String(b.id));
     if (b.challanNo) g.challans.add(b.challanNo);
     if (b.narration) g.narrs.add(b.narration);
@@ -166,8 +175,13 @@ export async function loadJwoData(): Promise<JwoData> {
     g.process = g.process || String(b.process ?? b.itemName ?? '');
     groups.set(key, g);
   }
-  const linkBy = new Map<string, { orderId: number; by: string | null }>();
-  for (const l of links) linkBy.set(String(l.tlRowId), { orderId: l.orderId, by: l.linkedByName });
+  const linkBy = new Map<string, { orderId: number; by: string | null; parts: { orderId: number; share: number }[] }>();
+  for (const l of links) {
+    const x = linkBy.get(String(l.tlRowId)) ?? { orderId: l.orderId, by: l.linkedByName, parts: [] };
+    x.parts.push({ orderId: l.orderId, share: Number(l.share ?? 1) });
+    x.orderId = x.parts.reduce((a, b) => (b.share > a.share ? b : a)).orderId;
+    linkBy.set(String(l.tlRowId), x);
+  }
   const noOrder = new Map<string, string | null>();
   for (const r of noOrders) {
     if (r.status === 'UNDONE' || r.status === 'REJECTED') noOrder.delete(r.rowKey);
@@ -187,6 +201,7 @@ export async function loadJwoData(): Promise<JwoData> {
     if (l) {
       g.orderId = l.orderId;
       g.linkedBy = l.by;
+      g.parts = l.parts;
       g.state = String(l.by ?? '').startsWith('Auto') ? 'AUTO' : 'LINKED';
     } else if (noOrder.has(g.key)) {
       g.state = 'NO_ORDER';
@@ -199,20 +214,82 @@ export async function loadJwoData(): Promise<JwoData> {
     const { gstin: _g, challans: _c, hasKg: _h, ...row } = g;
     rows.push(row);
   }
+  // Material Transaction sheet (Puja 17-12-2026): after the Tally ref and the challan, before the guesses by kg.
+  const open = rows.filter((r) => r.state === 'PENDING' && r.match && !(r.match.rule === 'REF' || (r.match.rule === 'CHALLAN' && r.match.state === 'LINK')));
+  const hits = assignDockets(
+    open.map((r) => ({ key: r.key, date: r.date, kg: r.kg, partyOk: (m) => (r.partyId && m.partyId ? m.partyId === r.partyId : sameParty(m.party, r.party)) })),
+    dockets,
+    { days: sNum(s, 'JW_MOVE_DAYS', 5) ?? 5, kgTolPct: sNum(s, 'JW_MOVE_KG_TOL_PCT', 12) ?? 12 },
+  );
+  const knownMin = (sNum(s, 'JW_MOVE_KNOWN_PCT', 95) ?? 95) / 100;
+  for (const r of open) {
+    const h = hits.get(r.key);
+    if (!h?.parts.length) continue;
+    const why = `Material movement ${h.docket} (${h.date}), ${Math.round(h.kg)} kg back from the party${h.parts.length > 1 ? ` – ${h.parts.length} orders in the truck, shared by kg` : ''}`;
+    const candidates = h.parts.map((p) => ({ orderId: p.orderId, rule: 'MOVEMENT' as const, why: `${why}: ${Math.round(p.share * 100)} %`, score: p.share }));
+    if (h.known >= knownMin) r.match = { state: 'LINK', rule: 'MOVEMENT', orderId: h.parts[0].orderId, candidates, why, refNotInApp: null, parts: h.parts };
+    else r.match = { state: 'UNCLEAR', rule: 'MOVEMENT', orderId: null, candidates, why: `${why}; the order of ${Math.round((1 - h.known) * 100)} % of it is not known`, refNotInApp: null };
+  }
+  // Check of the saved links against the same sheet (Puja 17-12-2026 "look at the old ones again").
+  const saved = rows.filter((r) => (r.state === 'LINKED' || r.state === 'AUTO') && !String(r.linkedBy ?? '').includes(JW_RULE_LABEL.MOVEMENT));
+  const usedDockets = new Set([...hits.values()].map((h) => `${h.docket}|${h.date}`));
+  const back = assignDockets(
+    saved.map((r) => ({ key: r.key, date: r.date, kg: r.kg, partyOk: (m) => (r.partyId && m.partyId ? m.partyId === r.partyId : sameParty(m.party, r.party)) })),
+    dockets.filter((x) => !usedDockets.has(`${x.docket}|${x.date}`)),
+    { days: sNum(s, 'JW_MOVE_DAYS', 5) ?? 5, kgTolPct: sNum(s, 'JW_MOVE_KG_TOL_PCT', 12) ?? 12 },
+  );
+  const differs: JwoData['differs'] = [];
+  let agree = 0;
+  for (const r of saved) {
+    const h = back.get(r.key);
+    if (!h?.parts.length || h.known < knownMin) continue;
+    const linked = r.parts.map((p) => p.orderId);
+    if (h.parts.some((p) => linked.includes(p.orderId))) agree++;
+    else differs.push({ key: r.key, party: r.party, billNo: r.billNo, date: r.date, linked, movement: h.parts.map((p) => p.orderId), docket: h.docket });
+  }
   rows.sort((a, b) => b.date.localeCompare(a.date));
   const notLoaded: string[] = [];
   if (!gate.length) notLoaded.push('AD Report gate sheet');
   if (!tjm.length && !tdn.length) notLoaded.push('Tally job-work movements / delivery notes');
   notLoaded.push('Server 242 job-work challans', 'challan nos. in mails');
-  return { rows, orders: orderMap, moves, settings, notLoaded };
+  return { rows, orders: orderMap, moves, settings, notLoaded, dockets, differs, agree };
 }
 
-async function writeLinks(row: JwoRow, orderId: number, by: string, user: AuthUser) {
+/**
+ * IN dockets of the legacy Material Transaction sheet (lg_movement_link S1) with their kg per app order. The sheet writes
+ * the PO only on sales; every other line gets it from its planning line, else from the planning no. when that has one PO.
+ */
+export async function movementDockets(ordersOfRef: (ref: string) => number[]): Promise<MoveDocket[]> {
+  const rows = await safe(prisma.$queryRaw<{ docket: string; d: Date; party_id: number | null; party_raw: string | null; po_no: string | null; order_id: number | null; kg: number | null }[]>(sql`
+    SELECT m.challan_no AS docket, m.move_date AS d, m.party_id, max(m.party_raw) AS party_raw, o.po_no, o.order_id, sum(coalesce(m.kg_legacy, m.kg_std))::float AS kg
+    FROM lg_movement_link m
+    LEFT JOIN lg_planning_line pl ON pl.lg_row_id = m.planning_lg_row_id
+    LEFT JOIN lg_planning p ON p.planning_no = split_part(m.planning_key, '@', 1)
+    LEFT JOIN lg_order o ON o.id = coalesce(m.lg_order_id, CASE WHEN pl.po_count = 1 THEN pl.lg_order_id END,
+      (SELECT min(x.lg_order_id) FROM lg_planning_orders x WHERE x.planning_id = p.id HAVING count(*) = 1))
+    WHERE m.source = 'S1' AND m.direction = 'IN' AND m.challan_no IS NOT NULL AND m.move_date IS NOT NULL AND lg_row_active(m.lg_row_id)
+    GROUP BY 1, 2, 3, 5, 6`), []);
+  const by = new Map<string, MoveDocket>();
+  for (const r of rows) {
+    if (!r.kg) continue;
+    const date = ymd(r.d)!;
+    const k = `${r.docket}|${date}|${r.party_id ?? r.party_raw ?? ''}`;
+    const x = by.get(k) ?? { docket: r.docket, date, partyId: r.party_id, party: r.party_raw, kg: 0, orders: new Map<number, number>() };
+    x.kg += r.kg;
+    const ids = r.order_id ? [Number(r.order_id)] : r.po_no ? ordersOfRef(r.po_no) : [];
+    if (ids.length === 1) x.orders.set(ids[0], (x.orders.get(ids[0]) ?? 0) + r.kg);
+    by.set(k, x);
+  }
+  return [...by.values()];
+}
+
+async function writeLinks(row: JwoRow, orderId: number, by: string, user: AuthUser, parts?: { orderId: number; share: number }[]) {
+  const to = parts?.length ? parts : [{ orderId, share: 1 }];
   await prisma.$transaction(async (tx) => {
-    for (const id of row.lineIds) {
-      await tx.$executeRaw`INSERT INTO tl_order_links (tl_table, tl_row_id, order_id, share, linked_by_name) VALUES (${TL}, ${BigInt(id)}, ${orderId}, 1, ${by}) ON CONFLICT (tl_table, tl_row_id, order_id) DO NOTHING`;
+    for (const id of row.lineIds) for (const p of to) {
+      await tx.$executeRaw`INSERT INTO tl_order_links (tl_table, tl_row_id, order_id, share, linked_by_name) VALUES (${TL}, ${BigInt(id)}, ${p.orderId}, ${p.share}, ${by}) ON CONFLICT (tl_table, tl_row_id, order_id) DO NOTHING`;
     }
-    await tx.editLog.create({ data: { tableName: TL, recordId: Number(row.lineIds[0]), fieldName: 'order link', oldValue: null, newValue: `${row.party} bill ${row.billNo} -> order #${orderId} (${by})`.slice(0, 4000), userId: user.id || null, userName: user.name } });
+    await tx.editLog.create({ data: { tableName: TL, recordId: Number(row.lineIds[0]), fieldName: 'order link', oldValue: null, newValue: `${row.party} bill ${row.billNo} -> order ${to.map((p) => `#${p.orderId}${p.share < 1 ? ` ${Math.round(p.share * 100)} %` : ''}`).join(', ')} (${by})${parts?.length ? ` – ${row.match?.why ?? ''}` : ''}`.slice(0, 4000), userId: user.id || null, userName: user.name } });
   });
 }
 
@@ -223,7 +300,7 @@ export async function runJwOrderAutoLink(user: AuthUser): Promise<{ linked: numb
   let linked = 0;
   for (const r of d.rows) {
     if (r.state !== 'PENDING' || r.match?.state !== 'LINK' || !r.match.orderId || !r.match.rule) continue;
-    await writeLinks(r, r.match.orderId, JW_AUTO_LABEL(r.match.rule), user);
+    await writeLinks(r, r.match.orderId, JW_AUTO_LABEL(r.match.rule), user, r.match.parts);
     byRule[JW_RULE_LABEL[r.match.rule]] = (byRule[JW_RULE_LABEL[r.match.rule]] ?? 0) + 1;
     linked++;
   }
@@ -263,10 +340,12 @@ export async function jwOrderFigures(d?: JwoData) {
     if (!r.orderId || (r.state !== 'LINKED' && r.state !== 'AUTO')) continue;
     // Black kg sent for this order to this party in the window before the bill (OUT movements).
     const d0 = Date.parse(r.date);
+    for (const p of r.parts.length ? r.parts : [{ orderId: r.orderId, share: 1 }]) {
     const black = data.moves
-      .filter((m) => m.dir === 'OUT' && m.orderIds.includes(r.orderId!) && (r.partyId && m.partyId ? m.partyId === r.partyId : sameParty(m.party, r.party)) && Date.parse(m.date) <= d0 && Date.parse(m.date) >= d0 - data.settings.windowDays * 86_400_000)
+      .filter((m) => m.dir === 'OUT' && m.orderIds.includes(p.orderId) && (r.partyId && m.partyId ? m.partyId === r.partyId : sameParty(m.party, r.party)) && Date.parse(m.date) <= d0 && Date.parse(m.date) >= d0 - data.settings.windowDays * 86_400_000)
       .reduce((t, m) => t + m.kg / m.orderIds.length, 0);
-    linked.push({ party: r.party, orderId: r.orderId, date: r.date, amount: r.amount, kg: r.kg, blackKg: black > 0 ? black : null, galv: r.galv });
+    linked.push({ party: r.party, orderId: p.orderId, date: r.date, amount: r.amount * p.share, kg: r.kg === null ? null : r.kg * p.share, blackKg: black > 0 ? black : null, galv: r.galv });
+    }
   }
   const galv = linked.filter((b) => b.galv);
   const per = perGalvaniser(galv);

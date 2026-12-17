@@ -22,10 +22,11 @@ export const jwHasRef = (ref: string | null | undefined) => {
   return !!s && !/^(?:[-–—.\s]+|N\.?\s?A\.?|NIL|NONE|NO)$/i.test(s);
 };
 
-export type JwRule = 'REF' | 'CHALLAN' | 'SALES' | 'RUNNING';
+export type JwRule = 'REF' | 'CHALLAN' | 'MOVEMENT' | 'SALES' | 'RUNNING';
 export const JW_RULE_LABEL: Record<JwRule, string> = {
   REF: 'Tally order ref on the bill',
   CHALLAN: 'Challan / DC no. -> our OUT challan',
+  MOVEMENT: 'Material movement sheet (returned docket, by kg)',
   SALES: 'Sales to the client after the bill (similar kg)',
   RUNNING: 'Galvaniser + kg + date (orders running then)',
 };
@@ -84,6 +85,8 @@ export interface JwMatch {
   why: string;
   /** The bill's Tally ref names no app order. */
   refNotInApp: string | null;
+  /** One truck with marks of several orders: the bill shared by kg (shares add up to 1). */
+  parts?: { orderId: number; share: number }[];
 }
 
 export interface JwMatchOpts {

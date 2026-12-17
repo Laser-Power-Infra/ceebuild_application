@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Month-wise backward mapping on the legacy material movement (17-12-2026, Puja)
+- What: a galvaniser / job-work bill finds its order through the legacy Material Transaction sheet: the IN docket of the same party within JW_MOVE_DAYS of the bill and JW_MOVE_KG_TOL_PCT of its kg. Lines of the sheet without a PO take the order of their planning no. (one PO only). A truck with several orders shares the bill by kg. Rule order: Tally ref > challan > material movement > sales > running orders; under JW_MOVE_KNOWN_PCT known kg the bill stays in Fix. Saved links are never changed; those the sheet disagrees with are listed.
+- One-time run at start: old dispatch lines without a PO take the PO of their planning no. (mail refs, stock notes, two POs in a cell stay open), then the sales, receipt, delivery note, bill and unbilled rules run again.
+- Screens: Accounts > Job-work bills -> orders (table per month). Undo: legacy dispatch PO page, Fix screens.
+- Test: /accounts/jw-orders#months; the result of the run is in /admin/audit?q=once_20261217_backward_mapping.
+
 ### Past production entries: stage checks recorded on Puja's statement (17-12-2026, Puja – "sabhi ki")
 - What: one-time fix at app start (once_20261217_stage_qc_statement, all orders): every production entry so far was checked at the time and made exactly as per drawing / IS with no ± deviation (Puja's statement 16-12-2026), so the system records (1) a stage inspection per order · mark · stage for the pieces made not yet accepted (accepted = made, rejected 0, inspector "Puja Agarwal (statement)", dated the last entry), (2) the sample check text on entries that had none ("as per drawing, 0 deviation – OK … not measured"), (3) one passing STAGE QA record per order · mark · QA stage for QAP orders (first piece). No reading or length is invented; every row carries the statement note and an edit_logs line (user "Puja Agarwal statement 16-12-2026 (entered by system)"). Runs once (app_maintenance_migrations).
 - Screens: order Registers › Stage inspection, Inspection call checklist (stage acceptance), Stage entry entries list, QA records.

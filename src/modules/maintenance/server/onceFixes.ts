@@ -36,6 +36,11 @@ export async function runOnceFixes() {
     const { stageQcStatement } = await import('./stageQcStatement');
     return stageQcStatement();
   }, { by: { id: 0, username: 'system', name: 'Puja Agarwal statement 16-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: null });
+  // Puja 17-12-2026 ("ni tum mapping krdo", month-wise on the legacy material movement).
+  await once('once_20261217_backward_mapping', 'Backward mapping: old dispatch lines to their PO and galvaniser bills to orders', async () => {
+    const { backwardMapping } = await import('./backwardMapping');
+    return backwardMapping();
+  }, { by: { id: 0, username: 'system', name: 'Backward mapping 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
 }
 
 const orderOk = async () => {

@@ -5,6 +5,7 @@ import { JW_RULE_LABEL } from '@/lib/accounts/jwOrderMatch';
 import { FixButton } from '@/components/fix/FixCell';
 import { FilterHead } from '@/components/hub/FilterHead';
 import { JWO_LIST, jwOrderFigures, jwoCounts, loadJwoData, type JwoRow } from '@/modules/accounts/server/jwOrders';
+import { MOVE_COLS, movementMonths } from '@/modules/accounts/server/movementMonths';
 import { AForm, AccountsHeader, Kpi, Section, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
 export const metadata = { title: 'Job-work bills → orders · Accounts' };
@@ -25,7 +26,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const edit = can(role, 'accounts.edit');
   const s = (STATES as string[]).includes(get('s') ?? '') ? (get('s') as St) : 'PENDING';
   const d = await loadJwoData();
-  const [c, fig] = [jwoCounts(d.rows), await jwOrderFigures(d)];
+  const [c, fig, months] = [jwoCounts(d.rows), await jwOrderFigures(d), await movementMonths(d)];
   const all = get('s') === 'ALL';
   const rows = all ? d.rows : d.rows.filter((r) => r.state === s);
   const back = `${BACK}?s=${s}`;
@@ -46,6 +47,37 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <Kpi label="Pending fix" value={c.pending} sub={c.ready ? `${c.ready} link on the next run` : undefined} tone={c.pending ? 'red' : 'green'} href={`${BACK}?s=PENDING#bills`} />
         <Kpi label="No order" value={c.noOrder} sub="repairs / trials / own use" href={`${BACK}?s=NO_ORDER#bills`} />
       </div>
+      {/* Puja 17-12-2026: backward mapping month by month, latest month first. */}
+      <Section id="months" title="Month-wise backward mapping (legacy material movement)">
+        <p className="mb-2 text-[11px] text-slate-500">MT per month from the legacy Material Transaction sheet (17-10-2025 to 20-11-2026), next to how much of the month is mapped: galvaniser / job-work bills to orders, old dispatch lines to their PO. Links already saved that agree with the sheet: {d.agree}; naming another order: {d.differs.length}.</p>
+        <Tbl head={['Month', 'Annealing out', 'Annealing in', 'Galvanising out', 'Galvanising in', 'Sale', 'Bills mapped', 'Bills pending', 'Dispatch lines with PO', 'Lines without PO']}>
+          {months.map((m) => (
+            <tr key={m.month}>
+              <Td>{m.month.split('-').reverse().join('-')}</Td>
+              {MOVE_COLS.map((k) => <Td key={k} r>{m.mt[k] ? m.mt[k].toFixed(1) : '–'}</Td>)}
+              <Td r>{m.bills ? `${m.billsMapped} / ${m.bills}` : '–'}</Td>
+              <Td r>{m.bills ? m.bills - m.billsMapped : '–'}</Td>
+              <Td r>{m.dispatchLines ? `${m.dispatchMapped} / ${m.dispatchLines}` : '–'}</Td>
+              <Td r>{m.dispatchLines ? m.dispatchLines - m.dispatchMapped : '–'}</Td>
+            </tr>
+          ))}
+        </Tbl>
+        {d.differs.length > 0 && (
+          <div className="mt-3">
+            <p className="mb-1 text-xs font-semibold">Saved links to look at again – the sheet names another order (nothing is changed)</p>
+            <Tbl head={['Bill date', 'Party', 'Bill no.', 'Linked to', 'Sheet says', 'Docket']}>
+              {d.differs.map((x) => (
+                <tr key={x.key}>
+                  <Td>{dmy(x.date)}</Td><Td>{x.party}</Td><Td>{x.billNo}</Td>
+                  <Td>{x.linked.map((id) => po(id)?.po ?? `#${id}`).join(', ')}</Td>
+                  <Td>{x.movement.map((id) => po(id)?.po ?? `#${id}`).join(', ')}</Td>
+                  <Td>{x.docket}</Td>
+                </tr>
+              ))}
+            </Tbl>
+          </div>
+        )}
+      </Section>
       {/* Tile rule (Puja 06-12-2026): the list below is the tile's bills; the line repeats tile + figure. */}
       <FilterHead
         id="bills"
