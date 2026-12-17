@@ -54,6 +54,19 @@ export async function runOnceFixes() {
       `saved links the sheet disagrees with: ${d.differs.map((x) => `${x.party} ${x.billNo}`).join(' | ') || 'none'}; agrees ${d.agree}`,
     ];
   }, { by: { id: 0, username: 'system', name: 'Backward mapping 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
+  // Puja 17-12-2026 ("check karke update karo"): four old guesses by sold kg, checked on the bill scan, our challan and the docket.
+  await once('once_20261217_jw_relink', 'Four galvaniser / annealing bills put on the order of their challan', async () => {
+    const { relinkToMovement } = await import('@/modules/accounts/server/jwOrders');
+    const by = { id: 0, username: 'system', name: 'Checked on challan 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser;
+    const out: string[] = [];
+    for (const [bill, docket, why] of [
+      ['26/2025-26', 'MTOUTNO156', 'bill names CB/CHALLAN/25-26/292 = OUT docket MTOUTNO144, only planning CPL0000048'],
+      ['27/2025-26', 'MTOUTNO174', 'bill names CB/CHALLAN/25-26/299 = OUT docket MTOUTNO153, only planning CPL0000048'],
+      ['JW/265/2025-26', 'MTOUTNO290', 'bill names CB/CHALLAN/25-26/326 + 333, clamps of CPL0000053 / CPL0000048; IN docket MTOUTNO290 on the weighbridge day 19-01-2026'],
+      ['252660492', 'MTOUTNO112', 'no challan on the bill (verbal); the truck of 22-11-2025, 6,890 kg = IN docket MTOUTNO112'],
+    ]) out.push(await relinkToMovement(bill, docket, why, by).catch((e: unknown) => `${bill}: NOT changed – ${msg(e)}`));
+    return out;
+  }, { by: { id: 0, username: 'system', name: 'Checked on challan 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
   // Puja 16/17-12-2026: Bihar UA25Y-00013 pipe earthing call (600 sets, 22-12-2026) – bought-out bolts, GI pipe, drilling accepted.
   await once('once_20261217_bihar_pipe_call', 'Bihar UA25Y-00013: HBN / PW / SW bought-out, PI from GI pipe, 600 PI accepted at drilling', async () => {
     const { biharPipeCall } = await import('./biharPipeCall');

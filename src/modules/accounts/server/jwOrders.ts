@@ -59,7 +59,7 @@ export interface JwoData {
   notLoaded: string[];
   dockets: MoveDocket[];
   /** Linked bills whose returned docket names other orders (old links to look at again; never changed by the app). */
-  differs: { key: string; party: string; billNo: string; date: string; linked: number[]; movement: number[]; docket: string }[];
+  differs: { key: string; party: string; billNo: string; date: string; linked: number[]; movement: number[]; parts: { orderId: number; share: number }[]; docket: string }[];
   agree: number;
   /** Bills already linked to an order of a trading party (nothing of it may be charged there; removed only by a person). */
   onTrading: JwoRow[];
@@ -268,7 +268,7 @@ export async function loadJwoData(): Promise<JwoData> {
     if (!h?.parts.length || h.known < knownMin) continue;
     const linked = r.parts.map((p) => p.orderId);
     if (h.parts.some((p) => linked.includes(p.orderId))) agree++;
-    else differs.push({ key: r.key, party: r.party, billNo: r.billNo, date: r.date, linked, movement: h.parts.map((p) => p.orderId), docket: h.docket });
+    else differs.push({ key: r.key, party: r.party, billNo: r.billNo, date: r.date, linked, movement: h.parts.map((p) => p.orderId), parts: h.parts, docket: h.docket });
   }
   rows.sort((a, b) => b.date.localeCompare(a.date));
   const notLoaded: string[] = [];
@@ -358,6 +358,22 @@ export async function linkJwBill(key: string, orderId: number, user: AuthUser): 
   await unlinkJwBill(key, user, r);
   await writeLinks(r, orderId, user.name, user);
   return r;
+}
+
+/** A saved link that the movement sheet disagrees with takes the orders of its docket – only a bill a person has checked. */
+export async function relinkToMovement(billNo: string, docket: string, why: string, user: AuthUser): Promise<string> {
+  const d = await loadJwoData();
+  const hit = d.differs.filter((x) => x.billNo === billNo && x.docket === docket);
+  if (hit.length !== 1) return `${billNo}: NOT changed – the sheet no longer names docket ${docket} against this link`;
+  const row = d.rows.find((x) => x.key === hit[0].key)!;
+  const bad = hit[0].parts.find((p) => d.orders.get(p.orderId)?.trading);
+  if (bad) return `${billNo}: NOT changed – trading order`;
+  const name = (ids: { orderId: number; share: number }[]) => ids.map((p) => `${d.orders.get(p.orderId)?.po ?? `#${p.orderId}`} ${Math.round(p.share * 100)} %`).join(' + ');
+  const before = name(row.parts);
+  await unlinkJwBill(row.key, user, row);
+  row.match = { state: 'LINK', rule: 'MOVEMENT', orderId: hit[0].parts[0].orderId, candidates: [], why, refNotInApp: null, parts: hit[0].parts };
+  await writeLinks(row, hit[0].parts[0].orderId, user.name, user, hit[0].parts);
+  return `${row.party} ${billNo}: ${before} -> ${name(hit[0].parts)} (${why})`;
 }
 
 export async function unlinkJwBill(key: string, user: AuthUser, row?: JwoRow | null): Promise<void> {

@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Four old job-work bill links corrected on their challan (17-12-2026, Puja)
+- What: Sudarshan 26 and 27/2025-26, Sinha JW/265/2025-26 and Vikram 252660492 were linked by similar sold kg; bill scan, our challan and the docket name other orders. They now take the orders of the docket (shared by kg), logged with the reason.
+- Screens: Accounts > Job-work bills -> orders. Test: /admin/audit?q=once_20261217_jw_relink; the list "Saved links to look at again" no longer has them.
+
 ### KGN is trading: no job-work or labour bill on its orders; bills matched on the real receipt (17-12-2026, Puja)
 - What: orders of a trading party (Accounts setting TRADING_PARTIES, now KGN) take no galvaniser / job-work / contractor / loading bill, by rule or by hand; their cost is the purchase bill. Bills linked earlier are listed, not removed. A bill whose ref, narration or AD Report remark names KGN is never auto-linked to another order.
 - Galvaniser bills are matched to the material movement sheet on the day and kg that came as per the AD Report (same party + bill no.), else the Tally date / kg. One run at app start.
