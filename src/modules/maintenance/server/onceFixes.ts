@@ -12,12 +12,13 @@ import { A1375, GI_NOTE, rows1375, rowsFor, YARD_1612 } from '@/lib/stores/aanch
 const BY = { id: 0, username: 'system', name: 'Satya Nayak report 16-12-2026 (entered by system for Puja)', role: 'Admin' } as AuthUser;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 400);
 
-async function once(name: string, title: string, run: () => Promise<string[]>) {
-  const n = await prisma.$executeRaw`INSERT INTO app_maintenance_migrations (name, applied_by, how) VALUES (${name}, ${BY.name}, 'one-time data correction') ON CONFLICT (name) DO NOTHING`;
+async function once(name: string, title: string, run: () => Promise<string[]>, opts: { by?: AuthUser; refId?: number | null } = {}) {
+  const by = opts.by ?? BY;
+  const n = await prisma.$executeRaw`INSERT INTO app_maintenance_migrations (name, applied_by, how) VALUES (${name}, ${by.name}, 'one-time data correction') ON CONFLICT (name) DO NOTHING`;
   if (!n) return;
   const out = await run().catch((e: unknown) => [`stopped: ${msg(e)}`]);
-  await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: name.slice(0, 100), oldValue: null, newValue: out.join(' | ').slice(0, 4000), ...auditUser(BY) } }).catch(() => null);
-  await prisma.adminTask.create({ data: { title, details: out.join(' | ').slice(0, 2000), status: 'CLOSED', source: 'ONCE_FIX', refTable: 'orders', refId: GALV_29.order, createdByName: BY.name, closedAt: new Date(), closedByName: BY.name } }).catch(() => null);
+  await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: name.slice(0, 100), oldValue: null, newValue: out.join(' | ').slice(0, 4000), ...auditUser(by) } }).catch(() => null);
+  await prisma.adminTask.create({ data: { title, details: out.join(' | ').slice(0, 2000), status: 'CLOSED', source: 'ONCE_FIX', refTable: opts.refId === null ? null : 'orders', refId: opts.refId === null ? null : (opts.refId ?? GALV_29.order), createdByName: by.name, closedAt: new Date(), closedByName: by.name } }).catch(() => null);
   console.log(`[once] ${name}:`, out.join(' | '));
 }
 
@@ -30,6 +31,11 @@ export async function runOnceFixes() {
   await once('once_20261216_wo29_labour', 'Assam 33 sets (OZ26D08-001): L1 KIT-2 cutting is in-house labour', async () => [await l1Kit2InHouse()]);
   await once('once_20261216_aanchal_1375', 'Aanchal invoice AIL/P/26-27/1375: receipt and kanta slips entered', async () => [await receipt1375()]);
   await once('once_20261216_yard_check', 'Old cut pieces: yard check by Satya (STOCK_VERIFICATION.xlsx) put on the stock', yardCheck1612);
+  // Puja 17-12-2026 ("sabhi ki"): stage checks of all production entries so far, on her statement (as per drawing, no ±).
+  await once('once_20261217_stage_qc_statement', 'All orders: stage inspection / sample check of past production entries recorded on Puja\'s statement', async () => {
+    const { stageQcStatement } = await import('./stageQcStatement');
+    return stageQcStatement();
+  }, { by: { id: 0, username: 'system', name: 'Puja Agarwal statement 16-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: null });
 }
 
 const orderOk = async () => {

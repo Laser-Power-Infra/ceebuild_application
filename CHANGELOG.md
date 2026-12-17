@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Past production entries: stage checks recorded on Puja's statement (17-12-2026, Puja – "sabhi ki")
+- What: one-time fix at app start (once_20261217_stage_qc_statement, all orders): every production entry so far was checked at the time and made exactly as per drawing / IS with no ± deviation (Puja's statement 16-12-2026), so the system records (1) a stage inspection per order · mark · stage for the pieces made not yet accepted (accepted = made, rejected 0, inspector "Puja Agarwal (statement)", dated the last entry), (2) the sample check text on entries that had none ("as per drawing, 0 deviation – OK … not measured"), (3) one passing STAGE QA record per order · mark · QA stage for QAP orders (first piece). No reading or length is invented; every row carries the statement note and an edit_logs line (user "Puja Agarwal statement 16-12-2026 (entered by system)"). Runs once (app_maintenance_migrations).
+- Screens: order Registers › Stage inspection, Inspection call checklist (stage acceptance), Stage entry entries list, QA records.
+- Test: tests/stageQcStatement.test.ts; after deploy the closed admin task "All orders: stage inspection / sample check of past production entries…" gives the counts.
+
 ### Order page: Material in / Cut & made / Galvanised / Inspected by real kg (16-12-2026, Puja)
 - What: "Where this order is" took every step before the order's status as 100 %, so NC26Y-00016 showed Material in 100 % with nothing received. These four steps now use the same kg as the Factory summary (received + stock; average of cutting … marking; galvanised; inspected). Fully dispatched orders stay 100 %.
 - Screens: order page. Test: /orders/10 – Material in is 0 % until steel is received.
