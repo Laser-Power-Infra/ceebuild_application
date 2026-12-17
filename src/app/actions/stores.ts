@@ -427,6 +427,14 @@ export async function saveChecklistForm(fd: FormData) {
     return 'Incoming checklist saved.';
   });
 }
+/** Mill TC with the purchase line (Puja 17-12-2026): order + section, before / without an RM receipt. */
+export async function addPurchaseTcForm(fd: FormData) {
+  await run(fd, rolesWith(TC_UPLOAD_CAP), async (u, i, f) => {
+    const file = f.get('file');
+    const { addPurchaseTc } = await import('@/modules/stores/server/purchaseTc');
+    return addPurchaseTc(i, file instanceof File ? file : null, u);
+  });
+}
 /** Plain-form TC upload (kept for pages opened before 10-12-2026; the TC box uses uploadTcAction). */
 export async function uploadTcForm(fd: FormData) {
   await run(fd, rolesWith(TC_UPLOAD_CAP), async (u, i, f) => {

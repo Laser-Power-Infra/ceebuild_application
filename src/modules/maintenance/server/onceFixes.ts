@@ -72,6 +72,11 @@ export async function runOnceFixes() {
     const { biharPipeCall } = await import('./biharPipeCall');
     return biharPipeCall();
   }, { by: { id: 0, username: 'system', name: 'Puja Agarwal statement 16/17-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: 17 });
+  // Puja 17-12-2026: lab register from Satya's mail of 02-12-2026 + every instrument our work needs (chemical and mechanical).
+  await once('once_20261217_lab_instruments', 'QC lab: instruments of Satya\'s list loaded, required instruments (dimensional, mechanical, chemical) marked available / not available', async () => {
+    const { labInstruments } = await import('./labInstruments');
+    return labInstruments();
+  }, { by: { id: 0, username: 'system', name: 'Satya list 02-12-2026 (entered by system on Puja\'s instruction)', role: 'Admin' } as AuthUser, refId: null });
 }
 
 const orderOk = async () => {

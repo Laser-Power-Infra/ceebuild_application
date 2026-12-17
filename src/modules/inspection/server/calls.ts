@@ -137,6 +137,8 @@ async function loadOrderFacts(db: Db, orderId: number) {
     db.packingList.findMany({ where: { orderId, callId: { not: null } }, select: { callId: true, listNo: true }, orderBy: { id: 'desc' } }),
     reuseExMarks([orderId]),
   ]);
+  // Mill TCs uploaded with the purchase line (no RM receipt yet, e.g. GI pipe bought galvanised – Puja 17-12-2026).
+  lots.push(...(await (await import('@/modules/stores/server/purchaseTc')).purchaseTcHeats(db, orderId).catch(() => [])));
   // Galvanised parts reused from store (Puja 09-12-2026): already galvanised – they count with the galvanising IN pieces.
   const exMarks = reuse.get(orderId) ?? new Map<string, { ex: string; pcs: number }>();
   const galvIn = new Map(galv.map((g) => [up(g.mark), g.pcs]));

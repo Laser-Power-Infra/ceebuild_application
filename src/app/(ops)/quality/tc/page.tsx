@@ -2,7 +2,8 @@ import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { itcStatus, ordersWithReceipts, tcRegister } from '@/modules/stores/server/inward';
 import { getStoresSettings, ymd } from '@/modules/stores/server/common';
-import { readTcAiForm, reviewTcForm, saveHeatForm } from '@/app/actions/stores';
+import { addPurchaseTcForm, readTcAiForm, reviewTcForm, saveHeatForm } from '@/app/actions/stores';
+import { listPurchaseTcs, orderSections, ordersForPurchaseTc } from '@/modules/stores/server/purchaseTc';
 import { Back, btn, btnGrey, Card, field, Msg, Page, Table, td } from '@/modules/stores/ui/kit';
 import { TcUploadBox } from '@/modules/stores/ui/TcUploadBox';
 import { BlockNote } from '@/components/hub/BlockNote';
@@ -73,6 +74,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
         {itc && !itc.allowed && <BlockNote inline text="Open market / no TC" href={fixHref(role, `/factory/qc?order=${orderId}#compliance`)} label="NABL report on QA records" who="QC" />}
         <span className="text-xs text-slate-500">Every TC is read on upload (all values, one AI read per file) · default grade {settings.tcDefaultGrade}</span>
       </div>
+      <PurchaseTcCard edit={edit} orderId={orderId} back={back} />
       {rows.map((r) => (
         <Card key={r.id} title={`${r.receiptNo} · ${r.supplier ?? ''} · ${worksOrderNo(r.order.id)} · ${ymd(r.receiptDate)}`}>
           <div className="mb-2 text-xs text-slate-600">Lots: {r.lots.map((l) => `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}${l.heatNo ? ` [${l.heatNo}]` : ''}`).join(' · ')}</div>
@@ -264,5 +266,57 @@ async function StoreLots({ role, msg }: { role: string; msg?: string }) {
         </Card>
       ))}
     </Page>
+  );
+}
+
+/**
+ * Mill TC with the purchase line (Puja 17-12-2026): the purchaser uploads the TC for an order + section when it comes
+ * with the purchase – also when the material is bought ready and never entered as an RM receipt (GI pipe, bought-out).
+ * It counts for the inspection call's mill TC check and goes on the receipt of that section by itself.
+ */
+async function PurchaseTcCard({ edit, orderId, back }: { edit: boolean; orderId: number; back: string }) {
+  const [list, orders, sections] = await Promise.all([listPurchaseTcs(orderId || null), edit ? ordersForPurchaseTc() : Promise.resolve([]), orderId ? orderSections(orderId) : Promise.resolve([])]);
+  if (!edit && !list.length) return null;
+  return (
+    <Card id="purchase-tc" title="Mill TC with the purchase (before / without an RM receipt)">
+      <p className="mb-2 text-xs text-slate-600">For material bought for an order whose TC comes with the purchase – e.g. GI pipe bought galvanised or ready-made items. It counts for the inspection call&apos;s mill TC check and is put on the RM receipt of that section by itself when one is entered.</p>
+      {edit && (
+        <form action={addPurchaseTcForm} className="mb-3 flex flex-wrap items-end gap-2 text-sm">
+          <input type="hidden" name="_back" value={`${back}#purchase-tc`} />
+          <label className="flex flex-col text-xs">Order
+            <select name="orderId" defaultValue={orderId || ''} required className={field}>
+              <option value="">Pick order</option>
+              {orders.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col text-xs">Section / size
+            <input name="section" list="ptc-sections" required placeholder="e.g. 40NB x 3.2 pipe" className={field} />
+            <datalist id="ptc-sections">{sections.map((x) => <option key={x.key} value={x.text} />)}</datalist>
+          </label>
+          <label className="flex flex-col text-xs">Supplier<input name="vendor" className={field} placeholder="e.g. Utkarsh India Ltd" /></label>
+          <label className="flex flex-col text-xs">Our PO / invoice ref<input name="purchaseRef" className={field} /></label>
+          <label className="flex flex-col text-xs">TC no.<input name="tcNo" className={field} /></label>
+          <label className="flex flex-col text-xs">TC date<input name="tcDate" type="date" className={field} /></label>
+          <label className="flex flex-col text-xs">Heat nos<input name="heats" className={field} placeholder="comma separated" /></label>
+          <label className="flex flex-col text-xs">TC file (PDF / photo)<input name="file" type="file" accept="application/pdf,image/*" className="text-xs" /></label>
+          <button className={btn}>Save TC</button>
+        </form>
+      )}
+      {!!list.length && (
+        <Table head={['Order', 'Section', 'Supplier', 'TC no. / heat', 'File', 'On receipt', 'By']}>
+          {list.map((t) => (
+            <tr key={t.id}>
+              <td className={td}>{worksOrderNo(t.orderId)}</td>
+              <td className={td}>{t.sectionText ?? t.sectionKey}</td>
+              <td className={td}>{t.vendorName ?? '–'}{t.purchaseRef ? ` · ${t.purchaseRef}` : ''}</td>
+              <td className={td}>{[t.tcNo, t.heatNos].filter(Boolean).join(' · ') || '–'}</td>
+              <td className={td}>{t.fileKey ? <a className="text-blue-700 hover:underline" href={`/api/attachments/${encodeURIComponent(t.fileKey)}`} target="_blank" rel="noreferrer">{t.fileName ?? 'TC'}</a> : '–'}</td>
+              <td className={td}>{t.receiptId ? `receipt #${t.receiptId}` : 'not yet'}</td>
+              <td className={td}>{t.createdByName ?? ''}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </Card>
   );
 }

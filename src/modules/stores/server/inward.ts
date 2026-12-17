@@ -730,8 +730,9 @@ export function tcSavedText(u: UploadTcResult, readNote: string | null): string 
  * One TC on one receipt (TC box on Mill TCs / RM inward "TC pending"): store + link + close the flag; the read of the
  * file starts in the background at once (Puja 11-12-2026 – always on, read on upload; the screen does not wait).
  */
-export async function addTcToReceipt(receiptId: number, file: File | null, input: Record<string, unknown>, user: AuthUser): Promise<{ message: string; docId: number; reading: boolean }> {
-  const f = file && file.size > 0 ? await prepareTcFile(file) : null;
+export async function addTcToReceipt(receiptId: number, file: File | TcFile | null, input: Record<string, unknown>, user: AuthUser): Promise<{ message: string; docId: number; reading: boolean }> {
+  // A TC already stored (the purchase-line TC, Puja 17-12-2026) comes as a TcFile; a new upload as a File.
+  const f = !file ? null : 'arrayBuffer' in file ? (file.size > 0 ? await prepareTcFile(file) : null) : file;
   const u = await uploadTc(receiptId, f, input, user);
   const note = f?.fileKey ? await queueTcRead([u.docId], user, f) : null;
   return { message: tcSavedText(u, note), docId: u.docId, reading: note === TC_READING_NOTE };

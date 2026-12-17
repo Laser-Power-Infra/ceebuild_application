@@ -399,7 +399,9 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser, opts
   // Backlog 1.9: material indented (ISSUED indent) + received = the order's missing part drawings are generated
   // (never fails the receipt). opts.partDrawings false = the caller does it once per order (stores inward).
   const pd = opts.partDrawings === false ? null : await autoPartDrawingsAfterReceipt(orderId, user);
-  const warning = [saved.warning, a, pd].filter(Boolean).join(' ');
+  // Mill TC uploaded with the purchase line (Puja 17-12-2026) goes on this receipt by itself.
+  const ptc = await (await import('@/modules/stores/server/purchaseTc')).attachPurchaseTcs(orderId, user).catch(() => 0);
+  const warning = [saved.warning, a, pd, ptc ? `Mill TC from the purchase attached (${ptc}).` : null].filter(Boolean).join(' ');
   return warning ? { ...saved, warning } : saved;
 }
 

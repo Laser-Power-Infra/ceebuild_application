@@ -78,6 +78,7 @@ export function LabInstrumentsPage({
   const [error, setError] = useState(errOf(initial?.rows));
   const [edit, setEdit] = useState<Form | null>(null);
   const [cert, setCert] = useState<{ key: string; name: string } | null>(null);
+  const [certNote, setCertNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [bulk, setBulk] = useState<BulkRow[] | null>(null);
@@ -291,7 +292,12 @@ export function LabInstrumentsPage({
                 </>
               ),
             },
-            action: canEdit ? <button type="button" className="text-blue-700 hover:underline" onClick={() => open(r)}>Edit</button> : undefined,
+            action: canEdit ? (
+              <span className="flex gap-2">
+                <button type="button" className="text-blue-700 hover:underline" onClick={() => open(r)}>Edit</button>
+                <button type="button" className="text-blue-700 hover:underline" title="Upload the new calibration certificate – it is read and fills the dates; a new calibration goes to Puja" onClick={() => open(r)}>{r.certKey ? "New certificate" : "Upload certificate"}</button>
+              </span>
+            ) : undefined,
           };
         })}
       />
@@ -367,9 +373,15 @@ export function LabInstrumentsPage({
                   setBusy(false);
                   if (!res.ok || !j.key) return setError(j.error ?? 'Upload failed');
                   setCert({ key: j.key, name: j.name ?? f.name });
+                  // OCR (Puja 17-12-2026): the certificate is read once and pre-fills the empty fields; check and save.
+                  setCertNote('Reading the certificate …');
+                  const p = await readCert(j.key);
+                  setCertNote(p.note);
+                  if (p.fill) setEdit((cur) => (cur ? applyCertFill(cur, p.fill!) : cur));
                 }}
               />
               {cert && <span className="text-[11px] text-emerald-700">✓ {cert.name}</span>}
+              {certNote && <span className="block text-[11px] text-slate-600">{certNote}</span>}
             </label>
             <label className="sm:col-span-2"><span className={labelCls}>Remarks</span><input className={fieldCls} maxLength={1000} value={edit.remarks} onChange={set('remarks')} /></label>
             {!isAdminRole(role) && <label className="sm:col-span-3"><span className={labelCls}>{edit.id ? 'Note for Puja (a new calibration date / certificate goes to her approval)' : 'Why is it needed? (for Puja)'}</span><input className={fieldCls} maxLength={500} value={edit.reason} onChange={set('reason')} /></label>}
@@ -421,6 +433,11 @@ export function LabInstrumentsPage({
                             setBusy(false);
                             if ('error' in up) return setError(up.error);
                             setBulk((rows) => (rows ? rows.map((x, j) => (j === n ? { ...x, certKey: up.key, certName: up.name } : x)) : rows));
+                            const p = await readCert(up.key);
+                            if (p.fill) {
+                              const fill = p.fill;
+                              setBulk((rows) => (rows ? rows.map((x, j) => (j === n ? applyCertFill(x, fill) : x)) : rows));
+                            }
                           }}
                         />
                         {b.certName && <div className="text-[10px] text-emerald-700">✓ {b.certName}</div>}
@@ -449,6 +466,29 @@ export function LabInstrumentsPage({
 
 type BulkRow = { name: string; instrumentNo: string; instrumentType: string; make: string; rangeText: string; leastCount: string; calibrationDate: string; dueDate: string; agency: string; certKey: string; certName: string };
 const EMPTY_BULK: BulkRow = { name: '', instrumentNo: '', instrumentType: '', make: '', rangeText: '', leastCount: '', calibrationDate: '', dueDate: '', agency: '', certKey: '', certName: '' };
+
+/** OCR of an uploaded calibration certificate (one cached AI read): the fields it found, and a line for the user. */
+async function readCert(key: string): Promise<{ fill: Record<string, string> | null; note: string }> {
+  const res = await fetch('/api/qa/cert-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) }).catch(() => null);
+  const j = (res ? await res.json().catch(() => null) : null) as { prefill?: Record<string, string>; note?: string | null } | null;
+  if (!j || j.note || !j.prefill || !Object.keys(j.prefill).length) return { fill: null, note: j?.note ?? 'Could not read the certificate – enter the values.' };
+  return { fill: j.prefill, note: `Read from the certificate – check before saving${j.prefill.certNote ? ` (${j.prefill.certNote})` : ''}.` };
+}
+
+/**
+ * Put the read values in: the certificate's own dates and lab always (a new certificate replaces the old calibration),
+ * the other fields only where empty (what the user typed stays); the certificate no. / result go to the remarks.
+ */
+function applyCertFill<T extends Record<string, unknown>>(f: T, fill: Record<string, string>): T {
+  const out: Record<string, unknown> = { ...f };
+  for (const [k, v] of Object.entries(fill)) {
+    if (k === 'certNote') continue;
+    const own = k === 'calibrationDate' || k === 'dueDate' || k === 'agency';
+    if (k in out && (own || !String(out[k] ?? '').trim())) out[k] = v;
+  }
+  if (fill.certNote && 'remarks' in out && !String(out.remarks ?? '').includes(fill.certNote)) out.remarks = [String(out.remarks ?? '').trim(), fill.certNote].filter(Boolean).join(' · ').slice(0, 1000);
+  return out as T;
+}
 
 /** Certificate upload to S3 (qa-records/…) through the QA upload route. */
 async function uploadCert(f: File): Promise<{ key: string; name: string } | { error: string }> {

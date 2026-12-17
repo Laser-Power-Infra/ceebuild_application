@@ -4,6 +4,15 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 
 
 
+
+### Mill TC with the purchase line (17-12-2026, Puja)
+- What: on Mill TCs (Purchase › Inward follow-up › Mill TCs – upload) a card "Mill TC with the purchase" takes a TC for an order + section before or without an RM receipt (GI pipe bought galvanised, ready-made items): file, TC no., heat nos, supplier, our PO ref (table purchase_tcs, migration 20261224210000, additive). It counts for the inspection call's "Mill TC / heat no" check, and is attached by itself to the RM receipt of that order + section without a TC (now, and after every receipt – `attachPurchaseTcs`, through `addTcToReceipt` so the TC is read as usual). Logged in edit_logs.
+- Test: upload a TC for WO-17 / 40NB pipe – the Bihar call's mill TC item turns green; enter a receipt of that section – the TC shows on it.
+
+### QC lab: Satya's instruments, required instruments, certificate read (17-12-2026, Puja)
+- What: one-time load (once_20261217_lab_instruments) of the 13 instruments of Satya's mail 02-12-2026 into the F-09 register (broken hydrometer and the UTM out of calibration kept, not in use); new instrument types (spectrometer, UTM, impact / hardness tester, bend fixture, hydrometer, thermometer, pyrometer, analytical balance, titration kit, protractor, plug / thread gauges); the required-instrument list widened to every dimensional, mechanical (IS 1608 / 1599 / 1757 / 1500) and chemical (IS 2062 spectro; IS 2629 / 2633 / 4759 / 6745 galvanising) test, each marked Available with its instrument or Not available (marked as QC: a spec below the requirement goes to Puja). Uploading a calibration certificate (instrument form, bulk table, new "Upload / New certificate" on each row) reads it once (lite AI, cached by file hash, purpose calibration_cert_read) and fills the calibration / due date and lab, plus empty fields; certificate no. / result go to the remarks; a new calibration of an approved instrument still goes to Puja.
+- Screens: Quality › QC lab (instruments, required instruments).
+- Test: tests/calCertRead.test.ts; QC lab shows the 13 instruments and the required list with Available / Not available.
 ### Inspection call: packing list and "To" by themselves (17-12-2026, Puja)
 - What: a new inspection call draft gets its packing / weight list at once, and the list is rebuilt (same list no., bundle nos kept) when the draft's lot lines change (`syncCallPackingList`, src/modules/packing/server.ts). The "To" of a new call = the order's inspection contact, else its contact mail, else the To of the last call of the order, else of the last call of the same party in the same State (`defaultCallTo`); a To typed on a call is saved as the order's inspection contact when the order has none (edit_logs).
 - Screens: Order › Inspection plan › New inspection call / Edit draft; Packing & weight lists.
