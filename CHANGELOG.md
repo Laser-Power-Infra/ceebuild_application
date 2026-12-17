@@ -7,6 +7,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - One-time run at start: old dispatch lines without a PO take the PO of their planning no. (mail refs, stock notes, two POs in a cell stay open), then the sales, receipt, delivery note, bill and unbilled rules run again.
 - Screens: Accounts > Job-work bills -> orders (table per month). Undo: legacy dispatch PO page, Fix screens.
 - Test: /accounts/jw-orders#months; the result of the run is in /admin/audit?q=once_20261217_backward_mapping.
+
 ### Bihar UA25Y-00013 pipe earthing call: GI pipe, bought-out bolts, drilling accepted (17-12-2026, Puja)
 - What: new BOM row flag preGalvanised (src/lib/bom/preGalv.ts) – material supplied already galvanised (GI pipe only drilled here): on an inspection call its stage-accepted pieces count as galvanised. One-time fix once_20261217_bihar_pipe_call on order UA25Y-00013: HBN / PW / SW switched to Bought-out (rule 228 key), PI flagged preGalvanised, 600 PI pieces accepted at the drilling stage on Puja's statement (500 drilled at Ceebuild + 100 bought ready-made; GI pipe from Utkarsh India). edit_logs on every change.
 - Screens: order UA25Y-00013 › Inspection / MC – call checklist (stage / galvanising now green for PI; HBN / PW / SW left out as bought-out). Still open: mill TC of the GI pipe (Avirup to upload), approved drawing reference, QAP / calibration / packing ticks.
