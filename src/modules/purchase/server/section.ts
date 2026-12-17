@@ -114,10 +114,21 @@ export async function syncBoLines(): Promise<number> {
     const live = new Set((await orderOpenFacts([...new Set(cand.map((p) => p.order_id))])).filter((o) => orderEligibility(o, CLOSED_STATUSES).ok).map((o) => o.id));
     const bo = cand.filter((p) => live.has(p.order_id));
     const old = new Map((await prisma.boIndentLine.findMany()).map((b) => [b.bomPieceId, b]));
+    const wanted = new Set(bo.map((p) => p.id));
     let added = 0;
     for (const p of bo) {
       const data = { description: clip(p.description, 300) ?? clip(p.section, 300) ?? `Mark ${p.mark_no ?? p.id}`, spec: clip(p.section, 200), qty: p.qty ?? 0, wtKg: p.wt };
-      const b = old.get(p.id);
+      let b = old.get(p.id);
+      if (!b) {
+        // A newer BOM: the same mark's line keeps its supplier, PO no. and receipt instead of starting again as "to buy".
+        const same = [...old.values()].filter((x) => x.orderId === p.order_id && !wanted.has(x.bomPieceId) && (x.orderRef || x.orderedToName || x.receivedQty.toNumber() > 0) && !!p.mark_no && x.markNo === p.mark_no && x.description === data.description);
+        if (same.length === 1) {
+          old.delete(same[0].bomPieceId);
+          b = await prisma.boIndentLine.update({ where: { id: same[0].id }, data: { bomPieceId: p.id, bomUploadId: p.upload_id } });
+          old.set(p.id, b);
+          await log('bo_indent_lines', b.id, 'bom_piece_id (newer BOM)', same[0].bomPieceId, p.id, BO_BY);
+        }
+      }
       if (!b) {
         // Two readers at once: the second finds the line made and changes nothing.
         const r = await prisma.boIndentLine.createMany({ data: [{ orderId: p.order_id, bomUploadId: p.upload_id, bomPieceId: p.id, markNo: p.mark_no, partNo: p.part_no, unit: 'Nos', ...data }], skipDuplicates: true });
@@ -133,8 +144,7 @@ export async function syncBoLines(): Promise<number> {
         await log('bo_indent_lines', b.id, 'from BOM', was, now, BO_BY);
       }
     }
-    const keep = new Set(bo.map((p) => p.id));
-    const gone = [...old.values()].filter((b) => !b.superseded && !keep.has(b.bomPieceId) && b.receivedQty.toNumber() === 0);
+    const gone = [...old.values()].filter((b) => !b.superseded && !wanted.has(b.bomPieceId) && b.receivedQty.toNumber() === 0);
     for (const b of gone) {
       await prisma.boIndentLine.update({ where: { id: b.id }, data: { superseded: true } });
       await log('bo_indent_lines', b.id, 'superseded', 'false', 'true – not on the latest BOM / order supplied or indent not issued', BO_BY);

@@ -98,6 +98,12 @@ export async function runOnceFixes() {
     const { linkLooseReceipts } = await import('@/modules/rm/server/indentMappingCheck');
     return linkLooseReceipts(linkBy);
   }, { by: linkBy, refId: null });
+  // Puja 17-12-2026: LCC – Shiw Shakti entered twice ("thik kro"), JB-1 / BO-17 "humara PO m h hi ni", foundation bolts "GMD se kharide gae".
+  const lccBy = { id: 0, username: 'system', name: 'Puja Agarwal instruction 17-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+  await once('once_20261217_lcc_corrections', 'LCC 42008150: double Shiw Shakti entry removed, items not in the PO removed, foundation bolts bought from GMD', async () => {
+    const { lccCorrections } = await import('./lccCorrections1712');
+    return lccCorrections(lccBy);
+  }, { by: lccBy, refId: 5 });
 }
 
 const orderOk = async () => {
