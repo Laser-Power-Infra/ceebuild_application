@@ -227,6 +227,7 @@ export function IndentRegisterTable({
       <p className="text-xs text-slate-500">
         {shown.length} lines{rows && shown.length !== rows.length ? ` of ${rows.length}` : ''} · required <strong>{mt(tot.requiredKg)} MT</strong> = from stock <strong>{mt(tot.fromStockKg)} MT</strong> + already cut{' '}
         <strong>{mt(tot.alreadyCutKg)} MT</strong> + to buy <strong>{mt(tot.toBuyKg)} MT</strong>
+        {shown.some((r) => r.boughtOut) && <> · steel only; {shown.filter((r) => r.boughtOut).length} bought-out items are in nos.</>}
       </p>
       {error ? (
         <p className="text-sm text-rose-700">{error}</p>
@@ -272,7 +273,7 @@ export function IndentRegisterTable({
                     <div className="whitespace-nowrap">{r.sectionLabel}</div>
                     <div className="text-[11px] text-slate-500">{r.lengthType}</div>
                   </td>
-                  <td className={`${td} text-right tabular-nums`}>{fmt(r.lengthMm)}</td>
+                  <td className={`${td} text-right tabular-nums`}>{r.boughtOut ? '–' : fmt(r.lengthMm)}</td>
                   <td className={td}>
                     <Marks marks={r.marks} />
                   </td>
@@ -280,7 +281,7 @@ export function IndentRegisterTable({
                     <div className="whitespace-nowrap">
                       {fmt(r.qty)} {r.qtyUnit}
                     </div>
-                    <div className="text-[11px] text-slate-500">{mt(r.requiredKg)} MT</div>
+                    <div className="text-[11px] text-slate-500">{r.boughtOut ? (r.requiredKg > 0 ? `${fmt(r.requiredKg, 1)} kg` : 'weight not on BOM') : `${mt(r.requiredKg)} MT`}</div>
                   </td>
                   <td className={`${td} text-right tabular-nums`}>
                     {r.fromStockKg > 0 ? (
@@ -305,12 +306,12 @@ export function IndentRegisterTable({
                     )}
                   </td>
                   <td className={`${td} text-right tabular-nums`}>
-                    {r.toBuyKg > 0 ? (
+                    {r.toBuyKg > 0 || (r.boughtOut && r.qtyToBuy > 0) ? (
                       <>
                         <div className="whitespace-nowrap">
                           {fmt(r.qtyToBuy)} {r.qtyUnit}
                         </div>
-                        <div className="text-[11px] text-slate-500">{mt(r.toBuyKg)} MT</div>
+                        {!r.boughtOut && <div className="text-[11px] text-slate-500">{mt(r.toBuyKg)} MT</div>}
                       </>
                     ) : (
                       '–'
@@ -319,6 +320,7 @@ export function IndentRegisterTable({
                   <td className={td}>
                     <Badge tone={TONE[r.status]}>{r.status}</Badge>
                     {r.status === 'Hold' && <div className="text-[11px] text-slate-500">{r.supplyStatus}</div>}
+                    {r.boughtOut && !!r.qtyReceived && r.supplyStatus !== 'Received' && <div className="text-[11px] text-slate-500">received {fmt(r.qtyReceived)} nos</div>}
                     {r.receivedKg > 0 && r.supplyStatus !== 'Received' && <div className="text-[11px] text-slate-500">received {mt(r.receivedKg)} MT</div>}
                   </td>
                   <td className={`${td} text-xs`}>

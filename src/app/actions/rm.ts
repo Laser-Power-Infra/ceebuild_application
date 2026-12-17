@@ -113,6 +113,10 @@ export async function indentRegisterAction(orderId?: unknown) {
     return indentRegister(id === null ? {} : { orderId: id });
   });
 }
+/** Bought-out items on the order's BOM (shown on the RM Indent tab until the indent is issued; then on the register). */
+export async function boughtOutOnBomAction(orderId: unknown) {
+  return read(async () => (await import('@/modules/purchase/server/section')).boughtOutOnBom(toId(orderId, 'order')));
+}
 export async function listIndentsFacetAction(key: unknown, query: unknown) {
   return read(() => listIndentsFacet(String(key), cleanQuery(query)));
 }

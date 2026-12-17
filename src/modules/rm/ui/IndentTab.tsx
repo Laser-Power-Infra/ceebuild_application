@@ -7,7 +7,7 @@ import { Ban, CheckCircle2, Download, Play, Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
-import { cancelIndentAction, deleteIndentAction, exportIndentExcelAction, exportIndentSupplierCopyAction, generateIndentAction, issueIndentAction, listOrderIndentsAction, stockFirstPreviewAction } from '@/app/actions/rm';
+import { boughtOutOnBomAction, cancelIndentAction, deleteIndentAction, exportIndentExcelAction, exportIndentSupplierCopyAction, generateIndentAction, issueIndentAction, listOrderIndentsAction, stockFirstPreviewAction } from '@/app/actions/rm';
 import type { StockFirstPreview } from '@/lib/rm/stockFirst';
 import { getPlanSettingsAction } from '@/app/actions/settings';
 import type { PlanSettingsValues } from '@/modules/settings/types';
@@ -76,6 +76,10 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
   const [notice, setNotice] = useState<{ text: string; tone: 'green' | 'amber' } | null>(null);
   // Bumped on every reload: the "every line – from stock / to buy" register below re-reads with it.
   const [version, setVersion] = useState(0);
+  const [bo, setBo] = useState<{ id: number; mark: string | null; item: string; qty: number; kg: number | null }[]>([]);
+  useEffect(() => {
+    void boughtOutOnBomAction(orderId).then((r) => r.success && setBo(r.data));
+  }, [orderId, version]);
 
   const load = useCallback(async () => {
     const [r, s] = await Promise.all([listOrderIndentsAction(orderId), getPlanSettingsAction()]);
@@ -200,6 +204,14 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
         // required = from stock + already cut + to buy, stock lots used, hold; filters as on /planning/indent.
         <Card title="Every issued indent line – required, from stock, already cut, to buy (issued indent + supplementary)">
           <IndentRegisterTable orderId={orderId} reloadKey={version} />
+        </Card>
+      )}
+
+      {bo.length > 0 && !issuedPrimary && (
+        // Puja 17-12-2026: bought-outs belong to the indent too – here until it is issued, then on the register above.
+        <Card title={`Bought-out items of this order – ${bo.length} to buy with the indent`}>
+          <SimpleTable head={['Mark', 'Item', 'Nos', 'kg']} align={['left', 'left', 'right', 'right']} rows={bo.map((b) => [b.mark ?? '–', b.item, fmtNum(b.qty, 0), b.kg ? fmtNum(b.kg, 1) : '–'])} />
+          <p className="mt-2 text-xs text-slate-500">They go to the purchase list under the indent no. when the indent is issued.</p>
         </Card>
       )}
 

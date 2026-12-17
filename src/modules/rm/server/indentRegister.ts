@@ -4,6 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { HOLD_STATUS } from '@/modules/orders/columns';
 import { indentDetailsByOrder } from './indents';
 import { currentIndentIds, lotAudit, registerRows, sortRegister, type AuditFacts, type RegisterIndentIn, type RegisterRow } from '@/lib/rm/indentRegister';
+import { boughtOutRow } from '@/lib/rm/boughtOut';
+import { purchaseLines } from '@/modules/purchase/server/section';
 import type { IndentDetail } from '../columns';
 
 // RM indent register (Puja 11-12-2026): every line of every order's issued indent (+ issued supplementary indents; drafts
@@ -74,6 +76,14 @@ export async function indentRegister(opts: { orderId?: number } = {}): Promise<R
       orderHold: holdOf.get(d.orderId) ?? null,
     };
     rows.push(...registerRows(ind, (ref, i) => lotAudit(ref, i, facts)));
+  }
+  // Bought-out items of the order's BOM (Puja 17-12-2026) under its issued primary indent, in nos.
+  const primary = new Map(heads.filter((h) => keep.includes(h.id) && h.kind === 'PRIMARY').map((h) => [h.orderId, h.id]));
+  const bo = await purchaseLines({ includeClosed: true }).catch((e) => (console.error('[indent register] bought-outs', e), []));
+  for (const l of bo) {
+    const indentId = l.src === 'BO' && !l.superseded && l.status !== 'CANCELLED' ? primary.get(l.orderId) : undefined;
+    if (!indentId || !l.indentNo) continue;
+    rows.push(boughtOutRow({ id: l.id, orderId: l.orderId, indentId, indentNo: l.indentNo, item: l.item, markNo: l.markNo, qty: l.qty, unit: l.qtyUnit, kg: l.kg, receivedQty: l.receivedQty, vendor: l.vendorName, poRef: l.tallyPo, deliveryDate: l.deliveryDate, closed: l.status === 'CLOSED' || l.status === 'SHORT_CLOSED', hold: holdOf.get(l.orderId) ?? null }));
   }
   return sortRegister(rows);
 }

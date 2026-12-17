@@ -26,7 +26,7 @@ const VIEWS = [
   ['mapping', 'Purchase by indent'],
   ['settings', 'Settings'],
 ] as const;
-/** Bought-out lines come from the BOM, not an RM indent. */
+/** Bought-out lines carry their order's issued indent; an order with bought-outs only has no bar indent. */
 const NO_INDENT_BO = 'Bought-out (no indent)';
 type View = (typeof VIEWS)[number][0];
 
@@ -194,7 +194,7 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
             </Card>
           )}
         </form>
-        <p className="small muted">Standard = bars of the standard length on a nested line; differential = exact / other lengths; bought-out = BOM lines with category Bought-out (never in the RM bar indent). Plates and flats: thickness is the section, width and length are dimensions. Received kg comes from the RM receipts (GRN) of the order + section.</p>
+        <p className="small muted">Standard = bars of the standard length on a nested line; differential = exact / other lengths; bought-out = BOM lines with category Bought-out, listed under the order's issued indent by themselves (in nos.). Plates and flats: thickness is the section, width and length are dimensions. Received kg comes from the RM receipts (GRN) of the order + section.</p>
       </>
     );
   }

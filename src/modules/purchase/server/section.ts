@@ -9,6 +9,7 @@ import { familyOf, pickRate, standardKgm } from '@/lib/costing/calc';
 import { allRates } from '@/modules/costing/server/master';
 import { getPlanSettings } from '@/modules/settings/server';
 import { leaksIn } from '@/lib/vendor/messages';
+import { boReceivedByLine } from '@/lib/rm/boughtOut';
 import { SUPPLY_CONDITIONS, makeText, type ApprovedSource } from '@/lib/vendor/supplyConditions';
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { COMPANY, notifyBlockedReason, sendEmail } from '@/modules/vendor/server/notices';
@@ -88,43 +89,56 @@ export async function savePurchaseSettings(input: Record<string, unknown>, user:
 
 // ---------------------------------------------------------------- bought-out lines from the BOM
 
-/** Bought-out BOM lines of open orders (latest BOM) -> bo_indent_lines; lines no longer in the latest BOM = superseded. */
+const BO_BY = { id: 0, username: 'system', name: 'Bought-out items from the BOM (auto)', role: 'Admin' } as AuthUser;
+
+/**
+ * Bought-out BOM lines (latest BOM) -> bo_indent_lines, by itself on every read of the purchase lists and the RM indent
+ * register (Puja 17-12-2026; before, only a button made them and the list stayed empty). Orders: live ones (not
+ * dispatched / billed / closed) whose primary indent is ISSUED – a draft indent buys nothing – and orders whose ✓ Correct
+ * BOM has bought-outs only (they never get a bar indent). Writes only what changed. A line no longer wanted is
+ * superseded; one with a Tally PO or a receipt on it stays.
+ */
 export async function syncBoLines(): Promise<number> {
   return guard(async () => {
-    const pieces = await prisma.$queryRaw<{ id: number; upload_id: number; order_id: number; mark_no: string | null; part_no: string | null; description: string | null; section: string | null; qty: number | null; wt: number | null; raw: unknown }[]>(sql`
-      WITH latest AS (SELECT DISTINCT ON (u.order_id) u.order_id, u.id FROM bom_uploads u JOIN orders o ON o.id = u.order_id WHERE o.cancel_status IS NULL ORDER BY u.order_id, u.id DESC)
+    const pieces = await prisma.$queryRaw<{ id: number; upload_id: number; order_id: number; mark_no: string | null; part_no: string | null; description: string | null; section: string | null; qty: number | null; wt: number | null; raw: unknown; issued: boolean; correct: boolean }[]>(sql`
+      WITH latest AS (SELECT DISTINCT ON (u.order_id) u.order_id, u.id, u.status FROM bom_uploads u JOIN orders o ON o.id = u.order_id WHERE o.cancel_status IS NULL ORDER BY u.order_id, u.id DESC)
       SELECT p.id, p.upload_id, p.order_id, p.mark_no, p.part_no, p.description, p.section,
-        coalesce(p.total_qty, p.qty_per_set * p.sets, p.qty_per_set)::float AS qty, p.total_wt_kg::float AS wt, p.raw
+        coalesce(p.total_qty, p.qty_per_set * p.sets, p.qty_per_set)::float AS qty, p.total_wt_kg::float AS wt, p.raw,
+        EXISTS (SELECT 1 FROM rm_indents i WHERE i.order_id = p.order_id AND i.kind = 'PRIMARY' AND i.status = 'ISSUED') AS issued, l.status = 'CORRECT' AS correct
       FROM bom_pieces p JOIN latest l ON l.id = p.upload_id
-      WHERE p.raw IS NOT NULL AND NOT p.scope_removed AND NOT p.client_supply
-        AND (EXISTS (SELECT 1 FROM jsonb_each_text(p.raw::jsonb) e WHERE e.key ~* '^\\s*(category|type|item ?type|kind)\\s*$' AND btrim(e.value) ~* '(bought|non[- ]?fab|^bo$)')
-          OR p.raw ->> 'fabOverride' = 'BOUGHT_OUT')`);
+      WHERE NOT p.scope_removed AND NOT p.client_supply`);
     // Rule 228: removed / client-supply rows are never bought by us; the Bought-out <-> Fabricated switch decides (isBoughtOut reads it first).
-    const bo = pieces.filter((p) => isBoughtOut(p.raw));
+    const fabricated = new Set(pieces.filter((p) => !isBoughtOut(p.raw)).map((p) => p.order_id));
+    const cand = pieces.filter((p) => isBoughtOut(p.raw) && (p.issued || (p.correct && !fabricated.has(p.order_id))));
+    const [{ orderOpenFacts }, { orderEligibility }, { CLOSED_STATUSES }] = await Promise.all([import('@/modules/production/server/openNeed'), import('@/lib/satya/openNeed'), import('@/modules/orders/columns')]);
+    const live = new Set((await orderOpenFacts([...new Set(cand.map((p) => p.order_id))])).filter((o) => orderEligibility(o, CLOSED_STATUSES).ok).map((o) => o.id));
+    const bo = cand.filter((p) => live.has(p.order_id));
+    const old = new Map((await prisma.boIndentLine.findMany()).map((b) => [b.bomPieceId, b]));
     let added = 0;
     for (const p of bo) {
-      const desc = clip(p.description, 300) ?? clip(p.section, 300) ?? `Mark ${p.mark_no ?? p.id}`;
-      const r = await prisma.boIndentLine.upsert({
-        where: { bomPieceId: p.id },
-        create: { orderId: p.order_id, bomUploadId: p.upload_id, bomPieceId: p.id, markNo: p.mark_no, partNo: p.part_no, description: desc, spec: clip(p.section, 200), qty: p.qty ?? 0, wtKg: p.wt, unit: 'Nos' },
-        update: { description: desc, spec: clip(p.section, 200), qty: p.qty ?? 0, wtKg: p.wt, superseded: false },
-        select: { createdAt: true },
-      });
-      if (Date.now() - r.createdAt.getTime() < 5000) added++;
+      const data = { description: clip(p.description, 300) ?? clip(p.section, 300) ?? `Mark ${p.mark_no ?? p.id}`, spec: clip(p.section, 200), qty: p.qty ?? 0, wtKg: p.wt };
+      const b = old.get(p.id);
+      if (!b) {
+        // Two readers at once: the second finds the line made and changes nothing.
+        const r = await prisma.boIndentLine.createMany({ data: [{ orderId: p.order_id, bomUploadId: p.upload_id, bomPieceId: p.id, markNo: p.mark_no, partNo: p.part_no, unit: 'Nos', ...data }], skipDuplicates: true });
+        if (!r.count) continue;
+        added++;
+        const made = await prisma.boIndentLine.findUnique({ where: { bomPieceId: p.id }, select: { id: true } });
+        if (made) await log('bo_indent_lines', made.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId: p.order_id, mark: p.mark_no, ...data }, BO_BY);
+      } else {
+        const was = { description: b.description, spec: b.spec, qty: b.qty.toNumber(), wtKg: b.wtKg?.toNumber() ?? null };
+        const now = { ...data, qty: r3(data.qty), wtKg: data.wtKg === null ? null : r3(data.wtKg) };
+        if (!b.superseded && JSON.stringify(was) === JSON.stringify(now)) continue;
+        await prisma.boIndentLine.update({ where: { id: b.id }, data: { ...now, superseded: false } });
+        await log('bo_indent_lines', b.id, 'from BOM', was, now, BO_BY);
+      }
     }
-    const keep = bo.map((p) => p.id);
-    const orders = [...new Set(bo.map((p) => p.order_id))];
-    // A line whose order has a newer BOM without it is superseded (kept, with any Tally PO on it).
-    await prisma.$executeRaw(sql`
-      UPDATE bo_indent_lines b SET superseded = TRUE
-      WHERE b.superseded = FALSE AND b.bom_upload_id < (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = b.order_id)
-        ${keep.length ? sql`AND b.bom_piece_id NOT IN (${Prisma.join(keep)})` : sql``}`);
-    // Rule 228: a row removed (not in PO scope), client supply or switched to fabricated is no longer bought by us.
-    await prisma.$executeRaw(sql`
-      UPDATE bo_indent_lines b SET superseded = TRUE
-      WHERE b.superseded = FALSE AND EXISTS (SELECT 1 FROM bom_pieces p WHERE p.id = b.bom_piece_id
-        AND (p.scope_removed OR p.client_supply OR p.raw ->> 'fabOverride' = 'FABRICATED'))`);
-    void orders;
+    const keep = new Set(bo.map((p) => p.id));
+    const gone = [...old.values()].filter((b) => !b.superseded && !keep.has(b.bomPieceId) && b.receivedQty.toNumber() === 0);
+    for (const b of gone) {
+      await prisma.boIndentLine.update({ where: { id: b.id }, data: { superseded: true } });
+      await log('bo_indent_lines', b.id, 'superseded', 'false', 'true – not on the latest BOM / order supplied or indent not issued', BO_BY);
+    }
     return added;
   });
 }
@@ -180,9 +194,29 @@ export interface PLine {
 
 type StateRow = Prisma.PurchaseLineStateGetPayload<object>;
 
+let boSyncedAt = 0;
+/** At most once a minute per server (the order status read behind it is heavy). */
+async function refreshBoLines() {
+  if (Date.now() - boSyncedAt < 60_000) return;
+  boSyncedAt = Date.now();
+  await syncBoLines().catch((e) => console.error('[bought-out lines]', e));
+}
+
+/** Bought-out items on an order's latest BOM, whatever the indent's status (the order's RM Indent tab before issue). */
+export async function boughtOutOnBom(orderId: number): Promise<{ id: number; mark: string | null; item: string; qty: number; kg: number | null }[]> {
+  const up = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  if (!up) return [];
+  const ps = await prisma.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false, clientSupply: false }, select: { id: true, markNo: true, description: true, section: true, totalQty: true, qtyPerSet: true, sets: true, totalWtKg: true, raw: true }, orderBy: { id: 'asc' } });
+  return ps
+    .filter((p) => isBoughtOut(p.raw))
+    .map((p) => ({ id: p.id, mark: p.markNo, item: [...new Set([p.description, p.section].map((x) => x?.trim()).filter(Boolean))].join(' · ') || `Mark ${p.markNo ?? p.id}`, qty: n(p.totalQty) ?? (n(p.qtyPerSet) ?? 0) * (n(p.sets) ?? 1), kg: n(p.totalWtKg) }));
+}
+
 export async function purchaseLines(opts: { includeClosed?: boolean } = {}): Promise<PLine[]> {
+  // Bought-out items follow the BOMs by themselves; a failed refresh never hides the list.
+  await refreshBoLines();
   return guard(async () => {
-    const [plan, ps, rm, rec, bo, states] = await Promise.all([
+    const [plan, ps, rm, rec, bo, states, boIn] = await Promise.all([
       getPlanSettings(),
       purchaseSettings(),
       prisma.$queryRaw<{ id: number; order_id: number; po_number: string; client: string | null; cancel_status: string | null; indent_no: string; indent_status: string; section_key: string; section_label: string | null; bar_length_mm: number; line_type: string; for_mark: string | null; bars: number; buffer_bars: number; kg_per_m: number | null; wt_kg: number | null; ordered_to_kind: string; ordered_to_name: string | null; vendor_id: number | null; order_ref: string | null; order_date: Date | null; order_rate: number | null; ordered_bars: number | null; delivery_date: Date | null }[]>(sql`
@@ -200,12 +234,16 @@ export async function purchaseLines(opts: { includeClosed?: boolean } = {}): Pro
           sum(CASE WHEN sm.kg_per_m > 0 THEN l.measured_length_mm / 1000.0 * l.nos * sm.kg_per_m ELSE coalesce(l.wt_kg, 0) END)::float AS kg
         FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id LEFT JOIN section_master sm ON sm.section_key = l.section_key
         WHERE l.decision <> 'REJECTED' GROUP BY 1, 2`),
-      prisma.$queryRaw<{ id: number; order_id: number; po_number: string; client: string | null; cancel_status: string | null; mark_no: string | null; part_no: string | null; description: string; spec: string | null; qty: number; unit: string; wt_kg: number | null; superseded: boolean; vendor_id: number | null; ordered_to_name: string | null; order_ref: string | null; order_date: Date | null; order_rate: number | null; rate_unit: string | null; order_qty: number | null; delivery_date: Date | null; received_qty: number }[]>(sql`
+      prisma.$queryRaw<{ id: number; order_id: number; po_number: string; client: string | null; cancel_status: string | null; mark_no: string | null; part_no: string | null; description: string; spec: string | null; qty: number; unit: string; wt_kg: number | null; superseded: boolean; vendor_id: number | null; ordered_to_name: string | null; order_ref: string | null; order_date: Date | null; order_rate: number | null; rate_unit: string | null; order_qty: number | null; delivery_date: Date | null; received_qty: number; indent_no: string | null }[]>(sql`
         SELECT b.id, b.order_id, o.po_number, o.client, o.cancel_status, b.mark_no, b.part_no, b.description, b.spec, b.qty::float AS qty, b.unit, b.wt_kg::float AS wt_kg, b.superseded,
-          b.vendor_id, b.ordered_to_name, b.order_ref, b.order_date, b.order_rate::float AS order_rate, b.rate_unit, b.order_qty::float AS order_qty, b.delivery_date, b.received_qty::float AS received_qty
+          b.vendor_id, b.ordered_to_name, b.order_ref, b.order_date, b.order_rate::float AS order_rate, b.rate_unit, b.order_qty::float AS order_qty, b.delivery_date, b.received_qty::float AS received_qty,
+          (SELECT i.indent_no FROM rm_indents i WHERE i.order_id = b.order_id AND i.kind = 'PRIMARY' AND i.status = 'ISSUED' ORDER BY i.id DESC LIMIT 1) AS indent_no
         FROM bo_indent_lines b JOIN orders o ON o.id = b.order_id WHERE NOT b.superseded OR b.order_ref IS NOT NULL`),
       prisma.purchaseLineState.findMany(),
+      // Bought-outs typed by hand at RM inward (stores record) count on the line they name.
+      prisma.$queryRaw<{ orderId: number | null; item: string; qty: number }[]>(sql`SELECT m.order_id AS "orderId", i.name AS item, m.qty::float AS qty FROM store_moves m JOIN store_items i ON i.id = m.item_id WHERE m.direction = 'IN' AND m.deleted_at IS NULL AND m.order_id IS NOT NULL AND i.category = 'BOUGHT_OUT'`),
     ]);
+    const byHand = boReceivedByLine(bo.filter((b) => !b.superseded).map((b) => ({ id: b.id, orderId: b.order_id, markNo: b.mark_no, description: b.description, spec: b.spec })), boIn);
     const st = new Map<string, StateRow>(states.map((s) => [`${s.src}:${s.lineId}`, s]));
     const receivedMap = new Map(rec.map((r) => [recKey(r.order_id, r.section_key), r.kg ?? 0]));
     // GRN kg goes to the ordered lines of the order + section first (line id order).
@@ -253,20 +291,21 @@ export async function purchaseLines(opts: { includeClosed?: boolean } = {}): Pro
     for (const b of bo) {
       const s = st.get(`BO:${b.id}`);
       const ordered = !!b.order_ref;
+      const recdQty = r3(Math.max(b.received_qty, byHand.get(b.id) ?? 0));
       const orderedQty = ordered ? (b.order_qty ?? b.qty) : 0;
       const closed = s?.purchaseStatus ?? null;
-      const status: PLine['status'] = closed ? (closed as PLine['status']) : !ordered ? 'TO_ORDER' : b.received_qty >= orderedQty && orderedQty > 0 ? 'RECEIVED' : 'ORDERED';
+      const status: PLine['status'] = closed ? (closed as PLine['status']) : recdQty >= (orderedQty || b.qty) && b.qty > 0 ? 'RECEIVED' : ordered ? 'ORDERED' : 'TO_ORDER';
       const unit = b.rate_unit ?? 'NOS';
       const line: PLine = {
         key: `BO:${b.id}`, src: 'BO', id: b.id, group: 'BOUGHT_OUT', orderId: b.order_id, poNumber: b.po_number, client: b.client, orderCancelled: !!b.cancel_status,
-        indentNo: null, indentStatus: null, sectionKey: null, section: b.description, purchaseSection: b.description.toUpperCase(),
+        indentNo: b.indent_no, indentStatus: b.indent_no ? 'ISSUED' : null, sectionKey: null, section: b.description, purchaseSection: b.description.toUpperCase(),
         item: `${b.description}${b.spec && b.spec !== b.description ? ` (${b.spec})` : ''}`, lengthMm: null, qty: b.qty, qtyUnit: b.unit, kg: b.wt_kg, kgPerM: null,
         markNo: [b.part_no, b.mark_no].filter(Boolean).join(' · ') || null, orderedToKind: ordered ? 'SUPPLIER' : 'NOT_ORDERED', vendorId: b.vendor_id, vendorName: b.ordered_to_name,
-        tallyPo: b.order_ref, poDate: ymd(b.order_date), rate: b.order_rate, rateUnit: unit, deliveryDate: ymd(b.delivery_date), ordered, orderedQty, receivedQty: b.received_qty,
-        balance: r3(Math.max(0, orderedQty - b.received_qty - (s?.closeQty?.toNumber() ?? 0))),
+        tallyPo: b.order_ref, poDate: ymd(b.order_date), rate: b.order_rate, rateUnit: unit, deliveryDate: ymd(b.delivery_date), ordered, orderedQty, receivedQty: recdQty,
+        balance: r3(Math.max(0, orderedQty - recdQty - (s?.closeQty?.toNumber() ?? 0))),
         value: ordered && b.order_rate ? r2((unit === 'KG' ? (b.wt_kg ?? 0) : orderedQty) * b.order_rate) : null, status, state: stateOf(s), superseded: b.superseded, autoClose: null,
       };
-      if (!closed && ordered) line.autoClose = autoCloseReason({ orderedQty, receivedQty: b.received_qty, tolPct: ps.closeTolPct, orderCancelled: !!b.cancel_status });
+      if (!closed && ordered) line.autoClose = autoCloseReason({ orderedQty, receivedQty: recdQty, tolPct: ps.closeTolPct, orderCancelled: !!b.cancel_status });
       out.push(line);
     }
     const shown = opts.includeClosed ? out : out.filter((l) => !['CLOSED', 'SHORT_CLOSED', 'CANCELLED'].includes(l.status));

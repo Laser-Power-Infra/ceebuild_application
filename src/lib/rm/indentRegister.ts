@@ -147,7 +147,11 @@ export interface RegisterRow {
   marks: string[];
   /** Bars (bar lines, store / received bars) or pieces (approved allocations). */
   qty: number;
-  qtyUnit: 'bars' | 'pcs';
+  qtyUnit: 'bars' | 'pcs' | 'nos';
+  /** Bought-out item (bolts, fittings – src/lib/rm/boughtOut.ts): counted in nos., its kg is never in the steel MT. */
+  boughtOut?: boolean;
+  /** Nos. received – only on bought-out rows. */
+  qtyReceived?: number;
   qtyFromStock: number;
   /** Pieces already cut for the order (Puja 11-12-2026) – only on "Already cut" rows. */
   qtyAlreadyCut: number;
@@ -371,8 +375,9 @@ export function statusCounts(rows: Pick<RegisterRow, 'status'>[]): Record<Regist
   return c;
 }
 
-/** Totals of a set of rows (kg): required = from stock + already cut + to buy. */
-export function registerTotals(rows: (Pick<RegisterRow, 'requiredKg' | 'fromStockKg' | 'toBuyKg'> & { alreadyCutKg?: number })[]) {
+/** Steel totals of a set of rows (kg, bought-out items left out): required = from stock + already cut + to buy. */
+export function registerTotals(all: (Pick<RegisterRow, 'requiredKg' | 'fromStockKg' | 'toBuyKg'> & { alreadyCutKg?: number; boughtOut?: boolean })[]) {
+  const rows = all.filter((r) => !r.boughtOut);
   return {
     requiredKg: r3(rows.reduce((a, r) => a + r.requiredKg, 0)),
     fromStockKg: r3(rows.reduce((a, r) => a + r.fromStockKg, 0)),
@@ -504,7 +509,7 @@ export function registerExcelRow(r: RegisterRow): (string | number)[] {
     r.indentNo,
     INDENT_KIND_LABEL[r.indentKind],
     r.sectionLabel,
-    r.lengthMm,
+    r.boughtOut ? '' : r.lengthMm,
     r.lengthType,
     r.marks.join(', '),
     r.qty,
