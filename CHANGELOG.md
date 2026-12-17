@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Zinc account per galvaniser with the old movements (17-12-2026, Puja)
+- What: the old zinc register (opening due, black sent × zinc %, zinc sent / returned, zinc bought) is loaded by Maintenance job ZINC_LEGACY into zinc_legacy_lines (migration 20261224190000, additive). Each old zinc challan is mapped to the old black challans, oldest first (same rule as live lots); steel returned without galvanising takes its zinc off its own challan. Balance = old due + zinc required on app lots - zinc issued in the app, so new entries carry on from it. Never live zinc issues / receipts. A line without zinc % is shown, not guessed; an old line that is also an app lot with its own zinc % is counted once.
+- Screens: Factory > Galvanising: card "Zinc account per galvaniser" (with the mapping per challan); "Zinc stock" includes the old register.
+- How to test: Admin > Maintenance > ZINC_LEGACY with "Zinc old movements.xlsx": dry run (By galvaniser / Mapping), apply, open Factory > Galvanising; Undo removes the lines. Tests: tests/zincLegacy.test.ts.
+
 ### Four old job-work bill links corrected on their challan (17-12-2026, Puja)
 - What: Sudarshan 26 and 27/2025-26, Sinha JW/265/2025-26 and Vikram 252660492 were linked by similar sold kg; bill scan, our challan and the docket name other orders. They now take the orders of the docket (shared by kg), logged with the reason.
 - Screens: Accounts > Job-work bills -> orders. Test: /admin/audit?q=once_20261217_jw_relink; the list "Saved links to look at again" no longer has them.

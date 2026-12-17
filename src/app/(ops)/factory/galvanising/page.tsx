@@ -4,6 +4,8 @@ import { GalvLotsPage } from '@/modules/registers/ui/GalvLotsPage';
 import { galvOverviewAction } from '@/app/actions/galvLots';
 import { EntryLog } from '@/components/hub/EntryLog';
 import { galvLog } from '@/modules/registers/server/entryLogs';
+import { zincAccounts } from '@/modules/registers/server/zincLegacy';
+import { ZincAccountCard } from '@/modules/registers/ui/ZincAccountCard';
 import { zincStock } from '@/modules/stores/server/zincStock';
 import { addZincReceiptForm } from '@/app/actions/stores';
 import { can } from '@/lib/auth/permissions';
@@ -33,12 +35,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const money = can(role, 'money.view');
   const canGalv = can(role, 'galv.edit');
   const zs = await zincStock(money).catch(() => ({ setUp: false, receivedKg: 0, issuedKg: 0, stockKg: 0, receipts: [], withGalvanisers: [] }));
+  // Puja 17-12-2026: zinc account per galvaniser – old register + app entries.
+  const za = await zincAccounts().catch(() => ({ rows: [], factory: null }));
   // Puja 09-12-2026: OUT lots saved with kanta slips – challan pending from Tally / linked / typed by Admin.
   const outLots = await galvOutLotRows().catch(() => ({ rows: [], tallyNote: 'Could not load the OUT lots.', ready: false }));
+  const old = za.factory;
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const receivedKg = r3(zs.receivedKg + (old ? old.openingKg + old.boughtKg : 0));
+  const issuedKg = r3(zs.issuedKg + (old?.issuedKg ?? 0));
+  const stockKg = r3(receivedKg - issuedKg);
   return (
     <>
       <GalvLotsPage role={role} lotNos={lotNos} initial={overview} />
       {outLots.ready && <GalvOutLotsCard rows={outLots.rows} canEdit={canGalv} admin={isAdminRole(role)} tallyNote={outLots.tallyNote} />}
+      <ZincAccountCard rows={za.rows} />
       {/* User 05-12-2026: zinc stock – received, issued to galvanisers, in stock; zinc lying with each galvaniser. */}
       <section className="m-3 rounded-lg border border-slate-200 bg-white p-3">
         <h2 className="mb-2 text-sm font-bold">Zinc stock</h2>
@@ -46,11 +56,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         <Msg msg={sp.msg} />
         {!zs.setUp && <p className="mb-2 text-xs text-amber-800">Zinc receipts are not set up on the server yet (migration 20261205170000) – issues are shown.</p>}
         <div className="mb-2 flex flex-wrap gap-2 text-sm">
-          <span className="rounded bg-slate-100 px-2 py-1">Received <b>{zs.receivedKg.toLocaleString('en-IN')} kg</b></span>
-          <span className="rounded bg-slate-100 px-2 py-1">Issued to galvanisers <b>{zs.issuedKg.toLocaleString('en-IN')} kg</b></span>
-          <span className={`rounded px-2 py-1 ${zs.stockKg < 0 ? 'bg-rose-100 text-rose-800' : 'bg-green-100 text-green-800'}`}>In stock <b>{zs.stockKg.toLocaleString('en-IN')} kg</b></span>
-          {zs.withGalvanisers.map((g) => <span key={g.party} className="rounded border px-2 py-1">{g.party}: lying <b>{g.lyingKg} kg</b>{g.dueKg ? ` · due ${g.dueKg} kg` : ''}</span>)}
+          <span className="rounded bg-slate-100 px-2 py-1">Received <b>{receivedKg.toLocaleString('en-IN')} kg</b></span>
+          <span className="rounded bg-slate-100 px-2 py-1">Issued to galvanisers <b>{issuedKg.toLocaleString('en-IN')} kg</b></span>
+          <span className={`rounded px-2 py-1 ${stockKg < 0 ? 'bg-rose-100 text-rose-800' : 'bg-green-100 text-green-800'}`}>In stock <b>{stockKg.toLocaleString('en-IN')} kg</b></span>
+          {old === null && zs.withGalvanisers.map((g) => <span key={g.party} className="rounded border px-2 py-1">{g.party}: lying <b>{g.lyingKg} kg</b>{g.dueKg ? ` · due ${g.dueKg} kg` : ''}</span>)}
         </div>
+        {old && (
+          <p className="mb-2 text-xs text-slate-500">
+            Includes the old register up to {old.to}: opening {old.openingKg.toLocaleString('en-IN')} kg + bought {old.boughtKg.toLocaleString('en-IN')} kg − sent {old.issuedKg.toLocaleString('en-IN')} kg = {old.kg.toLocaleString('en-IN')} kg{old.nos !== null ? ` (${old.nos} ingots by count)` : ''}. Zinc with galvanisers: see the zinc account above.
+          </p>
+        )}
         {canGalv && (
           <form action={addZincReceiptForm} className="mb-2 flex flex-wrap gap-1 text-sm">
             <input type="hidden" name="_back" value="/factory/galvanising" />
