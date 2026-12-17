@@ -32,6 +32,7 @@ import { structureKg } from '@/lib/bom/saleItems';
 import { isBoughtOut } from '@/lib/bom/checks';
 import { isPreGalvanised } from '@/lib/bom/preGalv';
 import { callItemName } from '@/lib/inspection/callLetter';
+import { syncCallPackingList } from '@/modules/packing/server';
 import { saleMarksOfOrder } from '@/modules/bom/server/saleItems';
 import { getInspectionSettings, todayIst } from './settings';
 import { noticeShortfall } from '@/lib/qap/rules';
@@ -387,7 +388,7 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
       addresseeName: o.inspectionAddressee || o.client || o.docket.partyName,
       addresseeAddress: o.inspectionAddress || o.billingAddress || o.docket.address,
       agency: o.inspectionAgency || o.endClient || o.docket.utility,
-      toEmails: o.inspectionTo || o.contactEmail,
+      toEmails: await defaultCallTo(prisma as unknown as Tx, o),
       ccEmails: o.inspectionCc,
       leadDays: o.inspectionLeadDays ?? settings.defaultLeadDays,
       planningNo,
@@ -521,7 +522,7 @@ export async function createCall(orderId: number, input: Input, user: AuthUser) 
   const o = await loadOrder(orderId);
   if (o.cancelStatus) throw new UserError('This order is cancelled.');
   const [settings, planningNo] = await Promise.all([getInspectionSettings(), latestPlanningNo(orderId)]);
-  return prisma.$transaction(async (tx) => {
+  const created = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw(sql`SELECT id FROM orders WHERE id = ${orderId} FOR UPDATE`);
     const facts = await loadOrderFacts(tx, orderId);
     const lines = await buildLines(orderId, input.lines, facts);
@@ -546,7 +547,7 @@ export async function createCall(orderId: number, input: Input, user: AuthUser) 
         addresseeName: o.inspectionAddressee || o.client || o.docket.partyName,
         addresseeAddress: o.inspectionAddress || o.billingAddress || o.docket.address,
         agency: o.inspectionAgency || o.endClient || o.docket.utility,
-        toEmails: o.inspectionTo || o.contactEmail,
+        toEmails: await defaultCallTo(tx, o),
         ccEmails: o.inspectionCc,
         planningNo: str(input.planningNo, 60) ?? planningNo,
         // QAP checkpoint this call offers: given, else the first unreleased hold point.
@@ -560,11 +561,14 @@ export async function createCall(orderId: number, input: Input, user: AuthUser) 
     await audit(tx, user, call.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, status: 'DRAFT', lines: lines.map((l) => ({ markNo: l.markNo, inspQty: l.inspQty })) });
     return { id: call.id };
   });
+  // Packing / weight list made with the draft (Puja 17-12-2026); a failure never stops the call.
+  await syncCallPackingList(created.id, user).catch(() => null);
+  return created;
 }
 
 /** Edit a draft: header fields, manual ticks and (optionally) the lot lines. */
 export async function updateCall(id: number, input: Input, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
+  const res = await prisma.$transaction(async (tx) => {
     const call = await lockCall(tx, id);
     mustBe(call.status, ['DRAFT'], 'Editing');
     // The factory (non-Admin) may change only the inspection date, lot qty and contact person; the rest is locked.
@@ -589,8 +593,39 @@ export async function updateCall(id: number, input: Input, user: AuthUser) {
       await tx.inspectionCallLine.createMany({ data: lines.map((l) => ({ ...l, callId: id })) });
       await audit(tx, user, id, 'lines', call.lines.map((l) => `${l.markNo}:${l.inspQty}`).join(', '), lines.map((l) => `${l.markNo}:${l.inspQty}`).join(', '));
     }
-    return { id };
+    // A "To" typed on the call becomes the order's inspection contact when the order has none (Puja 17-12-2026),
+    // so the next call of the order (and of the party in the same State) takes it by itself.
+    if (data.toEmails) {
+      const ord = await tx.order.findUnique({ where: { id: call.orderId }, select: { inspectionTo: true } });
+      if (ord && !ord.inspectionTo?.trim()) {
+        await tx.order.update({ where: { id: call.orderId }, data: { inspectionTo: data.toEmails } });
+        await tx.editLog.create({ data: { tableName: 'orders', recordId: call.orderId, fieldName: 'inspection_to', oldValue: null, newValue: `${data.toEmails} (from inspection call #${id})`, ...auditUser(user) } as never });
+      }
+    }
+    return { id, linesChanged: Array.isArray(input.lines) };
   });
+  if (res.linesChanged) await syncCallPackingList(id, user).catch(() => null);
+  return { id };
+}
+
+/**
+ * "To" of a new call (Puja 17-12-2026): the order's inspection contact, else its contact mail, else the To of the
+ * latest earlier call of this order, else of the latest call of the same party in the same State. Null = none known.
+ */
+async function defaultCallTo(db: Tx, o: { id: number; inspectionTo: string | null; contactEmail: string | null; client: string | null; state: string | null; docket: { partyName: string | null } }): Promise<string | null> {
+  const own = o.inspectionTo?.trim() || o.contactEmail?.trim();
+  if (own) return own;
+  const prev = await db.inspectionCall.findFirst({ where: { orderId: o.id, toEmails: { not: null } }, orderBy: { id: 'desc' }, select: { toEmails: true } });
+  if (prev?.toEmails?.trim()) return prev.toEmails.trim();
+  const party = (o.client || o.docket.partyName || '').trim();
+  if (!party) return null;
+  const rows = await db.$queryRaw<{ to: string }[]>(sql`SELECT c.to_emails AS "to" FROM inspection_calls c JOIN orders o ON o.id = c.order_id
+    LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
+    WHERE c.to_emails IS NOT NULL AND btrim(c.to_emails) <> '' AND c.status <> 'CANCELLED' AND o.id <> ${o.id}
+      AND upper(btrim(coalesce(nullif(o.client, ''), d.party_name, ''))) = ${party.toUpperCase()}
+      AND coalesce(upper(btrim(o.state)), '') = ${(o.state ?? '').trim().toUpperCase()}
+    ORDER BY c.id DESC LIMIT 1`);
+  return rows[0]?.to?.trim() || null;
 }
 
 /** Drawing no / rev of a draft line, typed when the library has none. */

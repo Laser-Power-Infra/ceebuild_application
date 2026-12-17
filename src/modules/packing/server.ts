@@ -286,3 +286,26 @@ export async function packingListPdf(id: number) {
   });
   return { fileName: `${view.listNo.replace(/[^A-Za-z0-9-]+/g, '_')}.pdf`, base64: Buffer.from(bytes).toString('base64') };
 }
+
+/**
+ * Packing list of an inspection call kept in step with the call by itself (Puja 17-12-2026): made when the draft is
+ * created, and rebuilt (same list no., bundle nos / zinc % kept per mark) when the draft's lot lines change.
+ * Never touches a list once the call has left Draft. Returns the list no., or null (call cancelled / no marks).
+ */
+export async function syncCallPackingList(callId: number, user: AuthUser): Promise<string | null> {
+  const call = await prisma.inspectionCall.findUnique({ where: { id: callId }, select: { status: true, lines: { select: { id: true } } } });
+  if (!call || call.status === 'CANCELLED' || !call.lines.length) return null;
+  const old = await prisma.packingList.findFirst({ where: { sourceType: 'CALL', callId }, include: { lines: true } });
+  if (!old) return (await createPackingList({ source: 'CALL', sourceId: callId }, user)).listNo;
+  if (call.status !== 'DRAFT') return old.listNo;
+  const bundles = new Map(old.lines.map((l) => [up(l.markNo), l.bundleNo]));
+  await prisma.packingList.delete({ where: { id: old.id } });
+  const made = await createPackingList({ source: 'CALL', sourceId: callId }, user);
+  await prisma.packingList.update({ where: { id: made.id }, data: { listNo: old.listNo } });
+  for (const l of await prisma.packingListLine.findMany({ where: { packingListId: made.id }, select: { id: true, markNo: true } })) {
+    const b = bundles.get(up(l.markNo));
+    if (b) await prisma.packingListLine.update({ where: { id: l.id }, data: { bundleNo: b } });
+  }
+  await log(user, made.id, 'REBUILT', old.listNo, `rebuilt from the call's lot lines (call #${callId})`);
+  return old.listNo;
+}

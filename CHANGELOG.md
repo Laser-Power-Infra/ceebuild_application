@@ -3,6 +3,11 @@
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
 
+
+### Inspection call: packing list and "To" by themselves (17-12-2026, Puja)
+- What: a new inspection call draft gets its packing / weight list at once, and the list is rebuilt (same list no., bundle nos kept) when the draft's lot lines change (`syncCallPackingList`, src/modules/packing/server.ts). The "To" of a new call = the order's inspection contact, else its contact mail, else the To of the last call of the order, else of the last call of the same party in the same State (`defaultCallTo`); a To typed on a call is saved as the order's inspection contact when the order has none (edit_logs).
+- Screens: Order › Inspection plan › New inspection call / Edit draft; Packing & weight lists.
+- Test: make a draft call on an order with no packing list – list PL/<PO>/nn appears and the "Packing list" check is green; change the lot qty – same list no., new pieces. Order without contacts whose earlier call had a To – the new draft has it.
 ### Inspection call letter: item name for non-fabricated lots (17-12-2026, Puja)
 - What: the call letter's summary table no longer always says "GALVANIZED FABRICATED STRUCTURAL MATERIALS". When every line of the call is supplied already galvanised (BOM flag) or bought out, it reads "GI PIPE EARTHING SETS" (a GI pipe in NB is in the lot) or "GALVANIZED MATERIALS (BOUGHT-OUT / PRE-GALVANISED)" (`callItemName`, src/lib/inspection/callLetter.ts).
 - Screens: Order › Inspection plan › Call letter PDF (and the mailed letter).
