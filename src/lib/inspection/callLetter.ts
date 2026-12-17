@@ -56,6 +56,20 @@ export interface CallLetterData {
   contactMobile: string | null;
   planningNo: string | null;
   lines: CallLetterLine[];
+  /** Item name in the summary table; default ITEM_NAME (fabricated structure). See callItemName. */
+  itemName?: string;
+}
+
+/**
+ * Item name of the call letter's summary table (Puja 17-12-2026, Bihar UA25Y-00013 pipe earthing call): when no line of
+ * the call is a structure fabricated and galvanised by us (every line is supplied already galvanised or bought out),
+ * the letter must not say "galvanized fabricated structural materials". A lot with a GI pipe (section in NB) is
+ * "GI PIPE EARTHING SETS"; any other such lot is "GALVANIZED MATERIALS (BOUGHT-OUT / PRE-GALVANISED)".
+ */
+export function callItemName(lines: { section: string | null; preGalvanised: boolean; boughtOut: boolean }[]): string {
+  if (!lines.length || lines.some((l) => !l.preGalvanised && !l.boughtOut)) return ITEM_NAME;
+  const pipe = lines.some((l) => l.preGalvanised && /\d\s*NB/i.test(l.section ?? ''));
+  return pipe ? 'GI PIPE EARTHING SETS' : 'GALVANIZED MATERIALS (BOUGHT-OUT / PRE-GALVANISED)';
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -252,7 +266,7 @@ export async function renderCallLetterPdf(d: CallLetterData): Promise<Uint8Array
   const sx = ML + (width - sw.reduce((a, b) => a + b, 0)) / 2;
   y = table(s, sx, y, sw, [
     { cells: ['Project', 'Item Name', 'Total'], h: 6, fill: true, bold: true, align: ['center', 'center', 'center'] },
-    { cells: [d.project, ITEM_NAME, `${fixed2(totals.inspKg)} KGS`], h: 12, bold: true, align: ['center', 'center', 'center'], size: 8 },
+    { cells: [d.project, d.itemName ?? ITEM_NAME, `${fixed2(totals.inspKg)} KGS`], h: 12, bold: true, align: ['center', 'center', 'center'], size: 8 },
     { cells: ['', 'Grand Total - ANNEXURE-A', `${fixed2(totals.inspKg)} KGS`], h: 10, fill: true, bold: true, align: ['center', 'center', 'center'], size: 8.5 },
   ]);
   y -= 6;

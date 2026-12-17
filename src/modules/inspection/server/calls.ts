@@ -31,6 +31,7 @@ import { annexureXlsx, renderCallLetterPdf, type CallLetterData } from '@/lib/in
 import { structureKg } from '@/lib/bom/saleItems';
 import { isBoughtOut } from '@/lib/bom/checks';
 import { isPreGalvanised } from '@/lib/bom/preGalv';
+import { callItemName } from '@/lib/inspection/callLetter';
 import { saleMarksOfOrder } from '@/modules/bom/server/saleItems';
 import { getInspectionSettings, todayIst } from './settings';
 import { noticeShortfall } from '@/lib/qap/rules';
@@ -158,6 +159,8 @@ async function loadOrderFacts(db: Db, orderId: number) {
      * sale items – left out of the stage, heat and galvanising checks of an inspection call.
      */
     boughtOutMarks: new Set(pieces.filter((p) => p.markNo?.trim() && isBoughtOut(p.raw)).map((p) => up(p.markNo))),
+    /** Marks supplied already galvanised (BOM row flag): not a fabricated structure galvanised by us. */
+    preGalvMarks,
     parts,
     stage: stage.map((s) => ({ stage: s.stage, markNo: s.markNo, accepted: s.piecesAccepted })),
     galvIn,
@@ -799,6 +802,7 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
   const { reuseExMarks } = await import('@/modules/satya/server/exMarks');
   const [parts, sale, reuse] = await Promise.all([partIndexFor([call.orderId]), saleMarksOfOrder(call.orderId), reuseExMarks([call.orderId])]);
   const exOf = reuse.get(call.orderId);
+  const facts = await loadOrderFacts(prisma, call.orderId);
   const data: CallLetterData = {
     callNo: call.callNo ?? `DRAFT (number on approval)`,
     callDate: ymd(call.callDate) ?? todayIst(),
@@ -832,6 +836,13 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
       exMark: exOf?.get(up(l.markNo))?.ex || null,
     })),
   };
+  data.itemName = callItemName(
+    call.lines.map((l) => ({
+      section: l.section,
+      preGalvanised: facts.preGalvMarks.has(up(l.markNo)),
+      boughtOut: facts.boughtOutMarks.has(up(l.markNo)) || sale.has(up(l.markNo)),
+    })),
+  );
   return { data, call, order: o };
 }
 

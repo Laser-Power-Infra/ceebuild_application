@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+
+### Inspection call letter: item name for non-fabricated lots (17-12-2026, Puja)
+- What: the call letter's summary table no longer always says "GALVANIZED FABRICATED STRUCTURAL MATERIALS". When every line of the call is supplied already galvanised (BOM flag) or bought out, it reads "GI PIPE EARTHING SETS" (a GI pipe in NB is in the lot) or "GALVANIZED MATERIALS (BOUGHT-OUT / PRE-GALVANISED)" (`callItemName`, src/lib/inspection/callLetter.ts).
+- Screens: Order › Inspection plan › Call letter PDF (and the mailed letter).
+- Test: order 17 (UA25Y-00013) Draft #3 PDF shows "GI PIPE EARTHING SETS"; any structure call keeps the old name. tests/callItemName.test.ts.
 ### Zinc account per galvaniser with the old movements (17-12-2026, Puja)
 - What: the old zinc register (opening due, black sent × zinc %, zinc sent / returned, zinc bought) is loaded by Maintenance job ZINC_LEGACY into zinc_legacy_lines (migration 20261224190000, additive). Each old zinc challan is mapped to the old black challans, oldest first (same rule as live lots); steel returned without galvanising takes its zinc off its own challan. Balance = old due + zinc required on app lots - zinc issued in the app, so new entries carry on from it. Never live zinc issues / receipts. Zinc % counted = the lower of the GI contract % and the % used in the register (Puja 17-12-2026); what the register has above the contract is not counted and is listed under "Zinc above the contract" so it can be asked (migration 20261224200000, register_pct / contract_pct). Re-GI is counted at its contract % (zinc is ours). A line without zinc % is shown, not guessed; an old line that is also an app lot with its own zinc % is counted once.
 - Screens: Factory > Galvanising: card "Zinc account per galvaniser" (with the mapping per challan); "Zinc stock" includes the old register.
