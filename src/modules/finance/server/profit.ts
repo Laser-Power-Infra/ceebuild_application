@@ -29,6 +29,7 @@ import { contractorLabourDue, labourLabel } from '@/lib/planning/entryDetails';
 import { allRates } from '@/modules/costing/server/master';
 import { getPoProgressMany } from '@/modules/poIntake/server/poProgress';
 import { HEAD_LABEL, type CostHead, type DrillItem, type FinanceOverview, type HeadKey, type OrderProfit } from '../types';
+import { TRADING_NOTE } from '@/lib/orders/trading';
 import { allocateTally, matchContext, tallyLoaded, type OrderTally } from './tally';
 import { tallyStatus } from './tallyImport';
 import { getPayablesSummary, getReceivablesSummary } from './outstanding';
@@ -74,6 +75,8 @@ interface Shared {
   prod: Map<number, ProdCount[]>;
   /** acc_bank_charges allocated per order (own order, else the instrument's order). */
   bank: Map<number, BankChargeRow[]>;
+  /** Orders bought outside and supplied (KGN, Puja 17-12-2026): no contractor labour / overhead. */
+  trading?: Set<number>;
 }
 
 function computeOrder(order: { id: number; poNumber: string; client: string | null; project: string | null }, base: PoProgressResult, t: OrderTally, s: Shared, outstanding?: { receivable: number | null; payable: number | null; recNote: string | null; payNote: string | null }): OrderProfit {
@@ -98,14 +101,15 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
   heads.push(head('GALV', 'T06', t.jobwork, 'Tally T06'));
 
   // Fabrication labour + overhead on the kg produced (production entries, dated).
-  const produced = base.items.filter((i) => i.category === 'FAB' && i.basis !== 'ETC' && i.kg > 0);
+  const traded = !!s.trading?.has(order.id);
+  const produced = base.items.filter((i) => !traded && i.category === 'FAB' && i.basis !== 'ETC' && i.kg > 0);
   const fabItems: DrillItem[] = [];
   const ohItems: DrillItem[] = [];
   let fabMissing = false;
   let ohMissing = false;
   const hasKgLines = s.contracts.some((l) => (l.rateBasis ?? 'KG').toUpperCase() === 'KG');
   // Lines per piece / hole / cut / metre of weld × counts from production entries + drawing features.
-  const unit = unitLabour(s.contracts, s.prod.get(order.id) ?? []);
+  const unit = unitLabour(s.contracts, traded ? [] : (s.prod.get(order.id) ?? []));
   for (const u of unit.items) fabItems.push({ date: u.date, ref: u.ref, party: `${u.process} (${u.basis.toLowerCase()})`, amount: u.amount, kg: null, note: u.note, href: `/orders/${order.id}?tab=production`, source: 'Production entry × contractor rate' });
   for (const p of produced) {
     // In-house labour (user 05-12-2026): no contractor labour on the entry; overhead still applies.
@@ -125,7 +129,7 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
   } else if (unit.missing.length) {
     incomplete.push(`Contractor labour count missing: ${unit.missing[0]}${unit.missing.length > 1 ? ` (+${unit.missing.length - 1} more)` : ''}`);
     heads.push({ key: 'FAB_LABOUR', label: HEAD_LABEL.FAB_LABOUR, amount: null, source: 'Vendor master rate contracts × production counts', note: `– ${unit.missing.slice(0, 3).join('; ')}${unit.missing.length > 3 ? ` (+${unit.missing.length - 3} more)` : ''}`, items: [] });
-  } else heads.push(head('FAB_LABOUR', null, fabItems, 'Vendor master rate contracts', produced.length ? null : 'No production yet'));
+  } else heads.push(head('FAB_LABOUR', null, fabItems, 'Vendor master rate contracts', traded ? TRADING_NOTE : produced.length ? null : 'No production yet'));
   if (ohMissing) {
     incomplete.push('Overhead Rs/kg (Costing Master OVERHEAD_PER_KG) not set for a production month');
     heads.push({ key: 'OVERHEAD', label: HEAD_LABEL.OVERHEAD, amount: null, source: 'Costing Master OVERHEAD_PER_KG', note: 'Set the monthly Rs/kg in Costing Master → Finance module', items: [] });
@@ -249,6 +253,7 @@ export async function getOrderProfit(orderId: number): Promise<OrderProfit> {
   const [s, ctx, baseMap, rec, pay] = await Promise.all([shared([orderId]), matchContext(), getPoProgressMany([orderId]), getReceivablesSummary(), getPayablesSummary()]);
   const base = baseMap.get(orderId);
   if (!base) throw new UserError('Order not found.');
+  s.trading = ctx.trading;
   const alloc = await allocateTally(ctx);
   const mine = <T extends { orderId: number | null; amount: number }>(rows: T[]) => r2(rows.filter((r) => r.orderId === orderId).reduce((a, r) => a + r.amount, 0));
   // Display label (Laser: State – project ref · PO dt); this view is per order, nothing is grouped by it.
@@ -268,6 +273,7 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
     select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } },
   });
   const [s, ctx, baseMap, status] = await Promise.all([shared(orders.map((o) => o.id)), matchContext(), getPoProgressMany(orders.map((o) => o.id)), tallyStatus()]);
+  s.trading = ctx.trading;
   const alloc = await allocateTally(ctx);
   const rows: FinanceOverview['orders'] = [];
   const trend: TrendEntry[] = [];

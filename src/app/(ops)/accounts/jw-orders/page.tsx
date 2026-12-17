@@ -62,6 +62,21 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
             </tr>
           ))}
         </Tbl>
+        {d.onTrading.length > 0 && (
+          <div className="mt-3">
+            <p className="mb-1 text-xs font-semibold text-red-700">Bills on an order that is bought outside and supplied (trading) – no such bill belongs there; open Fix to take it off</p>
+            <Tbl head={['Bill date', 'Party', 'Bill no.', 'Linked to', 'Amount', '']}>
+              {d.onTrading.map((x) => (
+                <tr key={x.key}>
+                  <Td>{dmy(x.date)}</Td><Td>{x.party}</Td><Td>{x.billNo}</Td>
+                  <Td>{x.parts.map((p) => po(p.orderId)?.po ?? `#${p.orderId}`).join(', ')}</Td>
+                  <Td r>{`₹${Math.round(x.amount).toLocaleString('en-IN')}`}</Td>
+                  <Td><FixButton list={JWO_LIST} k={x.key} back={BACK} /></Td>
+                </tr>
+              ))}
+            </Tbl>
+          </div>
+        )}
         {d.differs.length > 0 && (
           <div className="mt-3">
             <p className="mb-1 text-xs font-semibold">Saved links to look at again – the sheet names another order (nothing is changed)</p>

@@ -6,6 +6,7 @@ import { normRef } from '@/lib/finance/profit';
 import { OPENING_HEAD_LABEL, openingCost, parseSplit, tagState, type TagState } from '@/lib/accounts/orderMapping';
 import { getPoProgressMany } from '@/modules/poIntake/server/poProgress';
 import { matchContext, tallyHref, type Alloc } from '@/modules/finance/server/tally';
+import { tradingTest } from '@/lib/orders/trading';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 import { accSettings, asDate, dec, Form, logCreate, logEdit, orderIdFromPo, sText, ymd } from './common';
 import { REAL_RECEIPT_LINE } from '@/lib/finance/tally';
@@ -229,6 +230,12 @@ export async function tagVoucher(f: Form, user: AuthUser) {
 }
 
 async function writeLinks(table: TagTable, id: bigint, shares: { orderId: number; share: number }[], user: AuthUser) {
+  if (table === 'tl_jobwork') {
+    const isTrading = tradingTest(sText(await accSettings(), 'TRADING_PARTIES'));
+    const to = await prisma.order.findMany({ where: { id: { in: shares.map((s) => s.orderId) } }, select: { poNumber: true, client: true, endClient: true, project: true, docket: { select: { partyName: true } } } });
+    const bad = to.find((o) => isTrading(o.client, o.endClient, o.project, o.docket?.partyName));
+    if (bad) throw new UserError(`${bad.poNumber} is bought outside and supplied (trading) – no job-work, galvanising or labour bill is charged to it.`);
+  }
   const old = await prisma.tlOrderLink.findMany({ where: { tlTable: table, tlRowId: id } });
   await prisma.$transaction(async (tx) => {
     await tx.tlOrderLink.deleteMany({ where: { tlTable: table, tlRowId: id } });

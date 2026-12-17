@@ -24,7 +24,7 @@ async function load(rowKey: string): Promise<FixModel | null> {
     return x ? `PO ${x.po} · ${x.client}${x.poDate ? ` · ${dmy(x.poDate)}` : ''}${x.closed ? ' · closed' : ''}` : `Order #${id}`;
   };
   const cands = r.match?.candidates ?? [];
-  const ordered = [...d.orders.values()].filter((x) => !x.poDate || x.poDate <= r.date).sort((a, b) => (b.poDate ?? '').localeCompare(a.poDate ?? ''));
+  const ordered = [...d.orders.values()].filter((x) => !x.trading).filter((x) => !x.poDate || x.poDate <= r.date).sort((a, b) => (b.poDate ?? '').localeCompare(a.poDate ?? ''));
   const refLocked = r.match?.rule === 'REF' && cands.length > 0;
   return {
     listKey: JWO_LIST,

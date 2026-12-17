@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### KGN is trading: no job-work or labour bill on its orders; bills matched on the real receipt (17-12-2026, Puja)
+- What: orders of a trading party (Accounts setting TRADING_PARTIES, now KGN) take no galvaniser / job-work / contractor / loading bill, by rule or by hand; their cost is the purchase bill. Bills linked earlier are listed, not removed. A bill whose ref, narration or AD Report remark names KGN is never auto-linked to another order.
+- Galvaniser bills are matched to the material movement sheet on the day and kg that came as per the AD Report (same party + bill no.), else the Tally date / kg. One run at app start.
+- Screens: Accounts > Job-work bills -> orders, Fix, Order cost mapping.
+- Test: tests/movementMap.test.ts, tests/trading.test.ts; /admin/audit?q=once_20261217_backward_mapping_2.
+
 ### Month-wise backward mapping on the legacy material movement (17-12-2026, Puja)
 - What: a galvaniser / job-work bill finds its order through the legacy Material Transaction sheet: the IN docket of the same party within JW_MOVE_DAYS of the bill and JW_MOVE_KG_TOL_PCT of its kg. Lines of the sheet without a PO take the order of their planning no. (one PO only). A truck with several orders shares the bill by kg. Rule order: Tally ref > challan > material movement > sales > running orders; under JW_MOVE_KNOWN_PCT known kg the bill stays in Fix. Saved links are never changed; those the sheet disagrees with are listed.
 - One-time run at start: old dispatch lines without a PO take the PO of their planning no. (mail refs, stock notes, two POs in a cell stay open), then the sales, receipt, delivery note, bill and unbilled rules run again.

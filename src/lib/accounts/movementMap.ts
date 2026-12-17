@@ -72,3 +72,38 @@ export function shares(kg: [number, number][]): { orderId: number; share: number
   if (out.length) out[0].share = Math.round((out[0].share + diff) * 10000) / 10000;
   return out;
 }
+
+// ------------------------------------------------------------------ real receipt of a bill (legacy AD Report)
+
+export interface InwardRow { billNo: string | null; party: string | null; date: string | null; kg: number | null; note: string | null }
+export interface Receipt { party: string; date: string; kg: number | null; note: string }
+
+/** Bill no. as a key, the financial year left out (one sheet writes it, the other not): "DC/SW/0101/2026-27" = "DC-SW-101". */
+export const billKey = (no: string | null | undefined) =>
+  String(no ?? '').toUpperCase()
+    .replace(/(^|[^0-9])(?:20)?(\d\d)\s*[-–]\s*(?:20)?(\d\d)(?![0-9])/g, (m, pre: string, a: string, b: string) => (Number(b) === (Number(a) + 1) % 100 ? `${pre} ` : m))
+    .split(/[^A-Z0-9]+/).map((x) => x.replace(/^0+(?=.)/, '')).join('');
+
+/** AD Report lines per bill no.: lines of one party and bill near each other are one receipt (kg added, first date). */
+export function receiptsByBill(rows: InwardRow[], nearDays = 30): Map<string, Receipt[]> {
+  const out = new Map<string, Receipt[]>();
+  const ok = rows.filter((r) => r.date && r.party && r.billNo && !/^\s*CB\s*[/-]/i.test(r.billNo)).sort((a, b) => a.date!.localeCompare(b.date!));
+  for (const r of ok) {
+    const k = billKey(r.billNo);
+    if (!/\d/.test(k)) continue;
+    const list = out.get(k) ?? [];
+    const x = list.find((y) => y.party.toUpperCase().trim() === r.party!.toUpperCase().trim() && day(r.date!) - day(y.date) <= nearDays);
+    if (x) {
+      if (r.kg) x.kg = (x.kg ?? 0) + r.kg;
+      if (r.note) x.note = `${x.note} ${r.note}`.trim();
+    } else list.push({ party: r.party!, date: r.date!, kg: r.kg || null, note: r.note ?? '' });
+    out.set(k, list);
+  }
+  return out;
+}
+
+/** The receipt of a bill: same party, not further than `days` from the Tally (booking) date; the nearest one. */
+export function receiptOf(list: Receipt[] | undefined, date: string, sameParty: (p: string) => boolean, days: number): Receipt | null {
+  const c = (list ?? []).filter((r) => sameParty(r.party) && Math.abs(day(r.date) - day(date)) <= days);
+  return c.sort((a, b) => Math.abs(day(a.date) - day(date)) - Math.abs(day(b.date) - day(date)))[0] ?? null;
+}

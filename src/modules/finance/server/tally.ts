@@ -1,6 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { isLabourLine, tradingTest } from '@/lib/orders/trading';
 import { normRef, purchaseHead, refMatches, weightedAvgRate, type PurchaseHead } from '@/lib/finance/profit';
 import { orderRefKeys } from '@/lib/finance/salesOrderMatch';
 import { poNoKey } from '@/lib/orders/poNumber';
@@ -42,7 +43,7 @@ export async function tallyLoaded(): Promise<Record<string, boolean>> {
 /** Match context: orders, app invoices, indent "Ordered to" refs, galv challans and manual links. */
 export async function matchContext() {
   const [orders, invoices, indentLines, challans, links, aliases] = await Promise.all([
-    prisma.order.findMany({ where: { orderType: { not: 'REWORK' } }, select: { id: true, poNumber: true, client: true, project: true, creditDays: true, docket: { select: { partyName: true } } } }),
+    prisma.order.findMany({ where: { orderType: { not: 'REWORK' } }, select: { id: true, poNumber: true, client: true, project: true, endClient: true, creditDays: true, docket: { select: { partyName: true } } } }),
     prisma.invoice.findMany({ select: { invoiceNo: true, orderId: true } }),
     prisma.rmIndentLine.findMany({ where: { orderRef: { not: null }, indent: { status: { not: 'CANCELLED' } } }, select: { orderRef: true, wtKg: true, indent: { select: { orderId: true } } } }),
     prisma.galvChallan.findMany({ select: { challanNo: true, orderId: true } }),
@@ -50,6 +51,9 @@ export async function matchContext() {
     // Tally order refs saved on orders by the sales <-> order mapping (migration 20261208180000_sales_order_map).
     prisma.$queryRaw<{ alias_key: string; order_id: number }[]>(Prisma.sql`SELECT alias_key, order_id FROM order_ref_aliases`).catch(() => []),
   ]);
+  const isTrading = tradingTest((await prisma.accSetting.findUnique({ where: { key: 'TRADING_PARTIES' } }).catch(() => null))?.textValue);
+  /** Orders bought outside and supplied (KGN): no job-work / labour cost by a rule. */
+  const trading = new Set(orders.filter((o) => isTrading(o.client, o.docket?.partyName, o.endClient, o.project)).map((o) => o.id));
   const aliasOrder = new Map(aliases.map((a) => [a.alias_key, Number(a.order_id)]));
   const invoiceOrder = new Map(invoices.map((i) => [normRef(i.invoiceNo), i.orderId]));
   const indentRef = new Map<string, Map<number, number>>();
@@ -81,7 +85,7 @@ export async function matchContext() {
     const contains = orders.filter((o) => refMatches(ref, o.poNumber));
     return contains.length === 1 ? contains[0].id : null;
   };
-  return { orders, invoiceOrder, indentRef, challanOrder, linkMap, poOrder };
+  return { orders, invoiceOrder, indentRef, challanOrder, linkMap, poOrder, trading };
 }
 export type MatchContext = Awaited<ReturnType<typeof matchContext>>;
 
@@ -126,6 +130,7 @@ export async function allocateTally(ctx: MatchContext): Promise<Map<number, Orde
         const tot = [...byIndent.values()].reduce((s, v) => s + v, 0);
         a = [...byIndent].map(([orderId, kg]) => ({ orderId, share: tot > 0 ? kg / tot : 1 / byIndent.size }));
       } else a = one(ctx.poOrder(p.orderRef));
+      if (isLabourLine(p.itemName, p.ledgerName)) a = a.filter((x) => !ctx.trading.has(x.orderId));
     }
     const head = purchaseHead(p);
     for (const x of a)
@@ -142,7 +147,7 @@ export async function allocateTally(ctx: MatchContext): Promise<Map<number, Orde
       });
   }
   for (const j of jobwork) {
-    const a = linked('tl_jobwork', j.id) ?? one(ctx.challanOrder.get(normRef(j.challanNo)) ?? ctx.poOrder(j.orderRef));
+    const a = linked('tl_jobwork', j.id) ?? one(ctx.challanOrder.get(normRef(j.challanNo)) ?? ctx.poOrder(j.orderRef)).filter((x) => !ctx.trading.has(x.orderId));
     for (const x of a) bucket(x.orderId).jobwork.push({ date: ymd(j.voucherDate)!, ref: `Job work ${j.voucherNo ?? j.guid}${j.challanNo ? ` (challan ${j.challanNo})` : ''}`, party: j.partyName, amount: (dec(j.amount) ?? 0) * x.share, kg: dec(j.qtyKg), note: j.process, href: tallyHref('tl_jobwork', j.id), source: 'Tally T06' });
   }
   // T14 issues valued at the weighted-average purchase rate of the item up to the issue date.

@@ -41,6 +41,19 @@ export async function runOnceFixes() {
     const { backwardMapping } = await import('./backwardMapping');
     return backwardMapping();
   }, { by: { id: 0, username: 'system', name: 'Backward mapping 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
+  // Puja 17-12-2026: again with the AD Report's real receipt day / kg, and no bill on a trading party's order (KGN).
+  await once('once_20261217_backward_mapping_2', 'Backward mapping 2: galvaniser bills by the day and kg that really came (AD Report)', async () => {
+    const { runJwOrderAutoLink, loadJwoData } = await import('@/modules/accounts/server/jwOrders');
+    const r = await runJwOrderAutoLink({ id: 0, username: 'system', name: 'AD Report receipt 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser);
+    const d = await loadJwoData();
+    const t = [...d.orders.values()].filter((o) => o.trading);
+    return [
+      `linked ${r.linked} ${JSON.stringify(r.byRule)}; unclear ${r.unclear}, none ${r.none}`,
+      `bills with a receipt in the AD Report: ${d.rows.filter((x) => x.receipt).length} of ${d.rows.length}`,
+      `trading orders ${t.length} (${t.map((o) => o.po).join(', ')}); bills on them: ${d.onTrading.map((x) => `${x.party} ${x.billNo} ${x.kg ?? '-'} kg Rs ${Math.round(x.amount)} -> ${x.parts.map((p) => d.orders.get(p.orderId)?.po).join('+')} by ${x.linkedBy}`).join(' | ') || 'none'}`,
+      `saved links the sheet disagrees with: ${d.differs.map((x) => `${x.party} ${x.billNo}`).join(' | ') || 'none'}; agrees ${d.agree}`,
+    ];
+  }, { by: { id: 0, username: 'system', name: 'Backward mapping 17-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
   // Puja 16/17-12-2026: Bihar UA25Y-00013 pipe earthing call (600 sets, 22-12-2026) – bought-out bolts, GI pipe, drilling accepted.
   await once('once_20261217_bihar_pipe_call', 'Bihar UA25Y-00013: HBN / PW / SW bought-out, PI from GI pipe, 600 PI accepted at drilling', async () => {
     const { biharPipeCall } = await import('./biharPipeCall');
