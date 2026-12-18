@@ -180,6 +180,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'order-mail-sync': async () => (await import('@/modules/orderMails/server/sync')).orderMailSyncJob(),
   // Rule 242 (Puja 11-12-2026): drawings / approved drawings / GTP / BOM files not read yet (AI was down, an arrival that
   // never ran) read again – capped by exec_settings DRAWING_READ_CATCHUP_MAX new AI readings per run.
+  // Puja 18-12-2026: draft BOMs of live orders validated through AI (rules + approved drawing compare); all clear = ✓ Correct.
+  'bom-ai-validate': async () => (await import('@/modules/bom/server/aiValidate')).aiValidateAllDrafts(),
   'drawing-read-catchup': async () => (await import('@/modules/drawingCapture/server/autoRead')).runDrawingReadCatchup(),
   // Rule 245 (Puja 11-12-2026, "connect the gsheet directly"): Laser's Power BI Google Sheet read from the server and
   // loaded by the same workbook loader as Maintenance LASER_PURCHASE_HIST_1112 – a new snapshot only when the cells

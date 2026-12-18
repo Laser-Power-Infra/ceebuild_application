@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-18 – BOM validated through AI, reopen at user level (rule 266)
+- What: a draft BOM of a live order is checked with the BOM rules and compared mark by mark with its approved drawing (AI reading, cached); all clear = ✓ Correct by "AI – auto validated", else it stays Draft with the reason and differences. Job `bom-ai-validate` every 2 hours and a "Validate with AI" button. Any BOM user (Satya / Office / Admin) can Reopen a ✓ Correct BOM and edit it.
+- Screens: Order › BOM tab (AI line above "To validate this BOM", Reopen for bom.validate logins). Migration 20261225200000_bom_ai_validate.
+- Test: open a draft BOM order, press Validate with AI – see Validated / differences; Reopen as a Production login.
+
 ### Part drawings validated on Puja's behalf – Satya removed (18-12-2026, Puja "hata do nd sab ko mere behalf pr validate krdo ek bar check krk")
 - What: every pending part drawing is checked once by rules (`src/lib/drawingValidation/pujaAuto.ts`): current drawing, mapped to an approved drawing, section and cut length = BOM line (and approved values where known), holes captured and hole count = approved sheet, no open change request, nothing "to confirm". All pass = VALIDATED in Puja's name ("Puja Agarwal (auto – rule check)", edit_logs); any fail = stays to validate with the reason. Runs with the auto-approval (gates, validation views, part approval) – `autoValidateForPuja`.
 - Data: once_20261218_puja_validate_all ran it on every live order with part drawings; Satya's open "Validate part drawings" tasks moved to Puja (closed when nothing is held).

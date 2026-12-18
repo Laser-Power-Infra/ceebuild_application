@@ -15,6 +15,7 @@ import type { UploadSummary } from '../server/query';
 import type { BomValidationView } from '../server/validation';
 import { BomImport } from './BomImport';
 import { BomValidationPanel } from './BomValidationPanel';
+import { BomAiValidate } from './BomAiValidate';
 import { opsActions } from '@/lib/opsSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/store';
 import { markBoardAction } from '@/app/actions/approvedDrawings';
@@ -221,7 +222,22 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
             </Button>
           </div>
         ) : canValidate ? (
-          <span className="text-xs text-slate-500">A new BOM version is uploaded by Office / Admin</span>
+          <div className="flex items-center gap-2">
+            {/* Puja 18-12-2026: re-edit at user level – a BOM user reopens a ✓ Correct BOM (not an Admin override). */}
+            {upload && locked && !upload.overrideNote && (
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  const r = await reopenBomAction(upload.id);
+                  if (r.success) afterChange();
+                  else setError(r.error);
+                }}
+              >
+                <RotateCcw /> Reopen
+              </Button>
+            )}
+            <span className="text-xs text-slate-500">A new BOM version is uploaded by Office / Admin</span>
+          </div>
         ) : (
           <span className="text-xs text-slate-500">Sign in to upload or edit the BOM</span>
         )}
@@ -253,6 +269,20 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
           <b>Scope check – not in PO BOQ: {upload.scopeCheck} row(s)</b> are not found in the PO&apos;s bill of quantities. Check them (tile below) and use{' '}
           <i>Row action › Remove – not in PO scope</i> where they are not in the PO scope{rowRight && !rowRight.canAct ? ` (Admin or the BOM owner ${upload.uploadedByName ?? ''})` : ''}. They do not block “✓ Correct BOM”.
         </div>
+      )}
+
+      {upload && (
+        <BomAiValidate
+          key={`${upload.id}-${locked}`}
+          uploadId={upload.id}
+          draft={!locked}
+          canValidate={canValidate}
+          onDone={() => {
+            setError('');
+            afterChange();
+          }}
+          onError={setError}
+        />
       )}
 
       {upload && val && val.uploadId === upload.id && (

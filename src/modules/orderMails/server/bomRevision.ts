@@ -36,7 +36,7 @@ const num = (v: Prisma.Decimal | number | null | undefined) => (v === null || v 
 const n = (v: unknown) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 
 /** The drawing's line list: capture of the same file (document / hash) > Approved Drawing Library lines of no. + rev. */
-async function drawingLines(orderId: number, df: { id: number; drawingNo: string; revision: string; orderDocumentId: number | null; approvedDrawingId: number | null }, meta: RevisionMeta): Promise<{ source: string; lines: RevDrawingLine[] } | null> {
+export async function drawingLines(orderId: number, df: { id: number; drawingNo: string; revision: string; orderDocumentId: number | null; approvedDrawingId: number | null }, meta: RevisionMeta): Promise<{ source: string; lines: RevDrawingLine[] } | null> {
   const master = sectionMasterIndex(await prisma.sectionMaster.findMany({ select: { sectionKey: true, sectionType: true } }));
   const key = (s: string | null) => (s ? sectionKeyWithMaster(s, master) : null);
   const ors: Prisma.DrawingCaptureWhereInput[] = [];
@@ -63,7 +63,7 @@ async function drawingLines(orderId: number, df: { id: number; drawingNo: string
   return null;
 }
 
-async function bomRows(uploadId: number): Promise<RevBomRow[]> {
+export async function bomRows(uploadId: number): Promise<RevBomRow[]> {
   const rows = await prisma.bomPiece.findMany({ where: { uploadId, scopeRemoved: false }, orderBy: [{ rowNo: 'asc' }, { id: 'asc' }] });
   return rows.map((r) => ({ id: r.id, rowNo: r.rowNo, markNo: r.markNo, section: r.section, sectionKey: r.sectionKey, lengthMm: r.lengthMm, qtyPerSet: num(r.qtyPerSet), sets: num(r.sets), totalQty: num(r.totalQty), drawingNo: lineApprovedNo(r.markNo, r.raw, r.lengthMm) }));
 }

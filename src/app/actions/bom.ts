@@ -68,8 +68,22 @@ export async function confirmBomAction(uploadId: unknown, note: unknown) {
   }, { roles: rolesWith('bom.validate') });
 }
 
+// Puja 18-12-2026: re-edit at user level – any BOM user (bom.validate or bom.edit) can reopen a ✓ Correct BOM (one validated
+// by AI too) and edit it; an Admin override stays Admin-only (reopenBom).
 export async function reopenBomAction(uploadId: unknown) {
-  return write((user) => reopenBom(toId(uploadId, 'BOM'), user));
+  return write((user) => reopenBom(toId(uploadId, 'BOM'), user), { roles: [...new Set([...rolesWith('bom.validate'), ...rolesWith('bom.edit')])] });
+}
+
+/** BOM validated through AI (Puja 18-12-2026): rules + compare with the approved drawing; all clear = ✓ Correct. */
+export async function aiValidateBomAction(uploadId: unknown) {
+  return write(async (user) => {
+    const { aiValidateBom } = await import('@/modules/bom/server/aiValidate');
+    return aiValidateBom(toId(uploadId, 'BOM'), { ...user, name: `AI – auto validated (asked by ${user.name})` });
+  }, { roles: rolesWith('bom.validate') });
+}
+
+export async function lastAiValidationAction(uploadId: unknown) {
+  return read(async () => (await import('@/modules/bom/server/aiValidate')).lastAiValidation(toId(uploadId, 'BOM')));
 }
 
 /** "To validate this BOM" checklist (open issues per kind, accepted ones). */
