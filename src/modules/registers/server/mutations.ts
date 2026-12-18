@@ -522,3 +522,51 @@ export async function deleteRegisterEntry(key: RegisterKey, id: number, user: Au
   if (galvVendor !== null) await import('./zincMap').then((m) => m.remapZincQuiet(galvVendor, user.name)).catch(() => undefined);
   return out;
 }
+
+/** One DI with its lines, for the edit form (Puja 18-12-2026). */
+export async function getDi(id: number) {
+  const d = await prisma.dispatchInstruction.findUnique({ where: { id }, include: { lines: { orderBy: { lineNo: 'asc' } } } });
+  if (!d) throw new UserError('DI not found.');
+  return {
+    id: d.id,
+    orderId: d.orderId,
+    diNo: d.diNo,
+    date: d.diDate.toISOString().slice(0, 10),
+    clientDiNo: d.clientDiNo ?? '',
+    mcNo: d.mcNo ?? '',
+    icNo: d.icNo ?? '',
+    pieces: d.pieces === null ? '' : String(d.pieces),
+    wtKg: d.wtKg === null ? '' : String(d.wtKg),
+    remarks: d.remarks ?? '',
+    lines: d.lines.map((l) => ({ description: l.description, uom: l.uom ?? '', qty: String(l.qty) })),
+  };
+}
+
+/** Edit a DI (Puja 18-12-2026): all fields + its item lines (replaced as a whole); old and new values in edit-logs. */
+export async function updateDi(id: number, i: Input, user: AuthUser) {
+  return prisma.$transaction(async (tx) => {
+    const cur = await tx.dispatchInstruction.findUnique({ where: { id }, include: { lines: { orderBy: { lineNo: 'asc' } } } });
+    if (!cur) throw new UserError('DI not found.');
+    await lockOrder(tx, cur.orderId);
+    const diNo = reqStr(i.diNo, 'DI no');
+    await refuseDup(tx, sql`SELECT id FROM dispatch_instructions WHERE order_id = ${cur.orderId} AND id <> ${id} AND ${N('di_no')} = ${normNo(diNo)}`, `DI ${diNo}`);
+    const lines = diLinesOf(i.diLines);
+    const data = {
+      diNo,
+      diDate: reqDate(i.date, 'Date'),
+      pieces: optInt(i.pieces, 'Pieces'),
+      wtKg: optNum(i.wtKg, 'Wt'),
+      remarks: str(i.remarks, 1000),
+      clientDiNo: str(i.clientDiNo, 100),
+      mcNo: str(i.mcNo, 100),
+      icNo: str(i.icNo, 200),
+    };
+    await tx.dispatchInstructionLine.deleteMany({ where: { diId: id } });
+    const row = await tx.dispatchInstruction.update({ where: { id }, data: { ...data, ...(lines.length ? { lines: { create: lines } } : {}) } });
+    const old = { diNo: cur.diNo, diDate: cur.diDate, pieces: cur.pieces, wtKg: cur.wtKg, remarks: cur.remarks, clientDiNo: cur.clientDiNo, mcNo: cur.mcNo, icNo: cur.icNo, lines: cur.lines.map((l) => [l.description, l.uom, String(l.qty)]) };
+    await tx.editLog.create({
+      data: { tableName: TABLE.di, recordId: id, fieldName: 'EDIT', oldValue: JSON.stringify(old), newValue: JSON.stringify({ ...data, lines: lines.map((l) => [l.description, l.uom, l.qty]) }), ...auditUser(user) },
+    });
+    return { id: row.id, orderId: row.orderId };
+  });
+}

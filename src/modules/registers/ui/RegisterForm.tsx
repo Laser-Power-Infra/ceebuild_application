@@ -7,7 +7,7 @@ const GALV_TYPES = ['GALVANISER', 'JOB_WORKER'];
 import { Plus, Trash2 } from 'lucide-react';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
-import { addRegisterEntryAction, linkCopiesAction, registerOptionsAction } from '@/app/actions/registers';
+import { addRegisterEntryAction, getDiAction, linkCopiesAction, registerOptionsAction, updateDiAction } from '@/app/actions/registers';
 import { CopyUpload, SectionLinesTable, type CopyResult } from './CopyUpload';
 import type { SectionLine } from '@/lib/registers/dispatchTrace';
 import { HOLD_NOTE, type HoldSummary } from '@/lib/assembly/partNo';
@@ -48,7 +48,7 @@ function Field({ id, label, children }: { id: string; label: string; children: R
 }
 
 /** Add one entry to a register of an order. */
-export function RegisterForm({ register, orderId, onClose, onSaved }: { register: RegisterKey; orderId: number; onClose: () => void; onSaved: (warning: string | null) => void }) {
+export function RegisterForm({ register, orderId, onClose, onSaved, editId }: { register: RegisterKey; orderId: number; onClose: () => void; onSaved: (warning: string | null) => void; editId?: number }) {
   const [v, setV] = useState<Record<string, string>>({ date: today(), ...DEFAULTS[register] });
   const [lines, setLines] = useState<{ markNo: string; pieces: string }[]>([{ markNo: '', pieces: '' }]);
   const [opts, setOpts] = useState<Opts>({ marks: [], dis: [], dispatches: [], invoices: [] });
@@ -77,6 +77,17 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
     if (register === 'galv' && c.lines.some((l) => l.markNo)) setLines(c.lines.filter((l) => l.markNo).map((l) => ({ markNo: l.markNo!, pieces: l.pcs !== null ? String(l.pcs) : '' })));
   };
 
+  // Edit an existing DI (Puja 18-12-2026): load its fields and lines into the form.
+  useEffect(() => {
+    if (!editId || register !== 'di') return;
+    void getDiAction(editId).then((r) => {
+      if (!r.success) return setError(r.error);
+      const { lines: ls, id: _id, orderId: _o, ...f } = r.data;
+      setV(f);
+      setDiLines(ls.length ? ls : [{ description: '', uom: '', qty: '' }]);
+    });
+  }, [editId, register]);
+
   useEffect(() => {
     void registerOptionsAction(orderId).then((r) => r.success && setOpts(r.data));
   }, [orderId]);
@@ -102,6 +113,13 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
     setError('');
     const payload = register === 'galv' ? { ...v, lines, moveKey } : register === 'di' ? { ...v, diLines } : register === 'dispatch' ? { ...v, moveKey, lines: dLines.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) } : v;
     // Delivery challan opens right after a dispatch is saved (window opened now so the browser does not block it).
+    if (editId && register === 'di') {
+      const u = await updateDiAction(editId, { ...v, diLines });
+      setSaving(false);
+      if (u.success) onSaved(null);
+      else setError(u.error);
+      return;
+    }
     const challanWin = register === 'dispatch' ? window.open('', '_blank') : null;
     const r = await addRegisterEntryAction(register, orderId, payload);
     if (challanWin) {
@@ -122,7 +140,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
   };
 
   return (
-    <Modal title={`Add ${REGISTER_LABELS[register]} entry`} onClose={onClose} wide={register === 'galv' || register === 'dispatch' || register === 'invoice'}>
+    <Modal title={editId ? `Edit ${REGISTER_LABELS[register]}` : `Add ${REGISTER_LABELS[register]} entry`} onClose={onClose} wide={register === 'galv' || register === 'dispatch' || register === 'invoice'}>
       <form onSubmit={submit} className="flex flex-col gap-3">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
           {copyRegister && <CopyUpload register={copyRegister} orderId={orderId} onRead={onRead} />}

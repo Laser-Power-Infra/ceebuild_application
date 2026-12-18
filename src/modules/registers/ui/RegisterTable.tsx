@@ -4,7 +4,7 @@ import { isAdminRole } from '@/lib/auth/session';
 import { BomChip } from '@/components/BomChip';
 import { canEditRegister } from '@/lib/auth/permissions';
 import { useMemo, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
 import { Button } from '@/components/ui/button';
 import type { DataColumn } from '@/components/data-table/types';
@@ -26,6 +26,8 @@ const PARTY_COLS = new Set(['client', 'state', 'projectRef']);
 export function RegisterTable({ register, orderId, role, onChanged, factory = false }: { register: RegisterKey; orderId?: number; role: string; onChanged?: () => void; factory?: boolean }) {
   const canEdit = canEditRegister(role, register);
   const [adding, setAdding] = useState(false);
+  // DI edit (Puja 18-12-2026): the row being edited.
+  const [editing, setEditing] = useState<{ id: number; orderId: number } | null>(null);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<{ tone: 'red' | 'amber'; text: string } | null>(null);
 
@@ -97,6 +99,19 @@ export function RegisterTable({ register, orderId, role, onChanged, factory = fa
           <a className="text-xs font-semibold text-blue-700 hover:underline" href={`/api/qa/dossier?dispatch=${r.id}`} onClick={(e) => e.stopPropagation()}>
             Download PDF
           </a>
+        ),
+      });
+    }
+    if (register === 'di' && canEdit) {
+      cols.push({
+        key: '_edit',
+        label: '',
+        kind: 'text',
+        width: 50,
+        render: (r) => (
+          <button type="button" aria-label="Edit DI" title="Edit DI" className="rounded p-1 text-slate-400 hover:text-blue-700" onClick={(e) => { e.stopPropagation(); setEditing({ id: r.id, orderId: r.orderId }); }}>
+            <Pencil className="h-4 w-4" />
+          </button>
         ),
       });
     }
@@ -175,6 +190,18 @@ export function RegisterTable({ register, orderId, role, onChanged, factory = fa
           )
         }
       />
+      {editing && (
+        <RegisterForm
+          register={register}
+          orderId={editing.orderId}
+          editId={editing.id}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            changed();
+          }}
+        />
+      )}
       {adding && orderId && (
         <RegisterForm
           register={register}

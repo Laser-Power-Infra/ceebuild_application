@@ -5,7 +5,7 @@ import { ADMIN_ROLES } from '@/lib/auth/server';
 import { can, canViewRegister, registerEditCap, rolesWith } from '@/lib/auth/permissions';
 import { currentRole } from '@/lib/useCanEdit';
 import { isRegisterKey, listRegister, listRegisterFacet, registerOptions } from '@/modules/registers/server/query';
-import { addRegisterEntry, deleteRegisterEntry, updateSecurityStatus } from '@/modules/registers/server/mutations';
+import { addRegisterEntry, deleteRegisterEntry, getDi, updateDi, updateSecurityStatus } from '@/modules/registers/server/mutations';
 
 function keyOf(v: unknown) {
   if (!isRegisterKey(v)) throw new UserError('Unknown register.');
@@ -130,4 +130,16 @@ export async function linkLooseCopyAction(docId: unknown, register: unknown, ent
     if (!can(user.role, register === 'outside' ? 'production.edit' : registerEditCap(register))) throw new UserError('Your account cannot make this change.');
     return linkLooseCopy(toId(docId, 'copy'), register, toId(entryId, 'entry'), user);
   });
+}
+
+/** DI edit (Puja 18-12-2026): load one DI with its lines / save the edit (DI editors). */
+export async function getDiAction(id: unknown) {
+  return read(() => getDi(toId(id, 'DI')));
+}
+
+export async function updateDiAction(id: unknown, input: unknown) {
+  return write(
+    (user) => updateDi(toId(id, 'DI'), (input && typeof input === 'object' ? input : {}) as Record<string, unknown>, user),
+    { roles: rolesWith('di.edit') },
+  );
 }
