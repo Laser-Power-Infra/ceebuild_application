@@ -24,7 +24,7 @@ export interface DeliveryChallanData {
   pieces: number | null;
   wtKg: number | null;
   remarks: string | null;
-  lines: { item: string | null; markNo: string; partNo: string | null; section: string | null; lengthMm: number | null; pieces: number; unitWtKg: number | null; wtKg: number | null; clientQty?: number | null; clientUom?: string | null }[];
+  lines: { item: string | null; markNo: string; partNo: string | null; section: string | null; lengthMm: number | null; pieces: number; unitWtKg: number | null; wtKg: number | null; clientQty?: number | null; clientUom?: string | null; inspQty?: number | null; inspRef?: string | null }[];
 }
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -41,8 +41,8 @@ export function deliveryChallanHtml(d: DeliveryChallanData, opts: { autoPrint?: 
     .map(([item, ls]) => {
       const pcs = ls.reduce((t, l) => t + l.pieces, 0);
       const w = ls.reduce((t, l) => t + (l.wtKg ?? 0), 0);
-      return `<tr class="item"><td colspan="5"><b>Item: ${esc(item)}</b></td><td class="r"><b>${pcs}</b></td><td></td><td class="r"><b>${kg(Math.round(w * 1000) / 1000)}</b></td></tr>${ls
-        .map((l) => `<tr><td>${++n}</td><td>${esc(l.partNo ? `${l.partNo} · ${l.markNo}` : l.markNo)}</td><td>${esc(l.section ?? '')}</td><td class="r">${esc(l.lengthMm ?? '')}</td><td class="r">${l.clientQty != null ? `${kg(l.clientQty)} ${esc(l.clientUom ?? '')}` : ''}</td><td class="r">${l.pieces}</td><td class="r">${kg(l.unitWtKg)}</td><td class="r">${kg(l.wtKg)}</td></tr>`)
+      return `<tr class="item"><td colspan="6"><b>Item: ${esc(item)}</b></td><td class="r"><b>${pcs}</b></td><td></td><td class="r"><b>${kg(Math.round(w * 1000) / 1000)}</b></td></tr>${ls
+        .map((l) => `<tr><td>${++n}</td><td>${esc(l.partNo ? `${l.partNo} · ${l.markNo}` : l.markNo)}</td><td>${esc(l.section ?? '')}</td><td class="r">${esc(l.lengthMm ?? '')}</td><td class="r">${l.clientQty != null ? `${kg(l.clientQty)} ${esc(l.clientUom ?? '')}` : ''}</td><td class="r">${l.inspQty != null ? `${kg(l.inspQty)}` : ''}${l.inspRef ? `<br><span class="sub">${esc(l.inspRef)}</span>` : ''}</td><td class="r">${l.pieces}</td><td class="r">${kg(l.unitWtKg)}</td><td class="r">${kg(l.wtKg)}</td></tr>`)
         .join('')}`;
     })
     .join('');
@@ -63,9 +63,9 @@ td,th{border:1px solid #444;padding:4px 6px;text-align:left;vertical-align:top}t
 <tr><td>Vehicle no.: <b>${esc(d.vehicleNo ?? '')}</b>${d.lrNo ? ` · LR ${esc(d.lrNo)}` : ''}</td><td>Invoice: ${esc(d.invoiceNo ?? '–')} · E-way bill: ${esc(d.ewayBillNo ?? '–')}</td></tr>
 ${d.kantaNetKg !== null ? `<tr><td colspan="2">Weighbridge (kanta) net: <b>${kg(d.kantaNetKg)} kg</b>${d.kantaGroups?.length ? ` (${d.kantaGroups.map((g) => `${esc(g.label ?? 'group')}: ${kg(g.netKg)} kg${g.slipNo ? `, slip ${esc(g.slipNo)}` : ''}`).join('; ')})` : ''}</td></tr>` : ''}
 </table>
-<table style="margin-top:10px"><tr><th>#</th><th>Mark</th><th>Section</th><th class="r">Length mm</th><th class="r">Qty (DI unit)</th><th class="r">Pcs</th><th class="r">Unit wt kg</th><th class="r">Wt kg</th></tr>
-${body || `<tr><td colspan="8">No mark-wise lines – total only: ${esc(d.pieces ?? '')} pcs, ${kg(d.wtKg)} kg</td></tr>`}
-${d.lines.length ? `<tr><td colspan="5"><b>Total</b></td><td class="r"><b>${linePcs}</b></td><td></td><td class="r"><b>${kg(lineKg)}</b></td></tr>` : ''}
+<table style="margin-top:10px"><tr><th>#</th><th>Mark</th><th>Section</th><th class="r">Length mm</th><th class="r">Qty (DI unit)</th><th class="r">Qty inspected</th><th class="r">Pcs</th><th class="r">Unit wt kg</th><th class="r">Wt kg</th></tr>
+${body || `<tr><td colspan="9">No mark-wise lines – total only: ${esc(d.pieces ?? '')} pcs, ${kg(d.wtKg)} kg</td></tr>`}
+${d.lines.length ? `<tr><td colspan="6"><b>Total</b></td><td class="r"><b>${linePcs}</b></td><td></td><td class="r"><b>${kg(lineKg)}</b></td></tr>` : ''}
 </table>
 ${d.wtKg !== null && d.lines.length && Math.abs(d.wtKg - lineKg) > 0.5 ? `<p>Despatch weight entered: <b>${kg(d.wtKg)} kg</b> (marks above: ${kg(lineKg)} kg by standard weight).</p>` : ''}
 ${d.remarks ? `<p>Remarks: ${esc(d.remarks)}</p>` : ''}

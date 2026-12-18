@@ -758,6 +758,9 @@ model DispatchLine {
   // Qty in the client's DI / DA unit (KM, MTR, KG, NOS, SET) – Puja 18-12-2026.
   clientQty  Decimal? @map("client_qty") @db.Decimal(16, 3)
   clientUom  String?  @map("client_uom")
+  // Qty cleared in the client's inspection (DA / MICC) for the item, client unit + reference (Puja 18-12-2026).
+  inspQty    Decimal? @map("insp_qty") @db.Decimal(16, 3)
+  inspRef    String?  @map("insp_ref")
 
   @@index([dispatchId])
   @@map("dispatch_lines")

@@ -128,6 +128,6 @@ export async function deliveryChallanData(dispatchId: number) {
     pieces: d.pieces,
     wtKg: n(d.wtKg),
     remarks: d.remarks,
-    lines: d.lines.map((l) => ({ item: l.item, markNo: l.markNo, partNo: l.partNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: n(l.unitWtKg), wtKg: n(l.wtKg), clientQty: n(l.clientQty), clientUom: l.clientUom })),
+    lines: d.lines.map((l) => ({ item: l.item, markNo: l.markNo, partNo: l.partNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: n(l.unitWtKg), wtKg: n(l.wtKg), clientQty: n(l.clientQty), clientUom: l.clientUom, inspQty: n(l.inspQty), inspRef: l.inspRef })),
   };
 }
