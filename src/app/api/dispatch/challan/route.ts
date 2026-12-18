@@ -1,0 +1,22 @@
+import { NextResponse } from 'next/server';
+import { requireUser } from '@/lib/auth/server';
+import { rolesWith } from '@/lib/auth/permissions';
+import { deliveryChallanData } from '@/modules/dispatch/server/dispatchLines';
+import { deliveryChallanHtml } from '@/lib/dispatch/challanHtml';
+
+export const dynamic = 'force-dynamic';
+
+// Delivery challan of a dispatch (Puja 18-12-2026): /api/dispatch/challan?id=<dispatch id>[&print=1]. Opens as a print page.
+export async function GET(req: Request) {
+  const auth = await requireUser(rolesWith('registers.view'));
+  if (auth.error) return auth.error;
+  const sp = new URL(req.url).searchParams;
+  const id = Number(sp.get('id'));
+  if (!Number.isSafeInteger(id) || id <= 0) return NextResponse.json({ error: 'Dispatch id missing.' }, { status: 400 });
+  try {
+    const html = deliveryChallanHtml(await deliveryChallanData(id), { autoPrint: sp.get('print') === '1' });
+    return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' } });
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 400 });
+  }
+}

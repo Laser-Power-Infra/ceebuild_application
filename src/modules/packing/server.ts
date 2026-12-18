@@ -110,7 +110,11 @@ export async function createPackingList(input: Record<string, unknown>, user: Au
     if (!d) throw new UserError('Dispatch not found.');
     orderId = d.orderId;
     link = { dispatchId: d.id, ...(d.diId ? { diId: d.diId } : {}) };
-    src = await inspectedMarks(orderId);
+    // Mark-wise dispatch (Puja 18-12-2026): the list is exactly the marks loaded on this truck.
+    const dl = await prisma.dispatchLine.findMany({ where: { dispatchId: d.id }, orderBy: { id: 'asc' } });
+    src = dl.length
+      ? dl.map((l) => ({ markNo: l.markNo, drawingNo: null, section: l.section, lengthMm: l.lengthMm, unitWtKg: num(l.unitWtKg), pieces: l.pieces }))
+      : await inspectedMarks(orderId);
   }
   // DI / dispatch lists: the inspected marks in packing / dispatch priority (P1 first, backlog 3.9); a call's list keeps the call's order.
   if (source !== 'CALL') {

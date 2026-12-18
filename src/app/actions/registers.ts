@@ -60,6 +60,11 @@ export async function addRegisterEntryAction(register: unknown, orderId: unknown
         const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
         await linkMovement(i.moveKey, key === 'dispatch' ? 'DISPATCH' : 'GALV_CHALLAN', [r.id], user).catch(() => 0);
       }
+      // Mark-wise dispatch (Puja 18-12-2026): the packing list of the truck is made from its mark lines (no second entry).
+      if (key === 'dispatch' && r.id && Array.isArray(i.lines) && i.lines.some((l) => l && typeof l === 'object' && String((l as { markNo?: unknown }).markNo ?? '').trim())) {
+        const { createPackingList } = await import('@/modules/packing/server');
+        await createPackingList({ source: 'DISPATCH', sourceId: r.id }, user).catch((e: Error) => console.error('[dispatch packing]', e.message));
+      }
       return r;
     },
     { roles: [...new Set([...rolesWith('stage.edit'), ...rolesWith('billing.edit')])] }, // + Accounts for invoice / collection / PBG-LC

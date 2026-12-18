@@ -704,6 +704,8 @@ model Dispatch {
   ewayBillNo    String?              @map("eway_bill_no")
   lrNo          String?              @map("lr_no")
   vehicleNo     String?              @map("vehicle_no")
+  // Delivery challan no. made by the app on save (DC/<FY>/<nnnn>, Puja 18-12-2026).
+  challanNo     String?              @map("challan_no")
   dispatchDate  DateTime             @map("dispatch_date") @db.Date
   pieces        Int?
   wtKg          Decimal?             @map("wt_kg") @db.Decimal(14, 3)
@@ -714,10 +716,29 @@ model Dispatch {
   updatedAt     DateTime             @updatedAt @map("updated_at")
 
   invoices Invoice[]
+  lines    DispatchLine[]
 
   @@index([orderId])
   @@index([diId])
   @@map("dispatches")
+}
+
+// Mark-wise lines of a dispatch (Puja 18-12-2026): item -> mark -> pieces loaded on this truck.
+model DispatchLine {
+  id         Int      @id @default(autoincrement())
+  dispatchId Int      @map("dispatch_id")
+  dispatch   Dispatch @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  item       String?
+  markNo     String   @map("mark_no")
+  partNo     String?  @map("part_no")
+  section    String?
+  lengthMm   Int?     @map("length_mm")
+  pieces     Int
+  unitWtKg   Decimal? @map("unit_wt_kg") @db.Decimal(14, 3)
+  wtKg       Decimal? @map("wt_kg") @db.Decimal(16, 3)
+
+  @@index([dispatchId])
+  @@map("dispatch_lines")
 }
 
 // ---------------------------------------------------------------------------

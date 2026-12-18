@@ -37,10 +37,10 @@ test('Production: full access to the shop-floor records', () => {
   for (const cap of full) assert.ok(rolesWith(cap).includes('Production'), cap);
 });
 
-test('Production: view only (no edits) on orders, drawings, sections, indent, DI / dispatch, settings, control tower', () => {
+test('Production: view only (no edits) on orders, drawings, sections, indent, DI, settings, control tower', () => {
   const views: Capability[] = ['orders.view', 'bom.view', 'drawings.view', 'sections.view', 'indent.view', 'registers.view', 'settings.view', 'overview.view', 'machines.view'];
   for (const cap of views) assert.ok(can('Production', cap), cap);
-  const edits: Capability[] = ['orders.edit', 'bom.edit', 'drawings.edit', 'sections.edit', 'indent.edit', 'di.edit', 'dispatch.edit', 'settings.edit', 'machines.edit', 'po.edit'];
+  const edits: Capability[] = ['orders.edit', 'bom.edit', 'drawings.edit', 'sections.edit', 'indent.edit', 'di.edit', 'settings.edit', 'machines.edit', 'po.edit'];
   for (const cap of edits) assert.ok(!can('Production', cap), cap);
 });
 
@@ -94,9 +94,10 @@ test('existing roles keep their access', () => {
   assert.ok(!(rolesWith('orders.view') as string[]).includes('Guest'));
 });
 
-test('registers: Production edits stage / galvanising / inspection, views DI / dispatch, no billing', () => {
-  for (const k of ['stage', 'galv', 'inspection']) assert.ok(canEditRegister('Production', k), k);
-  for (const k of ['di', 'dispatch']) {
+test('registers: Production edits stage / galvanising / inspection / dispatch (mark-wise loading, Puja 18-12-2026), views DI, no billing', () => {
+  for (const k of ['stage', 'galv', 'inspection', 'dispatch']) assert.ok(canEditRegister('Production', k), k);
+  assert.ok(canEditRegister('User', 'dispatch'));
+  for (const k of ['di']) {
     assert.ok(canViewRegister('Production', k), k);
     assert.ok(!canEditRegister('Production', k), k);
     assert.ok(canEditRegister('User', k), k);

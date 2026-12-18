@@ -34,12 +34,13 @@ export default async function Page() {
       <PageHead eyebrow="Dispatch & billing" title={tr(lang, 'Dispatch instructions, challans and invoices', 'DI, चालान और बिल')} action={<Primary href="/execution" icon="dispatch">Make dispatch</Primary>} />
       <Card id="disp-table" title="Dispatches" right={missingEway ? <Chip s="red">{missingEway} without e-way bill</Chip> : <Chip s="green">E-way bills present</Chip>}>
         <Tbl
-          head={['Date', 'Order', 'DI', 'Vehicle · LR', 'Wt', 'Invoice', 'E-way bill', 'Collection']}
+          head={['Date', 'Challan', 'Order', 'DI', 'Vehicle · LR', 'Wt', 'Invoice', 'E-way bill', 'Collection']}
           rows={dispatches.map((d) => {
             const inv = invBy.get(s(d.invoiceNo));
             const c = collState(inv);
             return [
               shortDate(s(d.dispatchDate)),
+              <a key="ch" className="mono" href={`/api/dispatch/challan?id=${d.id}`} target="_blank" rel="noopener">{s(d.challanNo) ?? 'Make challan'}</a>,
               <span key="o"><Lnk href={`/orders/${d.orderId}?tab=dispatch`}>{s(d.poNumber) ?? `#${d.orderId}`}</Lnk> <BomChip orderId={d.orderId} /></span>,
               s(d.diNo) ?? '–',
               <span key="v" className="small">{[s(d.vehicleNo), s(d.lrNo)].filter(Boolean).join(' · ') || '–'}</span>,

@@ -15,6 +15,8 @@ import { SupplyHoldTable } from '@/modules/assembly/ui/SupplyHoldNote';
 import { KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
 import type { KantaStage } from '@/lib/factory/kantaSlip';
 import type { MovementView } from '@/modules/factory/server/kantaSlips';
+import type { MarkBalance } from '@/lib/dispatch/markLines';
+import { DispatchMarkLines, type DispatchLineRow } from './DispatchMarkLines';
 import { COLLECTION_MODES, REGISTER_LABELS, SECURITY_KINDS, SECURITY_STATUSES, STAGE_NAMES, type RegisterKey } from '../columns';
 
 type Opts = {
@@ -23,6 +25,7 @@ type Opts = {
   dispatches: { id: number; label: string; wtKg: number | null }[];
   invoices: { id: number; invoiceNo: string; outstanding: number }[];
   supplyHold?: HoldSummary | null;
+  markBal?: MarkBalance[];
 };
 
 const DEFAULTS: Partial<Record<RegisterKey, Record<string, string>>> = {
@@ -48,6 +51,8 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
   const [v, setV] = useState<Record<string, string>>({ date: today(), ...DEFAULTS[register] });
   const [lines, setLines] = useState<{ markNo: string; pieces: string }[]>([{ markNo: '', pieces: '' }]);
   const [opts, setOpts] = useState<Opts>({ marks: [], dis: [], dispatches: [], invoices: [] });
+  // Mark-wise dispatch (Puja 18-12-2026): item -> mark -> pieces on this truck.
+  const [dLines, setDLines] = useState<DispatchLineRow[]>([{ item: '', markNo: '', pieces: '' }]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   // Copies attached in this form (OCR proposal) – linked to the entry once it is saved.
@@ -92,8 +97,15 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
     e.preventDefault();
     setSaving(true);
     setError('');
-    const payload = register === 'galv' ? { ...v, lines, moveKey } : register === 'dispatch' ? { ...v, moveKey } : v;
+    const payload = register === 'galv' ? { ...v, lines, moveKey } : register === 'dispatch' ? { ...v, moveKey, lines: dLines.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) } : v;
+    // Delivery challan opens right after a dispatch is saved (window opened now so the browser does not block it).
+    const challanWin = register === 'dispatch' ? window.open('', '_blank') : null;
     const r = await addRegisterEntryAction(register, orderId, payload);
+    if (challanWin) {
+      const id = r.success ? r.data.id : 0;
+      if (id) challanWin.location.href = `/api/dispatch/challan?id=${id}&print=1`;
+      else challanWin.close();
+    }
     if (r.success && r.data.id && copyRegister && (docIds.length || secLines.length)) {
       const l = await linkCopiesAction(copyRegister, r.data.id, docIds, secLines);
       if (!l.success) {
@@ -174,8 +186,11 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
               <Field id="f-ewayBillNo" label="E-way bill no">{input('ewayBillNo', { maxLength: 50 })}</Field>
               <Field id="f-lrNo" label="LR no">{input('lrNo', { maxLength: 100 })}</Field>
               <Field id="f-vehicleNo" label="Vehicle no">{input('vehicleNo', { maxLength: 50 })}</Field>
-              <Field id="f-pieces" label="Pieces">{input('pieces', { inputMode: 'numeric' })}</Field>
-              <Field id="f-wtKg" label="Wt (kg)">{input('wtKg', { inputMode: 'decimal' })}</Field>
+              <Field id="f-pieces" label="Pieces (blank = total of marks)">{input('pieces', { inputMode: 'numeric' })}</Field>
+              <Field id="f-wtKg" label="Wt (kg; blank = kanta / marks)">{input('wtKg', { inputMode: 'decimal' })}</Field>
+              <div className="col-span-full">
+                <DispatchMarkLines marks={opts.markBal ?? []} rows={dLines} onChange={setDLines} />
+              </div>
             </>
           )}
           {register === 'stage' && (

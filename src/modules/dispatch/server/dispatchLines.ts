@@ -1,0 +1,122 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import { itemOfMark } from '@/lib/planning/indentView';
+import { fyOf, markItem, planDispatchLines, type MarkBalance, type DispatchLineIn } from '@/lib/dispatch/markLines';
+
+// Mark-wise dispatch (Puja 18-12-2026, UPCL): item -> mark -> pieces on this truck, balance per mark,
+// and a delivery challan no. made by the app on save.
+
+type Db = Prisma.TransactionClient | typeof prisma;
+const sql = Prisma.sql;
+
+/** Per mark of the order's latest BOM: item, BOM qty, accepted in inspection, dispatched so far, ready to load. */
+export async function markBalances(orderId: number, db: Db = prisma): Promise<MarkBalance[]> {
+  const latest = await db.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  if (!latest) return [];
+  const bom = await db.$queryRaw<{ mark: string; partNo: string | null; prefix: string | null; descr: string | null; section: string | null; lengthMm: number | null; unitWtKg: number | null; qty: number; hold: boolean }[]>(sql`
+    SELECT max(btrim(mark_no)) AS mark, max(nullif(btrim(part_no), '')) AS "partNo", max(nullif(btrim(assembly_prefix), '')) AS prefix,
+      max(nullif(btrim(description), '')) AS descr, max(section) AS section, max(length_mm) AS "lengthMm",
+      max(unit_wt_kg)::float AS "unitWtKg", coalesce(sum(total_qty), 0)::float AS qty, bool_and(supply_hold) AS hold
+    FROM bom_pieces WHERE upload_id = ${latest.id} AND btrim(coalesce(mark_no, '')) <> '' AND NOT scope_removed AND NOT client_supply
+    GROUP BY upper(btrim(mark_no)) ORDER BY 1 LIMIT 3000`);
+  const [accepted, sent] = await Promise.all([
+    db.$queryRaw<{ k: string; n: number }[]>(sql`SELECT upper(btrim(l.mark_no)) AS k, coalesce(sum(l.accepted_qty), 0)::int AS n
+      FROM inspection_call_lines l JOIN inspection_calls c ON c.id = l.call_id
+      WHERE c.order_id = ${orderId} AND c.status IN ('ACCEPTED', 'REWORK', 'MICC_RECEIVED') GROUP BY 1`).catch(() => []),
+    db.$queryRaw<{ k: string; n: number }[]>(sql`SELECT upper(btrim(l.mark_no)) AS k, coalesce(sum(l.pieces), 0)::int AS n
+      FROM dispatch_lines l JOIN dispatches d ON d.id = l.dispatch_id WHERE d.order_id = ${orderId} GROUP BY 1`).catch(() => []),
+  ]);
+  const acc = new Map(accepted.map((r) => [r.k, Number(r.n)]));
+  const dis = new Map(sent.map((r) => [r.k, Number(r.n)]));
+  return bom.map((b) => {
+    const k = b.mark.toUpperCase();
+    const bomQty = Math.round(b.qty);
+    const dispatched = dis.get(k) ?? 0;
+    const acceptedQty = acc.has(k) ? acc.get(k)! : null;
+    return {
+      item: markItem({ mark: b.mark, prefix: b.prefix, description: b.descr, itemOfMark }),
+      markNo: b.mark,
+      partNo: b.partNo,
+      section: b.section,
+      lengthMm: b.lengthMm,
+      unitWtKg: b.unitWtKg,
+      bomQty,
+      accepted: acceptedQty,
+      dispatched,
+      balance: Math.max(0, bomQty - dispatched),
+      ready: acceptedQty === null ? null : Math.max(0, acceptedQty - dispatched),
+      hold: b.hold,
+    };
+  });
+}
+
+/** Next delivery challan no. of the financial year of the date: DC/2026-27/0001. */
+export async function nextChallanNo(tx: Db, date: Date): Promise<string> {
+  const fy = fyOf(date);
+  const prefix = `DC/${fy}/`;
+  const rows = await tx.$queryRaw<{ n: number | null }[]>(sql`SELECT max(substring(challan_no FROM ${prefix.length + 1})::int) AS n
+    FROM dispatches WHERE challan_no LIKE ${`${prefix}%`} AND substring(challan_no FROM ${prefix.length + 1}) ~ '^[0-9]+$'`);
+  return `${prefix}${String((rows[0]?.n ?? 0) + 1).padStart(4, '0')}`;
+}
+
+/** Validates the typed lines against the order's marks and saves them on the dispatch. Returns totals + warnings. */
+export async function saveDispatchLines(tx: Prisma.TransactionClient, orderId: number, dispatchId: number, raw: unknown) {
+  const input = (Array.isArray(raw) ? raw : []) as DispatchLineIn[];
+  if (!input.length) return { pieces: 0, kg: 0, warnings: [] as string[], count: 0 };
+  const plan = planDispatchLines(input, await markBalances(orderId, tx));
+  if (plan.error) throw new UserError(plan.error);
+  if (plan.lines.length) {
+    await tx.dispatchLine.createMany({
+      data: plan.lines.map((l) => ({ dispatchId, item: l.item, markNo: l.markNo, partNo: l.partNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: l.unitWtKg, wtKg: l.wtKg })),
+    });
+  }
+  return { pieces: plan.pieces, kg: plan.kg, warnings: plan.warnings, count: plan.lines.length };
+}
+
+/** Delivery challan data of a saved dispatch (challan no. made now for an older dispatch without one). */
+export async function deliveryChallanData(dispatchId: number) {
+  const d = await prisma.dispatch.findUnique({
+    where: { id: dispatchId },
+    include: { lines: { orderBy: { id: 'asc' } }, di: { select: { diNo: true } }, order: { select: { poNumber: true, poDate: true, client: true, customerGstin: true, deliveryAddress: true, project: true, state: true } } },
+  });
+  if (!d) throw new UserError('Dispatch not found.');
+  let challanNo = d.challanNo;
+  if (!challanNo) {
+    challanNo = await prisma.$transaction(async (tx) => {
+      const no = await nextChallanNo(tx, d.dispatchDate);
+      await tx.dispatch.update({ where: { id: d.id }, data: { challanNo: no } });
+      return no;
+    });
+  }
+  const { movementsOf } = await import('@/modules/factory/server/kantaSlips');
+  const moves = await movementsOf('DISPATCH', [d.id]).catch(() => new Map());
+  const nets = ((moves.get(d.id) ?? []) as { net: { netKg: number | null } }[]).map((m) => m.net.netKg).filter((x): x is number => x !== null);
+  const { COMPANY, COMPANY_ADDRESS, COMPANY_EMAIL } = await import('@/lib/inspection/callLetter');
+  const n = (v: Prisma.Decimal | null) => (v === null ? null : v.toNumber());
+  const dmy = (x: Date) => x.toISOString().slice(0, 10).split('-').reverse().join('-');
+  return {
+    company: COMPANY,
+    companyAddress: COMPANY_ADDRESS,
+    companyEmail: COMPANY_EMAIL,
+    challanNo,
+    date: dmy(d.dispatchDate),
+    buyer: d.order.client,
+    buyerGstin: d.order.customerGstin,
+    poNumber: d.order.poNumber,
+    poDate: d.order.poDate ? dmy(d.order.poDate) : null,
+    project: [d.order.state, d.order.project].filter(Boolean).join(' – ') || null,
+    deliveryAddress: d.order.deliveryAddress,
+    diNo: d.di?.diNo ?? null,
+    vehicleNo: d.vehicleNo,
+    lrNo: d.lrNo,
+    invoiceNo: d.invoiceNo,
+    ewayBillNo: d.ewayBillNo,
+    kantaNetKg: nets.length ? nets.reduce((t, x) => t + x, 0) : null,
+    pieces: d.pieces,
+    wtKg: n(d.wtKg),
+    remarks: d.remarks,
+    lines: d.lines.map((l) => ({ item: l.item, markNo: l.markNo, partNo: l.partNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: n(l.unitWtKg), wtKg: n(l.wtKg) })),
+  };
+}

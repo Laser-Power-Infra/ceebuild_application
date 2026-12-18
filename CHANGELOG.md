@@ -4174,3 +4174,11 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 ## 2026-12-13 – Order Rebuild screen
 - New page Orders › Order Rebuild (`/orders/rebuild`, `src/modules/orders/server/rebuild.ts`): per live order the gaps (no approved drawing, BOM lines without qty / length, no AD, no part drawing, no indent, card lines cutting-only / on hold) and buttons Re-BOM (AI read, cached) · AD drawing · Part drawing · Indent (DRAFT) · Job card (stages from drawing details, no AI) · Run all. Existing services only; every run in edit_logs (ORDER_REBUILD).
 - Test: open /orders/rebuild, pick Lanarsy, run each button, check the result lines.
+
+## 18-12-2026 – Mark-wise dispatch + delivery challan (Puja, UPCL)
+- Dispatch entry (order → Dispatch & billing → Dispatch → + Add entry): new "Marks loaded on this truck" block – choose item, then the mark under it, then pieces. Each mark shows BOM / accepted / dispatched / balance; more than the balance is refused, more than accepted is a warning. "+ Add all ready marks of an item" fills a whole item. Blank pieces / wt = totals of the marks.
+- New table `dispatch_lines` and `dispatches.challan_no` (migration 20261225100000_dispatch_lines_challan, applied on start-up).
+- Delivery challan DC/<FY>/<nnnn> made on save and opened for print (`/api/dispatch/challan?id=`); item-wise marks, kanta net, no amounts. Challan column + link on Dispatch & billing; Challan no + Marks × pcs columns in the dispatch register.
+- Packing list of the dispatch is made automatically from its mark lines.
+- Factory (Production) login can now make dispatch entries (`dispatch.edit` = shop floor).
+- Test: tests/dispatchMarkLines.test.ts; permissions test updated.

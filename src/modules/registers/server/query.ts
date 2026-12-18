@@ -178,11 +178,13 @@ const DEFS: Record<RegisterKey, RegisterDef> = {
     order: sql`r.dispatch_date DESC, r.id DESC`,
     fields: {
       dispatchDate: date('r.dispatch_date'),
+      challanNo: txt(sql`r.challan_no`),
       diNo: txt(sql`di.di_no`),
       invoiceNo: txt(sql`r.invoice_no`),
       ewayBillNo: txt(sql`r.eway_bill_no`),
       lrNo: txt(sql`r.lr_no`),
       vehicleNo: txt(sql`r.vehicle_no`),
+      marks: txt(sql`(SELECT string_agg(l.mark_no || ' × ' || l.pieces, ', ' ORDER BY l.id) FROM dispatch_lines l WHERE l.dispatch_id = r.id)`),
       pieces: numf(sql`r.pieces`),
       wtKg: numf(sql`r.wt_kg`),
       remarks: txt(sql`r.remarks`),
@@ -227,7 +229,7 @@ export async function registerOptions(orderId: number) {
       : Promise.resolve([]),
     prisma.dispatchInstruction.findMany({ where: { orderId }, orderBy: { diDate: 'desc' }, select: { id: true, diNo: true } }),
     prisma.$queryRaw<{ id: number; label: string; wtKg: number | null }[]>(sql`SELECT d.id,
-        to_char(d.dispatch_date, 'YYYY-MM-DD') || coalesce(' · ' || d.vehicle_no, '') || coalesce(' · inv ' || d.invoice_no, '') AS label,
+        to_char(d.dispatch_date, 'YYYY-MM-DD') || coalesce(' · ' || d.challan_no, '') || coalesce(' · ' || d.vehicle_no, '') || coalesce(' · inv ' || d.invoice_no, '') AS label,
         d.wt_kg::float AS "wtKg"
       FROM dispatches d WHERE d.order_id = ${orderId} ORDER BY d.dispatch_date DESC, d.id DESC LIMIT 500`),
     prisma.$queryRaw<{ id: number; invoiceNo: string; outstanding: number }[]>(sql`SELECT r.id, r.invoice_no AS "invoiceNo",
@@ -236,5 +238,8 @@ export async function registerOptions(orderId: number) {
   ]);
   // Supply hold (DISCLAIMER lines, until the client confirms in writing): shown on the dispatch form.
   const hold = await supplyHoldFor(orderId);
-  return { marks, dis, dispatches, invoices, supplyHold: hold.lines ? hold : null };
+  // Mark-wise dispatch (Puja 18-12-2026): item -> mark with BOM / accepted / dispatched / balance.
+  const { markBalances } = await import('@/modules/dispatch/server/dispatchLines');
+  const markBal = await markBalances(orderId).catch(() => []);
+  return { marks, dis, dispatches, invoices, supplyHold: hold.lines ? hold : null, markBal };
 }

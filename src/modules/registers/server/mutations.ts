@@ -14,6 +14,7 @@ import { requireVendor } from '@/modules/vendor/server/master';
 import { assertGalvaniserAllowed } from '@/modules/vendor/server/galvOptions';
 import { COLLECTION_MODES, SECURITY_KINDS, SECURITY_STATUSES, type RegisterKey } from '../columns';
 import { dupMessage, normNo, normSql } from '@/lib/dedupe';
+import { nextChallanNo, saveDispatchLines } from '@/modules/dispatch/server/dispatchLines';
 
 type Input = Record<string, unknown>;
 type Tx = Prisma.TransactionClient;
@@ -177,13 +178,16 @@ async function addDispatch(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   const held = await supplyHoldFor(orderId, tx);
   if (held.lines) {
     const before = await tx.dispatch.aggregate({ where: { orderId }, _sum: { pieces: true } });
-    const err = checkDispatchPieces({ held, dispatchedBefore: before._sum.pieces ?? 0, pieces: optInt(i.pieces, 'Pieces') });
+    const linePcs = (Array.isArray(i.lines) ? i.lines : []).reduce((t: number, l: { pieces?: unknown }) => t + (Number(l?.pieces) > 0 ? Math.floor(Number(l.pieces)) : 0), 0);
+    const err = checkDispatchPieces({ held, dispatchedBefore: before._sum.pieces ?? 0, pieces: optInt(i.pieces, 'Pieces') ?? (linePcs || null) });
     if (err) throw new UserError(err);
   }
   // One dispatch per invoice no. / e-way bill no. (across orders).
   if (str(i.invoiceNo, 100)) await refuseDup(tx, sql`SELECT id FROM dispatches WHERE ${N('invoice_no')} = ${normNo(String(i.invoiceNo))}`, `Dispatch with invoice ${String(i.invoiceNo)}`);
   if (str(i.ewayBillNo, 50)) await refuseDup(tx, sql`SELECT id FROM dispatches WHERE ${N('eway_bill_no')} = ${normNo(String(i.ewayBillNo))}`, `Dispatch with e-way bill ${String(i.ewayBillNo)}`);
-  return tx.dispatch.create({
+  // Mark-wise lines + delivery challan no. (Puja 18-12-2026): blank pieces / wt = the lines' totals.
+  const dispatchDate = reqDate(i.date, 'Date');
+  const d = await tx.dispatch.create({
     data: {
       orderId,
       diId,
@@ -191,13 +195,19 @@ async function addDispatch(tx: Tx, orderId: number, i: Input, user: AuthUser) {
       ewayBillNo: str(i.ewayBillNo, 50),
       lrNo: str(i.lrNo, 100),
       vehicleNo: str(i.vehicleNo, 50),
-      dispatchDate: reqDate(i.date, 'Date'),
+      challanNo: await nextChallanNo(tx, dispatchDate),
+      dispatchDate,
       pieces: optInt(i.pieces, 'Pieces'),
       wtKg: optNum(i.wtKg, 'Wt'),
       remarks: str(i.remarks, 1000),
       ...created(user),
     },
   });
+  const ln = await saveDispatchLines(tx, orderId, d.id, i.lines);
+  if (ln.count && (d.pieces === null || d.wtKg === null)) {
+    await tx.dispatch.update({ where: { id: d.id }, data: { ...(d.pieces === null ? { pieces: ln.pieces } : {}), ...(d.wtKg === null && ln.kg > 0 ? { wtKg: ln.kg } : {}) } });
+  }
+  return Object.assign(d, { lineWarnings: ln.warnings });
 }
 
 const optDate = (v: unknown, label: string) => (v === null || v === undefined || String(v).trim() === '' ? null : reqDate(v, label));
@@ -416,7 +426,12 @@ export async function addRegisterEntry(key: RegisterKey, orderId: number, input:
   });
   // Zinc issued -> lots (Puja 09-12-2026): a new OUT lot takes the galvaniser's advance zinc (re-map, never fails the save).
   if (key === 'galv') await import('./galvLots').then((m) => m.remapZincForChallan(row.id, user.name)).catch(() => undefined);
-  return { id: row.id, warning: key === 'dispatch' ? await dispatchWarning(orderId) : null };
+  if (key === 'dispatch') {
+    const lw = (row as { lineWarnings?: string[] }).lineWarnings ?? [];
+    const w = [await dispatchWarning(orderId), lw.length ? `Check: ${lw.join('; ')}.` : null].filter(Boolean).join(' ');
+    return { id: row.id, warning: w || null, challanNo: (row as { challanNo?: string | null }).challanNo ?? null };
+  }
+  return { id: row.id, warning: null };
 }
 
 /** Dispatched weight above the inspected weight is allowed but worth a warning. */

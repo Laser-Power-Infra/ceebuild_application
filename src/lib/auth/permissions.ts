@@ -109,7 +109,7 @@ export const CAPABILITIES = {
   'drawings.approve': ['Admin', 'User', 'Execution', 'Production'] as readonly AppRole[],
   'drawingBom.edit': EDITORS, // upload drawing / GTP, AI capture, enter dimensions, BOM draft, release
   'di.edit': EDITORS,
-  'dispatch.edit': EDITORS,
+  'dispatch.edit': SHOP_FLOOR, // Puja 18-12-2026: the factory enters loading / dispatch mark-wise (invoice / e-way stay optional)
   'dockets.edit': EDITORS,
   'costing.edit': COSTING_EDITORS,
   'billing.edit': ACCOUNTS_EDITORS, // invoices, collections, PBG / LC (Accounts role too)

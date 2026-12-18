@@ -75,11 +75,13 @@ const COLS: Record<RegisterKey, DataColumn<RegisterRow>[]> = {
   ],
   dispatch: [
     { key: 'dispatchDate', label: 'Date', kind: 'date', sortable: true, width: 120 },
+    { key: 'challanNo', label: 'Challan no', kind: 'text', sortable: true, width: 140 },
     { key: 'diNo', label: 'Against DI', kind: 'text', sortable: true, filter: true, width: 130 },
     { key: 'invoiceNo', label: 'Invoice no', kind: 'text', sortable: true, width: 130 },
     { key: 'ewayBillNo', label: 'E-way bill', kind: 'text', sortable: true, width: 130 },
     { key: 'lrNo', label: 'LR no', kind: 'text', sortable: true, width: 120 },
     { key: 'vehicleNo', label: 'Vehicle', kind: 'text', sortable: true, filter: true, width: 120 },
+    { key: 'marks', label: 'Marks × pcs', kind: 'text', width: 260 },
     { key: 'pieces', label: 'Pieces', kind: 'number', sortable: true, align: 'right', width: 90 },
     { key: 'wtKg', label: 'Wt (kg)', kind: 'number', sortable: true, align: 'right', width: 110 },
     { key: 'remarks', label: 'Remarks', kind: 'text', width: 220 },
