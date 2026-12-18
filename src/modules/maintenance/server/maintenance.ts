@@ -55,6 +55,7 @@ import { PER_MARK_INPUT_HELP, PER_MARK_LABEL, runPerMarkDrawings } from './jobPe
 import { ASSEMBLY_ANNEX_INPUT_HELP, ASSEMBLY_ANNEX_LABEL, runAssemblyAnnex1012 } from './jobAssemblyAnnex1012';
 import { MAP_UNMAPPED_INPUT_HELP, MAP_UNMAPPED_LABEL, runMapUnmapped1012 } from './jobMapUnmapped1012';
 import { HOLES_CAPTURE_INPUT_HELP, HOLES_CAPTURE_LABEL, runHolesCapture1012 } from './jobHolesCapture1012';
+import { LANARSY_L50_INPUT_HELP, LANARSY_L50_LABEL, runLanarsyL50Holes1812 } from './jobLanarsyL50Holes1812';
 import { WELD_ROUTE_INPUT_HELP, WELD_ROUTE_LABEL, runWeldRoute1012, undoWeldRoute } from './jobWeldRoute1012';
 import { PD_FEATURES_INPUT_HELP, PD_FEATURES_LABEL, runPdFeatures1312, undoPdFeatures } from './jobPdFeatures1312';
 import { MARKING_ROUTE_INPUT_HELP, MARKING_ROUTE_LABEL, runMarkingRoute1512, undoMarkingRoute } from './jobMarkingRoute1512';
@@ -206,6 +207,16 @@ export const JOBS = {
     input: HOLES_CAPTURE_INPUT_HELP,
     // drawing_files: captured features on the client files (meta) + superseded per-mark sheets come back;
     // drawing_features: library-row features of the run; drawing_validations / part_validations / admin_tasks as rule 216.
+    backup: ['drawing_files', 'drawing_features', 'drawing_validations', 'part_validations', 'admin_tasks'],
+  },
+  // Puja 18-12-2026: Lanarsy L50x50x6 part drawings re-made with the holes / slots / end cuts of the SBPDCL approved
+  // drawings (checked by hand) – same tables as HOLES_CAPTURE_1012, same Undo.
+  LANARSY_L50_HOLES_1812: {
+    label: LANARSY_L50_LABEL,
+    files: [] as string[],
+    run: runLanarsyL50Holes1812,
+    tag: 'lanarsy-l50-holes',
+    input: LANARSY_L50_INPUT_HELP,
     backup: ['drawing_files', 'drawing_features', 'drawing_validations', 'part_validations', 'admin_tasks'],
   },
   // Rule 221 (Puja 10-12-2026 "Welding stage data – why not showing?"): welded marks by rules -> WELDING on their route.
@@ -831,7 +842,7 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // the client files' meta.sheetFeatures back from the copy), the re-made sheets and their validations go, the
       // sheets they superseded are current again, the run's task goes or the task text it extended comes back. The AI
       // readings stay cached (drawing_ai_extracts) and the PDFs stay in S3 (unlinked).
-      if (r.job === 'HOLES_CAPTURE_1012') {
+      if (r.job === 'HOLES_CAPTURE_1012' || r.job === 'LANARSY_L50_HOLES_1812') {
         const fe = await c.query('DELETE FROM drawing_features WHERE strpos(created_by_name, $1) = 1', [r.run_user]);
         const bdf = bk('drawing_files');
         const mids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'drawing_files' AND field_name = 'meta.sheetFeatures' AND user_name = $1`, [r.run_user])).rows.map((x) => x.id);

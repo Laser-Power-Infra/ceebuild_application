@@ -60,7 +60,7 @@ const any = (c: Cap | null | undefined) => !!c && (!!c.holes?.length || !!c.bend
  * One order. apply = false: the plan only. `pending` = features read but not stored (dry run of the capture), per
  * order id → mark. `task` = false: the caller notes Satya's task (automatic path).
  */
-export async function holesRemakeForOrder(orderId: number, user: HolesUser, opts: { apply: boolean; marks?: string[]; task?: boolean; current?: Map<string, CurrentDrawing>; pending?: Map<number, Map<string, FabFeature[]>> } = { apply: false }): Promise<HolesOrderResult> {
+export async function holesRemakeForOrder(orderId: number, user: HolesUser, opts: { apply: boolean; marks?: string[]; task?: boolean; current?: Map<string, CurrentDrawing>; pending?: Map<number, Map<string, FabFeature[]>>; replace?: boolean; from?: string } = { apply: false }): Promise<HolesOrderResult> {
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true } });
   const res: HolesOrderResult = { orderId, po: order?.poNumber ?? `#${orderId}`, docket: order?.docketNo ?? null, checked: 0, remake: [], made: [], keep: 0, skip: 0, rows: [], task: null, errors: [], note: null };
   if (!order) {
@@ -129,7 +129,18 @@ export async function holesRemakeForOrder(orderId: number, user: HolesUser, opts
     const v = vals.find((x) => marks.includes(norm(x.markNo)) && x.drawingRef === cur.ref) ?? null;
     let cap: Cap | null = null;
     let from = CAPTURED_LABEL;
-    for (const m of marks) {
+    // Correction from the approved drawing (replace): the checked values given by the caller win over any capture.
+    if (opts.replace) {
+      for (const m of marks) {
+        const p = pendingCap(orderId, m);
+        if (any(p)) {
+          cap = p;
+          from = opts.from ?? CAPTURED_LABEL;
+          break;
+        }
+      }
+    }
+    for (const m of cap ? [] : marks) {
       const c = captured.get(m)?.sheet;
       if (any(c)) {
         cap = c!;
@@ -162,6 +173,7 @@ export async function holesRemakeForOrder(orderId: number, user: HolesUser, opts
       validation: v ? { status: v.status, data: (v.data as DrawingData | null) ?? null } : null,
       captured: cap ? { ...cap, from } : null,
       openRequests: reqs.filter((q) => marks.includes(norm(q.markNo))).length,
+      replace: !!opts.replace && !!cap,
     });
     const out: HolesMarkRow = { mark: mk, sheet: `${f.drawingNo} r${f.revision}`, action: d.action, reason: d.reason, sheetHoles: holesSummary((v?.data as DrawingData | null)?.holes ?? stored.holes ?? null), captured: cap ? holesSummary(cap.holes) : 'not captured', from: cap ? from : null, newSheet: null, fileId: null };
     res.rows.push(out);

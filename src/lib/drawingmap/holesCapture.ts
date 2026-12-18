@@ -192,6 +192,11 @@ export interface HolesRemakeFacts {
   /** Captured approved-sheet features of the mark (source DRAWING only); from = where they were read. */
   captured: { holes: Hole[] | null; bends: Bend[] | null; features: PartFeature[]; from: string } | null;
   openRequests: number;
+  /**
+   * Correction from the approved drawing (LANARSY_L50_HOLES_1812, Puja 18-12-2026): the captured holes / bends / slots
+   * REPLACE the sheet's own (wrong or missing) ones – used only for values checked by hand against the approved sheet.
+   */
+  replace?: boolean;
 }
 
 export type HolesAction = 'REMAKE' | 'KEEP' | 'SKIP';
@@ -223,8 +228,8 @@ export function holesRemakeDecision(f: HolesRemakeFacts): HolesDecision {
   const base = f.validation?.data ?? s.data;
   const c = f.captured;
   if (!c || (!has(c.holes) && !has(c.bends) && !c.features.length)) return out('KEEP', has(base.holes) ? 'holes already on the sheet' : 'still none – no holes captured from the approved sheet (see approved drawing)');
-  const m = withCapturedHoles(base, c);
-  const feats = s.features === 0 && c.features.length > 0;
+  const m = f.replace ? { data: { ...base, holes: c.holes ?? [], bends: c.bends ?? base.bends }, holes: has(c.holes), bends: has(c.bends) } : withCapturedHoles(base, c);
+  const feats = f.replace ? c.features.length > 0 : s.features === 0 && c.features.length > 0;
   if (!m.holes && !m.bends && !feats) return out('KEEP', has(base.holes) ? 'holes already on the sheet (validated / drawn) – nothing overwritten' : 'still none – the approved sheet (captured) shows no holes for this mark');
   const added = { holes: m.holes ? c.holes!.length : 0, bends: m.bends ? c.bends!.length : 0, features: feats ? c.features.length : 0 };
   const what = [added.holes ? `${added.holes} hole(s)` : '', added.bends ? `${added.bends} bend(s)` : '', added.features ? `${added.features} slot / notch / weld(s)` : ''].filter(Boolean).join(', ');

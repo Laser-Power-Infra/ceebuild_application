@@ -147,6 +147,15 @@ export async function runOnceFixes() {
     out.push(`issued now: ${issued.map((x) => x.indentNo).join(', ') || 'none'}`);
     return out;
   }, { refId: 10 });
+  // Puja 18-12-2026 ("drawing ko approved drawings ke according match karke do … internal inspection ke waqt available ho"):
+  // Lanarsy L50x50x6 part drawings re-made with the holes / slots / end cuts of the SBPDCL approved drawings
+  // (LANARSY_L50_HOLES_1812, values checked by hand); new revisions wait for Satya's validation, old ones superseded.
+  await once('once_20261218_lanarsy_l50_holes', 'Lanarsy PO …/112: L50x50x6 part drawings re-made as per the SBPDCL approved drawings (holes / slots / end cuts) – validate', async () => {
+    const { runLanarsyL50Holes1812 } = await import('./jobLanarsyL50Holes1812');
+    const by = { id: 0, name: 'Puja Agarwal instruction 18-12-2026 (entered by system)' };
+    const rep = await runLanarsyL50Holes1812({ apply: true, user: by, files: {}, input: null });
+    return [...(rep.Summary ?? []).map((r) => `${r.Item}: ${r.Value}`), ...(rep.Marks ?? []).map((r) => `${r.Mark}: ${r.Result}${r.Reason ? ` (${r.Reason})` : ''}`), ...(rep.Errors ?? []).map((r) => `error ${r.PO}: ${r.Error}`)];
+  }, { by: { id: 0, username: 'system', name: 'Puja Agarwal instruction 18-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: 2 });
 }
 
 const orderOk = async () => {
