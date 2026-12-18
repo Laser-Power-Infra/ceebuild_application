@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addKantaSlipAction, addManualKantaSlipAction, confirmKantaSlipAction, kantaMovementAction, kantaRecordsAction, linkKantaRecordAction } from '@/app/actions/kantaSlips';
-import { isKantaStage, kantaBrief, kantaFill, kantaText, SLIP_KIND_LABEL, type KantaFillFields, type KantaStage, type SlipKind, type SlipRefKind } from '@/lib/factory/kantaSlip';
+import { isKantaStage, kantaBrief, kantaFill, kantaText, PART_KINDS, SLIP_KIND_LABEL, type KantaFillFields, type KantaStage, type SlipKind, type SlipRefKind } from '@/lib/factory/kantaSlip';
 import { checkUpload, SAVED_NOT_READ, UPLOAD_ACCEPT, uploadFailText } from '@/lib/factory/uploadFile';
 import type { MovementView, SlipView } from '@/modules/factory/server/kantaSlips';
 import { Modal } from '@/components/Modal';
@@ -33,6 +33,11 @@ export function KantaSlips({ stage, moveKey, canEdit = true, onChange, title = '
   }, [moveKey, update]);
   const slipOf = (k: SlipKind) => mv?.slips.find((s) => s.kind === k && !s.confirmed) ?? mv?.slips.find((s) => s.kind === k) ?? null;
   const net = mv?.net;
+  // Part-load weighments (Puja 18-12-2026): a truck with two UoM groups is weighed after each group.
+  const [extra, setExtra] = useState(0);
+  const partsWithSlip = PART_KINDS.filter((k) => mv?.slips.some((x) => x.kind === k)).length;
+  const parts = PART_KINDS.slice(0, Math.max(partsWithSlip, extra));
+  const kinds: SlipKind[] = ['EMPTY', ...parts, 'LOADED'];
   return (
     <div className="rounded-lg border border-slate-300 bg-slate-50 p-2 text-xs">
       <div className="mb-1 flex flex-wrap items-center gap-2">
@@ -46,10 +51,25 @@ export function KantaSlips({ stage, moveKey, canEdit = true, onChange, title = '
         {net?.vehicleDiffers && <span className="rounded bg-rose-100 px-2 py-0.5 text-rose-800">Different vehicle nos. on the slips: {net.vehicleNos.join(' / ')}</span>}
       </div>
       <div className="grid gap-2 md:grid-cols-2">
-        {(['EMPTY', 'LOADED'] as const).map((k) => (
+        {kinds.map((k) => (
           <SlipSlot key={k} kind={k} stage={stage} moveKey={moveKey} slip={slipOf(k)} canEdit={canEdit} onDone={(m, text) => (update(m), setMsg(text ? { ok: true, text } : null))} onError={() => setMsg(null)} />
         ))}
       </div>
+      {canEdit && parts.length < PART_KINDS.length && (
+        <button type="button" className="mt-1 h-7 rounded border border-slate-400 bg-white px-2 font-semibold text-slate-700" onClick={() => setExtra(parts.length + 1)}>
+          + Weighment after part load (truck with two UoM groups)
+        </button>
+      )}
+      {net && net.stages.length > 1 && (
+        <table className="mt-1 text-xs">
+          <thead><tr className="text-left text-slate-500"><th className="pr-3">Load group</th><th className="pr-3">Slip</th><th className="pr-3 text-right">Weighment</th><th className="text-right">Net of the group</th></tr></thead>
+          <tbody>
+            {net.stages.map((g, i) => (
+              <tr key={g.kind}><td className="pr-3">{g.label || (g.kind === 'LOADED' ? `Group ${i + 1} (last)` : `Group ${i + 1}`)}</td><td className="pr-3">{g.slipNo ?? '–'}</td><td className="pr-3 text-right">{kg(g.weightKg)}</td><td className="text-right font-semibold">{kg(g.netKg)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       {msg && <p className={`mt-1 ${msg.ok ? 'text-green-700' : 'text-rose-700'}`}>{msg.text}</p>}
     </div>
   );
@@ -256,9 +276,11 @@ function SlipSlot({ kind, stage, moveKey, slip, canEdit, onDone, onError }: { ki
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [typing, setTyping] = useState(false);
-  const [f, setF] = useState({ weightKg: '', printedNetKg: '', slipNo: '', vehicleNo: '', slipTime: '' });
+  const isPart = kind !== 'EMPTY' && kind !== 'LOADED';
+  const [f, setF] = useState({ weightKg: '', printedNetKg: '', slipNo: '', vehicleNo: '', slipTime: '', partLabel: '' });
   useEffect(() => {
     setF({
+      partLabel: slip?.label ?? '',
       weightKg: slip?.weightKg != null ? String(slip.weightKg) : '',
       printedNetKg: slip?.printedNetKg != null ? String(slip.printedNetKg) : '',
       slipNo: slip?.slipNo ?? '',
@@ -303,7 +325,7 @@ function SlipSlot({ kind, stage, moveKey, slip, canEdit, onDone, onError }: { ki
       const r = slip && !slip.confirmed && !typing ? await confirmKantaSlipAction(stage, slip.id, f) : await addManualKantaSlipAction(stage, moveKey, kind, f);
       if (!r.success) return fail(r.error);
       setTyping(false);
-      onDone(r.data, `${kind === 'EMPTY' ? 'Empty' : 'Loaded'} vehicle slip ${slip && !slip.confirmed && !typing ? 'confirmed' : 'saved (typed by hand)'}.`);
+      onDone(r.data, `${SLIP_KIND_LABEL[kind]} slip ${slip && !slip.confirmed && !typing ? 'confirmed' : 'saved (typed by hand)'}.`);
     } catch (e) {
       fail(uploadFailText(e));
     } finally {
@@ -312,7 +334,7 @@ function SlipSlot({ kind, stage, moveKey, slip, canEdit, onDone, onError }: { ki
   };
   const startTyping = () => {
     setErr('');
-    setF({ weightKg: '', printedNetKg: '', slipNo: slip?.slipNo ?? '', vehicleNo: slip?.vehicleNo ?? '', slipTime: '' });
+    setF({ weightKg: '', printedNetKg: '', slipNo: slip?.slipNo ?? '', vehicleNo: slip?.vehicleNo ?? '', slipTime: '', partLabel: slip?.label ?? '' });
     setTyping(true);
   };
   const open = (slip && !slip.confirmed) || typing;
@@ -321,7 +343,7 @@ function SlipSlot({ kind, stage, moveKey, slip, canEdit, onDone, onError }: { ki
     <div className={`rounded border bg-white p-2 ${slip?.confirmed ? 'border-green-300' : 'border-slate-200'}`}>
       <div className="mb-1 flex flex-wrap items-center gap-2">
         <b>{SLIP_KIND_LABEL[kind]}</b>
-        {slip?.confirmed && <span className="text-green-700">✓ {kg(slip.weightKg)}{slip.slipNo ? ` · slip ${slip.slipNo}` : ''}{slip.typed ? ' · typed by hand' : ''} · confirmed by {slip.confirmedBy}</span>}
+        {slip?.confirmed && <span className="text-green-700">✓ {slip.label ? `${slip.label} · ` : ''}{kg(slip.weightKg)}{slip.slipNo ? ` · slip ${slip.slipNo}` : ''}{slip.typed ? ' · typed by hand' : ''} · confirmed by {slip.confirmedBy}</span>}
         {slip?.url ? <a href={slip.url} target="_blank" rel="noreferrer" className="text-blue-700 underline">{slip.fileName}</a> : slip?.typed ? <span className="text-slate-500">no slip file</span> : null}
         {canEdit && (
           <span className="ml-auto flex flex-wrap gap-1">
@@ -348,7 +370,8 @@ function SlipSlot({ kind, stage, moveKey, slip, canEdit, onDone, onError }: { ki
             {typing ? 'Type the values from the kanta slip (no file needed), then save.' : slip?.readOk ? `Read from the slip: ${slip.aiSummary}. Check against the slip, correct, then confirm.` : `${(slip?.aiSummary && slip.aiSummary !== '–' ? slip.aiSummary : SAVED_NOT_READ).replace(/\.$/, '')}. Type the kg, slip no. and vehicle from the slip, then confirm.`}
           </p>
           <div className="flex flex-wrap gap-1">
-            <input className={`${field} w-28`} placeholder={kind === 'EMPTY' ? 'Empty kg (tare)' : 'Loaded kg (gross)'} inputMode="decimal" value={f.weightKg} onChange={(e) => setF({ ...f, weightKg: e.target.value })} />
+            {isPart && <input className={`${field} w-48`} placeholder="Loaded before this weighment (e.g. kg items)" value={f.partLabel} onChange={(e) => setF({ ...f, partLabel: e.target.value })} />}
+            <input className={`${field} w-28`} placeholder={kind === 'EMPTY' ? 'Empty kg (tare)' : isPart ? 'Weight now (kg)' : 'Loaded kg (gross)'} inputMode="decimal" value={f.weightKg} onChange={(e) => setF({ ...f, weightKg: e.target.value })} />
             <input className={`${field} w-24`} placeholder="Slip no." value={f.slipNo} onChange={(e) => setF({ ...f, slipNo: e.target.value })} />
             <input className={`${field} w-28`} placeholder="Vehicle no." value={f.vehicleNo} onChange={(e) => setF({ ...f, vehicleNo: e.target.value })} />
             <input className={`${field} w-40`} type="datetime-local" value={f.slipTime} onChange={(e) => setF({ ...f, slipTime: e.target.value })} />

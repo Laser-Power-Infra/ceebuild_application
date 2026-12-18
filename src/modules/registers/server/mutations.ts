@@ -308,6 +308,20 @@ async function addInvoice(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   if (due < invoiceDate) throw new UserError('Due date cannot be before the invoice date.');
   const invoiceNo = reqStr(i.invoiceNo, 'Invoice no').toUpperCase();
   if (await tx.invoice.findUnique({ where: { invoiceNo }, select: { id: true } })) throw new UserError(`Invoice ${invoiceNo} is already entered.`);
+  // Invoice is made after the dispatch (Puja 18-12-2026): its no. and the e-way bill go onto the dispatch it is against
+  // (only where the dispatch has none yet), so the dispatch / challan show them and stop showing "To bill" / "Missing".
+  const ewayBillNo = str(i.ewayBillNo, 50);
+  if (dispatchId) {
+    const d = await tx.dispatch.findUniqueOrThrow({ where: { id: dispatchId }, select: { invoiceNo: true, ewayBillNo: true } });
+    if (ewayBillNo && !d.ewayBillNo) await refuseDup(tx, sql`SELECT id FROM dispatches WHERE id <> ${dispatchId} AND ${N('eway_bill_no')} = ${normNo(ewayBillNo)}`, `Dispatch with e-way bill ${ewayBillNo}`);
+    const upd = { ...(!d.invoiceNo ? { invoiceNo } : {}), ...(ewayBillNo && !d.ewayBillNo ? { ewayBillNo } : {}) };
+    if (Object.keys(upd).length) {
+      await tx.dispatch.update({ where: { id: dispatchId }, data: upd });
+      await tx.editLog.create({ data: { tableName: TABLE.dispatch, recordId: dispatchId, fieldName: 'INVOICE_LINK', oldValue: JSON.stringify(d), newValue: JSON.stringify(upd), ...auditUser(user) } });
+    }
+  } else if (ewayBillNo) {
+    throw new UserError('Choose the dispatch this invoice is against – the e-way bill no. is kept on the dispatch.');
+  }
   return tx.invoice.create({
     data: { orderId, dispatchId, invoiceNo, invoiceDate, wtKg, taxableAmount: taxable, totalAmount: total, dueDate: due, remarks: str(i.remarks, 1000), ...created(user) },
   });

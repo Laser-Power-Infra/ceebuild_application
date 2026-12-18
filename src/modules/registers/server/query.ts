@@ -244,5 +244,7 @@ export async function registerOptions(orderId: number) {
   // Mark-wise dispatch (Puja 18-12-2026): item -> mark with BOM / accepted / dispatched / balance.
   const { markBalances } = await import('@/modules/dispatch/server/dispatchLines');
   const markBal = await markBalances(orderId).catch(() => []);
-  return { marks, dis, dispatches, invoices, supplyHold: hold.lines ? hold : null, markBal };
+  // Kanta net vs the marks' standard kg on the dispatch form: Costing Master BOM_CHECK RECEIPT_WT_PCT (Puja 18-12-2026).
+  const wtTolPct = await import('@/modules/rm/server/receiptWeight').then((m) => m.receiptWtLimitPct()).catch(() => null);
+  return { marks, dis, dispatches, invoices, supplyHold: hold.lines ? hold : null, markBal, wtTolPct };
 }

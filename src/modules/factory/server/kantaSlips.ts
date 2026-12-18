@@ -7,7 +7,7 @@ import { cleanFileName } from '@/lib/s3';
 import { normaliseRead, readSummary, type PhotoRead, type PhotoReadRaw } from '@/lib/factory/photoRead';
 import { SAVED_NOT_READ } from '@/lib/factory/uploadFile';
 import { readFactoryFile, storeFactoryFile, uploadBuffer } from './photos';
-import { isKantaStage, isMoveKey, kantaBrief, movementNet, refKindTakesStage, slipFromRead, SLIP_REF_KINDS, SLIP_REF_TABLE, type KantaStage, type MovementNet, type SlipKind, type SlipRefKind } from '@/lib/factory/kantaSlip';
+import { isKantaStage, isMoveKey, isSlipKind, kantaBrief, movementNet, refKindTakesStage, slipFromRead, SLIP_REF_KINDS, SLIP_REF_TABLE, type KantaStage, type MovementNet, type SlipKind, type SlipRefKind } from '@/lib/factory/kantaSlip';
 
 /**
  * Kanta slips (Puja 09-12-2026): one table for every stage where material moves by vehicle. The screen makes a movement
@@ -22,6 +22,8 @@ const sql = Prisma.sql;
 export interface SlipView {
   id: number;
   kind: SlipKind;
+  /** Part-load weighment: what was loaded before it. */
+  label: string | null;
   stage: string;
   fileName: string;
   url: string | null;
@@ -54,10 +56,11 @@ export async function slipsReady(): Promise<boolean> {
 const MANUAL_FILE_NAME = '(typed by hand – no slip file)';
 const MIGRATION = 'Kanta slips are not set up on the server yet (migration 20261215090000_kanta_slips_galv_tally) – set up by the app on its next start.';
 
-type Row = { id: number; move_key: string; stage: string; kind: string; s3_key: string | null; file_name: string; slip_no: string | null; vehicle_no: string | null; weight_kg: number | null; printed_net_kg: number | null; slip_time: Date | null; ai_read: PhotoReadRaw | null; ai_note: string | null; confirmed_by: string | null; confirmed_at: Date | null; created_by: string | null };
+type Row = { id: number; move_key: string; stage: string; kind: string; s3_key: string | null; file_name: string; slip_no: string | null; vehicle_no: string | null; weight_kg: number | null; printed_net_kg: number | null; slip_time: Date | null; ai_read: PhotoReadRaw | null; ai_note: string | null; confirmed_by: string | null; confirmed_at: Date | null; created_by: string | null; part_label?: string | null };
 const view = (r: Row): SlipView => ({
   id: r.id,
-  kind: r.kind === 'LOADED' ? 'LOADED' : 'EMPTY',
+  kind: isSlipKind(r.kind) ? r.kind : 'EMPTY',
+  label: r.part_label ?? null,
   stage: r.stage,
   fileName: r.file_name,
   url: r.s3_key ? `/api/attachments/${encodeURIComponent(r.s3_key)}` : null,
@@ -74,14 +77,15 @@ const view = (r: Row): SlipView => ({
   confirmedAt: r.confirmed_at ? new Date(r.confirmed_at).toISOString() : null,
   createdBy: r.created_by,
 });
-const COLS = sql`id, move_key, stage, kind, s3_key, file_name, slip_no, vehicle_no, weight_kg::float AS weight_kg, printed_net_kg::float AS printed_net_kg, slip_time, ai_read, ai_note, confirmed_by, confirmed_at, created_by`;
+// part_label comes with migration 20261225120000 (to_jsonb keeps the query working on a server before it is applied).
+const COLS = sql`id, move_key, stage, kind, s3_key, file_name, slip_no, vehicle_no, weight_kg::float AS weight_kg, printed_net_kg::float AS printed_net_kg, slip_time, ai_read, ai_note, confirmed_by, confirmed_at, created_by, to_jsonb(weighbridge_slips) ->> 'part_label' AS part_label`;
 
 /** Current slips (latest of each kind, superseded ones left out) + the net of one movement. */
 export async function movementView(moveKey: string): Promise<MovementView> {
   if (!isMoveKey(moveKey) || !(await slipsReady())) return { moveKey, slips: [], net: movementNet([]) };
   const rows = await prisma.$queryRaw<Row[]>(sql`SELECT ${COLS} FROM weighbridge_slips WHERE move_key = ${moveKey} AND superseded_at IS NULL ORDER BY id DESC`).catch(() => []);
   const slips = rows.map(view);
-  return { moveKey, slips, net: movementNet(slips.map((s) => ({ kind: s.kind, weightKg: s.weightKg, printedNetKg: s.printedNetKg, slipNo: s.slipNo, vehicleNo: s.vehicleNo, confirmed: s.confirmed }))) };
+  return { moveKey, slips, net: movementNet(slips.map((s) => ({ kind: s.kind, label: s.label, weightKg: s.weightKg, printedNetKg: s.printedNetKg, slipNo: s.slipNo, vehicleNo: s.vehicleNo, confirmed: s.confirmed }))) };
 }
 
 /** Movements linked to a record (e.g. a dispatch, a galvanising OUT lot). */
@@ -102,7 +106,7 @@ export async function movementsOf(refKind: SlipRefKind, refIds: number[]): Promi
 export async function addSlip(moveKey: string, stage: string, kind: string, file: File, user: AuthUser): Promise<{ slip: SlipView | null; prefill: ReturnType<typeof slipFromRead> | null; message: string }> {
   if (!isMoveKey(moveKey)) throw new UserError('Open the entry again – the slip box lost its key.');
   if (!isKantaStage(stage)) throw new UserError('Unknown stage for the kanta slip.');
-  const k: SlipKind = kind === 'LOADED' ? 'LOADED' : kind === 'EMPTY' ? 'EMPTY' : (() => { throw new UserError('Empty or loaded slip?'); })();
+  const k: SlipKind = isSlipKind(kind) ? kind : (() => { throw new UserError('Empty, part-load or loaded slip?'); })();
   if (!file || file.size <= 0) throw new UserError('Choose the photo / PDF of the kanta slip.');
   // Puja 10-12-2026: PDF or photo up to 20 MB; the AI read never stops the upload (time limit, failure = typed by hand).
   if (!(await slipsReady())) throw new UserError(MIGRATION);
@@ -119,7 +123,7 @@ export async function addSlip(moveKey: string, stage: string, kind: string, file
     RETURNING ${COLS}`);
   const slip = view(rows[0]);
   await prisma.editLog.create({ data: { tableName: 'weighbridge_slips', recordId: slip.id, fieldName: `${stage} ${k} slip ${moveKey}`, oldValue: null, newValue: `${file.name}${key ? ` · ${key}` : ' · file not stored (S3 not set up)'} · ${read ? readSummary(read) : (note ?? '–')}`.slice(0, 2000), ...auditUser(user) } }).catch(() => null);
-  return { slip, prefill, message: `${k === 'EMPTY' ? 'Empty' : 'Loaded'} vehicle slip added${key ? '' : ' (file storage not set up on this server – file not kept)'}. ${prefill?.weightKg ? 'Weight read – check it against the slip and confirm.' : `${SAVED_NOT_READ} (kg, slip no., vehicle) from the slip and confirm.`}` };
+  return { slip, prefill, message: `${k === 'EMPTY' ? 'Empty' : k === 'LOADED' ? 'Loaded' : 'Part-load'} vehicle slip added${key ? '' : ' (file storage not set up on this server – file not kept)'}. ${prefill?.weightKg ? 'Weight read – check it against the slip and confirm.' : `${SAVED_NOT_READ} (kg, slip no., vehicle) from the slip and confirm.`}` };
 }
 
 /** Typed slip values (manual slip / confirm of a read slip). */
@@ -142,7 +146,7 @@ function slipInput(kind: string, input: Record<string, unknown>) {
 export async function addManualSlip(moveKey: string, stage: string, kind: string, input: Record<string, unknown>, user: AuthUser): Promise<MovementView> {
   if (!isMoveKey(moveKey)) throw new UserError('Open the entry again – the slip box lost its key.');
   if (!isKantaStage(stage)) throw new UserError('Unknown stage for the kanta slip.');
-  const k: SlipKind = kind === 'LOADED' ? 'LOADED' : kind === 'EMPTY' ? 'EMPTY' : (() => { throw new UserError('Empty or loaded slip?'); })();
+  const k: SlipKind = isSlipKind(kind) ? kind : (() => { throw new UserError('Empty, part-load or loaded slip?'); })();
   if (!(await slipsReady())) throw new UserError(MIGRATION);
   const v = slipInput(k, input);
   const id = await prisma.$transaction(async (tx) => {
@@ -150,6 +154,8 @@ export async function addManualSlip(moveKey: string, stage: string, kind: string
       VALUES (${moveKey}, ${stage}, ${k}, NULL, ${MANUAL_FILE_NAME}, ${`typed:${moveKey}:${k}`}, ${v.slipNo}, ${v.vehicle}, ${v.weight}, ${v.printed}, ${v.time}, NULL, ${'typed by hand (no slip file)'}, ${user.name}, now(), ${user.name})
       RETURNING id`);
     const newId = rows[0].id;
+    const label = String(input.partLabel ?? '').trim().slice(0, 120) || null;
+    if (label) await tx.$executeRaw(sql`UPDATE weighbridge_slips SET part_label = ${label} WHERE id = ${newId}`);
     await tx.$executeRaw(sql`UPDATE weighbridge_slips SET superseded_at = now() WHERE move_key = ${moveKey} AND kind = ${k} AND id <> ${newId} AND superseded_at IS NULL`);
     return newId;
   });
@@ -172,6 +178,8 @@ export async function confirmSlip(id: number, input: Record<string, unknown>, us
   const { weight, printed, slipNo, vehicle, time } = slipInput(cur.kind, input);
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw(sql`UPDATE weighbridge_slips SET weight_kg = ${weight}, printed_net_kg = ${printed}, slip_no = ${slipNo}, vehicle_no = ${vehicle}, slip_time = ${time}, confirmed_by = ${user.name}, confirmed_at = now() WHERE id = ${id}`);
+    const label = String(input.partLabel ?? '').trim().slice(0, 120) || null;
+    if (label) await tx.$executeRaw(sql`UPDATE weighbridge_slips SET part_label = ${label} WHERE id = ${id}`);
     await tx.$executeRaw(sql`UPDATE weighbridge_slips SET superseded_at = now() WHERE move_key = ${cur.move_key} AND kind = ${cur.kind} AND id <> ${id} AND superseded_at IS NULL`);
   });
   await prisma.editLog.create({ data: { tableName: 'weighbridge_slips', recordId: id, fieldName: `${cur.stage} ${cur.kind} slip confirmed`, oldValue: JSON.stringify({ weightKg: cur.weight_kg, printedNetKg: cur.printed_net_kg, slipNo: cur.slip_no, vehicleNo: cur.vehicle_no }), newValue: JSON.stringify({ weightKg: weight, printedNetKg: printed, slipNo, vehicleNo: vehicle, slipTime: time }), ...auditUser(user) } }).catch(() => null);
@@ -191,7 +199,7 @@ export async function linkMovement(moveKey: unknown, refKind: SlipRefKind, refId
 const toMovement = (moveKey: string, slips: SlipView[]): MovementView => ({
   moveKey,
   slips,
-  net: movementNet(slips.map((s) => ({ kind: s.kind, weightKg: s.weightKg, printedNetKg: s.printedNetKg, slipNo: s.slipNo, vehicleNo: s.vehicleNo, confirmed: s.confirmed }))),
+  net: movementNet(slips.map((s) => ({ kind: s.kind, label: s.label, weightKg: s.weightKg, printedNetKg: s.printedNetKg, slipNo: s.slipNo, vehicleNo: s.vehicleNo, confirmed: s.confirmed }))),
 });
 
 /**

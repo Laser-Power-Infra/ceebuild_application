@@ -4,6 +4,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import type { MarkBalance } from '@/lib/dispatch/markLines';
+import { weightCheck, type MovementNet } from '@/lib/factory/kantaSlip';
 
 // Mark-wise dispatch (Puja 18-12-2026, UPCL): choose the item, then the mark under it, then the pieces on this truck.
 // A mark not loaded now stays as balance for the next truck.
@@ -12,11 +13,16 @@ export interface DispatchLineRow {
   item: string;
   markNo: string;
   pieces: string;
+  /** Kanta load group (slip kind of the weighment after this mark was loaded) when the truck was weighed in parts. */
+  group?: string;
 }
+
+type Stage = MovementNet['stages'][number];
+const groupName = (g: Stage, i: number) => g.label || `Group ${i + 1}`;
 
 const fmt = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 1 });
 
-export function DispatchMarkLines({ marks, rows, onChange }: { marks: MarkBalance[]; rows: DispatchLineRow[]; onChange: (r: DispatchLineRow[]) => void }) {
+export function DispatchMarkLines({ marks, rows, onChange, groups = [] }: { marks: MarkBalance[]; rows: DispatchLineRow[]; onChange: (r: DispatchLineRow[]) => void; groups?: Stage[] }) {
   const items = [...new Set(marks.map((m) => m.item))].sort();
   const byMark = new Map(marks.map((m) => [m.markNo.toUpperCase(), m]));
   const set = (i: number, patch: Partial<DispatchLineRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -61,6 +67,12 @@ export function DispatchMarkLines({ marks, rows, onChange }: { marks: MarkBalanc
                     </option>
                   ))}
                 </select>
+                {groups.length > 1 && (
+                  <select aria-label={`Kanta load group, line ${i + 1}`} className={`${fieldCls} w-44`} value={r.group ?? ''} onChange={(e) => set(i, { group: e.target.value })}>
+                    <option value="">Load group…</option>
+                    {groups.map((g, gi) => <option key={g.kind} value={g.kind}>{groupName(g, gi)}</option>)}
+                  </select>
+                )}
                 <input aria-label={`Pieces, line ${i + 1}`} placeholder="Pcs" inputMode="numeric" className={`${fieldCls} w-24`} value={r.pieces} onChange={(e) => set(i, { pieces: e.target.value })} />
                 <button type="button" aria-label={`Remove line ${i + 1}`} className="rounded p-1 text-slate-400 hover:text-rose-600" onClick={() => onChange(rows.length > 1 ? rows.filter((_, j) => j !== i) : [{ item: '', markNo: '', pieces: '' }])}>
                   <Trash2 className="h-4 w-4" />
@@ -89,6 +101,47 @@ export function DispatchMarkLines({ marks, rows, onChange }: { marks: MarkBalanc
         )}
         <span className="text-xs text-slate-600">Total on truck: {pcs} pcs · {fmt(kg)} kg (standard)</span>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Kanta net vs the standard kg of the marks picked (Puja 18-12-2026): whole truck, and per load group when the truck
+ * was weighed in parts (each mark line tagged with its group). Black standard kg – a galvanised load weighs more.
+ */
+export function KantaVsMarks({ marks, rows, net, tolPct }: { marks: MarkBalance[]; rows: DispatchLineRow[]; net: MovementNet | null; tolPct: number | null }) {
+  if (!net || net.state !== 'COMPLETE') return null;
+  const byMark = new Map(marks.map((m) => [m.markNo.toUpperCase(), m]));
+  const std = (rs: DispatchLineRow[]) => {
+    let kg = 0;
+    let unknown = false;
+    for (const r of rs) {
+      const m = byMark.get(r.markNo.toUpperCase());
+      const p = Number(r.pieces);
+      if (!m || !(p > 0)) continue;
+      if (m.unitWtKg === null) unknown = true;
+      else kg += m.unitWtKg * p;
+    }
+    return unknown || kg <= 0 ? null : Math.round(kg * 1000) / 1000;
+  };
+  const tol = tolPct ?? 0;
+  const lines: { label: string; text: string; over: boolean }[] = [];
+  const all = weightCheck(net.netKg, std(rows), tol, 'marks (standard black kg)');
+  lines.push({ label: 'Whole truck', text: all.text, over: all.over });
+  if (net.stages.length > 1) {
+    net.stages.forEach((g, i) => {
+      const rs = rows.filter((r) => r.group === g.kind);
+      const c = rs.length ? weightCheck(g.netKg, std(rs), tol, 'its marks') : { text: `Net ${g.netKg.toLocaleString('en-IN')} kg – tag the marks of this group above`, over: false };
+      lines.push({ label: groupName(g, i), text: c.text, over: c.over });
+    });
+  }
+  return (
+    <div className="mt-1 rounded border border-slate-200 bg-white p-2 text-xs">
+      <b>Kanta check against the marks picked</b>
+      {tolPct === null && <span className="ml-2 text-amber-700">(tolerance not set in Costing Master BOM_CHECK RECEIPT_WT_PCT)</span>}
+      {lines.map((l) => (
+        <p key={l.label} className={l.over ? 'font-semibold text-rose-700' : 'text-slate-700'}>{l.label}: {l.text}</p>
+      ))}
     </div>
   );
 }

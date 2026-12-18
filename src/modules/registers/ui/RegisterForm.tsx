@@ -16,7 +16,7 @@ import { KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
 import type { KantaStage } from '@/lib/factory/kantaSlip';
 import type { MovementView } from '@/modules/factory/server/kantaSlips';
 import type { MarkBalance } from '@/lib/dispatch/markLines';
-import { DispatchMarkLines, type DispatchLineRow } from './DispatchMarkLines';
+import { DispatchMarkLines, KantaVsMarks, type DispatchLineRow } from './DispatchMarkLines';
 import { DiItemLines, type DiLineRow } from './DiItemLines';
 import { COLLECTION_MODES, REGISTER_LABELS, SECURITY_KINDS, SECURITY_STATUSES, STAGE_NAMES, type RegisterKey } from '../columns';
 
@@ -27,6 +27,7 @@ type Opts = {
   invoices: { id: number; invoiceNo: string; outstanding: number }[];
   supplyHold?: HoldSummary | null;
   markBal?: MarkBalance[];
+  wtTolPct?: number | null;
 };
 
 const DEFAULTS: Partial<Record<RegisterKey, Record<string, string>>> = {
@@ -65,7 +66,9 @@ export function RegisterForm({ register, orderId, onClose, onSaved, editId }: { 
   // Kanta slips (Puja 09-12-2026) on dispatch and galvanising: net fills the weight field (check it), vehicle when empty.
   const [moveKey] = useState(() => newMoveKey());
   const slipStage: KantaStage | null = register === 'dispatch' ? 'DISPATCH' : register === 'galv' ? (v.direction === 'IN' ? 'GALV_IN' : 'GALV_OUT') : null;
+  const [move, setMove] = useState<MovementView | null>(null);
   const onSlips = (m: MovementView) => {
+    setMove(m);
     if (m.net.state !== 'COMPLETE' || m.net.netKg === null) return;
     const wt = register === 'dispatch' ? 'wtKg' : v.direction === 'IN' ? 'galvWtKg' : 'blackWtKg';
     setV((s) => ({ ...s, [wt]: String(m.net.netKg), ...(register === 'dispatch' && !s.vehicleNo && m.net.vehicleNos[0] ? { vehicleNo: m.net.vehicleNos[0] } : {}) }));
@@ -111,7 +114,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved, editId }: { 
     e.preventDefault();
     setSaving(true);
     setError('');
-    const payload = register === 'galv' ? { ...v, lines, moveKey } : register === 'di' ? { ...v, diLines } : register === 'dispatch' ? { ...v, moveKey, lines: dLines.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) } : v;
+    const payload = register === 'galv' ? { ...v, lines, moveKey } : register === 'di' ? { ...v, diLines } : register === 'dispatch' ? { ...v, moveKey, lines: dLines.map((l) => ({ markNo: l.markNo, pieces: l.pieces, group: l.group ?? null })) } : v;
     // Delivery challan opens right after a dispatch is saved (window opened now so the browser does not block it).
     if (editId && register === 'di') {
       const u = await updateDiAction(editId, { ...v, diLines });
@@ -144,7 +147,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved, editId }: { 
       <form onSubmit={submit} className="flex flex-col gap-3">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
           {copyRegister && <CopyUpload register={copyRegister} orderId={orderId} onRead={onRead} />}
-          {slipStage && (
+          {slipStage && register !== 'dispatch' && (
             <div className="col-span-full">
               <KantaSlips key={moveKey} stage={slipStage} moveKey={moveKey} onChange={onSlips} />
             </div>
@@ -209,14 +212,19 @@ export function RegisterForm({ register, orderId, onClose, onSaved, editId }: { 
                   ))}
                 </select>
               </Field>
-              <Field id="f-invoiceNo" label="Invoice no">{input('invoiceNo', { maxLength: 100 })}</Field>
+              <Field id="f-invoiceNo" label="Invoice no (if already made)">{input('invoiceNo', { maxLength: 100 })}</Field>
               <Field id="f-ewayBillNo" label="E-way bill no">{input('ewayBillNo', { maxLength: 50 })}</Field>
               <Field id="f-lrNo" label="LR no">{input('lrNo', { maxLength: 100 })}</Field>
               <Field id="f-vehicleNo" label="Vehicle no">{input('vehicleNo', { maxLength: 50 })}</Field>
               <Field id="f-pieces" label="Pieces (blank = total of marks)">{input('pieces', { inputMode: 'numeric' })}</Field>
               <Field id="f-wtKg" label="Wt (kg; blank = kanta / marks)">{input('wtKg', { inputMode: 'decimal' })}</Field>
               <div className="col-span-full">
-                <DispatchMarkLines marks={opts.markBal ?? []} rows={dLines} onChange={setDLines} />
+                <DispatchMarkLines marks={opts.markBal ?? []} rows={dLines} onChange={setDLines} groups={move?.net.stages ?? []} />
+              </div>
+              {/* Kanta after the marks (Puja 18-12-2026): the slips re-validate the marks picked, group by group. */}
+              <div className="col-span-full">
+                <KantaSlips key={moveKey} stage="DISPATCH" moveKey={moveKey} onChange={onSlips} />
+                <KantaVsMarks marks={opts.markBal ?? []} rows={dLines} net={move?.net ?? null} tolPct={opts.wtTolPct ?? null} />
               </div>
             </>
           )}
@@ -238,6 +246,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved, editId }: { 
               <Field id="f-dispatchId" label="Against dispatch">
                 {select('dispatchId', opts.dispatches.map((d) => ({ value: String(d.id), label: d.label })), '— none —')}
               </Field>
+              <Field id="f-ewayBillNo" label="E-way bill no (goes on the dispatch)">{input('ewayBillNo', { maxLength: 50 })}</Field>
               <Field id="f-wtKg" label="Wt (kg, blank = dispatch wt)">{input('wtKg', { inputMode: 'decimal' })}</Field>
               <Field id="f-taxableAmount" label="Taxable value (Rs)">{input('taxableAmount', { inputMode: 'decimal' })}</Field>
               <Field id="f-totalAmount" label="Invoice total incl. GST (Rs)">{input('totalAmount', { inputMode: 'decimal', required: true })}</Field>

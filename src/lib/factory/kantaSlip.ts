@@ -29,8 +29,21 @@ export const KANTA_STAGE_LABEL: Record<KantaStage, string> = {
   CASH_PURCHASE: 'Small cash / emergency purchase',
 };
 
-export type SlipKind = 'EMPTY' | 'LOADED';
-export const SLIP_KIND_LABEL: Record<SlipKind, string> = { EMPTY: 'Empty vehicle (without load)', LOADED: 'Loaded vehicle (with load)' };
+// PART1..PART4 (Puja 18-12-2026): a truck carrying two UoM groups (e.g. kg-billed and nos / set items) is weighed after
+// each group is loaded, so one movement can have weighments in between: EMPTY → PART1 → … → LOADED (final).
+export const PART_KINDS = ['PART1', 'PART2', 'PART3', 'PART4'] as const;
+export type SlipKind = 'EMPTY' | 'LOADED' | (typeof PART_KINDS)[number];
+export const SLIP_KIND_LABEL: Record<SlipKind, string> = {
+  EMPTY: 'Empty vehicle (without load)',
+  PART1: 'Weighment 2 – after part load',
+  PART2: 'Weighment 3 – after part load',
+  PART3: 'Weighment 4 – after part load',
+  PART4: 'Weighment 5 – after part load',
+  LOADED: 'Loaded vehicle (final, with full load)',
+};
+export const isSlipKind = (k: unknown): k is SlipKind => k === 'EMPTY' || k === 'LOADED' || (PART_KINDS as readonly unknown[]).includes(k);
+/** Order of the weighments of one movement. */
+export const slipKindOrder = (k: SlipKind) => (k === 'EMPTY' ? 0 : k === 'LOADED' ? 99 : Number(k.slice(4)));
 
 /**
  * Records a movement's slips can be linked to (weighbridge_slip_refs.ref_kind, free text – a new kind needs no migration).
@@ -76,6 +89,8 @@ export const isMoveKey = (k: unknown): k is string => typeof k === 'string' && /
 
 export interface SlipLite {
   kind: SlipKind;
+  /** What was loaded before this weighment (part-load slips), e.g. "kg items". */
+  label?: string | null;
   weightKg: number | null;
   printedNetKg: number | null;
   slipNo: string | null;
@@ -118,6 +133,8 @@ export interface MovementNet {
   vehicleNos: string[];
   /** The two slips name different vehicles. */
   vehicleDiffers: boolean;
+  /** Load groups between weighments (Puja 18-12-2026): one row per confirmed slip after the empty one, in order. */
+  stages: { kind: SlipKind; label: string | null; slipNo: string | null; weightKg: number; netKg: number }[];
 }
 
 /**
@@ -150,7 +167,21 @@ export function movementNet(slips: SlipLite[], tolKg = 1): MovementNet {
     slipNos: [...new Set(ok.map((s) => s.slipNo).filter((x): x is string => !!x))],
     vehicleNos: vehicles,
     vehicleDiffers: vehicles.length > 1,
+    stages: loadStages(ok),
   };
+}
+
+/** Net of each load group: each confirmed weighment minus the one before it (empty first, final last). */
+export function loadStages(slips: SlipLite[]): MovementNet['stages'] {
+  const seq = slips
+    .filter((s) => s.confirmed && s.weightKg !== null)
+    .sort((a, b) => slipKindOrder(a.kind) - slipKindOrder(b.kind));
+  if (!seq.length || seq[0].kind !== 'EMPTY') return [];
+  const out: MovementNet['stages'] = [];
+  for (let i = 1; i < seq.length; i++) {
+    out.push({ kind: seq[i].kind, label: seq[i].label ?? null, slipNo: seq[i].slipNo, weightKg: seq[i].weightKg!, netKg: r3(seq[i].weightKg! - seq[i - 1].weightKg!) });
+  }
+  return out;
 }
 
 export interface WeightCheck {
