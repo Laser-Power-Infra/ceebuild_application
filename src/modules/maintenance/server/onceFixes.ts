@@ -108,6 +108,11 @@ export async function runOnceFixes() {
     const { lccJb3Off } = await import('./lccCorrections1712');
     return lccJb3Off({ ...lccBy, name: 'Puja Agarwal instruction 18-12-2026 (entered by system)' } as AuthUser);
   }, { by: lccBy, refId: 5 });
+  // Puja 18-12-2026 (rule 264): default drawing details / legacy drawings for marks without a part drawing, all live orders.
+  await once('once_20261218_default_drawings', 'All live orders: marks without a part drawing take the same part\'s drawing details (same docket / client / legacy) and part drawings are generated', async () => {
+    const { defaultDrawingsAll } = await import('@/modules/drawingmap/server/defaultDrawings');
+    return (await defaultDrawingsAll({ apply: true })).lines;
+  }, { refId: 10 });
 }
 
 const orderOk = async () => {

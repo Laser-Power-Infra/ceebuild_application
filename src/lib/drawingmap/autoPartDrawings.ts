@@ -23,7 +23,7 @@ export const AUTO_PD_SCHEDULER_JOB = 'part-drawings-auto';
 export const AUTO_PD_TABLE = 'order_auto_part_drawings';
 export const AUTO_PD_MIGRATION = '20261216130500_part_drawings_auto';
 
-export type AutoPdTrigger = 'INDENT_ISSUED' | 'PO_PLACED' | 'LOT_ALLOCATED' | 'STOCK_ALLOCATED' | 'BOM_CONFIRMED' | 'RM_RECEIVED' | 'DAILY';
+export type AutoPdTrigger = 'INDENT_ISSUED' | 'PO_PLACED' | 'LOT_ALLOCATED' | 'STOCK_ALLOCATED' | 'BOM_CONFIRMED' | 'RM_RECEIVED' | 'DAILY' | 'DEFAULT_DRAWINGS';
 
 export const AUTO_PD_TRIGGER_LABEL: Record<AutoPdTrigger, string> = {
   INDENT_ISSUED: 'indent issued',
@@ -33,6 +33,7 @@ export const AUTO_PD_TRIGGER_LABEL: Record<AutoPdTrigger, string> = {
   BOM_CONFIRMED: 'BOM confirmed',
   RM_RECEIVED: 'RM received',
   DAILY: 'daily check',
+  DEFAULT_DRAWINGS: 'drawing details taken from the same docket / client / legacy',
 };
 
 // ------------------------------------------------------------------ trigger decision

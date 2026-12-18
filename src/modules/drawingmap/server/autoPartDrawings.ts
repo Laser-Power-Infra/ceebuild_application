@@ -377,7 +377,7 @@ const G = globalThis as unknown as { __cbAutoPartDrawings?: Q };
 const QUEUE: Q = (G.__cbAutoPartDrawings ??= { pending: new Map(), worker: null, locks: new Map() });
 
 /** Runs fn with the order's lock: a run of the same order in progress is waited for first. */
-async function withOrderLock<T>(orderId: number, fn: () => Promise<T>): Promise<T> {
+export async function withOrderLock<T>(orderId: number, fn: () => Promise<T>): Promise<T> {
   while (QUEUE.locks.has(orderId)) await QUEUE.locks.get(orderId)!.catch(() => undefined);
   const p = fn();
   QUEUE.locks.set(orderId, p);
@@ -423,8 +423,11 @@ export async function poLineFacts(lineIds: number[]) {
 /** Every order in the RM scope, one by one (same run as the triggers). Returns a short summary for the scheduler. */
 export async function runAutoPartDrawingsDaily() {
   const { loadRmScope } = await import('@/modules/orders/server/rmScope');
+  // Rule 264 (Puja 18-12-2026): marks without a part drawing first take the drawing details of the same part (same
+  // docket / client / legacy drawing); orders with only a draft indent are generated there too.
+  const dflt = await import('./defaultDrawings').then((m) => m.defaultDrawingsAll({ apply: true })).catch((e: unknown) => ({ lines: [`default drawings: ${(e as Error).message}`] }));
   const scope = await loadRmScope();
-  const out = { orders: scope.inScope.length, ordersChanged: 0, generated: 0, assemblyDrawings: 0, cannot: 0, waits: 0, tasksCreated: 0, tasksRefreshed: 0, errors: [] as string[], notChecked: scope.notChecked, perOrder: [] as string[] };
+  const out = { defaults: dflt.lines.slice(0, 40), orders: scope.inScope.length, ordersChanged: 0, generated: 0, assemblyDrawings: 0, cannot: 0, waits: 0, tasksCreated: 0, tasksRefreshed: 0, errors: [] as string[], notChecked: scope.notChecked, perOrder: [] as string[] };
   for (const o of scope.inScope) {
     const r = await withOrderLock(o.id, () => autoPartDrawingsForOrder(o.id, 'DAILY', { scope: o }));
     if (r.changed) out.ordersChanged++;

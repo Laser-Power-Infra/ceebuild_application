@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Default drawings for marks without a part drawing (18-12-2026, Puja – UPCL NC26Y-00016, rule 264)
+- What: a mark without a part drawing takes the drawing details of the same part (same mark / section / cut length) from the other orders of the same docket or client, else the legacy shop drawing of the mark; then its part drawing is generated, also while the indent is a Draft. No source = stays "hole drawing awaited" (never guessed). Runs daily before the automatic part drawings; every copy in edit_logs.
+- Data: once_20261218_default_drawings ran it for all live orders.
+- Test: /admin/audit?q=once_20261218_default_drawings; order 10 › Drawings & mapping.
+
 ### LCC 42008150: junction box removed (18-12-2026, Puja "junction box hamare order mein hi nahi hai")
 - Data (once_20261218_lcc_jb3_off): JB-3 and any other junction-box row of the BOM "Removed – not in PO scope" (logged); it leaves the purchase list.
 - Test: /admin/audit?q=once_20261218_lcc_jb3_off; RM Indent IND-5-1 shows 16 bought-outs, no JB.
