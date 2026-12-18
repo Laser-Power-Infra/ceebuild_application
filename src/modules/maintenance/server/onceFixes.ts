@@ -184,6 +184,36 @@ export async function runOnceFixes() {
     }
     return out;
   }, { by: BY_PUJA, refId: 2 });
+  // Puja 18-12-2026 ("Satya ko hata do, sab ko mere behalf par validate kar do, ek bar check karke"): every live order's
+  // pending part drawings checked once by the rules (autoValidateForPuja) – pass = validated in Puja's name; Satya's open
+  // "Validate part drawings" tasks move to Puja with what is still held and why.
+  await once('once_20261218_puja_validate_all', 'All live orders: pending part drawings checked and validated on Puja\'s behalf (no Satya validation); held ones listed', async () => {
+    const { autoValidateForPuja } = await import('@/modules/drawingValidation/server/service');
+    const orders = await prisma.$queryRaw<{ id: number; po: string }[]>`SELECT DISTINCT o.id, o.po_number AS po FROM orders o JOIN drawing_files f ON f.order_id = o.id AND f.status = 'CURRENT' AND f.kind = 'PRODUCTION' WHERE o.cancel_status IS NULL ORDER BY o.id`;
+    const puja = await prisma.user.findFirst({ where: { name: { contains: 'Puja', mode: 'insensitive' }, isActive: true }, select: { id: true, name: true } });
+    const out: string[] = [];
+    let v = 0;
+    let h = 0;
+    for (const o of orders) {
+      try {
+        const r = await autoValidateForPuja(o.id);
+        v += r.validated.length;
+        h += r.held.length;
+        if (r.validated.length || r.held.length) out.push(`${o.po}: validated ${r.validated.length}, held ${r.held.length}${r.held.length ? ` (${r.held.slice(0, 8).map((x) => `${x.mark}: ${x.why.join('; ')}`).join(' | ')}${r.held.length > 8 ? ' …' : ''})` : ''}`);
+        const t = await prisma.adminTask.findFirst({ where: { status: 'OPEN', source: 'PART_DRAWING_VALIDATE', refTable: 'orders', refId: o.id }, orderBy: { id: 'asc' } });
+        if (t) {
+          const line = `18-12-2026: Satya removed from validation (Puja). ${r.validated.length} validated on Puja's behalf after the rule check; ${r.held.length ? `still to check: ${r.held.map((x) => `${x.mark} (${x.why.join('; ')})`).join(', ')}` : 'nothing left'}.`;
+          const details = `${(t.details ?? '').slice(0, Math.max(0, 3990 - line.length))}\n${line}`.slice(0, 4000);
+          const done = !r.held.length;
+          await prisma.adminTask.update({ where: { id: t.id }, data: { details, assignedToUserId: puja?.id ?? null, assignedToName: puja?.name ?? 'Puja Agarwal', ...(done ? { status: 'CLOSED', closedAt: new Date(), closedByName: BY_PUJA.name } : {}) } });
+          await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: t.id, fieldName: 'assigned_to / details', oldValue: `${t.assignedToName ?? ''} · ${t.status}`, newValue: `${puja?.name ?? 'Puja Agarwal'} · ${done ? 'DONE' : 'OPEN'} · ${line}`.slice(0, 4000), userId: null, userName: BY_PUJA.name } });
+        }
+      } catch (e) {
+        out.push(`${o.po}: error ${(e as Error).message}`);
+      }
+    }
+    return [`orders: ${orders.length}`, `validated on Puja's behalf: ${v}`, `held (rule check failed): ${h}`, ...out];
+  }, { by: BY_PUJA, refId: null });
 }
 
 const orderOk = async () => {

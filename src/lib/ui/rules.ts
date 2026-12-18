@@ -21,7 +21,7 @@ export const RULES: [n: number, rule: string, status: RuleStatus, note?: string]
   [10, 'Seed load of Power BI exports', 'Done', 'scripts/m14_import_pbi_0612.ts · src/lib/legacy/pbiOverlap.ts (legacy only, never duplicated)'],
   [11, 'Galvaniser defaults (Sinha ₹4.03/kg, ₹0.50 transport); zinc pick-up by section, flat 3.8% only as fallback', 'Done', 'src/lib/costing/zinc.ts · Costing Master COATING_GSM / GALV_EFFICIENCY'],
   [12, 'GA and part drawings generated from the order BOM', 'Done', 'src/lib/fabdrawing · src/modules/fabdrawings'],
-  [13, 'Generated drawings internal; Satya validates; Route A / B', 'Done', '/factory/drawing-validation'],
+  [13, 'Generated drawings internal; validated on Puja\'s behalf after the rule check – section / length = BOM + approved, holes captured and = approved, mapped, no open request, nothing "to confirm" (Puja 18-12-2026: no Satya validation; held ones stay to validate with the reason); Route A / B', 'Done', '/factory/drawing-validation · autoValidateForPuja (drawingValidation/server/service.ts) · src/lib/drawingValidation/pujaAuto.ts'],
   [14, 'Every part drawing shows its approved drawing; no card without override', 'Done', 'src/lib/drawingmap/approvedRef.ts (red "Approved drawing not available", Admin override per card)'],
   [15, 'First-off sample gate for flats, clamps, bent parts', 'Done', 'Forming flag + first-off sample (migration 20261202100000_approved_drawing_gate) · src/lib/qa/limits.ts'],
   [16, 'Register of QAPs and drawings sent for approval; flag after 3 days', 'Done', 'approval_register · src/modules/approvals'],

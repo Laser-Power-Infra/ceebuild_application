@@ -190,7 +190,10 @@ export async function markGates(pairs: { orderId: number; markNo: string }[], db
   const keys = [...new Set(pairs.map((p) => `${p.orderId}|${norm(p.markNo)}`))];
   if (!keys.length) return out;
   const orderIds = [...new Set(pairs.map((p) => p.orderId))];
-  if (db === prisma) for (const oid of orderIds) await autoApproveFromPrior(oid).catch((e) => console.error('[drawing validation] auto-approve', oid, e));
+  if (db === prisma) for (const oid of orderIds) {
+    await autoApproveFromPrior(oid).catch((e) => console.error('[drawing validation] auto-approve', oid, e));
+    await autoValidateForPuja(oid).catch((e) => console.error('[drawing validation] Puja auto-validate', oid, e));
+  }
   const [settings, orders, current, vals, reqs, overrides] = await Promise.all([
     loadDvSettings(db),
     db.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, createdAt: true } }),
@@ -405,6 +408,7 @@ function requestView(r: { id: number; route: string; status: string; comment: st
 export async function orderValidationView(orderId: number): Promise<DvOrderView> {
   await syncQueryDecisions(orderId).catch((e) => console.error('[drawing validation] sync', e));
   await autoApproveFromPrior(orderId).catch((e) => console.error('[drawing validation] auto-approve', e));
+  await autoValidateForPuja(orderId).catch((e) => console.error('[drawing validation] Puja auto-validate', e));
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, createdAt: true } });
   if (!order) throw new UserError('Order not found.');
   const [settings, setup, { marks }, vals, reqs, overrides, gaFiles, queries] = await Promise.all([
@@ -532,6 +536,55 @@ export async function autoApproveFromPrior(orderId: number): Promise<string[]> {
     done.push(m);
   }
   return done;
+}
+
+/**
+ * Puja 18-12-2026 ("Satya ko rule se hata do, sab ko mere behalf par validate kar do, ek bar check karke"): every pending
+ * part drawing of the order is checked once by the rules (src/lib/drawingValidation/pujaAuto.ts); all pass = VALIDATED in
+ * Puja's name (no Satya step, edit_logs); any fail = left to validate, reason returned. Runs with the auto-approval.
+ */
+export async function autoValidateForPuja(orderId: number): Promise<{ validated: string[]; held: { mark: string; why: string[] }[] }> {
+  const { pujaAutoCheck, PUJA_AUTO_BY, PUJA_AUTO_REMARK } = await import('@/lib/drawingValidation/pujaAuto');
+  const { marks } = await markContexts(orderId);
+  const out = { validated: [] as string[], held: [] as { mark: string; why: string[] }[] };
+  const cands = [...marks.entries()].filter(([, c]) => c.current);
+  if (!cands.length) return out;
+  const [own, open] = await Promise.all([
+    prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' }, select: { id: true, markNo: true, drawingRef: true, status: true } }),
+    prisma.drawingChangeRequest.findMany({ where: { orderId, deletedAt: null, status: { in: ['PROPOSED', ...OPEN_ROUTE_B] } }, select: { markNo: true } }),
+  ]);
+  const blocked = new Set(open.map((o) => norm(o.markNo)));
+  for (const [m, c] of cands) {
+    const cur = c.current!;
+    const last = own.find((v) => norm(v.markNo) === m && v.drawingRef === cur.ref);
+    if (last && (last.status === 'VALIDATED' || last.status === 'CHANGE_REQUESTED')) continue;
+    const why = pujaAutoCheck({
+      hasDrawing: true,
+      openRequest: blocked.has(m),
+      approvedNo: c.approved?.drawingNo ?? null,
+      bomSection: c.row?.section ?? null,
+      bomLengthMm: c.row?.lengthMm ?? null,
+      approvedSection: c.approved?.section ?? null,
+      approvedLengthMm: c.approved?.lengthMm ?? null,
+      approvedHoles: c.approved?.holeCount ?? null,
+      data: c.data,
+      toConfirm: c.features.some((f) => !!f.toConfirm),
+    });
+    if (why.length) {
+      out.held.push({ mark: m, why });
+      continue;
+    }
+    const now = new Date();
+    await prisma.$transaction(async (tx) => {
+      const data = { status: 'VALIDATED', remarks: PUJA_AUTO_REMARK, validatedById: null, validatedByName: PUJA_AUTO_BY, validatedAt: now, data: json(c.data), updatedAt: now };
+      const row = last
+        ? await tx.drawingValidation.update({ where: { id: last.id }, data })
+        : await tx.drawingValidation.create({ data: { ...data, orderId, unitKind: 'PART', markNo: m, drawingRef: cur.ref, drawingNo: cur.drawingNo, revision: cur.revision, approvedDrawingNo: c.approved?.drawingNo ?? null, approvedFileId: c.row?.approved?.file?.id ?? null, createdByName: PUJA_AUTO_BY } });
+      await tx.editLog.create({ data: { tableName: 'drawing_validations', recordId: row.id, fieldName: 'status', oldValue: last?.status ?? 'NONE', newValue: `VALIDATED – ${PUJA_AUTO_BY}: ${cur.drawingNo} rev ${cur.revision}, section / length / holes as BOM and approved ${c.approved?.drawingNo ?? ''}`.slice(0, 4000), userName: PUJA_AUTO_BY } });
+    });
+    out.validated.push(m);
+  }
+  return out;
 }
 
 export async function validateDrawing(input: { orderId: number; unitKind: 'PART' | 'GA'; key: string; remarks?: unknown }, user: AuthUser) {
@@ -1219,6 +1272,7 @@ async function assertApprover(user: AuthUser) {
  */
 export async function partApprovalView(orderId: number, user: AuthUser): Promise<{ groups: PartApprovalGroup[]; counts: Record<PartApprovalStatus, number>; canApprove: boolean; hasItemBom: boolean }> {
   await autoApproveFromPrior(orderId).catch((e) => console.error('[part approval] auto-approve', e));
+  await autoValidateForPuja(orderId).catch((e) => console.error('[part approval] Puja auto-validate', e));
   const { marks, mapping } = await markContexts(orderId);
   const [vals, reqs] = await Promise.all([
     prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' } }),

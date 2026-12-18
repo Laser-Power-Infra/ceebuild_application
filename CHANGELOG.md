@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Part drawings validated on Puja's behalf – Satya removed (18-12-2026, Puja "hata do nd sab ko mere behalf pr validate krdo ek bar check krk")
+- What: every pending part drawing is checked once by rules (`src/lib/drawingValidation/pujaAuto.ts`): current drawing, mapped to an approved drawing, section and cut length = BOM line (and approved values where known), holes captured and hole count = approved sheet, no open change request, nothing "to confirm". All pass = VALIDATED in Puja's name ("Puja Agarwal (auto – rule check)", edit_logs); any fail = stays to validate with the reason. Runs with the auto-approval (gates, validation views, part approval) – `autoValidateForPuja`.
+- Data: once_20261218_puja_validate_all ran it on every live order with part drawings; Satya's open "Validate part drawings" tasks moved to Puja (closed when nothing is held).
+- Test: tests/pujaAuto.test.ts; /admin/audit?q=once_20261218_puja_validate_all; Factory › Section release › Part drawings to validate.
+
 ### Lanarsy L50x50x6 part drawings validated by Puja (18-12-2026, Puja "forget Satya from the rule")
 - What: the revisions made by LANARSY_L50_HOLES_1812 (holes / slots / end cuts from the SBPDCL approved drawings) are validated in Puja's name – no Satya validation; his "Validate part drawings" task gets a closing line for these marks.
 - Data: once_20261218_lanarsy_l50_validated (edit_logs per validation).
