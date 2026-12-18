@@ -104,6 +104,10 @@ export async function runOnceFixes() {
     const { lccCorrections } = await import('./lccCorrections1712');
     return lccCorrections(lccBy);
   }, { by: lccBy, refId: 5 });
+  await once('once_20261218_lcc_jb3_off', 'LCC 42008150: junction box (JB-3) removed – not in the party PO', async () => {
+    const { lccJb3Off } = await import('./lccCorrections1712');
+    return lccJb3Off({ ...lccBy, name: 'Puja Agarwal instruction 18-12-2026 (entered by system)' } as AuthUser);
+  }, { by: lccBy, refId: 5 });
 }
 
 const orderOk = async () => {

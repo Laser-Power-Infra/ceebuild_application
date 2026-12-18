@@ -99,3 +99,18 @@ export async function lccCorrections(by: AuthUser): Promise<string[]> {
   for (const step of [doubleEntry, notInPo, boltsFromGmd]) out.push(...[await step(by).catch((e: unknown) => `NOT done (${step.name}) – ${e instanceof Error ? e.message : String(e)}`.slice(0, 400))].flat());
   return out;
 }
+
+/** Puja 18-12-2026: "junction box hamare order mein hi nahi hai" – JB-3 (PT junction box post) goes too. */
+export async function lccJb3Off(by: AuthUser): Promise<string[]> {
+  const orderId = await lccOrder();
+  const b = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  const rows = b ? (await prisma.bomPiece.findMany({ where: { uploadId: b.id, scopeRemoved: false }, select: { id: true, markNo: true, partNo: true, description: true } })).filter((p) => up(p.partNo) === 'JB-3' || up(p.markNo) === 'JB-3' || /junction box/i.test(p.description ?? '')) : [];
+  const { rowScopeAct, rowScopeFollowUp } = await import('@/modules/bom/server/rowScope');
+  const out: string[] = [];
+  for (const p of rows) {
+    const name = `${p.partNo ?? p.markNo} ${(p.description ?? '').slice(0, 40)}`;
+    out.push(await rowScopeAct(p.id, 'SCOPE_REMOVE', 'Junction box not in the party PO 42008150 (Puja 18-12-2026)', by, { system: true, noFollowUp: true }).then(() => `${name}: removed`).catch((e: Error) => `${name}: NOT removed – ${e.message}`));
+  }
+  if (out.length) await rowScopeFollowUp(orderId, by, { fabricated: false, confirmed: true });
+  return out.length ? out : ['no junction box row left'];
+}

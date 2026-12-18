@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### LCC 42008150: junction box removed (18-12-2026, Puja "junction box hamare order mein hi nahi hai")
+- Data (once_20261218_lcc_jb3_off): JB-3 and any other junction-box row of the BOM "Removed – not in PO scope" (logged); it leaves the purchase list.
+- Test: /admin/audit?q=once_20261218_lcc_jb3_off; RM Indent IND-5-1 shows 16 bought-outs, no JB.
+
 ### LCC 42008150: double receipt, items not in the PO, GMD bolts (17-12-2026, Puja)
 - Data (once_20261217_lcc_corrections): the hand entry of 15-12 of the Shiw Shakti channels (RCV-261215-182720 and -2) is removed, the GRN RCV-261210-SSIS121 stays (bill 300 kg of 200x75 = 6914 x 2; count complete) and takes over the mill TC and kanta slip; JB-1, JB-2, BO-17 "Removed – not in PO scope" (the 11-12 job was never applied); the foundation bolt lines are bought from GMD and received. A step that finds a bar already cut or a row in use stops and says so.
 - What: on a newer BOM a bought-out line keeps its supplier, PO no. and receipt (same mark and item) instead of showing "to buy" again.
