@@ -68,6 +68,9 @@ const COLS: Record<RegisterKey, DataColumn<RegisterRow>[]> = {
   di: [
     { key: 'diNo', label: 'DI no', kind: 'text', sortable: true, width: 140 },
     { key: 'diDate', label: 'Date', kind: 'date', sortable: true, width: 120 },
+    { key: 'clientDiNo', label: 'Client DI no', kind: 'text', sortable: true, width: 160 },
+    { key: 'mcNo', label: 'MC no', kind: 'text', sortable: true, width: 110 },
+    { key: 'items', label: 'Items (qty · unit)', kind: 'text', width: 360 },
     { key: 'pieces', label: 'Pieces', kind: 'number', sortable: true, align: 'right', width: 90 },
     { key: 'wtKg', label: 'DI wt (kg)', kind: 'number', sortable: true, align: 'right', width: 120 },
     { key: 'dispatchedKg', label: 'Dispatched (kg)', kind: 'number', sortable: true, align: 'right', width: 130 },

@@ -4182,3 +4182,4 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - Packing list of the dispatch is made automatically from its mark lines.
 - Factory (Production) login can now make dispatch entries (`dispatch.edit` = shop floor).
 - Test: tests/dispatchMarkLines.test.ts; permissions test updated.
+- DI item lines: DI form takes client DI no, MC no, IC no and item lines (description · unit · qty, mixed units); DI register shows Client DI no, MC no and Items. Once fix in the same migration: HV26Y-020 (UPCL Lot 1, NC26Y-00008) gets its 11 lines from the DI copy, the wrong 1,302 "pieces" cleared (edit-logs).

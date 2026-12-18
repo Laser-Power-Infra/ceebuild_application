@@ -166,6 +166,9 @@ const DEFS: Record<RegisterKey, RegisterDef> = {
     fields: {
       diNo: txt(sql`r.di_no`),
       diDate: date('r.di_date'),
+      clientDiNo: txt(sql`r.client_di_no`),
+      mcNo: txt(sql`r.mc_no`),
+      items: txt(sql`(SELECT string_agg(l.description || ' – ' || trim(to_char(l.qty, 'FM999999990.###')) || coalesce(' ' || l.uom, ''), '; ' ORDER BY l.line_no) FROM dispatch_instruction_lines l WHERE l.di_id = r.id)`),
       pieces: numf(sql`r.pieces`),
       wtKg: numf(sql`r.wt_kg`),
       dispatchedKg: numf(sql`dx.wt`),

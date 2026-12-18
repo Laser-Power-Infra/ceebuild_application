@@ -144,8 +144,26 @@ async function addInspection(tx: Tx, orderId: number, i: Input, user: AuthUser) 
   });
 }
 
+/** DI lines typed in the form: blank rows skipped; a row needs a description and a qty above 0. */
+function diLinesOf(raw: unknown) {
+  const rows = (Array.isArray(raw) ? raw : []) as { description?: unknown; uom?: unknown; qty?: unknown }[];
+  const out: { lineNo: number; description: string; uom: string | null; qty: number }[] = [];
+  for (const r of rows) {
+    const description = str(r?.description, 300);
+    const q = String(r?.qty ?? '').trim();
+    if (!description && !q) continue;
+    if (!description) throw new UserError(`DI line ${out.length + 1}: item description is required.`);
+    const qty = toNum(q);
+    if (qty === null || qty <= 0) throw new UserError(`DI line "${description}": qty must be above 0.`);
+    out.push({ lineNo: out.length + 1, description, uom: str(r?.uom, 20)?.toUpperCase() ?? null, qty });
+  }
+  return out;
+}
+
 async function addDi(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   await refuseDup(tx, sql`SELECT id FROM dispatch_instructions WHERE order_id = ${orderId} AND ${N('di_no')} = ${normNo(String(i.diNo ?? ''))}`, `DI ${String(i.diNo ?? '')}`);
+  // DI item lines (Puja 18-12-2026): description + unit + qty as printed; mixed units, so pieces / wt stay optional.
+  const lines = diLinesOf(i.diLines);
   return tx.dispatchInstruction.create({
     data: {
       orderId,
@@ -154,7 +172,11 @@ async function addDi(tx: Tx, orderId: number, i: Input, user: AuthUser) {
       pieces: optInt(i.pieces, 'Pieces'),
       wtKg: optNum(i.wtKg, 'Wt'),
       remarks: str(i.remarks, 1000),
+      clientDiNo: str(i.clientDiNo, 100),
+      mcNo: str(i.mcNo, 100),
+      icNo: str(i.icNo, 200),
       ...created(user),
+      ...(lines.length ? { lines: { create: lines } } : {}),
     },
   });
 }

@@ -683,12 +683,17 @@ model DispatchInstruction {
   pieces        Int?
   wtKg          Decimal? @map("wt_kg") @db.Decimal(14, 3)
   remarks       String?
+  // Client DI / MC / IC refs printed on the DI (Puja 18-12-2026).
+  clientDiNo    String?  @map("client_di_no")
+  mcNo          String?  @map("mc_no")
+  icNo          String?  @map("ic_no")
   createdById   Int?     @map("created_by_id")
   createdByName String?  @map("created_by_name")
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
   dispatches Dispatch[]
+  lines      DispatchInstructionLine[]
 
   @@unique([orderId, diNo])
   @@map("dispatch_instructions")
@@ -721,6 +726,20 @@ model Dispatch {
   @@index([orderId])
   @@index([diId])
   @@map("dispatches")
+}
+
+// Item lines of a DI as printed (mixed units: m, km, nos, kg, sets – Puja 18-12-2026).
+model DispatchInstructionLine {
+  id          Int                 @id @default(autoincrement())
+  diId        Int                 @map("di_id")
+  di          DispatchInstruction @relation(fields: [diId], references: [id], onDelete: Cascade)
+  lineNo      Int                 @map("line_no")
+  description String
+  uom         String?
+  qty         Decimal             @db.Decimal(16, 3)
+
+  @@index([diId])
+  @@map("dispatch_instruction_lines")
 }
 
 // Mark-wise lines of a dispatch (Puja 18-12-2026): item -> mark -> pieces loaded on this truck.

@@ -79,7 +79,7 @@ export async function saveDispatchLines(tx: Prisma.TransactionClient, orderId: n
 export async function deliveryChallanData(dispatchId: number) {
   const d = await prisma.dispatch.findUnique({
     where: { id: dispatchId },
-    include: { lines: { orderBy: { id: 'asc' } }, di: { select: { diNo: true } }, order: { select: { poNumber: true, poDate: true, client: true, customerGstin: true, deliveryAddress: true, project: true, state: true } } },
+    include: { lines: { orderBy: { id: 'asc' } }, di: { select: { diNo: true, clientDiNo: true } }, order: { select: { poNumber: true, poDate: true, client: true, customerGstin: true, deliveryAddress: true, project: true, state: true } } },
   });
   if (!d) throw new UserError('Dispatch not found.');
   let challanNo = d.challanNo;
@@ -108,7 +108,7 @@ export async function deliveryChallanData(dispatchId: number) {
     poDate: d.order.poDate ? dmy(d.order.poDate) : null,
     project: [d.order.state, d.order.project].filter(Boolean).join(' – ') || null,
     deliveryAddress: d.order.deliveryAddress,
-    diNo: d.di?.diNo ?? null,
+    diNo: d.di ? [d.di.diNo, d.di.clientDiNo ? `client DI ${d.di.clientDiNo}` : null].filter(Boolean).join(' · ') : null,
     vehicleNo: d.vehicleNo,
     lrNo: d.lrNo,
     invoiceNo: d.invoiceNo,

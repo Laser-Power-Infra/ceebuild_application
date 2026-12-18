@@ -17,6 +17,7 @@ import type { KantaStage } from '@/lib/factory/kantaSlip';
 import type { MovementView } from '@/modules/factory/server/kantaSlips';
 import type { MarkBalance } from '@/lib/dispatch/markLines';
 import { DispatchMarkLines, type DispatchLineRow } from './DispatchMarkLines';
+import { DiItemLines, type DiLineRow } from './DiItemLines';
 import { COLLECTION_MODES, REGISTER_LABELS, SECURITY_KINDS, SECURITY_STATUSES, STAGE_NAMES, type RegisterKey } from '../columns';
 
 type Opts = {
@@ -53,6 +54,8 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
   const [opts, setOpts] = useState<Opts>({ marks: [], dis: [], dispatches: [], invoices: [] });
   // Mark-wise dispatch (Puja 18-12-2026): item -> mark -> pieces on this truck.
   const [dLines, setDLines] = useState<DispatchLineRow[]>([{ item: '', markNo: '', pieces: '' }]);
+  // DI item lines as printed on the DI (mixed units).
+  const [diLines, setDiLines] = useState<DiLineRow[]>([{ description: '', uom: '', qty: '' }]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   // Copies attached in this form (OCR proposal) – linked to the entry once it is saved.
@@ -97,7 +100,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
     e.preventDefault();
     setSaving(true);
     setError('');
-    const payload = register === 'galv' ? { ...v, lines, moveKey } : register === 'dispatch' ? { ...v, moveKey, lines: dLines.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) } : v;
+    const payload = register === 'galv' ? { ...v, lines, moveKey } : register === 'di' ? { ...v, diLines } : register === 'dispatch' ? { ...v, moveKey, lines: dLines.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) } : v;
     // Delivery challan opens right after a dispatch is saved (window opened now so the browser does not block it).
     const challanWin = register === 'dispatch' ? window.open('', '_blank') : null;
     const r = await addRegisterEntryAction(register, orderId, payload);
@@ -159,8 +162,14 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
             <>
               <Field id="f-diNo" label="DI no">{input('diNo', { required: true, maxLength: 100 })}</Field>
               <Field id="f-date" label="DI date">{input('date', { type: 'date', required: true })}</Field>
-              <Field id="f-pieces" label="Pieces">{input('pieces', { inputMode: 'numeric' })}</Field>
-              <Field id="f-wtKg" label="Wt (kg)">{input('wtKg', { inputMode: 'decimal' })}</Field>
+              <Field id="f-clientDiNo" label="Client DI no">{input('clientDiNo', { maxLength: 100 })}</Field>
+              <Field id="f-mcNo" label="MC no">{input('mcNo', { maxLength: 100 })}</Field>
+              <Field id="f-icNo" label="IC no">{input('icNo', { maxLength: 200 })}</Field>
+              <Field id="f-pieces" label="Pieces (only if all lines are nos)">{input('pieces', { inputMode: 'numeric' })}</Field>
+              <Field id="f-wtKg" label="Wt (kg, if stated)">{input('wtKg', { inputMode: 'decimal' })}</Field>
+              <div className="col-span-full">
+                <DiItemLines rows={diLines} onChange={setDiLines} />
+              </div>
             </>
           )}
           {register === 'dispatch' && (
