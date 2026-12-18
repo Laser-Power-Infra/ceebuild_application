@@ -577,9 +577,15 @@ export function indentValidation(
 }
 
 /** Why the indent may not be issued (empty = may issue). `override` = Admin remark for the drawing gate. */
+/** Rule 265: the drawing gate on the indent issue is off. */
+export const DRAWING_GATE = { on: false };
+
 export function issueBlockers(rows: MappingRow[], validation: { state: IndentValidation; done: number; total: number }, override: boolean): string[] {
   const out: string[] = [];
-  const blocked = rows.filter((r) => r.blocking);
+  // Rule 265 (Puja 18-12-2026: "कभी भी इंडेंट को होल्ड नहीं करना"): a drawing flag never holds the indent – the line is
+  // listed on the issue (edit_logs) and the client is mailed for the drawing (drawing follow-ups). Kept for callers
+  // that ask for the old gate explicitly (drawingGate: true).
+  const blocked = DRAWING_GATE.on ? rows.filter((r) => r.blocking) : [];
   if (blocked.length && !override) {
     const missing = blocked.filter((r) => r.flags.some((f) => f.code === 'MAPPING_MISSING'));
     const other = blocked.length - missing.length;

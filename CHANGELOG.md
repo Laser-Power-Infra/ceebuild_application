@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Drawing missing = mail at once; indent never held for a drawing (18-12-2026, Puja, rule 265)
+- What: the "approved drawings required" follow-up goes out by itself as soon as a drawing is missing (job every 30 min, first mail at once, reminders daily 10:00) to the person the order came from, Cc Puja + techsupport, from Puja's Laser mailbox via n8n ceebuild-send-mail-laser, signed by Puja. Drawing flags no longer hold an indent issue (listed on the issue instead); Satya's BOM validation, draft-BOM and R96 checks still apply.
+- Data (once_20261218_drawing_mail_indent): switch on, schedule every 30 min, UPCL rows held (drawings came 16-12, base-channel mapping with Saurav), MC release retried for draft indents.
+- Test: /admin/audit?q=once_20261218_drawing_mail_indent; Orders › Drawing follow-ups.
+
 ### Default drawings for marks without a part drawing (18-12-2026, Puja – UPCL NC26Y-00016, rule 264)
 - What: a mark without a part drawing takes the drawing details of the same part (same mark / section / cut length) from the other orders of the same docket or client, else the legacy shop drawing of the mark; then its part drawing is generated, also while the indent is a Draft. No source = stays "hole drawing awaited" (never guessed). Runs daily before the automatic part drawings; every copy in edit_logs.
 - Data: once_20261218_default_drawings ran it for all live orders.

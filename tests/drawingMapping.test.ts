@@ -163,8 +163,9 @@ test('indent validation and issue blockers', () => {
 
   const flagged = buildMapping(base({ fabSets: [], validations: new Map([[1, acc]]) })).rows;
   const vf = indentValidation(ind, flagged);
-  assert.match(issueBlockers(flagged, vf, false)[0], /Drawing mapping missing/);
-  // Admin override lifts the drawing gate only, never the validation.
+  // Rule 265 (Puja 18-12-2026): a drawing flag never holds the indent.
+  assert.ok(issueBlockers(flagged, vf, false).every((b) => !/Drawing mapping missing/.test(b)));
+  // The validation still counts.
   assert.ok(issueBlockers(flagged, vf, true).every((b) => !/flagged/.test(b)));
 });
 

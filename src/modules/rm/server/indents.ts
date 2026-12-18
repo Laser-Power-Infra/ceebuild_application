@@ -410,7 +410,8 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
   }
   // Rule 258 (Puja 16-12-2026): pieces taken from stock for a mark whose approved drawing is awaited – no purchase until it is in.
   const awaited = await (await import('@/modules/satya/server/yardApprovals')).drawingAwaitedMarks(pre.orderId);
-  if (awaited.length) throw new UserError(`Purchase blocked: approved drawing awaited for ${awaited.join(', ')} (pieces taken from stock before the drawing). Upload the drawing, then issue ${pre.indentNo}.`);
+  // Rule 265 (Puja 18-12-2026): never held for a drawing – noted on the issue, the client is mailed for it.
+  const awaitedNote = awaited.length ? `approved drawing awaited for ${awaited.join(', ')} (client mailed – drawing follow-ups)` : null;
   const { allocateOnIssue } = await import('./metFromStock');
   const allocated = await allocateOnIssue(id, user);
   // R96: a miss blocks the issue and goes to Puja's approval list (Approve there issues it with the override logged).
@@ -439,7 +440,7 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
     await reserveStockForIndent(tx, (issued?.plan as { stock?: StockUse[] } | null)?.stock, issued?.indentNo ?? String(id), user);
     // Received bars the draft counted (Puja 11-12-2026): still this order's (else "generate again"), then pinned to it.
     await pinCountedOnIssue(tx, ind.orderId, issued?.indentNo ?? ind.indentNo, (issued?.plan as StoredPlan | null)?.received, user);
-    await audit(tx, user, 'rm_indents', id, 'status', 'DRAFT', opts.override ? `ISSUED – ${opts.override}`.slice(0, 1000) : chk?.notes.length ? `ISSUED (R96: ${chk.notes.join(' ')})` : 'ISSUED');
+    await audit(tx, user, 'rm_indents', id, 'status', 'DRAFT', `${opts.override ? `ISSUED – ${opts.override}` : chk?.notes.length ? `ISSUED (R96: ${chk.notes.join(' ')})` : 'ISSUED'}${awaitedNote ? ` · ${awaitedNote}` : ''}`.slice(0, 1000));
     return { id };
   }, PLAN_TX);
   autoPartDrawingsOnEvent({ kind: 'INDENT_ISSUED', orderId }); // backlog 1.9: after the commit, in the background

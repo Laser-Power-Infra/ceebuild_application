@@ -113,6 +113,40 @@ export async function runOnceFixes() {
     const { defaultDrawingsAll } = await import('@/modules/drawingmap/server/defaultDrawings');
     return (await defaultDrawingsAll({ apply: true })).lines;
   }, { refId: 10 });
+  // Puja 18-12-2026 (rule 265): drawing missing = the order's sender is mailed at once; a drawing never holds the indent.
+  await once('once_20261218_drawing_mail_indent', 'Drawing follow-up mails switched on (sent at once from Puja\'s Laser mailbox); indents waiting only for drawings released', async () => {
+    const out: string[] = [];
+    const { runDrawingFollowups, holdFollowup } = await import('@/modules/drawingmap/server/drawingFollowups');
+    const admin = { id: 0, username: 'system', name: 'Puja Agarwal instruction 18-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+    // 1. rows built with the switch still off (Draft), so the UPCL rows can be held before anything goes out
+    const first = await runDrawingFollowups(admin.name).catch((e: unknown) => ({ error: msg(e) }));
+    out.push(`built: ${JSON.stringify(first).slice(0, 300)}`);
+    // 2. UPCL (docket of NC26Y-00016): the line-formation drawings came on 16-12 – the base-channel question is with Saurav
+    const upcl = await prisma.$queryRawUnsafe<{ id: number; po: string }[]>(
+      `SELECT f.id, o.po_number AS po FROM drawing_followups f JOIN orders o ON o.id = f.order_id WHERE f.status NOT IN ('CLOSED','HELD') AND o.docket_id = (SELECT docket_id FROM orders WHERE id = 10)`,
+    ).catch(() => []);
+    for (const r of upcl) out.push(`held ${r.po} #${r.id}: ${await holdFollowup(r.id, 'UPCL line formation drawings received 16-12-2026 (Saurav) – base channel = UK-STP-DP-6 / DP-4 being confirmed with Saurav', admin).catch((e: unknown) => msg(e))}`);
+    // 3. switch on + every 30 minutes
+    const cur = await prisma.execSetting.findUnique({ where: { key: 'DRAWING_FOLLOWUP_AUTO_SEND' } });
+    if (cur) {
+      await prisma.execSetting.update({ where: { key: 'DRAWING_FOLLOWUP_AUTO_SEND' }, data: { value: 'true', pendingInput: false, updatedByName: admin.name, updatedAt: new Date() } });
+      await prisma.editLog.create({ data: { tableName: 'exec_settings', recordId: 0, fieldName: 'DRAWING_FOLLOWUP_AUTO_SEND', oldValue: cur.value, newValue: 'true (rule 265)', userId: null, userName: admin.name } });
+      out.push('DRAWING_FOLLOWUP_AUTO_SEND = true');
+    } else out.push('DRAWING_FOLLOWUP_AUTO_SEND setting not found');
+    const n = await prisma.$executeRawUnsafe(`UPDATE scheduled_jobs SET schedule = '*/30 * * * *', label = 'Drawing follow-ups to clients (every 30 min; first mail at once, reminders daily 10:00)' WHERE job_key = 'drawing-followups'`).catch(() => 0);
+    out.push(`schedule every 30 min: ${n ? 'set' : 'not found'}`);
+    // 4. queue + send now
+    const second = await runDrawingFollowups(admin.name).catch((e: unknown) => ({ error: msg(e) }));
+    out.push(`sent: ${JSON.stringify(second).slice(0, 1500)}`);
+    // 5. indents that waited only for drawings: the MC release runs again (issues through the remaining gates)
+    const { retryMcRelease } = await import('@/modules/orders/server/mcRelease');
+    const ids = (await prisma.rmIndent.findMany({ where: { kind: 'PRIMARY', status: 'DRAFT' }, select: { orderId: true }, distinct: ['orderId'] })).map((x) => x.orderId);
+    const r = await retryMcRelease({ orderIds: ids, why: 'rule 265 – drawing flags no longer hold the indent' }).catch((e: unknown) => ({ error: msg(e) }));
+    out.push(`indents: ${JSON.stringify(r)}`);
+    const issued = await prisma.rmIndent.findMany({ where: { orderId: { in: ids }, kind: 'PRIMARY', status: 'ISSUED', issuedAt: { gte: new Date(Date.now() - 3600_000) } }, select: { indentNo: true } });
+    out.push(`issued now: ${issued.map((x) => x.indentNo).join(', ') || 'none'}`);
+    return out;
+  }, { refId: 10 });
 }
 
 const orderOk = async () => {

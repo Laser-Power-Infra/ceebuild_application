@@ -25,7 +25,8 @@ test('send time: HH:MM in IST, default 10:00', () => {
   assert.equal(sendTimeMinutes(null), 600);
   assert.equal(dueAt('2026-12-10', '10:00').toISOString(), '2026-12-10T04:30:00.000Z');
   assert.equal(istDate(new Date('2026-12-10T19:00:00Z')), '2026-12-11'); // 00:30 IST next day
-  assert.equal(DRAWING_FOLLOWUP_TEMPLATE.approved, false);
+  // Rule 265 (Puja 18-12-2026): approved – missing drawings are asked for at once.
+  assert.equal(DRAWING_FOLLOWUP_TEMPLATE.approved, true);
 });
 
 test('due every day at 10:00 IST, at most once a day, Sundays included', () => {
@@ -42,6 +43,8 @@ test('due every day at 10:00 IST, at most once a day, Sundays included', () => {
   for (const status of ['DRAFT', 'HELD', 'CLOSED', 'SENT'] as const) assert.equal(isDue({ ...q, status }, ist('2026-12-10', '11:00'), '10:00'), false);
   // Another send time from the settings.
   assert.equal(isDue(q, ist('2026-12-10', '10:00'), '11:30'), false);
+  // Rule 265: the first mail (never sent) goes at once, whatever the time.
+  assert.equal(isDue({ ...q, lastSentOn: null }, ist('2026-12-10', '08:00'), '10:00'), true);
 });
 
 test('daily decision: create, repeat daily, stop when received, hold', () => {

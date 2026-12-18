@@ -201,7 +201,23 @@ export async function checkIndentGate(indentId: number, overrideIn: unknown, use
   const blockers = issueBlockers(m.rows, m.indent.validation, !!override);
   if (blockers.length) throw new UserError(`${ind.indentNo} cannot be issued: ${blockers.join(' ')}${!override && m.totals.blocking && can(user.role, 'indent.gateOverride') ? ' (Admin: issue with override remark from the Drawing check panel.)' : ''}`);
   const flagged = m.rows.filter((r) => r.blocking);
-  if (!override || flagged.length === 0) return none;
+  if (flagged.length === 0) return none;
+  // Rule 265: issued with its drawing flags (never held) – the flagged lines are written on the issue.
+  if (!override)
+    return {
+      log: async () => {
+        await prisma.editLog.create({
+          data: {
+            tableName: 'rm_indents',
+            recordId: indentId,
+            fieldName: 'DRAWING_FLAGS_ON_ISSUE',
+            oldValue: `${flagged.length} flagged BOM line(s): ${flagged.slice(0, 40).map((r) => `${r.markNo} [${r.flags.filter((f) => f.blocking).map((f) => f.code).join('/')}]`).join(', ')}`.slice(0, 4000),
+            newValue: 'Issued – rule 265: a drawing flag never holds the indent; the client is mailed for the missing drawings (drawing follow-ups).',
+            ...auditUser(user),
+          },
+        });
+      },
+    };
   return {
     log: async () => {
       await prisma.editLog.create({

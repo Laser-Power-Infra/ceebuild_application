@@ -174,6 +174,7 @@ export async function runDrawingFollowups(by = BY, now = new Date()) {
         templateApproved: DRAWING_FOLLOWUP_TEMPLATE.approved,
         hasTo: !!to.trim(),
         today,
+        kind,
       });
       if (d.action === 'NONE') {
         if (cur?.status === 'HELD') out.held++;
@@ -222,7 +223,9 @@ export async function runDrawingFollowups(by = BY, now = new Date()) {
       else if (d.wouldSend) out.wouldSend++;
     }
   }
-  return out;
+  // Rule 265: send the due rows now (the first mail at once, reminders at the send time).
+  const sent = await sendDueFollowups(now).catch((e: unknown) => ({ sent: 0, failed: 0, notes: [`send step: ${(e as Error).message}`] }));
+  return { ...out, sent: sent.sent, sendFailed: sent.failed, sendNotes: sent.notes.slice(0, 30) };
 }
 
 const whyDraft = (autoSend: boolean, hasTo: boolean) =>
@@ -257,6 +260,49 @@ export async function followupMailsForN8n(origin: string, now = new Date()) {
       };
     }),
   };
+}
+
+/**
+ * Rule 265 (Puja 18-12-2026): the app sends the due QUEUED rows itself through the n8n webhook ceebuild-send-mail-laser
+ * (Puja's Laser mailbox) – right after the rows are built, so a missing drawing is asked for at once. Each sent mail is
+ * recorded through markFollowupFromN8n (once per row + IST day); a failure marks the row FAILED with the error.
+ * Never from tests.
+ */
+export async function sendDueFollowups(now = new Date()): Promise<{ sent: number; failed: number; notes: string[] }> {
+  const out = { sent: 0, failed: 0, notes: [] as string[] };
+  if (process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === 'test') return out;
+  const { callN8n, n8nConfigured } = await import('@/lib/n8n');
+  if (!n8nConfigured()) {
+    out.notes.push('n8n not set up on this server – nothing sent');
+    return out;
+  }
+  const { mails } = await followupMailsForN8n('', now);
+  const { getObject } = await import('@/lib/s3');
+  for (const m of mails) {
+    try {
+      const attachments: { fileName: string; mimeType: string; base64: string }[] = [];
+      for (const a of m.attachments) {
+        const fileId = Number(/file=(\d+)/.exec(a.url)?.[1] ?? 0);
+        const f = fileId ? await followupFileForN8n(m.followupId, fileId) : null;
+        const obj = f ? await getObject(f.s3Key).catch(() => null) : null;
+        if (f && obj) attachments.push({ fileName: f.fileName, mimeType: f.mimeType ?? obj.contentType ?? 'application/octet-stream', base64: Buffer.from(obj.body).toString('base64') });
+      }
+      const res = await callN8n<{ ok?: boolean; messageId?: string; threadId?: string; error?: string }>(
+        'ceebuild-send-mail-laser',
+        { from: 'puja.agarwal@laserpowerinfra.com', mailbox: 'laser', to: String(m.to ?? '').split(/[,;\s]+/).filter(Boolean), cc: m.cc ?? '', subject: m.subject, body: m.body, attachments, ref: { kind: 'DRAWING_FOLLOWUP', followupId: m.followupId, po: m.po } },
+        AbortSignal.timeout(120_000),
+      );
+      if (!res || res.ok === false) throw new Error(res?.error || 'n8n did not send');
+      await markFollowupFromN8n({ followupId: m.followupId, status: 'SENT', messageId: res.messageId ?? '', threadId: res.threadId ?? '', from: 'puja.agarwal@laserpowerinfra.com' }, now);
+      out.sent++;
+      out.notes.push(`${m.po} (${m.kind}) → ${m.to}`);
+    } catch (e) {
+      await markFollowupFromN8n({ followupId: m.followupId, status: 'FAILED', error: (e as Error).message }, now).catch(() => null);
+      out.failed++;
+      out.notes.push(`${m.po}: not sent – ${(e as Error).message.slice(0, 200)}`);
+    }
+  }
+  return out;
 }
 
 /** A file listed on a follow-up row (n8n downloads it to attach); any other file = null. */

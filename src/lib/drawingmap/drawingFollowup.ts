@@ -16,7 +16,10 @@ export type FollowupStatus = 'DRAFT' | 'QUEUED' | 'SENT' | 'FAILED' | 'HELD' | '
 export const OPEN_FOLLOWUP: FollowupStatus[] = ['DRAFT', 'QUEUED', 'SENT', 'FAILED', 'HELD'];
 
 /** Mail text approved by Puja? Until then every row stays DRAFT even with the switch on (as RM_ENQUIRY_TEMPLATE). */
-export const DRAWING_FOLLOWUP_TEMPLATE = { version: 'draft 10-12-2026', approved: false } as const;
+// Rule 265 (Puja 18-12-2026: "ड्राइंग नहीं है तो इमीडिएटली मेल चला जाए उसको जिसके पास से ऑर्डर आया है"): approved, signed by Puja.
+export const DRAWING_FOLLOWUP_TEMPLATE = { version: 'approved 18-12-2026', approved: true } as const;
+/** Kinds that go out by themselves (rule 265: drawings not available). "To confirm" stays a Draft for a person to send. */
+export const AUTO_KINDS: readonly FollowupKind[] = ['NOT_AVAILABLE'];
 /** Cc of every follow-up: Puja and Soumitra (techsupport) – the inspection-call rule (FIXED_CC). */
 export const FOLLOWUP_CC: readonly string[] = FIXED_CC;
 export const DEFAULT_SEND_TIME = '10:00';
@@ -59,6 +62,8 @@ export function isDue(r: FollowupRowState, now: Date, sendTime: string | null | 
   if (r.status !== 'QUEUED') return false;
   const today = istDate(now);
   if (r.lastSentOn === today) return false;
+  // Rule 265: the first mail goes at once; the daily reminders at the send time.
+  if (r.lastSentOn === null) return true;
   return now.getTime() >= dueAt(today, sendTime).getTime();
 }
 
@@ -72,8 +77,8 @@ export type FollowupAction =
  * Daily job decision per order + kind. `gaps` = something is still missing / to confirm. Auto = the switch on AND the
  * template approved AND a To address. A row sent / queued today stays as it is (once a day); a held row stays held.
  */
-export function followupDecision(x: { gaps: boolean; current: FollowupRowState | null; autoSend: boolean; templateApproved: boolean; hasTo: boolean; today: string }): FollowupAction {
-  const auto = x.autoSend && x.templateApproved && x.hasTo;
+export function followupDecision(x: { gaps: boolean; current: FollowupRowState | null; autoSend: boolean; templateApproved: boolean; hasTo: boolean; today: string; kind?: FollowupKind }): FollowupAction {
+  const auto = x.autoSend && x.templateApproved && x.hasTo && (!x.kind || AUTO_KINDS.includes(x.kind));
   const c = x.current;
   if (!x.gaps) return c && c.status !== 'CLOSED' ? { action: 'CLOSE', reason: 'Drawings in the library / confirmed – no more reminders' } : { action: 'NONE', why: 'nothing missing' };
   if (!c || c.status === 'CLOSED') return { action: 'CREATE', status: auto ? 'QUEUED' : 'DRAFT', wouldSend: !auto };
@@ -176,7 +181,9 @@ export function followupMail(x: { id: number; kind: FollowupKind; poNumber: stri
         'Kindly share the approved drawings (with the approval letter, if any) in reply to this mail.',
         '',
         'Regards,',
-        'Ceebuild Company Pvt. Ltd.',
+        'Puja Agarwal',
+        'GM – R&D and Operations',
+        'Laser Power & Infra Limited',
       ].join('\n'),
     };
   }
@@ -191,7 +198,9 @@ export function followupMail(x: { id: number; kind: FollowupKind; poNumber: stri
       ...lines,
       '',
       'Regards,',
-      'Ceebuild Company Pvt. Ltd.',
+      'Puja Agarwal',
+      'GM – R&D and Operations',
+      'Laser Power & Infra Limited',
     ].join('\n'),
   };
 }
