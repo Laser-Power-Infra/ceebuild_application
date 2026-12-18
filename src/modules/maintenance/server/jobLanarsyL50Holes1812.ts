@@ -12,6 +12,7 @@ import { needUser, type JobCtx, type JobReport } from './jobTypes';
 import { poNoKey } from '@/lib/orders/poNumber';
 import { LANARSY_L50_FROM, LANARSY_L50_JOB, l50Features, l50SheetFits, matchL50Mark, parseL50Input } from '@/lib/drawingmap/lanarsyL50Holes';
 import type { FabFeature } from '@/lib/fabdrawing/geometry';
+import { storedPartModel } from '@/lib/drawingmap/partDrawingCopy';
 
 export const LANARSY_L50_LABEL =
   'Lanarsy L50x50x6 part drawings as per the SBPDCL approved drawings (Puja 18-12-2026; PO LIL/SBPDCL/RDSS/GI Fabrication Material/2026-27/112). Bracing angles 2344 (HT-010/011/013/014/015), 2296 / 2234 and belting angles 1940 / 1737 (HT-025…029): holes, slots (gauge 28) and end cuts read from the approved sheets and checked by hand REPLACE the sheet\'s missing / wrong holes (old 354DM pattern on HT-028/907, HT-029/909, HT-029/910). Only marks whose sheet is L50X50X6 with the approved cut length. Each mark gets a NEW revision that waits for Satya\'s validation (his single "Validate part drawings of <PO>" task); the old revision is superseded and kept. Two approved-sheet doubts print "to confirm" (1940: label 4 slots vs 6 drawn; 2234: chain 2231). No AI call. Undo = re-made sheets and validations removed, old sheets current again.';
@@ -36,6 +37,9 @@ export async function runLanarsyL50Holes1812(ctx: JobCtx): Promise<JobReport> {
 
   for (const o of orders) {
     const current = await currentPartDrawings([o.id]);
+    // Per-mark sheets (DF) keep their model in drawing_files.meta (the map carries a model only for generated drawings).
+    const dfIds = [...new Set([...current].filter(([k, c]) => k.startsWith(`${o.id}|`) && c.kind === 'DF').map(([, c]) => c.id))];
+    const dfMeta = new Map((dfIds.length ? await prisma.drawingFile.findMany({ where: { id: { in: dfIds } }, select: { id: true, meta: true, source: true } }) : []).map((f) => [f.id, f]));
     const pending = new Map<string, FabFeature[]>();
     const picked: string[] = [];
     const seen = new Set<string>();
@@ -47,11 +51,13 @@ export async function runLanarsyL50Holes1812(ctx: JobCtx): Promise<JobReport> {
       if (!match) continue;
       seen.add(mk);
       t.marks++;
-      const fit = l50SheetFits(match.pattern, { section: c.model?.section, lengthMm: c.model?.lengthMm });
+      const df = c.kind === 'DF' ? dfMeta.get(c.id) : null;
+      const model = c.kind === 'DF' ? (df?.source === 'GENERATED' ? storedPartModel(df.meta, c.page) : null) : c.model;
+      const fit = l50SheetFits(match.pattern, { section: model?.section, lengthMm: model?.lengthMm });
       const base = { PO: o.poNumber, Mark: mk, 'Approved drawing': `${match.drawingNo} (${match.pattern.member})`, 'Approved length': match.pattern.lengthMm, Sheet: `${c.drawingNo} r${c.revision} (${c.kind}${c.kind === 'GD' ? ' – generated drawing, not re-made here' : ''})` };
-      if (!c.model) {
+      if (!model) {
         t.notFit++;
-        markRows.push({ ...base, Result: 'skipped', Reason: 'no stored drawing model on the current sheet (uploaded sheet) – not changed' });
+        markRows.push({ ...base, Result: 'skipped', Reason: c.kind === 'DF' && df?.source !== 'GENERATED' ? 'current sheet is an uploaded file (not generated) – not changed' : 'no stored drawing model on the current sheet – not changed' });
         continue;
       }
       if (!fit.ok) {
