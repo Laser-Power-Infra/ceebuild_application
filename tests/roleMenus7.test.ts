@@ -39,7 +39,7 @@ test('Office menu: Today · Sales · Orders · Client inspection · Dispatch, no
   const m = Object.fromEntries(labels('office'));
   assert.deepEqual(Object.keys(m), ['Today', 'Sales', 'Orders', 'Client inspection', 'Dispatch']);
   assert.deepEqual(m.Today, ['My tasks', 'Approvals', 'How the app works (workflow)']);
-  assert.deepEqual(m.Sales, ['Enquiries', 'Costing & offers', 'Sales pipeline']);
+  assert.deepEqual(m.Sales, ['Enquiries', 'Offers & costing', 'Follow-ups & pipeline']);
   // Drawing follow-ups (Puja 10-12-2026): daily mails to the client for approved drawings / drawings to confirm.
   assert.deepEqual(m.Orders, ['New order', 'Drawing & QAP approvals', 'Drawing follow-ups', 'Order Rebuild', 'Mails to confirm', 'Pending orders', 'Order trace', 'Client reports']);
   assert.deepEqual(m['Client inspection'], ['Inspection offer', 'Inspection report · signed copy', 'Internal TC']);
@@ -53,7 +53,7 @@ test('Purchase menu and home', () => {
   assert.deepEqual(Object.keys(m), ['Today', 'Purchase']);
   assert.equal(screenHrefFor(['purchase'], 'home'), '/my-tasks');
   assert.equal(SCREENS.purchase.href, '/purchase/home');
-  assert.deepEqual(m.Purchase, ['RM indent', 'Merged plan (all indents)', 'RM purchase plan', 'Indent lines to approve', 'Indents for consumables', 'Purchase orders', 'PO placed by mail', 'Rolling, delivery & unloading plan', 'Suppliers & rates', 'Material inwards pending', 'Purchase / fasteners inward', 'Mill TCs – upload']);
+  assert.deepEqual(m.Purchase, ['RM indent', 'Merged plan (all indents)', 'Purchase plan', 'Indent lines to approve', 'Indents for consumables', 'Purchase orders', 'PO placed by mail', 'Rolling, delivery & unloading plan', 'Suppliers & rates', 'Material inwards pending', 'Purchase / fasteners inward', 'Mill TCs – upload']);
   const f = purchaseHomeFigures([{ status: 'TO_ORDER', kg: 100 }, { status: 'QUOTE_AWAITED', kg: 50 }, { status: 'ORDERED', kg: 9 }], [{ balanceKg: 10, followUpDue: true }]);
   assert.deepEqual(f.toPlace, { n: 2, kg: 150 });
   assert.equal(f.openPos!.n, 1);
@@ -139,7 +139,7 @@ test('QC: lot sampling / stage inspection first, registers lower down', () => {
   assert.equal(kids[0].en, 'Lot sampling / stage inspection');
   assert.equal(kids[0].href, '/factory/qc');
   const at = (x: string) => kids.findIndex((k) => k.en.startsWith(x));
-  for (const reg of ['Instruments', 'NCR register', 'Calibration reports']) assert.ok(at(reg) > at('QA check lines'), reg);
+  for (const reg of ['Instruments', 'NCR (faults)', 'Calibration reports']) assert.ok(at(reg) > at('QA check lines'), reg);
   assert.ok(pageInRoleMenu('QC', '/factory/qc'));
 });
 

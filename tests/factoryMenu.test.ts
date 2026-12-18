@@ -36,11 +36,11 @@ test('Factory menu starts with My tasks / Today; stage, stock and drawing items 
   for (const h of ['/production/plan', '/planning/master-plan', '/factory/machine-plan', '/planning/production', '/factory/section-release', '/factory/bom-drawings', '/planning/receipt']) assert.ok(!hrefs.includes(h), h);
   for (const h of ['/planning/validation', '/factory/drawing-validation', '/production/drawings']) assert.ok(!hrefs.includes(h), h);
   // Stores = Issue · Inward · Physical count.
-  const stores = nodes.find((n) => n.en === 'Stores')!;
+  const stores = nodes.find((n) => n.en === 'Stores (consumables)')!;
   assert.deepEqual(stores.kids!.map((k) => k.en), ['Issue', 'Inward', 'Physical count']);
   // Fix 25: an empty stores master hides them; the set-up link (Add items from all indents) shows instead.
   const emptyRail = railLayout(ROLES.production.screens, (s) => screenHrefFor(['production'], s), SUB_NAV, { roles: ['production'], empty: ['stores'] });
-  const emptyStores = emptyRail.find((s) => s.key === 'production')!.entries.flatMap((e) => e.nodes).find((n) => n.en === 'Stores')!;
+  const emptyStores = emptyRail.find((s) => s.key === 'production')!.entries.flatMap((e) => e.nodes).find((n) => n.en === 'Stores (consumables)')!;
   assert.deepEqual(emptyStores.kids!.map((k) => k.href), ['/factory/stores?tab=items']);
   assert.ok(pageInRoleMenu('Production', '/factory/stores'), 'the stores page stays reachable');
   // Puja 07-12-2026: the Factory login gets the same Factory records as Admin (store settings stay Admin only).

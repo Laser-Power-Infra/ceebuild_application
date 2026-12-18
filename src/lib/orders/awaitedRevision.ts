@@ -45,6 +45,8 @@ export interface FreshPoInput {
   rate?: number | null;
   /** Qty on the fresh PO; blank = the revision qty. */
   qty?: number | null;
+  /** More PO nos. for the same supply (client split it into several POs): saved as aliases of the order (Tally / mails map here). */
+  extraPoNos?: string[] | null;
 }
 
 export interface FreshPoPlan {
@@ -62,6 +64,8 @@ export interface FreshPoPlan {
   poLine: { description: string; unit: string; qty: number; unitRate: number; lineValue: number };
   /** Rate on the fresh PO differs from the revision rate (shown; the PO rate is what is booked). */
   rateDiffers: boolean;
+  /** Further PO nos. of the same supply (as printed) with their keys – each saved as an alias of the order. */
+  extraPos: { poNo: string; key: string }[];
   summary: string;
 }
 
@@ -83,7 +87,17 @@ export function freshPoPlan(orderPoNumber: string, rev: Pick<AwaitedRevision, 'd
   const samePo = poNoKey(poNo) === poNoKey(orderPoNumber);
   const mcNo = f.mcNo?.trim() || null;
   const value = revisionValue(qty, rate);
-  const ref = `${samePo ? 'amended PO' : 'fresh PO'} ${poNo} dt ${dmy(f.poDate)}${mcNo ? `, MC ${mcNo}` : ''}`;
+  const seen = new Set([poNoKey(poNo), poNoKey(orderPoNumber)]);
+  const extraPos: { poNo: string; key: string }[] = [];
+  for (const x of f.extraPoNos ?? []) {
+    const n = stripPoLabel(x).trim();
+    const key = poNoKey(n);
+    if (key.length < 3 || seen.has(key)) continue;
+    seen.add(key);
+    extraPos.push({ poNo: n, key });
+  }
+  const allPo = [poNo, ...extraPos.map((e) => e.poNo)].join(' / ');
+  const ref = `${samePo ? 'amended PO' : extraPos.length ? 'fresh POs' : 'fresh PO'} ${allPo} dt ${dmy(f.poDate)}${mcNo ? `, MC ${mcNo}` : ''}`;
   return {
     samePo,
     aliasKey: samePo ? null : poNoKey(poNo),
@@ -95,6 +109,7 @@ export function freshPoPlan(orderPoNumber: string, rev: Pick<AwaitedRevision, 'd
     value,
     poLine: { description: `${rev.description} – ${ref}`.slice(0, 1000), unit: rev.unit, qty, unitRate: rate, lineValue: value },
     rateDiffers: Math.abs(rate - rev.rate) > 0.005,
+    extraPos,
     summary: `${qty} ${rev.unit.toLowerCase()} @ Rs ${rate.toLocaleString('en-IN')} = Rs ${value.toLocaleString('en-IN')} on ${ref}${Math.abs(rate - rev.rate) > 0.005 ? ` (revision rate was Rs ${rev.rate.toLocaleString('en-IN')})` : ''}`,
   };
 }
@@ -103,4 +118,21 @@ export function freshPoPlan(orderPoNumber: string, rev: Pick<AwaitedRevision, 'd
 export function counterOfferText(c: CounterOffer): string {
   const d = c.decision === 'REJECTED' ? 'rejected' : c.decision === 'ACCEPTED' ? 'accepted' : 'open';
   return `${dmy(c.date)} ${c.by}: Rs ${c.rate.toLocaleString('en-IN')}${c.basis ? ` ${c.basis}` : ''} – ${d}${c.decidedOn ? ` ${dmy(c.decidedOn)}` : ''}${c.note ? ` (${c.note})` : ''}`;
+}
+
+/**
+ * PO nos. typed in one box ("BA26Y-00022, BB26Y-00022 / BD26Y-00031"): split on comma / semicolon / new line / " / " (a slash with spaces – a slash inside a PO no. such as LIL/SBPDCL/… stays),
+ * labels dropped, empty and repeated nos. (same key) left out. The first is the order's PO no., the rest are aliases.
+ */
+export function splitPoNos(text: string | null | undefined): string[] {
+  const out: string[] = [];
+  const keys = new Set<string>();
+  for (const part of (text ?? '').split(/\s*[,;\n]+\s*|\s+\/\s+/)) {
+    const n = stripPoLabel(part).trim();
+    const k = poNoKey(n);
+    if (k.length < 3 || keys.has(k)) continue;
+    keys.add(k);
+    out.push(n);
+  }
+  return out;
 }

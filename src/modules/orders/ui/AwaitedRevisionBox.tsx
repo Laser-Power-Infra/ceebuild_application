@@ -14,14 +14,38 @@ const field = { border: '1px solid #cbd5e1', borderRadius: 6, padding: '2px 6px'
  */
 export async function AwaitedRevisionBox({ orderId, canDecide, money, ok, err }: { orderId: number; canDecide: boolean; money: boolean; ok?: string | null; err?: string | null }) {
   const rows = await listAwaitedRevisions(orderId).catch(() => null);
-  if (!rows || (!rows.length && !ok && !err)) return null;
+  if (!rows) return null;
   // Backlog 3.10: on a PO-awaited order the fresh PO converts the provisional lines (same lines) instead of adding one.
   const provisional = isPoAwaitedNo((await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } }).catch(() => null))?.poNumber);
+  // Puja 18-12-2026 (order 30): a PO-awaited order with no awaited revision still gets the Apply box – the fresh PO
+  // is entered with its line here (several PO nos. of one supply allowed).
+  const direct = provisional && canDecide && !rows.some((r) => r.status === 'AWAITED');
+  if (!rows.length && !ok && !err && !direct) return null;
   return (
     <div id="awaited-revision" style={{ border: '1px solid #fcd34d', background: '#fffbeb', borderRadius: 10, padding: 12, margin: '12px 0' }}>
-      <strong>Revision awaited – fresh PO / MC · {rows.filter((r) => r.status === 'AWAITED').length} open</strong>
+      <strong>{direct ? 'Fresh PO – apply to this order' : `Revision awaited – fresh PO / MC · ${rows.filter((r) => r.status === 'AWAITED').length} open`}</strong>
       {ok && <p className="small" style={{ color: '#047857' }}>{ok}</p>}
       {err && <p className="small" style={{ color: '#b91c1c' }}>{err}</p>}
+      {direct && (
+        <div style={{ borderTop: '1px solid #fde68a', paddingTop: 8, marginTop: 8 }}>
+          <div className="small"><b>Order yet to come – fresh PO received?</b> Enter it here: the provisional lines become the PO line and the PO no. replaces the PO AWAITED placeholder (the old no. still finds the order).</div>
+          <form action={awaitedRevisionFormAction} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6, alignItems: 'center' }}>
+            <input type="hidden" name="orderId" value={orderId} />
+            <input type="hidden" name="op" value="direct" />
+            <input name="poNos" placeholder="PO no. as printed (several: BA26Y-00022, BB26Y-00022)" required style={{ ...field, minWidth: 320 }} />
+            <input name="poDate" type="date" required style={field} />
+            <input name="mcNo" placeholder="MC no." style={{ ...field, width: 120 }} />
+            <input name="description" placeholder="item as on the PO" required style={{ ...field, minWidth: 260 }} />
+            <input name="qty" placeholder="qty" required style={{ ...field, width: 80 }} />
+            <input name="unit" placeholder="unit (NOS)" required style={{ ...field, width: 90 }} />
+            {money && <input name="rate" placeholder="rate (Rs)" required style={{ ...field, width: 110 }} />}
+            <button type="submit" className="small" style={{ border: '1px solid #047857', color: '#047857', background: '#fff', borderRadius: 6, padding: '2px 8px' }}>
+              Apply fresh PO to this order
+            </button>
+          </form>
+          <p className="small muted" style={{ marginTop: 4 }}>Several POs for one supply: the first is the order&apos;s PO no., the others are saved on this order so Tally / mails map here. Qty and rate = the total of the POs. Attach the PO copies under Documents.</p>
+        </div>
+      )}
       {rows.map((r) => (
         <div key={r.id} style={{ borderTop: '1px solid #fde68a', paddingTop: 8, marginTop: 8 }}>
           <div className="small">

@@ -160,8 +160,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   // SALES – screen button "Enquiry & offer" (no "Sales" heading inside the Sales section, Puja 06-12-2026)
   enquiry: [
     L('Enquiries', '/costing/enquiries'),
-    L('Costing & offers', '/?tab=dockets', ['Costing & Offers']),
-    L('Sales pipeline', '/growth', ['Sales Pipeline']),
+    L('Offers & costing', '/?tab=dockets', ['Costing & Offers', 'Costing & offers']),
+    L('Follow-ups & pipeline', '/growth', ['Sales Pipeline', 'Sales pipeline']),
     // Rule 245 (Puja 11-12-2026): Laser's Power BI purchase data (values in crore, party names) – Admin / Management only.
     L('Project purchase history (Laser)', '/sales/laser-purchases', ['Project purchase review', 'Historical purchase', 'Power BI purchase', 'Laser purchases', 'Project purchase execution tracking'], { roleOnly: ['admin', 'management'] }),
     // Terms & conditions, costing audit log, master dropdowns: Admin only, in the ADMIN block (masters).
@@ -188,7 +188,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     G('Indents', [
       L('RM indent', '/planning/indent', ['RM Indent']),
       L('Merged plan (all indents)', '/planning/indent/merged', ['Merged indent plan', 'Club indents', 'Reshuffle lengths']),
-      L('RM purchase plan', '/planning/purchase', ['RM Purchase Plan']),
+      L('Purchase plan', '/planning/purchase', ['RM Purchase Plan', 'RM purchase plan']),
       L('Indent lines to approve', '/planning/indent/approve', ['Approve indent lines']),
       L('Indents for consumables', '/factory/stores?tab=indents'),
     ]),
@@ -244,7 +244,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     ], ['RM inward']),
     G('Stock', [
       L('Stock', '/factory/stock', ['Assigned', 'Unassigned (free)', 'Unassigned', 'Offcuts', 'Ready', 'Semi-finished', 'Offcut stock (store)', 'Offcut Stock']),
-      L('Physical stock check', '/receive?home=stock'),
+      L('Stock count', '/receive?home=stock', ['Physical stock check', 'Stock take']),
       L('Start from stock', '/factory/from-stock', ['Start from Stock']),
       L('Deleted stock entries', '/factory/stock/deleted', ['Restore stock entry', 'Deleted entries']),
       L('Traceability', '/stores/traceability'),
@@ -252,7 +252,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     ], ['Purchase & stock']),
     // Fix 25 (Puja 06-12-2026): Issue / Inward / Physical count are hidden while the stores item master is empty; the
     // set-up link (Items tab with "Add items from all indents") is shown instead.
-    G('Stores', [
+    G('Stores (consumables)', [
       L('Issue', '/factory/stores?tab=issue', [], { ifData: 'stores' }),
       // Shown here for the Factory login; Admin / Management see it once, under Purchase › Inward follow-up.
       L('Inward', '/factory/stores?tab=inward', ['Purchase / fasteners inward', 'Stores inward'], { ifData: 'stores' }),
@@ -302,7 +302,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('QA check lines', '/production/qa-checks', ['QA Check Lines']),
     ]),
     G('Registers', [
-      L('NCR register (F-10)', '/production/ncr', ['NCR Register (F-10)']),
+      L('NCR (faults)', '/production/ncr', ['NCR Register (F-10)', 'NCR register (F-10)']),
       L('Instruments & calibration (F-09)', '/quality/lab', ['Instruments', 'Calibration (F-09)']),
       L('Calibration reports', '/inspection?view=calibration'),
       L('Lab basics checklist', '/factory/lab', ['Lab Basics Checklist']),
@@ -402,7 +402,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     ]),
     L('Audit trail', '/admin/audit'),
     L('Tiles without a list', '/admin/tiles', ['Tile inventory', 'Drill-down']),
-    L('Ask Ceebuild (admin)', '/admin/assistant'),
+    L('Ask Ceebuild settings', '/admin/assistant', ['Ask Ceebuild (admin)']),
   ],
 };
 
