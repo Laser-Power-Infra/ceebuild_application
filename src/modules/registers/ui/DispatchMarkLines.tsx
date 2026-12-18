@@ -24,12 +24,12 @@ const fmt = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 1 
 
 export function DispatchMarkLines({ marks, rows, onChange, groups = [] }: { marks: MarkBalance[]; rows: DispatchLineRow[]; onChange: (r: DispatchLineRow[]) => void; groups?: Stage[] }) {
   const items = [...new Set(marks.map((m) => m.item))].sort();
-  const byMark = new Map(marks.map((m) => [m.markNo.toUpperCase(), m]));
+  const byMark = new Map(marks.map((m) => [m.key.toUpperCase(), m]));
   const set = (i: number, patch: Partial<DispatchLineRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const taken = (i: number) => new Set(rows.filter((_, j) => j !== i).map((r) => r.markNo.toUpperCase()));
   const addAllOf = (item: string) => {
     const have = new Set(rows.map((r) => r.markNo.toUpperCase()));
-    const add = marks.filter((m) => m.item === item && !m.hold && m.balance > 0 && !have.has(m.markNo.toUpperCase())).map((m) => ({ item, markNo: m.markNo, pieces: String(m.ready !== null ? Math.min(m.ready, m.balance) || '' : '') }));
+    const add = marks.filter((m) => m.item === item && !m.hold && (m.balance > 0 || !m.bomConfirmed) && !have.has(m.key.toUpperCase())).map((m) => ({ item, markNo: m.key, pieces: String(m.ready !== null ? Math.min(m.ready, m.balance) || '' : '') }));
     onChange([...rows.filter((r) => r.markNo || r.pieces), ...add]);
   };
   let pcs = 0;
@@ -49,7 +49,7 @@ export function DispatchMarkLines({ marks, rows, onChange, groups = [] }: { mark
       <div className="flex flex-col gap-2">
         {rows.map((r, i) => {
           const m = byMark.get(r.markNo.toUpperCase());
-          const opts = marks.filter((x) => (!r.item || x.item === r.item) && !taken(i).has(x.markNo.toUpperCase()));
+          const opts = marks.filter((x) => (!r.item || x.item === r.item) && !taken(i).has(x.key.toUpperCase()));
           const over = m && Number(r.pieces) > m.balance;
           const notReady = m && m.ready !== null && Number(r.pieces) > m.ready;
           return (
@@ -59,11 +59,11 @@ export function DispatchMarkLines({ marks, rows, onChange, groups = [] }: { mark
                   <option value="">All items</option>
                   {items.map((it) => <option key={it} value={it}>{it}</option>)}
                 </select>
-                <select aria-label={`Mark, line ${i + 1}`} className={`${fieldCls} w-64`} value={m?.markNo ?? ''} onChange={(e) => { const x = byMark.get(e.target.value.toUpperCase()); set(i, { markNo: e.target.value, item: x?.item ?? r.item }); }}>
+                <select aria-label={`Mark, line ${i + 1}`} className={`${fieldCls} w-64`} value={m?.key ?? ''} onChange={(e) => { const x = byMark.get(e.target.value.toUpperCase()); set(i, { markNo: e.target.value, item: x?.item ?? r.item }); }}>
                   <option value="">Choose mark…</option>
                   {opts.map((x) => (
-                    <option key={x.markNo} value={x.markNo} disabled={x.hold || x.balance <= 0}>
-                      {`${x.partNo ? `${x.partNo} · ` : ''}${x.markNo} – bal ${x.balance}${x.ready !== null ? ` · ready ${x.ready}` : ''}${x.hold ? ' · ON HOLD' : x.balance <= 0 ? ' · fully dispatched' : ''}`}
+                    <option key={x.key} value={x.key} disabled={x.hold || (x.bomConfirmed && x.balance <= 0)}>
+                      {`${x.partNo ? `${x.partNo} · ` : ''}${x.key} – bal ${x.balance}${x.ready !== null ? ` · ready ${x.ready}` : ''}${x.hold ? ' · ON HOLD' : x.balance <= 0 ? (x.bomConfirmed ? ' · fully dispatched' : ' · BOM draft – check qty') : ''}`}
                     </option>
                   ))}
                 </select>
@@ -82,7 +82,7 @@ export function DispatchMarkLines({ marks, rows, onChange, groups = [] }: { mark
                 <p className={`mt-1 text-xs ${over ? 'text-rose-600' : notReady ? 'text-amber-600' : 'text-slate-500'}`}>
                   {[m.section, m.lengthMm ? `${m.lengthMm} mm` : null, m.unitWtKg ? `${m.unitWtKg} kg/pc` : null].filter(Boolean).join(' · ')}
                   {` · BOM ${m.bomQty} · accepted ${m.accepted ?? '– (not in app)'} · dispatched ${m.dispatched} · balance ${m.balance}`}
-                  {over ? ' – more than the balance, cannot save' : notReady ? ' – more than accepted (warning only)' : ''}
+                  {over ? (m.bomConfirmed ? ' – more than the balance, cannot save' : ' – more than the BOM balance (BOM draft – warning only)') : notReady ? ' – more than accepted (warning only)' : ''}
                 </p>
               )}
             </div>
@@ -111,7 +111,7 @@ export function DispatchMarkLines({ marks, rows, onChange, groups = [] }: { mark
  */
 export function KantaVsMarks({ marks, rows, net, tolPct }: { marks: MarkBalance[]; rows: DispatchLineRow[]; net: MovementNet | null; tolPct: number | null }) {
   if (!net || net.state !== 'COMPLETE') return null;
-  const byMark = new Map(marks.map((m) => [m.markNo.toUpperCase(), m]));
+  const byMark = new Map(marks.map((m) => [m.key.toUpperCase(), m]));
   const std = (rs: DispatchLineRow[]) => {
     let kg = 0;
     let unknown = false;

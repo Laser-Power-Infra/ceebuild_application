@@ -19,10 +19,12 @@ export interface DeliveryChallanData {
   invoiceNo: string | null;
   ewayBillNo: string | null;
   kantaNetKg: number | null;
+  /** Load groups when the truck was weighed in parts (two UoM groups). */
+  kantaGroups?: { label: string | null; slipNo: string | null; netKg: number }[];
   pieces: number | null;
   wtKg: number | null;
   remarks: string | null;
-  lines: { item: string | null; markNo: string; partNo: string | null; section: string | null; lengthMm: number | null; pieces: number; unitWtKg: number | null; wtKg: number | null }[];
+  lines: { item: string | null; markNo: string; partNo: string | null; section: string | null; lengthMm: number | null; pieces: number; unitWtKg: number | null; wtKg: number | null; clientQty?: number | null; clientUom?: string | null }[];
 }
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -40,7 +42,7 @@ export function deliveryChallanHtml(d: DeliveryChallanData, opts: { autoPrint?: 
       const pcs = ls.reduce((t, l) => t + l.pieces, 0);
       const w = ls.reduce((t, l) => t + (l.wtKg ?? 0), 0);
       return `<tr class="item"><td colspan="5"><b>Item: ${esc(item)}</b></td><td class="r"><b>${pcs}</b></td><td></td><td class="r"><b>${kg(Math.round(w * 1000) / 1000)}</b></td></tr>${ls
-        .map((l) => `<tr><td>${++n}</td><td>${esc(l.partNo ? `${l.partNo} · ${l.markNo}` : l.markNo)}</td><td>${esc(l.section ?? '')}</td><td class="r">${esc(l.lengthMm ?? '')}</td><td></td><td class="r">${l.pieces}</td><td class="r">${kg(l.unitWtKg)}</td><td class="r">${kg(l.wtKg)}</td></tr>`)
+        .map((l) => `<tr><td>${++n}</td><td>${esc(l.partNo ? `${l.partNo} · ${l.markNo}` : l.markNo)}</td><td>${esc(l.section ?? '')}</td><td class="r">${esc(l.lengthMm ?? '')}</td><td class="r">${l.clientQty != null ? `${kg(l.clientQty)} ${esc(l.clientUom ?? '')}` : ''}</td><td class="r">${l.pieces}</td><td class="r">${kg(l.unitWtKg)}</td><td class="r">${kg(l.wtKg)}</td></tr>`)
         .join('')}`;
     })
     .join('');
@@ -59,9 +61,9 @@ td,th{border:1px solid #444;padding:4px 6px;text-align:left;vertical-align:top}t
 <tr><td>Consignee: <b>${esc(d.buyer ?? '')}</b>${d.buyerGstin ? `<br>GSTIN: ${esc(d.buyerGstin)}` : ''}</td><td>Delivery at: ${esc(d.deliveryAddress ?? '')}</td></tr>
 <tr><td>PO no.: <b>${esc(d.poNumber)}</b>${d.poDate ? ` dt ${esc(d.poDate)}` : ''}${d.project ? `<br>Project: ${esc(d.project)}` : ''}</td><td>DI: ${esc(d.diNo ?? '–')}</td></tr>
 <tr><td>Vehicle no.: <b>${esc(d.vehicleNo ?? '')}</b>${d.lrNo ? ` · LR ${esc(d.lrNo)}` : ''}</td><td>Invoice: ${esc(d.invoiceNo ?? '–')} · E-way bill: ${esc(d.ewayBillNo ?? '–')}</td></tr>
-${d.kantaNetKg !== null ? `<tr><td colspan="2">Weighbridge (kanta) net: <b>${kg(d.kantaNetKg)} kg</b></td></tr>` : ''}
+${d.kantaNetKg !== null ? `<tr><td colspan="2">Weighbridge (kanta) net: <b>${kg(d.kantaNetKg)} kg</b>${d.kantaGroups?.length ? ` (${d.kantaGroups.map((g) => `${esc(g.label ?? 'group')}: ${kg(g.netKg)} kg${g.slipNo ? `, slip ${esc(g.slipNo)}` : ''}`).join('; ')})` : ''}</td></tr>` : ''}
 </table>
-<table style="margin-top:10px"><tr><th>#</th><th>Mark</th><th>Section</th><th class="r">Length mm</th><th></th><th class="r">Pcs</th><th class="r">Unit wt kg</th><th class="r">Wt kg</th></tr>
+<table style="margin-top:10px"><tr><th>#</th><th>Mark</th><th>Section</th><th class="r">Length mm</th><th class="r">Qty (DI unit)</th><th class="r">Pcs</th><th class="r">Unit wt kg</th><th class="r">Wt kg</th></tr>
 ${body || `<tr><td colspan="8">No mark-wise lines – total only: ${esc(d.pieces ?? '')} pcs, ${kg(d.wtKg)} kg</td></tr>`}
 ${d.lines.length ? `<tr><td colspan="5"><b>Total</b></td><td class="r"><b>${linePcs}</b></td><td></td><td class="r"><b>${kg(lineKg)}</b></td></tr>` : ''}
 </table>

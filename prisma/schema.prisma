@@ -755,6 +755,9 @@ model DispatchLine {
   pieces     Int
   unitWtKg   Decimal? @map("unit_wt_kg") @db.Decimal(14, 3)
   wtKg       Decimal? @map("wt_kg") @db.Decimal(16, 3)
+  // Qty in the client's DI / DA unit (KM, MTR, KG, NOS, SET) – Puja 18-12-2026.
+  clientQty  Decimal? @map("client_qty") @db.Decimal(16, 3)
+  clientUom  String?  @map("client_uom")
 
   @@index([dispatchId])
   @@map("dispatch_lines")

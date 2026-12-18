@@ -13,29 +13,39 @@ const sql = Prisma.sql;
 
 /** Per mark of the order's latest BOM: item, BOM qty, accepted in inspection, dispatched so far, ready to load. */
 export async function markBalances(orderId: number, db: Db = prisma): Promise<MarkBalance[]> {
-  const latest = await db.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  const latest = await db.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true, confirmedAt: true } });
   if (!latest) return [];
   const bom = await db.$queryRaw<{ mark: string; partNo: string | null; prefix: string | null; descr: string | null; section: string | null; lengthMm: number | null; unitWtKg: number | null; qty: number; hold: boolean }[]>(sql`
     SELECT max(btrim(mark_no)) AS mark, max(nullif(btrim(part_no), '')) AS "partNo", max(nullif(btrim(assembly_prefix), '')) AS prefix,
       max(nullif(btrim(description), '')) AS descr, max(section) AS section, max(length_mm) AS "lengthMm",
       max(unit_wt_kg)::float AS "unitWtKg", coalesce(sum(total_qty), 0)::float AS qty, bool_and(supply_hold) AS hold
     FROM bom_pieces WHERE upload_id = ${latest.id} AND btrim(coalesce(mark_no, '')) <> '' AND NOT scope_removed AND NOT client_supply
-    GROUP BY upper(btrim(mark_no)) ORDER BY 1 LIMIT 3000`);
+    GROUP BY upper(btrim(mark_no)), upper(coalesce(section, '')) ORDER BY 1, 5 LIMIT 3000`);
+  const sections = new Map<string, number>();
+  for (const b of bom) sections.set(b.mark.toUpperCase(), (sections.get(b.mark.toUpperCase()) ?? 0) + 1);
+  const bomConfirmed = !!latest.confirmedAt || /CONFIRM|APPROV|CORRECT|VALID/i.test(latest.status);
   const [accepted, sent] = await Promise.all([
     db.$queryRaw<{ k: string; n: number }[]>(sql`SELECT upper(btrim(l.mark_no)) AS k, coalesce(sum(l.accepted_qty), 0)::int AS n
       FROM inspection_call_lines l JOIN inspection_calls c ON c.id = l.call_id
       WHERE c.order_id = ${orderId} AND c.status IN ('ACCEPTED', 'REWORK', 'MICC_RECEIVED') GROUP BY 1`).catch(() => []),
-    db.$queryRaw<{ k: string; n: number }[]>(sql`SELECT upper(btrim(l.mark_no)) AS k, coalesce(sum(l.pieces), 0)::int AS n
-      FROM dispatch_lines l JOIN dispatches d ON d.id = l.dispatch_id WHERE d.order_id = ${orderId} GROUP BY 1`).catch(() => []),
+    db.$queryRaw<{ k: string; s: string; n: number }[]>(sql`SELECT upper(btrim(l.mark_no)) AS k, upper(coalesce(l.section, '')) AS s, coalesce(sum(l.pieces), 0)::int AS n
+      FROM dispatch_lines l JOIN dispatches d ON d.id = l.dispatch_id WHERE d.order_id = ${orderId} GROUP BY 1, 2`).catch(() => []),
   ]);
   const acc = new Map(accepted.map((r) => [r.k, Number(r.n)]));
-  const dis = new Map(sent.map((r) => [r.k, Number(r.n)]));
+  const dis = new Map<string, number>();
+  for (const r of sent) {
+    dis.set(r.k, (dis.get(r.k) ?? 0) + Number(r.n));
+    dis.set(`${r.k}|${r.s}`, (dis.get(`${r.k}|${r.s}`) ?? 0) + Number(r.n));
+  }
   return bom.map((b) => {
     const k = b.mark.toUpperCase();
+    const key = (sections.get(k) ?? 1) > 1 && b.section ? `${b.mark} · ${b.section}` : b.mark;
     const bomQty = Math.round(b.qty);
-    const dispatched = dis.get(k) ?? 0;
+    const dispatched = ((sections.get(k) ?? 1) > 1 ? dis.get(`${k}|${(b.section ?? '').toUpperCase()}`) : dis.get(k)) ?? 0;
     const acceptedQty = acc.has(k) ? acc.get(k)! : null;
     return {
+      key,
+      bomConfirmed,
       item: markItem({ mark: b.mark, prefix: b.prefix, description: b.descr, itemOfMark }),
       markNo: b.mark,
       partNo: b.partNo,
@@ -114,9 +124,10 @@ export async function deliveryChallanData(dispatchId: number) {
     invoiceNo: d.invoiceNo,
     ewayBillNo: d.ewayBillNo,
     kantaNetKg: nets.length ? nets.reduce((t, x) => t + x, 0) : null,
+    kantaGroups: ((moves.get(d.id) ?? []) as { net: { stages?: { label: string | null; slipNo: string | null; netKg: number }[] } }[]).flatMap((m) => (m.net.stages && m.net.stages.length > 1 ? m.net.stages : [])),
     pieces: d.pieces,
     wtKg: n(d.wtKg),
     remarks: d.remarks,
-    lines: d.lines.map((l) => ({ item: l.item, markNo: l.markNo, partNo: l.partNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: n(l.unitWtKg), wtKg: n(l.wtKg) })),
+    lines: d.lines.map((l) => ({ item: l.item, markNo: l.markNo, partNo: l.partNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: n(l.unitWtKg), wtKg: n(l.wtKg), clientQty: n(l.clientQty), clientUom: l.clientUom })),
   };
 }

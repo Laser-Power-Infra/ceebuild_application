@@ -2,6 +2,8 @@
 // A truck may carry some marks of an item and leave the rest; each line = item -> mark -> pieces on this truck.
 
 export interface MarkBalance {
+  /** Pick key: the mark, or "mark · section" when one mark has two sections on the BOM (GI-FLAT 35x6 / 25x6). */
+  key: string;
   item: string;
   markNo: string;
   partNo: string | null;
@@ -17,6 +19,8 @@ export interface MarkBalance {
   /** Accepted − dispatched (null when not inspected in the app). */
   ready: number | null;
   hold: boolean;
+  /** BOM confirmed (validated). A draft BOM's qty may be wrong (units, blanks): over balance is then a warning only. */
+  bomConfirmed: boolean;
 }
 
 export interface DispatchLineIn {
@@ -59,7 +63,7 @@ export function fyOf(d: Date): string {
  * (the inspection may be on paper and not yet in the app).
  */
 export function planDispatchLines(input: DispatchLineIn[], marks: MarkBalance[]): { lines: DispatchLinePlan[]; pieces: number; kg: number; warnings: string[]; error: string | null } {
-  const by = new Map(marks.map((m) => [up(m.markNo), m]));
+  const by = new Map(marks.map((m) => [up(m.key), m]));
   const seen = new Set<string>();
   const lines: DispatchLinePlan[] = [];
   const warnings: string[] = [];
@@ -71,12 +75,16 @@ export function planDispatchLines(input: DispatchLineIn[], marks: MarkBalance[])
     if (!markNo) return fail(`Line ${i + 1}: choose the mark.`);
     const m = by.get(up(markNo));
     if (!m) return fail(`Mark ${markNo} is not on this order's BOM.`);
-    if (seen.has(up(markNo))) return fail(`Mark ${m.markNo} is entered twice – put all its pieces on one line.`);
-    seen.add(up(markNo));
+    if (seen.has(up(m.key))) return fail(`Mark ${m.key} is entered twice – put all its pieces on one line.`);
+    seen.add(up(m.key));
     const pcs = Number(rawPcs);
     if (!Number.isInteger(pcs) || pcs <= 0) return fail(`Mark ${m.markNo}: pieces must be a whole number above 0.`);
     if (m.hold) return fail(`Mark ${m.markNo} is on supply hold (client confirmation pending) – do not load it.`);
-    if (pcs > m.balance) return fail(`Mark ${m.markNo}: ${pcs} pcs is more than the balance to dispatch (${m.balance} of BOM ${m.bomQty}; ${m.dispatched} already dispatched).`);
+    if (pcs > m.balance) {
+      const t = `Mark ${m.key}: ${pcs} pcs is more than the balance to dispatch (${m.balance} of BOM ${m.bomQty}; ${m.dispatched} already dispatched)`;
+      if (m.bomConfirmed) return fail(`${t}.`);
+      warnings.push(`${t} – BOM is still a draft, check its qty`);
+    }
     if (m.ready === null) warnings.push(`${m.markNo}: no inspection result in the app`);
     else if (pcs > m.ready) warnings.push(`${m.markNo}: ${pcs} pcs loaded, only ${m.ready} accepted and not yet dispatched`);
     const wtKg = m.unitWtKg !== null ? r3(m.unitWtKg * pcs) : null;

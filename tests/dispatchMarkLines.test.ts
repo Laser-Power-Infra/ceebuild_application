@@ -4,6 +4,8 @@ import { fyOf, markItem, planDispatchLines, type MarkBalance } from '../src/lib/
 import { deliveryChallanHtml } from '../src/lib/dispatch/challanHtml';
 
 const mk = (p: Partial<MarkBalance> & { markNo: string }): MarkBalance => ({
+  key: p.key ?? p.markNo,
+  bomConfirmed: true,
   item: 'HT-022', partNo: null, section: 'ISMC 100', lengthMm: 2200, unitWtKg: 20.24, bomQty: 100, accepted: 80, dispatched: 0, balance: 100, ready: 80, hold: false, ...p,
 });
 
@@ -55,4 +57,13 @@ test('challan groups marks under items, escapes text, no amounts', () => {
   assert.match(html, /Laser Power &amp; Infra Limited/);
   assert.ok(!html.includes('<b>x</b>'));
   assert.ok(!/₹|\bRs\b|\brate\b|amount/i.test(html));
+});
+
+test('draft BOM: over balance is a warning; same mark two sections picked by key', () => {
+  const m = [mk({ markNo: 'GI-PIPE-150', bomQty: 1, balance: 1, bomConfirmed: false }), mk({ markNo: 'GI-FLAT', key: 'GI-FLAT · FLAT 35X6' }), mk({ markNo: 'GI-FLAT', key: 'GI-FLAT · FLAT 25X6' })];
+  const r = planDispatchLines([{ markNo: 'GI-PIPE-150', pieces: 240 }, { markNo: 'GI-FLAT · FLAT 35X6', pieces: 60 }, { markNo: 'GI-FLAT · FLAT 25X6', pieces: 2 }], m);
+  assert.equal(r.error, null);
+  assert.equal(r.lines.length, 3);
+  assert.match(r.warnings.join(' '), /BOM is still a draft/);
+  assert.equal(r.lines[1].markNo, 'GI-FLAT');
 });
