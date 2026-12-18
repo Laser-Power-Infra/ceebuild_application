@@ -124,6 +124,21 @@ export async function autoPartDrawingsForOrder(orderId: number, trigger: AutoPdT
   const r: AutoPdOrderResult = { orderId, po: null, trigger, inScope: false, why: '', generated: [], adsGenerated: 0, cannot: [], waits: 0, toValidate: 0, task: null, taskId: null, changed: false, perMarkMade: 0, note: null, error: null };
   try {
     await runOrder(r, opts.scope);
+    // Rule 267 (Puja 18-12-2026): before reporting "cannot generate", take the cut length / holes / bends / welds from
+    // the approved drawing (app reads it itself), then try the marks once more.
+    if (r.inScope && r.cannot.length) {
+      const { fillFromDrawing } = await import('./fillFromDrawing');
+      const f = await fillFromDrawing(orderId, r.cannot.map((c) => c.reason));
+      if (f.changed) {
+        const again: AutoPdOrderResult = { ...r, generated: [], adsGenerated: 0, cannot: [], waits: 0, toValidate: 0, task: null, taskId: null, perMarkMade: 0, note: null, error: null };
+        await runOrder(again, opts.scope);
+        again.generated = [...new Set([...r.generated, ...again.generated])];
+        again.adsGenerated += r.adsGenerated;
+        again.perMarkMade += r.perMarkMade;
+        Object.assign(r, again);
+      }
+      if (f.notes.length) r.note = [r.note, ...f.notes].filter(Boolean).join('; ');
+    }
   } catch (e) {
     r.error = (e as Error).message ?? String(e);
     console.error('[auto part drawings]', orderId, trigger, e);

@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-18 – Cut length / holes read from the approved drawing by the app (rule 267)
+- What: when the automatic part drawings cannot make a mark (cut length missing / hole pattern or drawing details not captured), the app now takes the cut length of the same mark from its approved drawing line (Draft BOM only, logged, to confirm at BOM validation; ✓ Correct BOM = shown for Fix line) and reads the order's approved sheets / uploaded part drawings for holes / bends / welds (cached AI read, once per order per day), then tries the marks again.
+- Screens: Order › Drawings & mapping status line ("Auto part drawings: …" now names what was taken from the drawing). No migration.
+- Test: tests/fillFromDrawing.test.ts; orders NC26Y-00008, UA25Y-00013 (cut length) and NC26Y-00016, N926Y-00023 (holes) on the next run (daily 06:50 or any trigger).
+
 ## 2026-12-18 – BOM validated through AI, reopen at user level (rule 266)
 - What: a draft BOM of a live order is checked with the BOM rules and compared mark by mark with its approved drawing (AI reading, cached); all clear = ✓ Correct by "AI – auto validated", else it stays Draft with the reason and differences. Job `bom-ai-validate` every 2 hours and a "Validate with AI" button. Any BOM user (Satya / Office / Admin) can Reopen a ✓ Correct BOM and edit it.
 - Screens: Order › BOM tab (AI line above "To validate this BOM", Reopen for bom.validate logins). Migration 20261225200000_bom_ai_validate.
