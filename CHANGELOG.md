@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Line approval: flagged lines can be accepted (18-12-2026, Puja, rule 265)
+- Lines to approve: a line with a drawing flag now has Accept / tick too; the flag is written in the acceptance remark. Used for UPCL IND-10-3 (Puja: "meri taraf se karo").
+
 ### Drawing missing = mail at once; indent never held for a drawing (18-12-2026, Puja, rule 265)
 - What: the "approved drawings required" follow-up goes out by itself as soon as a drawing is missing (job every 30 min, first mail at once, reminders daily 10:00) to the person the order came from, Cc Puja + techsupport, from Puja's Laser mailbox via n8n ceebuild-send-mail-laser, signed by Puja. Drawing flags no longer hold an indent issue (listed on the issue instead); Satya's BOM validation, draft-BOM and R96 checks still apply.
 - Data (once_20261218_drawing_mail_indent): switch on, schedule every 30 min, UPCL rows held (drawings came 16-12, base-channel mapping with Saurav), MC release retried for draft indents.

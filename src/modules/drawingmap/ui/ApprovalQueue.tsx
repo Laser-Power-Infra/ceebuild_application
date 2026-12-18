@@ -38,11 +38,11 @@ export function ApprovalQueue({ lines, canApprove, orderId, onChanged }: { lines
   const tiles = [
     { k: '', label: 'Lines to approve', n: lines.length, color: '#1d4ed8' },
     { k: 'YES', label: 'Section in stock – approve first', n: lines.filter((l) => l.stockBars > 0).length, color: '#15803d' },
-    { k: 'FLAG', label: 'Drawing flag – fix first', n: lines.filter((l) => l.blocking).length, color: '#b91c1c' },
+    { k: 'FLAG', label: 'Drawing flag (accept allowed)', n: lines.filter((l) => l.blocking).length, color: '#b91c1c' },
     { k: 'RECHECK', label: 'Re-check (line / drawing changed)', n: lines.filter((l) => l.state === 'RECHECK').length, color: '#b45309' },
   ];
   const opts = (k: 'poNumber' | 'section') => [...new Set(lines.map((l) => l[k]))].sort();
-  const acceptable = shown.filter((l) => !l.blocking);
+  const acceptable = shown; // rule 265: flagged lines too (flag kept in the remark)
   const accept = async (ids: number[]) => {
     const by: Record<number, number[]> = {};
     for (const l of lines.filter((x) => ids.includes(x.pieceId))) (by[l.orderId] ??= []).push(l.pieceId);
@@ -116,7 +116,7 @@ export function ApprovalQueue({ lines, canApprove, orderId, onChanged }: { lines
           <tbody>
             {shown.map((l) => (
               <tr key={l.pieceId} className={`border-t align-top ${l.blocking ? 'bg-rose-50' : l.stockBars > 0 ? 'bg-green-50' : ''}`}>
-                <td className="p-1">{canApprove && !l.blocking && <input type="checkbox" checked={pick.has(l.pieceId)} onChange={(e) => { const n = new Set(pick); if (e.target.checked) n.add(l.pieceId); else n.delete(l.pieceId); setPick(n); }} />}</td>
+                <td className="p-1">{canApprove && <input type="checkbox" checked={pick.has(l.pieceId)} onChange={(e) => { const n = new Set(pick); if (e.target.checked) n.add(l.pieceId); else n.delete(l.pieceId); setPick(n); }} />}</td>
                 <td className="p-1"><b>{l.poNumber}</b> <BomChip orderId={l.orderId} /><div className="text-slate-500">{l.indentNo}{l.deliveryDue ? ` · due ${l.deliveryDue.split('-').reverse().join('-')}` : ''}</div></td>
                 <td className="p-1">{l.partCode ? <b>{l.partCode} </b> : null}{l.markNo}{l.state === 'RECHECK' && <div className="text-amber-700">re-check</div>}</td>
                 <td className="max-w-[12rem] p-1">{l.item}</td>
@@ -128,7 +128,7 @@ export function ApprovalQueue({ lines, canApprove, orderId, onChanged }: { lines
                 <td className="max-w-[16rem] p-1">{l.approvedNo ?? '–'}{l.flags.length > 0 && <div className={l.blocking ? 'font-semibold text-rose-700' : 'text-amber-700'}>{l.flags.join(' · ')}</div>}</td>
                 <td className="max-w-[14rem] p-1 text-slate-600">{l.autoReasons.length ? l.autoReasons.join(' · ') : <span className="text-green-700">passes – auto-approved on the next run</span>}</td>
                 <td className="whitespace-nowrap p-1">
-                  {canApprove && !l.blocking && <button className="mr-1 rounded bg-green-600 px-2 py-0.5 font-semibold text-white" disabled={busy} onClick={() => void accept([l.pieceId])}>Accept</button>}
+                  {canApprove && <button title={l.blocking ? 'Accept with the drawing flag (rule 265) – the client is mailed for the drawing' : undefined} className="mr-1 rounded bg-green-600 px-2 py-0.5 font-semibold text-white" disabled={busy} onClick={() => void accept([l.pieceId])}>Accept</button>}
                   {/* M14 Fix line (Puja 06-12-2026) replaces Correction: BOM owner / Admin fix, others see it read-only. */}
                   <FixLineDialog orderId={l.orderId} pieceId={l.pieceId} label={l.blocking ? 'Fix line' : 'Fix / view'} onDone={(t, ok) => {
                     setMsg({ ok, text: t });

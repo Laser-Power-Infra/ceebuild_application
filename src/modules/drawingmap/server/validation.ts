@@ -29,8 +29,9 @@ export async function acceptLines(orderId: number, pieceIdsIn: unknown, user: Au
   if (!m.bomUploadId) throw new UserError('This order has no BOM.');
   const rows = m.rows.filter((r) => ids.includes(r.pieceId));
   if (rows.length !== ids.length) throw new UserError('Some lines are not on the current BOM of this order: reload.');
-  const flagged = rows.filter((r) => r.blocking);
-  if (flagged.length) throw new UserError(`Resolve the drawing flags first (${flagged.slice(0, 5).map((r) => `${r.markNo}: ${r.flags.find((f) => f.blocking)?.text}`).join('; ')}).`);
+  // Rule 265 (Puja 18-12-2026): a drawing flag never holds – the line is accepted with its flag written in the remark
+  // (the client is mailed for the drawing by the drawing follow-ups).
+  const flagNote = (r: (typeof rows)[number]) => (r.blocking ? `Accepted with drawing flag (rule 265): ${r.flags.filter((f) => f.blocking).map((f) => f.text).join('; ')}`.slice(0, 1000) : null);
   const issued = await issuedIndentOn(m.bomUploadId);
   if (issued) throw new UserError(`Indent ${issued.indentNo} is already issued on this BOM.`);
   // Bulk accept (fix 05-12-2026 "bulk accept hangs without saving"): two writes per line, one after another, inside
@@ -48,7 +49,7 @@ export async function acceptLines(orderId: number, pieceIdsIn: unknown, user: Au
     lengthMm: r.lengthMm,
     totalQty: r.totalQty,
     status: 'ACCEPTED',
-    remark: null,
+    remark: flagNote(r),
     drawingRefs: r.drawingRefs,
     validatedById: user.id,
     validatedByName: user.name,
