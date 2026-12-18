@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Lanarsy L50x50x6 part drawings validated by Puja (18-12-2026, Puja "forget Satya from the rule")
+- What: the revisions made by LANARSY_L50_HOLES_1812 (holes / slots / end cuts from the SBPDCL approved drawings) are validated in Puja's name – no Satya validation; his "Validate part drawings" task gets a closing line for these marks.
+- Data: once_20261218_lanarsy_l50_validated (edit_logs per validation).
+- Test: /admin/audit?q=once_20261218_lanarsy_l50_validated; Factory › Section release › Part drawings to validate (these marks no longer listed).
+
 ### Lanarsy L50x50x6 part drawings as per the approved drawings (18-12-2026, Puja)
 - What: the L50x50x6 bracing / belting angles of Lanarsy PO …/2026-27/112 (2344 – HT-010/011/013/014/015; 2296 / 2234 / 1940 / 1737 – HT-025…029) had "Holes not captured" or the old 354DM holes. New job LANARSY_L50_HOLES_1812 re-makes their per-mark sheets as a NEW revision with the holes, slots (gauge 28) and end cuts read from the SBPDCL approved sheets and checked by hand (`src/lib/drawingmap/lanarsyL50Holes.ts`); these values REPLACE the sheet's holes (`holesRemakeForOrder` option `replace`). Only sheets that are L50X50X6 with the approved cut length. New revisions wait for Satya's validation (his "Validate part drawings of <PO>" task); old revisions superseded and kept. Doubts on the approved sheets print "to confirm" (1940: label 4 slots / 6 drawn; 2234: chain 2231).
 - Not changed (BOM, needs Puja / Lanarsy): HT-010 mark R09-2344 is R08 on the approved drawing (Fix line); HT-029/907 bracing angle-A 2296 × 4/set (108 pcs) is on the approved drawing but not in the Lanarsy BOM.

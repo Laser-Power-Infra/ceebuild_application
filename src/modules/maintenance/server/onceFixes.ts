@@ -10,6 +10,7 @@ import { A1375, GI_NOTE, rows1375, rowsFor, YARD_1612 } from '@/lib/stores/aanch
 // right, and writes edit_logs. The record names Satya as the source and says that the system entered it for Puja.
 
 const BY = { id: 0, username: 'system', name: 'Satya Nayak report 16-12-2026 (entered by system for Puja)', role: 'Admin' } as AuthUser;
+const BY_PUJA = { id: 0, username: 'system', name: 'Puja Agarwal instruction 18-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 400);
 
 async function once(name: string, title: string, run: () => Promise<string[]>, opts: { by?: AuthUser; refId?: number | null } = {}) {
@@ -156,6 +157,33 @@ export async function runOnceFixes() {
     const rep = await runLanarsyL50Holes1812({ apply: true, user: by, files: {}, input: null });
     return [...(rep.Summary ?? []).map((r) => `${r.Item}: ${r.Value}`), ...(rep.Marks ?? []).map((r) => `${r.Mark}: ${r.Result}${r.Reason ? ` (${r.Reason})` : ''}`), ...(rep.Errors ?? []).map((r) => `error ${r.PO}: ${r.Error}`)];
   }, { by: { id: 0, username: 'system', name: 'Puja Agarwal instruction 18-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: 2 });
+  // Puja 18-12-2026 ("forget Satya from the rule"): the Lanarsy L50x50x6 revisions made from the SBPDCL approved drawings
+  // are final on Puja's word – validated in her name, no Satya validation; his task gets a closing line for these marks.
+  await once('once_20261218_lanarsy_l50_validated', 'Lanarsy PO …/112: L50x50x6 part drawings (as per approved drawings) validated by Puja – no Satya validation', async () => {
+    const { LANARSY_L50_FROM } = await import('@/lib/drawingmap/lanarsyL50Holes');
+    const who = 'Puja Agarwal (Admin) – as per SBPDCL approved drawing, no Satya validation (18-12-2026)';
+    const files = await prisma.$queryRaw<{ id: number }[]>`SELECT id FROM drawing_files WHERE status = 'CURRENT' AND meta->'holesFrom'->>'from' = ${LANARSY_L50_FROM}`;
+    const refs = files.map((f) => `DF:${f.id}`);
+    const rows = refs.length ? await prisma.drawingValidation.findMany({ where: { unitKind: 'PART', deletedAt: null, status: 'PENDING', drawingRef: { in: refs } }, select: { id: true, orderId: true, markNo: true, drawingNo: true, revision: true } }) : [];
+    const out = [`sheets: ${files.length}`, `pending validations: ${rows.length}`];
+    const now = new Date();
+    for (const r of rows) {
+      await prisma.drawingValidation.update({ where: { id: r.id }, data: { status: 'VALIDATED', validatedById: null, validatedByName: who, validatedAt: now, remarks: 'Validated by Puja – holes / slots / end cuts as per the SBPDCL approved drawing (no Satya validation, Puja 18-12-2026)', updatedAt: now } });
+      await prisma.editLog.create({ data: { tableName: 'drawing_validations', recordId: r.id, fieldName: 'status', oldValue: 'PENDING', newValue: `VALIDATED – ${who}`, userId: null, userName: BY_PUJA.name } });
+      out.push(`${r.markNo} ${r.drawingNo} r${r.revision}: validated`);
+    }
+    const orderIds = [...new Set(rows.map((r) => r.orderId))];
+    for (const oid of orderIds) {
+      const t = await prisma.adminTask.findFirst({ where: { status: 'OPEN', source: 'PART_DRAWING_VALIDATE', refTable: 'orders', refId: oid }, orderBy: { id: 'asc' } });
+      if (!t) continue;
+      const line = `18-12-2026: L50x50x6 marks (${rows.filter((r) => r.orderId === oid).map((r) => r.markNo).join(', ')}) validated by Puja as per the approved drawings – no action needed.`;
+      const details = `${(t.details ?? '').slice(0, Math.max(0, 3990 - line.length))}\n${line}`.slice(0, 4000);
+      await prisma.adminTask.update({ where: { id: t.id }, data: { details } });
+      await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: t.id, fieldName: 'details', oldValue: t.details, newValue: details, userId: null, userName: BY_PUJA.name } });
+      out.push(`task #${t.id}: line added`);
+    }
+    return out;
+  }, { by: BY_PUJA, refId: 2 });
 }
 
 const orderOk = async () => {
