@@ -687,6 +687,9 @@ model DispatchInstruction {
   clientDiNo    String?  @map("client_di_no")
   mcNo          String?  @map("mc_no")
   icNo          String?  @map("ic_no")
+  // Consignee and "dispatch to" address as printed on the DI (Puja 18-12-2026) – the challan prints these.
+  consignee     String?
+  deliveryTo    String?  @map("delivery_to")
   createdById   Int?     @map("created_by_id")
   createdByName String?  @map("created_by_name")
   createdAt     DateTime @default(now()) @map("created_at")

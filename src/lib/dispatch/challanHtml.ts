@@ -8,6 +8,8 @@ export interface DeliveryChallanData {
   challanNo: string;
   date: string;
   buyer: string | null;
+  /** Consignee named on the DI (e.g. the utility's division), printed beside the buyer. */
+  diConsignee?: string | null;
   buyerGstin: string | null;
   poNumber: string;
   poDate: string | null;
@@ -58,7 +60,7 @@ td,th{border:1px solid #444;padding:4px 6px;text-align:left;vertical-align:top}t
 <h2>DELIVERY CHALLAN</h2>
 <table class="meta">
 <tr><td>Challan no.: <b>${esc(d.challanNo)}</b></td><td>Date: <b>${esc(d.date)}</b></td></tr>
-<tr><td>Consignee: <b>${esc(d.buyer ?? '')}</b>${d.buyerGstin ? `<br>GSTIN: ${esc(d.buyerGstin)}` : ''}</td><td>Delivery at: ${esc(d.deliveryAddress ?? '')}</td></tr>
+<tr><td>${d.diConsignee ? `Consignee: <b>${esc(d.diConsignee)}</b><br>Buyer: <b>${esc(d.buyer ?? '')}</b>` : `Consignee: <b>${esc(d.buyer ?? '')}</b>`}${d.buyerGstin ? `<br>Buyer GSTIN: ${esc(d.buyerGstin)}` : ''}</td><td>Dispatch to: ${esc(d.deliveryAddress ?? '')}</td></tr>
 <tr><td>PO no.: <b>${esc(d.poNumber)}</b>${d.poDate ? ` dt ${esc(d.poDate)}` : ''}${d.project ? `<br>Project: ${esc(d.project)}` : ''}</td><td>DI: ${esc(d.diNo ?? '–')}</td></tr>
 <tr><td>Vehicle no.: <b>${esc(d.vehicleNo ?? '')}</b>${d.lrNo ? ` · LR ${esc(d.lrNo)}` : ''}</td><td>Invoice: ${esc(d.invoiceNo ?? '–')} · E-way bill: ${esc(d.ewayBillNo ?? '–')}</td></tr>
 ${d.kantaNetKg !== null ? `<tr><td colspan="2">Weighbridge (kanta) net: <b>${kg(d.kantaNetKg)} kg</b>${d.kantaGroups?.length ? ` (${d.kantaGroups.map((g) => `${esc(g.label ?? 'group')}: ${kg(g.netKg)} kg${g.slipNo ? `, slip ${esc(g.slipNo)}` : ''}`).join('; ')})` : ''}</td></tr>` : ''}

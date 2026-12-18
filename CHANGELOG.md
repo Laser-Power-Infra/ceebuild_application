@@ -4189,3 +4189,4 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - Client-UoM qty on dispatch lines (client_qty / client_uom) shown on the delivery challan with the kanta load groups. Once entry (migration 20261225130000): UPCL HP11C4511 18-12-2026 on NC26Y-00008 / DI HV26Y-020, 7 mark lines, kanta 017929 / 017930, in the name of Tanmay (edit-logs: entered by code on Puja's instruction).
 - Inspected qty on dispatch lines (insp_qty / insp_ref, migration 20261225140000) printed on the challan; HP11C4511 lines get UPCL DA 1583 dt 08-12-2026 quantities.
 - HP11C4511: GI flat line shown as 595 kg (Puja), kanta slips unchanged (migration 20261225150000).
+- DI consignee + dispatch-to address (DI form / edit, printed on the challan as Consignee / Buyer / Dispatch to); HV26Y-020 filled from the DI; HP11C4511 packing list GI flat 595.003 kg; entry name Tanmoy (migration 20261225160000).

@@ -175,6 +175,8 @@ async function addDi(tx: Tx, orderId: number, i: Input, user: AuthUser) {
       clientDiNo: str(i.clientDiNo, 100),
       mcNo: str(i.mcNo, 100),
       icNo: str(i.icNo, 200),
+      consignee: str(i.consignee, 500),
+      deliveryTo: str(i.deliveryTo, 1000),
       ...created(user),
       ...(lines.length ? { lines: { create: lines } } : {}),
     },
@@ -549,6 +551,8 @@ export async function getDi(id: number) {
     clientDiNo: d.clientDiNo ?? '',
     mcNo: d.mcNo ?? '',
     icNo: d.icNo ?? '',
+    consignee: d.consignee ?? '',
+    deliveryTo: d.deliveryTo ?? '',
     pieces: d.pieces === null ? '' : String(d.pieces),
     wtKg: d.wtKg === null ? '' : String(d.wtKg),
     remarks: d.remarks ?? '',
@@ -574,10 +578,12 @@ export async function updateDi(id: number, i: Input, user: AuthUser) {
       clientDiNo: str(i.clientDiNo, 100),
       mcNo: str(i.mcNo, 100),
       icNo: str(i.icNo, 200),
+      consignee: str(i.consignee, 500),
+      deliveryTo: str(i.deliveryTo, 1000),
     };
     await tx.dispatchInstructionLine.deleteMany({ where: { diId: id } });
     const row = await tx.dispatchInstruction.update({ where: { id }, data: { ...data, ...(lines.length ? { lines: { create: lines } } : {}) } });
-    const old = { diNo: cur.diNo, diDate: cur.diDate, pieces: cur.pieces, wtKg: cur.wtKg, remarks: cur.remarks, clientDiNo: cur.clientDiNo, mcNo: cur.mcNo, icNo: cur.icNo, lines: cur.lines.map((l) => [l.description, l.uom, String(l.qty)]) };
+    const old = { diNo: cur.diNo, diDate: cur.diDate, pieces: cur.pieces, wtKg: cur.wtKg, remarks: cur.remarks, clientDiNo: cur.clientDiNo, mcNo: cur.mcNo, icNo: cur.icNo, consignee: cur.consignee, deliveryTo: cur.deliveryTo, lines: cur.lines.map((l) => [l.description, l.uom, String(l.qty)]) };
     await tx.editLog.create({
       data: { tableName: TABLE.di, recordId: id, fieldName: 'EDIT', oldValue: JSON.stringify(old), newValue: JSON.stringify({ ...data, lines: lines.map((l) => [l.description, l.uom, l.qty]) }), ...auditUser(user) },
     });

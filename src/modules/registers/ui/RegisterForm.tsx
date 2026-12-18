@@ -186,6 +186,10 @@ export function RegisterForm({ register, orderId, onClose, onSaved, editId }: { 
               <Field id="f-clientDiNo" label="Client DI no">{input('clientDiNo', { maxLength: 100 })}</Field>
               <Field id="f-mcNo" label="MC no">{input('mcNo', { maxLength: 100 })}</Field>
               <Field id="f-icNo" label="IC no">{input('icNo', { maxLength: 200 })}</Field>
+              <div className="col-span-full grid gap-3 md:grid-cols-2">
+                <Field id="f-consignee" label="Consignee (as on the DI)">{input('consignee', { maxLength: 500 })}</Field>
+                <Field id="f-deliveryTo" label="Dispatch to – address & site contacts (as on the DI)">{input('deliveryTo', { maxLength: 1000 })}</Field>
+              </div>
               <Field id="f-pieces" label="Pieces (only if all lines are nos)">{input('pieces', { inputMode: 'numeric' })}</Field>
               <Field id="f-wtKg" label="Wt (kg, if stated)">{input('wtKg', { inputMode: 'decimal' })}</Field>
               <div className="col-span-full">
