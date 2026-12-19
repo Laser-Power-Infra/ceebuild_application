@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-19 – Same indent re-planned (no cancel) + cutting plan on the indent's bars (rule 273, Puja 19-12-2026)
+- What: Maintenance INDENT_REVISE_1612 box takes `plan=COMMON` (or MIXED / STANDARD): the issued indent keeps its number, status and trail (REVISED log, Undo), routing without a PO is carried over per section; only a supplier PO ref blocks. Material-to-come cutting jobs now follow the issued indent's bar patterns (bar length × bars, cuts per bar); production plan re-made right after the revision.
+- Screens: /admin/maintenance (INDENT_REVISE_1612), Order › Production (jobs "New RM – IND-… bar 6410 mm × 3"). No migration.
+- Test: `npm test` (indentBars); dry run `indent=IND-1-3; plan=COMMON`, then apply.
+
 ## 2026-12-19 – Unbilled dispatch = extra load from the factory only; galvaniser sends mapped both ways (Puja 19-12-2026)
 - Why: the tile showed 871 entries / 4,454 MT (more than all dispatch, 3,745 MT) – mostly Tally job-work challans to galvanisers (Sinha, Sudarshan, Unistar, Vikram, KMC …) with no return, because galvanised material often goes from the galvaniser straight to site.
 - What: the Home tile / summary counts only factory loads (sale, scrap, not known) – `isFactoryDispatch`. Galvaniser / job-work sends stay listed and are mapped both ways: their return (auto-linked when exactly one fits) or a customer sales invoice of any party within the return window, size fitting, weight within tolerance + zinc gain, offered as "Direct to site – to confirm" on Fix (never auto-linked; the user accepts it as the fix or not). Tile wording "loads" (no "lot").

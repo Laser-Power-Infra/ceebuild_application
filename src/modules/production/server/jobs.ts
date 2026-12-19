@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { mapLots, type DemandPiece, type LotMapping, type MapLotInput, type MapSettings } from '@/lib/planning/lotMapping';
+import { fitOnIndentBars, newRmPatterns } from '@/lib/production/indentBars';
 import { cutStep, cutsPerBar, FEATURE_KINDS, machineFor, splitMark, stepsFromFeatures, type FeatureRow, type JobStep, type MachineRate } from '@/lib/planning/jobSteps';
 import { getPlanSettings } from '@/modules/settings/server';
 import { audit, loadPlanningInput, lockOrder, type Tx } from '@/modules/rm/server/common';
@@ -246,7 +247,7 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     const keptStockBars = (sec: string, len: number) => keep.filter((j) => j.sourceType === 'STOCK' && j.sectionKey === sec && j.barLengthMm === len).reduce((a, j) => a + j.bars, 0);
     // When the order's indent already decided its store-stock reuse (Rev 4 / Satya mapping), only that
     // stock is used, for the piece length decided. Otherwise any free stock of the section.
-    const ind = await tx.rmIndent.findFirst({ where: { orderId, status: { not: 'CANCELLED' }, kind: 'PRIMARY' }, orderBy: { id: 'desc' }, select: { indentNo: true, plan: true } });
+    const ind = await tx.rmIndent.findFirst({ where: { orderId, status: { not: 'CANCELLED' }, kind: 'PRIMARY' }, orderBy: { id: 'desc' }, select: { indentNo: true, plan: true, status: true } });
     const uses = ((ind?.plan as { stock?: { sectionKey: string; lengthMm: number; barsUsed: number; forLengthMm?: number | null }[] } | null)?.stock ?? []).filter((u) => u.barsUsed > 0);
     const candidates: { s: (typeof stock)[number]; nos: number; forLen: number | null; why: string }[] = [];
     if (uses.length) {
@@ -322,9 +323,51 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     }
 
     // 3. What is left comes from new RM: pending lines, held until the material is in.
+    // Puja 19-12-2026 ("cutting plan m new indents ko ghusane wala logic built in kro"): the pieces go on the ISSUED indent's
+    // bars – one job per indent bar pattern (bar length, cuts per bar, bars) – so the cutting plan shows the indent's
+    // lengths (common 6–7 m bars too) before the material arrives. Pieces no indent bar holds stay on the section job.
     let pendingNew = 0;
-    for (const [key, list] of Object.entries(demand)) {
-      const lines = list.filter((p) => p.qty > 0);
+    const indentPatterns = ind?.status === 'ISSUED' ? newRmPatterns(ind.plan) : [];
+    for (const [key, all] of Object.entries(demand)) {
+      const fit = fitOnIndentBars(all.filter((p) => p.qty > 0), indentPatterns.filter((p) => p.sectionKey === key));
+      for (const b of fit.jobs) {
+        pendingNew += b.lines.reduce((a, t) => a + t.qty, 0);
+        await tx.productionJob.create({
+          data: {
+            orderId,
+            jobNo: jobNo(),
+            sourceType: 'NEW_RM',
+            sourceRef: `New RM – ${ind!.indentNo} bar ${b.barLengthMm} mm × ${b.bars}`,
+            sectionKey: key,
+            sectionLabel: label(key),
+            barLengthMm: b.barLengthMm,
+            bars: b.bars,
+            pattern: b.pattern as unknown as Prisma.InputJsonValue,
+            cutsPerBar: cutsPerBar(b.barLengthMm, b.pattern, settings.kerfMm, settings.endAllowanceMm),
+            remnantMm: b.offcutMm,
+            cutMethod: cutStep(key).label,
+            holdReason: 'Material to come (new RM)',
+            createdByName: user.name,
+            lines: {
+              create: b.lines.map((t) => {
+                const mi = info.get(`${t.markNo}|${t.lengthMm}`);
+                return {
+                  markNo: t.markNo,
+                  drawingNo: mi?.drawingNo ?? null,
+                  drawingRev: mi?.drawingRev ?? null,
+                  drawingMark: mi?.drawingMark ?? null,
+                  memberName: mi?.description ?? null,
+                  lengthMm: t.lengthMm,
+                  piecesPlanned: t.qty,
+                  steps: (mi?.steps ?? [cutStep(key)]) as unknown as Prisma.InputJsonValue,
+                  holdReason: mi?.hold ?? null,
+                };
+              }),
+            },
+          },
+        });
+      }
+      const lines = fit.rest;
       if (!lines.length) continue;
       pendingNew += lines.reduce((a, p) => a + p.qty, 0);
       await tx.productionJob.create({
