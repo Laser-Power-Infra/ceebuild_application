@@ -4,13 +4,15 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { logEdit, type Form } from './common';
+import { rateCheck, stockChecks, type CheckLine, type ContractLine, type Inward, type RateResult, type StockResult } from '@/lib/accounts/contractorBillChecks';
+
 
 // Contractor bills -> orders (Puja 19-12-2026): bills + mark-wise statement lines (Maintenance job CONTRACTOR_BILLS),
 // every line mapped to its order by rules; Fix = pick one of the candidate orders (or "no order" with a reason).
 const sql = Prisma.sql;
 
 export interface CbDoc { id: number; contractor: string; billNo: string; billDate: string; from: string | null; to: string | null; kantaKg: number | null; statementKg: number | null; total: number | null; paid: number | null; paidOn: string | null; hasStatement: boolean; notes: string | null; ourKanta: number | null; lines: number; auto: number; fix: number; notInBom: number }
-export interface CbMark { id: number; billNo: string; date: string | null; mark: string; type: string | null; size: string | null; lengthMm: number | null; nos: number | null; kg: number | null; rate: number | null; amount: number | null; state: string; orderId: number | null; po: string | null; rule: string | null; candidates: { orderId: number; label: string; cut: string | null }[]; by: string | null }
+export interface CbMark { id: number; billNo: string; date: string | null; mark: string; type: string | null; size: string | null; lengthMm: number | null; nos: number | null; kg: number | null; rate: number | null; amount: number | null; state: string; orderId: number | null; po: string | null; rule: string | null; candidates: { orderId: number; label: string; cut: string | null }[]; by: string | null; stockState: string | null; stockNote: string | null; rateState: string | null; rateExpected: number | null; rateExcess: number | null; rateNote: string | null }
 
 export async function loadContractorBills(): Promise<{ ready: boolean; docs: CbDoc[]; marks: CbMark[] }> {
   const t = await prisma.$queryRaw<{ t: string | null }[]>(sql`SELECT to_regclass('contractor_bill_marks')::text AS t`);
@@ -26,7 +28,8 @@ export async function loadContractorBills(): Promise<{ ready: boolean; docs: CbD
       FROM contractor_bill_docs d ORDER BY d.bill_date, d.bill_no`);
   const marks = await prisma.$queryRaw<CbMark[]>(sql`
     SELECT m.id, d.bill_no AS "billNo", to_char(m.line_date, 'YYYY-MM-DD') AS date, m.mark, m.section_type AS type, m.size, m.length_mm::float AS "lengthMm", m.nos::float AS nos, m.kg::float AS kg,
-           m.rate::float AS rate, m.amount::float AS amount, m.map_state AS state, m.order_id AS "orderId", o.po_number AS po, m.map_rule AS rule, m.candidates, m.mapped_by_name AS by
+           m.rate::float AS rate, m.amount::float AS amount, m.map_state AS state, m.order_id AS "orderId", o.po_number AS po, m.map_rule AS rule, m.candidates, m.mapped_by_name AS by,
+           m.stock_state AS "stockState", m.stock_note AS "stockNote", m.rate_state AS "rateState", m.rate_expected::float AS "rateExpected", m.rate_excess::float AS "rateExcess", m.rate_note AS "rateNote"
       FROM contractor_bill_marks m JOIN contractor_bill_docs d ON d.id = m.bill_doc_id LEFT JOIN orders o ON o.id = m.order_id
      ORDER BY d.bill_date, m.line_no`);
   return { ready: true, docs, marks };
@@ -44,11 +47,88 @@ export async function decideContractorBillMark(f: Form, user: AuthUser): Promise
     if (!reason) throw new UserError('Give the reason (e.g. outsourced, not our item).');
     await prisma.$executeRaw(sql`UPDATE contractor_bill_marks SET map_state = 'NO_ORDER', order_id = NULL, map_rule = ${`No order – ${reason}`}, mapped_by_name = ${user.name}, mapped_at = now() WHERE id = ${id}`);
     await logEdit('contractor_bill_marks', id, 'order_id', r.order_id, { state: 'NO_ORDER', reason }, user);
-    return 'Saved – no order';
+    await recheckContractorBills();
+  return 'Saved – no order';
   }
   const orderId = Number(pick);
   if (!r.candidates.some((c) => c.orderId === orderId)) throw new UserError('Pick one of the candidate orders (same mark, size and length).');
   await prisma.$executeRaw(sql`UPDATE contractor_bill_marks SET map_state = 'MANUAL', order_id = ${orderId}, map_rule = ${`Picked on Fix${reason ? ` – ${reason}` : ''}`}, mapped_by_name = ${user.name}, mapped_at = now() WHERE id = ${id}`);
   await logEdit('contractor_bill_marks', id, 'order_id', r.order_id, orderId, user);
+  await recheckContractorBills();
   return 'Saved – line linked to the order';
+}
+
+// ---- Checks: stock with us before the line date, rate as per the drawing work (src/lib/accounts/contractorBillChecks.ts)
+
+export interface CheckInput { key: number; contractor: string; date: string | null; mark: string; size: string | null; lengthMm: number | null; nos: number | null; kg: number | null; rate: number | null; amount: number | null; orderId: number | null }
+
+/** Stock + rate result per line key. Reads only. */
+export async function computeContractorChecks(lines: CheckInput[]): Promise<{ stock: Map<number, StockResult>; rate: Map<number, RateResult>; lenTol: number }> {
+  const { pickRate } = await import('@/lib/costing/calc');
+  const { allRates } = await import('@/modules/costing/server/master');
+  const lenTol = pickRate(await allRates(), 'BOM_CHECK', 'LEN_TOL_MM', new Date().toISOString().slice(0, 10), false)?.value ?? 0;
+  const reg = async (t: string) => !!(await prisma.$queryRaw<{ t: string | null }[]>(sql`SELECT to_regclass(${t})::text AS t`))[0]?.t;
+  const inward: Inward[] = [];
+  if (await reg('rm_receipt_lots'))
+    for (const r of await prisma.$queryRaw<{ d: string; s: string; kg: number | null; len: number | null; ref: string }[]>(sql`
+      SELECT to_char(r.receipt_date, 'YYYY-MM-DD') AS d, l.section_key AS s, l.wt_kg::float AS kg, l.measured_length_mm AS len, 'RM receipt ' || r.receipt_no AS ref
+        FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id`))
+      inward.push({ date: r.d, size: r.s, kg: r.kg ?? 0, source: 'APP', lengthMm: r.len, ref: r.ref });
+  if (await reg('tl_purchase')) {
+    for (const r of await prisma.$queryRaw<{ d: string; s: string; kg: number; ref: string }[]>(sql`
+      SELECT to_char(voucher_date, 'YYYY-MM-DD') AS d, item_name AS s,
+             (qty * CASE WHEN upper(coalesce(uom, '')) IN ('MT', 'MTS', 'TON', 'TONS', 'TONNE') THEN 1000 ELSE 1 END)::float AS kg,
+             'Tally ' || coalesce(voucher_no, '') || ' ' || coalesce(party_name, '') AS ref
+        FROM tl_purchase WHERE item_name ~ '[0-9]' AND qty > 0 AND upper(coalesce(uom, '')) IN ('KG', 'KGS', 'MT', 'MTS', 'TON', 'TONS', 'TONNE')`))
+      inward.push({ date: r.d, size: r.s, kg: r.kg, source: 'TALLY', lengthMm: null, ref: r.ref });
+    if (await reg('tally_voucher_size'))
+      for (const r of await prisma.$queryRaw<{ d: string; s: string; kg: number; ref: string }[]>(sql`
+        SELECT to_char(p.voucher_date, 'YYYY-MM-DD') AS d, v.section_key AS s, v.kg::float AS kg, 'Tally ' || coalesce(p.voucher_no, '') || ' (size by ' || v.source || ')' AS ref
+          FROM tally_voucher_size v JOIN tl_purchase p ON p.id = v.tl_purchase_id WHERE p.item_name !~ '[0-9]'`))
+        inward.push({ date: r.d, size: r.s, kg: r.kg, source: 'TALLY', lengthMm: null, ref: r.ref });
+  }
+  // Routes of the mapped orders' marks (drawing / card / register / edited).
+  const { markRoutesFor } = await import('@/modules/production/server/markRoutes');
+  const routes = new Map<number, Map<string, { ops: string[]; source: string }>>();
+  for (const id of [...new Set(lines.map((l) => l.orderId).filter((x): x is number => !!x))]) {
+    const m = await markRoutesFor(id);
+    routes.set(id, new Map([...m].map(([k, v]) => [k.replace(/\s+/g, ''), { ops: v.ops as string[], source: v.source }])));
+  }
+  // Rate contract of each contractor.
+  const { resolveVendorByName } = await import('@/modules/vendor/server/master');
+  const contracts = new Map<string, ContractLine[]>();
+  for (const c of [...new Set(lines.map((l) => l.contractor))]) {
+    const pid = await resolveVendorByName(prisma, c).catch(() => null);
+    const rows = pid
+      ? await prisma.vendorRateContract.findMany({ where: { partyId: pid, OR: [{ rateBasis: null }, { rateBasis: { in: ['KG', 'KG_ITEM'] } }] } })
+      : [];
+    contracts.set(c, rows.map((r) => ({ item: r.item, process: r.process, rate: r.rate.toNumber(), from: r.effectiveFrom.toISOString().slice(0, 10), to: r.validTo ? r.validTo.toISOString().slice(0, 10) : null })));
+  }
+  const cl: CheckLine[] = lines.map((l) => {
+    const rt = l.orderId ? routes.get(l.orderId)?.get(l.mark.toUpperCase().replace(/\s+/g, '')) : undefined;
+    return { key: l.key, date: l.date, size: l.size, lengthMm: l.lengthMm, nos: l.nos, kg: l.kg, rate: l.rate, amount: l.amount, orderId: l.orderId, ops: rt?.ops ?? null, routeSource: rt?.source ?? null };
+  });
+  const stock = stockChecks(cl, inward, lenTol);
+  const rate = new Map(cl.map((l) => [l.key, rateCheck(l, contracts.get(lines.find((x) => x.key === l.key)!.contractor) ?? [])]));
+  return { stock, rate, lenTol };
+}
+
+/** Re-runs both checks on every loaded line and stores the result (after a load and after every Fix). */
+export async function recheckContractorBills(): Promise<number> {
+  const rows = await prisma.$queryRaw<(CheckInput & { id: number })[]>(sql`
+    SELECT m.id, m.id AS key, d.contractor, to_char(m.line_date, 'YYYY-MM-DD') AS date, m.mark, m.size, m.length_mm::float AS "lengthMm", m.nos::float AS nos, m.kg::float AS kg,
+           m.rate::float AS rate, m.amount::float AS amount, m.order_id AS "orderId"
+      FROM contractor_bill_marks m JOIN contractor_bill_docs d ON d.id = m.bill_doc_id`);
+  const { stock, rate } = await computeContractorChecks(rows);
+  for (const r of rows) {
+    const s = stock.get(r.id);
+    const t = rate.get(r.id);
+    await prisma.$executeRaw(sql`UPDATE contractor_bill_marks SET stock_state = ${s?.state ?? null}, stock_note = ${s?.note ?? null}, rate_state = ${t?.state ?? null},
+      rate_expected = ${t?.expected ?? null}, rate_excess = ${t?.excess ?? null}, rate_note = ${t?.note ?? null}, checked_at = now() WHERE id = ${r.id}`);
+  }
+  return rows.length;
+}
+
+export async function recheckContractorBillsAction(_f: Form, _u: AuthUser): Promise<string> {
+  return `Checked – ${await recheckContractorBills()} lines`;
 }

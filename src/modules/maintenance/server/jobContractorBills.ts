@@ -99,6 +99,11 @@ export async function runContractorBills(ctx: JobCtx): Promise<JobReport> {
     return { ...l, res: mapLine(cl, cands, { lenTolMm: lenTol, cutDays }) };
   });
 
+  // Stock with us before the line date + rate as per the drawing work (same functions as the screen).
+  const { computeContractorChecks, recheckContractorBills } = await import('@/modules/accounts/server/contractorBillMarks');
+  const contractorOf = new Map(okBills.map((b) => [b.billNo, b.contractor]));
+  const chk = await computeContractorChecks(mapped.map((m, i) => ({ key: i, contractor: contractorOf.get(m.billNo) ?? '', date: m.date, mark: m.mark, size: m.size, lengthMm: m.lengthMm, nos: m.nos, kg: m.kg, rate: m.rate, amount: m.amount, orderId: m.res.orderId })));
+
   // Our GI-out kanta per bill period.
   const giOut = new Map<string, number | null>();
   for (const b of okBills) {
@@ -129,6 +134,7 @@ export async function runContractorBills(ctx: JobCtx): Promise<JobReport> {
         await tx.editLog.create({ data: { tableName: 'contractor_bill_docs', recordId: id, fieldName: 'load', oldValue: null, newValue: `${b.contractor} ${b.billNo}: ${n} statement lines`, userId: user!.id, userName: user!.name } });
       }
     });
+    await recheckContractorBills();
   }
 
   const r2 = (n: number | null) => (n == null ? '' : Math.round(n * 100) / 100);
@@ -143,6 +149,10 @@ export async function runContractorBills(ctx: JobCtx): Promise<JobReport> {
       { item: 'Auto – one order', value: `${count('AUTO')} lines · ${kgOf('AUTO')} kg` },
       { item: 'Fix – several orders', value: `${count('FIX')} lines · ${kgOf('FIX')} kg` },
       { item: 'Not in any BOM / register', value: `${count('NOT_IN_BOM')} lines · ${kgOf('NOT_IN_BOM')} kg` },
+      { item: 'Stock – steel not with us (no purchase / receipt of the size, or billed more than came in)', value: `${[...chk.stock.values()].filter((x) => x.state === 'NO_RM' || x.state === 'SHORT').length} lines` },
+      { item: 'Stock – came cut to the piece length', value: `${[...chk.stock.values()].filter((x) => x.state === 'DIRECT_CUT').length} lines` },
+      { item: 'Rate above the drawing work rate (contract)', value: `${[...chk.rate.values()].filter((x) => x.state === 'ABOVE').length} lines · Rs ${r2([...chk.rate.values()].reduce((a, x) => a + (x.state === 'ABOVE' ? x.excess ?? 0 : 0), 0))}` },
+      { item: 'Rate – work not in the rate contract', value: `${[...chk.rate.values()].filter((x) => x.state === 'NO_CONTRACT').length} lines` },
       { item: 'Rules', value: `length within ${lenTol} mm (BOM_CHECK LEN_TOL_MM); cutting within ${cutDays} days (CONTRACTOR_BILL_CUT_DAYS)` },
       { item: 'Skipped rows', value: skipped.length },
     ],
@@ -155,10 +165,12 @@ export async function runContractorBills(ctx: JobCtx): Promise<JobReport> {
         'bill − our kanta': g == null || b.kantaKg == null ? '' : r2(b.kantaKg - g), taxable: b.taxable ?? '', total: b.total ?? '', paid: b.paid ?? '', 'paid on': b.paidOn ?? '', notes: b.notes ?? '',
       };
     }),
-    Lines: mapped.map((m) => ({
+    Lines: mapped.map((m, i) => ({
       bill: m.billNo, date: m.date, mark: m.mark, section: m.type ?? '', size: m.size ?? '', length: m.lengthMm ?? '', nos: m.nos ?? '', kg: m.kg ?? '', rate: m.rate ?? '', amount: m.amount ?? '',
       state: m.res.state, order: m.res.orderId ? m.res.candidates.find((c) => c.orderId === m.res.orderId)?.label ?? m.res.orderId : '', rule: m.res.rule,
       candidates: m.res.candidates.map((c) => `${c.label}${c.cut ? ` (cut ${c.cut})` : ''}`).join(' | '),
+      stock: chk.stock.get(i)?.state ?? '', 'stock note': chk.stock.get(i)?.note ?? '',
+      'rate check': chk.rate.get(i)?.state ?? '', 'contract rate': chk.rate.get(i)?.expected ?? '', 'excess Rs': chk.rate.get(i)?.excess ?? '', 'rate note': chk.rate.get(i)?.note ?? '',
     })),
     Skipped: skipped,
   };

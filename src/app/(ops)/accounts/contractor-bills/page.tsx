@@ -7,9 +7,11 @@ export const metadata = { title: 'Contractor bills → orders · Accounts' };
 export const dynamic = 'force-dynamic';
 
 const BACK = '/accounts/contractor-bills';
-const STATES = ['FIX', 'AUTO', 'MANUAL', 'NOT_IN_BOM', 'NO_ORDER', 'ALL'] as const;
+const STATES = ['FIX', 'AUTO', 'MANUAL', 'NOT_IN_BOM', 'NO_ORDER', 'NO_STOCK', 'DIRECT_CUT', 'RATE_ABOVE', 'ALL'] as const;
 type St = (typeof STATES)[number];
-const LABEL: Record<St, string> = { FIX: 'Fix – several orders', AUTO: 'Auto-linked', MANUAL: 'Linked on Fix', NOT_IN_BOM: 'Not in any BOM', NO_ORDER: 'No order', ALL: 'All lines' };
+const LABEL: Record<St, string> = { FIX: 'Fix – several orders', AUTO: 'Auto-linked', MANUAL: 'Linked on Fix', NOT_IN_BOM: 'Not in any BOM', NO_ORDER: 'No order', NO_STOCK: 'Steel not with us', DIRECT_CUT: 'Came cut', RATE_ABOVE: 'Rate above drawing work', ALL: 'All lines' };
+const inState = (m: { state: string; stockState: string | null; rateState: string | null }, x: St) =>
+  x === 'ALL' ? true : x === 'NO_STOCK' ? m.stockState === 'NO_RM' || m.stockState === 'SHORT' : x === 'DIRECT_CUT' ? m.stockState === 'DIRECT_CUT' : x === 'RATE_ABOVE' ? m.rateState === 'ABOVE' : m.state === x;
 const dmy = (s: string | null) => (s ? s.split('-').reverse().join('-') : '–');
 const kg = (n: number | null | undefined) => (n == null ? '–' : (Math.round(n * 10) / 10).toLocaleString('en-IN'));
 
@@ -22,9 +24,10 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const bill = get('bill');
   const d = await loadContractorBills();
   const inBill = d.marks.filter((m) => !bill || m.billNo === bill);
-  const rows = inBill.filter((m) => s === 'ALL' || m.state === s);
-  const cnt = (x: St) => inBill.filter((m) => x === 'ALL' || m.state === x).length;
-  const kgOf = (x: St) => inBill.filter((m) => x === 'ALL' || m.state === x).reduce((a, m) => a + (m.kg ?? 0), 0);
+  const rows = inBill.filter((m) => inState(m, s));
+  const cnt = (x: St) => inBill.filter((m) => inState(m, x)).length;
+  const kgOf = (x: St) => inBill.filter((m) => inState(m, x)).reduce((a, m) => a + (m.kg ?? 0), 0);
+  const excess = inBill.reduce((a, m) => a + (m.rateState === 'ABOVE' ? m.rateExcess ?? 0 : 0), 0);
   const back = `${BACK}?s=${s}${bill ? `&bill=${encodeURIComponent(bill)}` : ''}`;
   return (
     <div className="flex flex-col gap-4">
@@ -63,11 +66,13 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       </Section>
 
       <div className="flex flex-wrap gap-2">
-        {STATES.map((x) => <Kpi key={x} label={LABEL[x]} value={`${cnt(x)} · ${kg(kgOf(x))} kg`} tone={x === 'FIX' && cnt(x) ? 'amber' : x === 'NOT_IN_BOM' && cnt(x) ? 'red' : undefined} href={`${BACK}?s=${x}${bill ? `&bill=${encodeURIComponent(bill)}` : ''}#lines`} />)}
+        {STATES.map((x) => <Kpi key={x} label={LABEL[x]} value={`${cnt(x)} · ${kg(kgOf(x))} kg`} tone={(x === 'FIX' || x === 'DIRECT_CUT') && cnt(x) ? 'amber' : (x === 'NOT_IN_BOM' || x === 'NO_STOCK' || x === 'RATE_ABOVE') && cnt(x) ? 'red' : undefined} href={`${BACK}?s=${x}${bill ? `&bill=${encodeURIComponent(bill)}` : ''}#lines`} />)}
+        <Kpi label="Excess over contract rate" value={`₹ ${rs(excess)}`} tone={excess ? 'red' : undefined} href={`${BACK}?s=RATE_ABOVE${bill ? `&bill=${encodeURIComponent(bill)}` : ''}#lines`} />
+        <AForm op="cbmark.recheck" back={back} canEdit={edit}><Submit>Re-check stock + rates</Submit></AForm>
       </div>
 
       <Section id="lines" title={`${LABEL[s]}${bill ? ` · bill ${bill}` : ''} · ${rows.length} lines · ${kg(rows.reduce((a, m) => a + (m.kg ?? 0), 0))} kg (list = tile ✓)`}>
-        <Tbl head={['Bill', 'Date', 'Mark', 'Section', 'Length', 'Nos', 'kg', 'Rate', '₹', 'Order', 'Rule / candidates', '']} empty="No lines">
+        <Tbl head={['Bill', 'Date', 'Mark', 'Section', 'Length', 'Nos', 'kg', 'Rate', '₹', 'Order', 'Rule / candidates', 'Steel with us?', 'Rate vs drawing', '']} empty="No lines">
           {rows.map((m) => (
             <tr key={m.id}>
               <Td>{m.billNo}</Td>
@@ -83,6 +88,15 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               <Td cls="whitespace-normal text-xs">
                 {m.rule}
                 {m.candidates.length > 1 && <div className="text-slate-500">{m.candidates.map((c) => `${c.label}${c.cut ? ` (cut ${dmy(c.cut)})` : ''}`).join(' | ')}</div>}
+              </Td>
+              <Td cls="whitespace-normal text-xs">
+                <span className={m.stockState === 'NO_RM' || m.stockState === 'SHORT' ? 'font-semibold text-rose-700' : m.stockState === 'DIRECT_CUT' ? 'font-semibold text-amber-700' : 'text-slate-600'}>{m.stockNote ?? '–'}</span>
+              </Td>
+              <Td cls="whitespace-normal text-xs">
+                <span className={m.rateState === 'ABOVE' ? 'font-semibold text-rose-700' : m.rateState === 'NO_CONTRACT' ? 'text-amber-700' : 'text-slate-600'}>
+                  {m.rateState === 'ABOVE' ? `₹ ${rs(m.rateExcess)} extra · ` : ''}
+                  {m.rateNote ?? '–'}
+                </span>
               </Td>
               <Td>
                 {(m.state === 'FIX' || m.state === 'NOT_IN_BOM') && (
