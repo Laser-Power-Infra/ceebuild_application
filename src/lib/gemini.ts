@@ -51,7 +51,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * One JSON answer from Gemini for the given files + prompt, shaped by `schema` (OpenAPI subset).
  * Retries twice on 429 / 5xx. Errors become UserErrors with a readable reason.
  */
-type GeminiOpts = { files: GeminiFile[]; prompt: string; schema: object; timeoutMs?: number; maxOutputTokens?: number; /** Reasoning tokens (billed as output). 0 = off (default): extraction needs none. */ thinkingBudget?: number; /** Model override, e.g. getGeminiLiteModel() for short text-only answers. */ model?: string; /** AI guard purpose (allow-list in ai_guard_settings). */ purpose?: string; refTable?: string; refId?: number; /** Keep the answer in the guard cache only when true (e.g. not an empty read). */ cacheIf?: (result: unknown) => boolean };
+type GeminiOpts = { files: GeminiFile[]; prompt: string; schema: object; timeoutMs?: number; maxOutputTokens?: number; /** Reasoning tokens (billed as output). 0 = off (default): extraction needs none. */ thinkingBudget?: number; /** Model override, e.g. getGeminiLiteModel() for short text-only answers. */ model?: string; /** 'direct' = run from the dashboard only: Gemini with GEMINI_API_KEY, else / on failure Claude. Never n8n. */ provider?: 'direct'; /** AI guard purpose (allow-list in ai_guard_settings). */ purpose?: string; refTable?: string; refId?: number; /** Keep the answer in the guard cache only when true (e.g. not an empty read). */ cacheIf?: (result: unknown) => boolean };
 
 /** Token usage of a generateContent answer (usageMetadata), for the AI guard ledger. */
 export function geminiUsage(text: string, model?: string | null): AiUsage | null {
@@ -73,29 +73,47 @@ export async function geminiJson<T>(opts: GeminiOpts): Promise<{ data: T; model:
   // User 11-12-2026 ("12.6 MB; the limit for reading is 11 MB – fix this"): files over the Gemini / n8n
   // inline limit are read by Claude (up to ~22 MB per request), inside the USD per-run cap.
   const total = opts.files.reduce((s, f) => s + f.data.length, 0);
-  const viaNow = geminiVia();
+  const viaNow = opts.provider === 'direct' ? (getGeminiApiKey() ? 'key' : null) : geminiVia();
   const limitNow = viaNow === 'key' ? GEMINI_MAX_INLINE_BYTES : N8N_MAX_INLINE_BYTES;
-  const { claudeConfigured, claudeJson, claudeRunSettings, CLAUDE_MAX_FILE_BYTES } = await import('@/lib/ai/claudeRead');
-  if ((total > limitNow || !viaNow) && claudeConfigured() && total <= CLAUDE_MAX_FILE_BYTES) {
-    const { RunBudget } = await import('@/lib/ai/runBudget');
-    const st = await claudeRunSettings();
-    const r = await claudeJson<T>({
-      files: opts.files,
-      system: 'You extract data from documents for a steel fabrication company. Answer with ONE JSON object only, no other text.',
-      prompt: `${opts.prompt}\n\nAnswer with one JSON object that follows this schema (OpenAPI style; "nullable" fields may be null):\n${JSON.stringify(opts.schema)}`,
-      budget: new RunBudget(st.capUsd),
-      model: st.model,
-      purpose: opts.purpose ?? 'gemini_other',
-      refTable: opts.refTable ?? null,
-      refId: opts.refId ?? null,
-    });
-    return { data: r.data, model: r.model };
-  }
-  const via = geminiVia();
+  const { claudeConfigured, CLAUDE_MAX_FILE_BYTES } = await import('@/lib/ai/claudeRead');
+  const claudeCan = claudeConfigured() && total <= CLAUDE_MAX_FILE_BYTES;
+  if ((total > limitNow || !viaNow) && claudeCan) return viaClaude<T>(opts);
+  // 19-12-2026 (Puja): PO reading runs in the dashboard itself - Gemini (own key) first, Claude when Gemini is not there.
+  const via = viaNow;
   if (!via) throw new UserError('PO reading is not set up: set GEMINI_API_KEY, or N8N_WEBHOOK_URL + N8N_WEBHOOK_KEY (Gemini through n8n).');
   const model = opts.model || getGeminiModel();
   const cacheKey = aiCacheKey('gemini', model, opts.prompt, opts.schema, opts.files.map((f) => [f.mimeType, f.data]), opts.thinkingBudget ?? 0, opts.maxOutputTokens ?? 65536);
-  return guardedAiCall({ purpose: opts.purpose ?? 'gemini_other', provider: via === 'n8n' ? 'gemini-n8n' : 'gemini', model, cacheKey, refTable: opts.refTable ?? null, refId: opts.refId ?? null, ...(opts.cacheIf ? { cacheIf: (r: unknown) => opts.cacheIf!((r as { data?: unknown })?.data ?? r) } : {}) }, (ctx) => geminiJsonCall<T>(opts, model, via, ctx));
+  try {
+    return await guardedAiCall({ purpose: opts.purpose ?? 'gemini_other', provider: via === 'n8n' ? 'gemini-n8n' : 'gemini', model, cacheKey, refTable: opts.refTable ?? null, refId: opts.refId ?? null, ...(opts.cacheIf ? { cacheIf: (r: unknown) => opts.cacheIf!((r as { data?: unknown })?.data ?? r) } : {}) }, (ctx) => geminiJsonCall<T>(opts, model, via, ctx));
+  } catch (e) {
+    // 19-12-2026: Gemini spend cap hit (429 RESOURCE_EXHAUSTED) -> "Read PO" failed. When Gemini itself
+    // is down / out of quota / out of credit, read the same files with Claude instead.
+    if (claudeCan && isGeminiServiceError(e)) return viaClaude<T>(opts);
+    throw e;
+  }
+}
+
+/** Gemini could not serve the call (quota, spend cap, credit, overload, unreachable) - not a problem with the document. */
+export function isGeminiServiceError(e: unknown): boolean {
+  const m = e instanceof Error ? e.message : String(e);
+  return /Gemini error (429|402|403|5\d\d)|RESOURCE_EXHAUSTED|spend(ing)? cap|quota|billing|credit|Gemini could not be reached|Gemini took too long/i.test(m);
+}
+
+async function viaClaude<T>(opts: GeminiOpts): Promise<{ data: T; model: string }> {
+  const { claudeJson, claudeRunSettings } = await import('@/lib/ai/claudeRead');
+  const { RunBudget } = await import('@/lib/ai/runBudget');
+  const st = await claudeRunSettings();
+  const r = await claudeJson<T>({
+    files: opts.files,
+    system: 'You extract data from documents for a steel fabrication company. Answer with ONE JSON object only, no other text.',
+    prompt: `${opts.prompt}\n\nAnswer with one JSON object that follows this schema (OpenAPI style; "nullable" fields may be null):\n${JSON.stringify(opts.schema)}`,
+    budget: new RunBudget(st.capUsd),
+    model: st.model,
+    purpose: opts.purpose ?? 'gemini_other',
+    refTable: opts.refTable ?? null,
+    refId: opts.refId ?? null,
+  });
+  return { data: r.data, model: r.model };
 }
 
 async function geminiJsonCall<T>(opts: GeminiOpts, model: string, via: 'key' | 'n8n', ctx: AiCallContext): Promise<{ data: T; model: string }> {
@@ -165,6 +183,7 @@ async function geminiJsonCall<T>(opts: GeminiOpts, model: string, via: 'key' | '
         /* not JSON */
       }
       lastError = `Gemini error ${res.status}: ${msg}`;
+      if (res.status === 429 && /spend(ing)? cap|RESOURCE_EXHAUSTED|billing/i.test(text)) throw new UserError(lastError);
       if (res.status === 429 || res.status >= 500) continue;
       if (res.status === 400 && /api key/i.test(msg)) throw new UserError(via === 'key' ? 'Gemini rejected the API key (GEMINI_API_KEY). Check the key on the server.' : 'Gemini rejected the API key of the n8n "PAID API" credential.');
       if (res.status === 404) throw new UserError(`Gemini model "${model}" was not found. Set GEMINI_MODEL to a current model.`);

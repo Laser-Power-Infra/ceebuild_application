@@ -8,7 +8,8 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { cleanFileName, getObject, putObject, s3Configured } from '@/lib/s3';
-import { geminiConfigured, geminiMimeOf, geminiVia, GEMINI_MAX_INLINE_BYTES, N8N_MAX_INLINE_BYTES } from '@/lib/gemini';
+import { claudeConfigured, CLAUDE_MAX_FILE_BYTES } from '@/lib/ai/claudeRead';
+import { geminiMimeOf, GEMINI_MAX_INLINE_BYTES } from '@/lib/gemini';
 import { downloadAttachmentByName } from '@/lib/mailbox';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { PO_FIELDS, type PoExtraction, type PoFieldKey, type PoLineDraft, type PoPendingItem } from '@/lib/po/fields';
@@ -71,7 +72,7 @@ async function storeFile(f: IntakeFile): Promise<string | null> {
  * drawing) with Gemini, and return the review screen data. Nothing is written to orders yet.
  */
 export async function startIntake(files: IntakeFile[], meta: { source: 'UPLOAD' | 'MAILBOX' | 'N8N_MAIL'; gmailMessageId?: string | null; mailSubject?: string | null }, user: AuthUser): Promise<IntakeReview> {
-  if (!geminiConfigured()) throw new UserError('PO reading is not set up yet: GEMINI_API_KEY is missing on the server.');
+  if (!claudeConfigured() && !process.env.GEMINI_API_KEY) throw new UserError('PO reading is not set up yet: CLAUDE_API_KEY is missing on the server.');
   if (!s3Configured) throw new UserError('File storage is not configured (S3), so the PO copy cannot be kept against the order.');
   if (!files.length) throw new UserError('Attach the PO copy.');
   for (const f of files) {
@@ -82,7 +83,8 @@ export async function startIntake(files: IntakeFile[], meta: { source: 'UPLOAD' 
   if (!readable.some((f) => f.kind === 'PO')) throw new UserError('Attach the PO copy as PDF or image (JPG / PNG). Mark it as "PO copy" (our own offer is "Offer (ours)" and is not read).');
   // The PO pages go first; drawings only while they fit the reading limit.
   const send: typeof readable = [];
-  const limit = geminiVia() === 'n8n' ? N8N_MAX_INLINE_BYTES : GEMINI_MAX_INLINE_BYTES;
+  // Read in the dashboard (never n8n): Gemini own key, else Claude; Claude also takes files over the Gemini limit.
+  const limit = claudeConfigured() ? CLAUDE_MAX_FILE_BYTES : GEMINI_MAX_INLINE_BYTES;
   let bytes = 0;
   for (const f of [...readable.filter((x) => x.kind === 'PO'), ...readable.filter((x) => x.kind === 'DRAWING')]) {
     if (bytes + f.buffer.length > limit && send.length) continue;
