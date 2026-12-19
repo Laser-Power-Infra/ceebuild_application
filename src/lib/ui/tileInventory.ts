@@ -188,6 +188,9 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Bills', '?s=ALL#bills', 'filter'],
     ['Linked / Auto-linked / Pending fix / No order', '?s=…#bills', 'filter'],
   ]),
+  ...T('/accounts/contractor-bills', 'Contractor bills → orders', 'src/app/(ops)/accounts/contractor-bills/page.tsx', [
+    ['Fix / Auto-linked / Linked on Fix / Not in any BOM / No order / All lines', '?s=…#lines', 'filter'],
+  ]),
   ...T('/accounts/dn-orders', 'Tally delivery notes → orders', 'src/app/(ops)/accounts/dn-orders/page.tsx', [
     ['Not in the app / kg differs from the app', '?s=NOT_IN_APP|KG_DIFF#notes', 'filter'],
     ['Linked / Auto-linked / Pending fix / No order', '?s=…#notes', 'filter'],

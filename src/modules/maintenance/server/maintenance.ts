@@ -26,6 +26,7 @@ import { runHingeParts } from './jobHingeParts';
 import { JW_LEGACY_FILES, runJwLegacyLoad } from './jobJwLegacy';
 import { KANTA_LEGACY_FILES, runKantaLegacy } from './jobKantaLegacy';
 import { ZINC_LEGACY_FILES, runZincLegacy } from './jobZincLegacy';
+import { CONTRACTOR_BILL_FILES, runContractorBills } from './jobContractorBills';
 import { runRmFix } from './jobRmFix';
 import { runAilRemap } from './jobAilRemap';
 import { runBomBackfill } from './jobBomBackfill';
@@ -98,6 +99,7 @@ export const JOBS = {
   JW_LEGACY: { label: 'Job-work Bill Check legacy records – AD Report gate sheet (OUT / IN-OUT) and server 242 job-work challans (xlsx / csv, either or both), then re-run the legacy match', files: Object.values(JW_LEGACY_FILES), optional: true, run: runJwLegacyLoad, tag: 'jw-legacy', backup: ['jw_legacy_moves', 'fix_records'] },
   KANTA_LEGACY: { label: 'Kanta slips of old movements: actual weight per challan / galvaniser bill for the Job-work Bill Check', files: Object.values(KANTA_LEGACY_FILES), run: runKantaLegacy, tag: 'kanta-legacy', backup: ['kanta_legacy_lines'] },
   ZINC_LEGACY: { label: 'Old zinc register: zinc sent, used and due per galvaniser, mapped to the old challans (zinc account on Galvanising)', files: Object.values(ZINC_LEGACY_FILES), run: runZincLegacy, tag: 'zinc-legacy', backup: ['zinc_legacy_lines'] },
+  CONTRACTOR_BILLS: { label: 'Contractor bills (Maa Bhagabati TM nos.) + mark-wise statements: every line mapped to its order, bill kanta vs our GI-out kanta (Accounts › Contractor bills)', files: Object.values(CONTRACTOR_BILL_FILES), run: runContractorBills, tag: 'contractor-bills', backup: ['contractor_bill_docs', 'contractor_bill_marks'] },
   TALLY_HISTORY: { label: 'Tally sales ↔ orders: unlink wrong links, create supply-history orders per Tally order ref (Puja sheet 06-12-2026), re-run auto-link', files: [] as string[], run: runTallyHistory, tag: 'tally-history', backup: ['tl_order_links', 'order_ref_aliases'] },
   RM_FIX_0612: { label: 'RM fixes 06-12-2026: wrong receipt weights -> standard kg (vendor checks re-run without messages, unsent notes rebuilt), legacy indent bars; report of received MT by date, same invoice twice, receipts on Draft indents', files: [] as string[], run: runRmFix, tag: 'rm-fix-0612', backup: ['rm_receipt_lots', 'wa_outbox', 'vendor_notices'] },
   AIL_REMAP_0612: { label: 'Aanchal receipts 04/05-12 (inv AIL/P/26-27/1340, 1344): R-PO-138 4700 mm line for Badarpur, RCV-261205-191833 5000 mm × 84 moved to it (over length +300 mm, offcut pending vendor reply), 4270 mm × 1 to LCC 4P-6, Flat 50x8 5550 accepted, standard weights', files: [] as string[], run: runAilRemap, tag: 'ail-remap-0612', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_indents'] },
@@ -674,6 +676,10 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'KANTA_LEGACY') {
         const kl = await c.query('DELETE FROM kanta_legacy_lines WHERE created_by_name = $1', [r.run_user]);
         done.push(`${kl.rowCount} kanta slip lines deleted`);
+      }
+      if (r.job === 'CONTRACTOR_BILLS') {
+        const cb = await c.query('DELETE FROM contractor_bill_docs WHERE created_by_name = $1', [r.run_user]);
+        done.push(`${cb.rowCount} contractor bills (and their statement lines) deleted`);
       }
       if (r.job === 'ZINC_LEGACY') {
         const zl = await c.query('DELETE FROM zinc_legacy_lines WHERE created_by_name = $1', [r.run_user]);
