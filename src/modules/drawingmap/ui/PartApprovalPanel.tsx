@@ -158,6 +158,12 @@ export function PartApprovalPanel({ orderId, onChanged }: { orderId: number; onC
                               <Button size="sm" variant="outline" disabled={busy} onClick={() => setDialog({ kind: 'ask', row: r })}>Ask client</Button>
                             </div>
                           )}
+                          {/* Puja 19-12-2026: an approved part drawing found wrong can be sent back (comment = back for revision). */}
+                          {v.canApprove && r.partDrawing && r.status === 'APPROVED' && (
+                            <Button size="sm" variant="outline" disabled={busy} onClick={() => setDialog({ kind: 'comment', row: r })} title="Approved by mistake / wrong – write what is wrong; the drawing goes back for revision">
+                              Send back
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     ))}

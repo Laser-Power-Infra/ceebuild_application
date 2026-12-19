@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-19 – UPCL base channels as per DP-6 / DP-4, KESCo hinge pins, "Send back" on approved part drawings (rule 268)
+- What: Maintenance job BASE_CHNL_HINGE_1912 (dry run / apply / Undo): NC26Y-00016 base channels re-made with the client slots (replace the 2 round holes, new revision to validate); N926Y-00023 hinge pins get the Ceebuild L-pin design (For approval) and their part drawings. Order part approval: "Send back" on approved rows.
+- Screens: /admin/maintenance (job), Order › Drawings & mapping (Send back).
+- Test: tests/baseChnlHinge1912.test.ts; dry run on the Maintenance page.
+
 ## 2026-12-18 – Fresh PO on a PO-awaited order with no revision; several PO nos. for one supply; left panel names (Puja 18-12-2026)
 - Why: order 30 "PO AWAITED – ADV-300NB-38" (Assam AIIB GI pipe 300 NB, 38 nos) was booked by a maintenance job without an awaited revision, so the "Apply fresh PO" box never showed and the fresh POs (BA26Y-00022 20 nos, BB26Y-00022 6 nos, BD26Y-00031 12 nos @ Rs 20,000 ex-works) could not be entered.
 - What: on a PO-awaited order with no awaited revision the box now shows "Fresh PO – apply to this order" (PO no(s), date, MC, item, qty, unit, rate). It records the revision and applies it through the same `applyFreshPo` (provisional lines -> PO line, PO no. replaces the placeholder, old no. kept as alias, edit_logs); nothing is kept if refused. Several PO nos. (comma / ";" / " / "; a slash inside a PO no. stays): the first is the order's PO no., the others are saved as aliases (`order_ref_aliases`, FRESH_PO) so the Tally sales orders / invoices link to this order; a no. already booked as another order or alias is refused. `splitPoNos`, `FreshPoInput.extraPoNos`, `applyFreshPoOnAwaitedOrder`.
