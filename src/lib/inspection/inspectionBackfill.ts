@@ -99,6 +99,8 @@ export interface BackfillInput {
   /** Remark on every backfilled row. */
   tag: string;
   lines: BackfillLineIn[];
+  /** "ready": true – the inspection is still to come: trail up to galvanising IN only, no call / Inspection register row; `date` = ready by. */
+  readyOnly: boolean;
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -165,11 +167,14 @@ export function parseBackfillInput(v: Record<string, unknown> | null | undefined
   const errors: string[] = [];
   if (!v) return { input: null, errors: ['Fill the box: {"po":"…","call":"…","date":"yyyy-mm-dd","lines":[{"line":1,"item":"…","uom":"KM","qty":1.302}, …]}'] };
   const po = str(v.po);
-  const call = str(v.call);
+  const readyOnly = /^(true|yes|1)$/i.test(str(v.ready));
+  // Ready only: no call yet – the placeholder only numbers the backfill rows (BF-IC…), it is never a call no.
+  const call = readyOnly ? (po ? `READY ${po}` : '') : str(v.call);
+  if (readyOnly && str(v.call)) errors.push('ready=true means the call is not raised yet – leave "call" out (raise it from the app afterwards)');
   const date = str(v.date);
   const callDate = str(v.callDate) || null;
   if (!po) errors.push('po (PO no.) is missing');
-  if (!call) errors.push('call (inspection call no. as on the letter) is missing');
+  if (!call && !readyOnly) errors.push('call (inspection call no. as on the letter) is missing');
   if (!isDate(date)) errors.push('date must be the inspection date yyyy-mm-dd');
   else if (date > today) errors.push('date (inspection) cannot be after today');
   if (callDate && (!isDate(callDate) || (isDate(date) && callDate > date))) errors.push('callDate must be yyyy-mm-dd, on or before the inspection date');
@@ -206,8 +211,8 @@ export function parseBackfillInput(v: Record<string, unknown> | null | undefined
   if (dup.length) errors.push(`line no. given twice: ${[...new Set(dup)].join(', ')}`);
   if (str(v.tag) && !str(v.tag).startsWith(BACKFILL_PREFIX)) errors.push(`tag must start with "${BACKFILL_PREFIX}" (live checks recognise backfilled rows by it)`);
   if (errors.length) return { input: null, errors };
-  const tag = str(v.tag) || backfillTag(call, today, str(v.by) || 'Puja');
-  return { input: { po, call, date, callDate, note: str(v.note) || DEFAULT_NOTE, letter, tag, lines }, errors: [] };
+  const tag = str(v.tag) || (readyOnly ? `${BACKFILL_PREFIX} not raised yet – ready for inspection (${str(v.by) || 'Puja'} ${dmy(today)})` : backfillTag(call, today, str(v.by) || 'Puja'));
+  return { input: { po, call, date, callDate, note: str(v.note) || DEFAULT_NOTE, letter, tag, lines, readyOnly }, errors: [] };
 }
 
 // ------------------------------------------------------------------ units and words
@@ -668,12 +673,15 @@ export interface OutcomeIn {
   reason?: string;
   /** Sheet qty converted into the PO unit ("1.302 KM = 1302 MTR"), when the units differ. */
   conv?: string | null;
+  /** Trail only – the inspection is still to come. */
+  readyOnly?: boolean;
 }
 
 /** Text for the sheet's "Terminal result" column. */
 export function outcomeText(o: OutcomeIn): string {
   if (o.status === 'TO_CONFIRM') return `To confirm – nothing written: ${o.reason ?? 'see the report'}${o.conv ? ` (qty ${o.conv})` : ''}`;
   const head = o.status === 'ALREADY' ? 'Already recorded' : o.status === 'DRY' ? 'Dry run – would record' : 'Done';
+  if (o.readyOnly) return `${head}: PO line ${o.poLine} · ${o.conv ?? `${o.qty} ${o.uom}`} ready for inspection by ${dmy(o.date)} (${o.make === 'BOUGHT' ? 'inward' : 'RM in → cut → stage check → galv'}${o.steps.length ? `; ${o.steps.join('; ')}` : ''}) · inspection call to be raised from the app`;
   const trail = o.make === 'BOUGHT' ? 'inward → inspected' : 'RM in → cut → galv → inspected';
   return `${head}: PO line ${o.poLine} · ${o.conv ?? `${o.qty} ${o.uom}`} inspected / passed ${dmy(o.date)} (${trail}${o.steps.length ? `; ${o.steps.join('; ')}` : ''}) · ready for dispatch – dispatch pending, ${o.note}`;
 }

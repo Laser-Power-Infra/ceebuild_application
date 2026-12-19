@@ -58,19 +58,21 @@ import {
 } from '@/lib/inspection/inspectionBackfill';
 import { poNoKey, poNoKeySql } from '@/lib/orders/poNumber';
 import { isBoughtOut, isNotFabricated } from '@/lib/bom/checks';
+import { fabOverrideOf } from '@/lib/bom/fabOverride';
 import { drawingNoOfRaw, saleItemsInBom } from '@/lib/bom/saleItems';
 import { rmTypeOf } from '@/lib/inspection/core';
 import { sectionKey } from '@/lib/bom/parse';
 import { itemStandardKgm } from '@/lib/bom/itemStdWeight';
 import { keyStandard } from '@/lib/legacy/sectionWeights';
 import { cutStep } from '@/lib/planning/jobSteps';
-import type { Operation } from '@/lib/planning/machines';
+import { OPERATION_LABELS, type Operation } from '@/lib/planning/machines';
+import { STAGE_QC_NOTE } from '@/lib/qa/stageQcStatement';
 
 export { INSPECTION_BACKFILL_JOB };
 export const INSPECTION_BACKFILL_LABEL =
-  'Inspection call backfill (Puja 11-12-2026, PO NC26Y-00008 call 01 inspected 19-09-2026): the box names the order, the call no. as on the letter, the inspection date, the note (DI awaited), the letter (Drive link) and the sheet lines (item, unit, qty). Each line -> exactly one PO line (item text with at least one key word in common – never on size / voltage alone – and unit; KM = 1000 MTR, SET = NOS, qty converted into the PO unit) -> its BOM marks and whole pieces (a SET line takes every mark of the set); a PO line the BOM has no mark for that is a bought-out / sale item by the BOM or the sale-item master = inward only against the PO line (call line "PO LINE n", qty in the PO unit); else "To confirm" listing the candidate marks, nothing written. Dry run = report (Summary, Lines with the "Terminal result" text, Inspection, Trail, Stock, Not done). Apply = ONE inspection call (made or updated, never a second) ACCEPTED on the date with the pieces, its Inspection register row; backward trail on / before the date for the balance only – fabricated: RM in -> cutting / route stages (labour LEGACY, no scrap) -> galvanising OUT / IN, bought-out: inward only; RM per section: order lots, then FREE lot shares re-allocated (reason), the rest a backfilled inward (standard kg, no invoice / heat / TC); no DI / dispatch (dispatch pending, note on the call and the register row); the letter linked in folder 08. Rows tagged "Backfill – inspection call …", kept out of live checks. Undo removes / restores everything the run did';
+  'Inspection call backfill (Puja 11-12-2026, PO NC26Y-00008 call 01 inspected 19-09-2026): the box names the order, the call no. as on the letter, the inspection date, the note (DI awaited), the letter (Drive link) and the sheet lines (item, unit, qty). Each line -> exactly one PO line (item text with at least one key word in common – never on size / voltage alone – and unit; KM = 1000 MTR, SET = NOS, qty converted into the PO unit) -> its BOM marks and whole pieces (a SET line takes every mark of the set); a PO line the BOM has no mark for that is a bought-out / sale item by the BOM or the sale-item master = inward only against the PO line (call line "PO LINE n", qty in the PO unit); else "To confirm" listing the candidate marks, nothing written. Dry run = report (Summary, Lines with the "Terminal result" text, Inspection, Trail, Stock, Not done). Apply = ONE inspection call (made or updated, never a second) ACCEPTED on the date with the pieces, its Inspection register row; backward trail on / before the date for the balance only – fabricated: RM in -> cutting / route stages (labour LEGACY, no scrap) -> galvanising OUT / IN, bought-out: inward only; RM per section: order lots, then FREE lot shares re-allocated (reason), the rest a backfilled inward (standard kg, no invoice / heat / TC); no DI / dispatch (dispatch pending, note on the call and the register row); the letter linked in folder 08. Rows tagged "Backfill – inspection call …", kept out of live checks. Undo removes / restores everything the run did. "ready": true (19-12-2026, PO UA26Y-00011 made before the app, inspection still to come) = trail only, dated the ready-by date: no call, no Inspection register row; RM in -> route stages -> in-house stage inspection of those pieces on Puja\'s statement of 16-12-2026 -> galvanising OUT / IN, so the pieces show Ready and the call is raised from the app (heat no. / TC stays to be arranged)';
 export const INSPECTION_BACKFILL_INPUT_HELP =
-  'JSON: {"po":"NC26Y-00008","call":"CCPL NC26Y-00008 / 01 / 2026-27","date":"2026-09-19","note":"DI awaited","letter":"<Drive link or id>","lines":[{"line":1,"item":"GI PIPE 150MM DIA CLASS-B","uom":"KM","qty":1.302}, …]}. Per line optional: "desc" (sheet description – breaks a tie between PO lines), "poLine" (PO line no.), "marks" ({"<BOM mark>": pcs}), "make" ("FAB" / "BOUGHT"); top level optional "callDate", "tag". key=value also works: po=…; call=…; date=…; l1=item|uom|qty[|PO line]; … Apply writes only the lines the dry run shows as ready.';
+  'JSON: {"po":"NC26Y-00008","call":"CCPL NC26Y-00008 / 01 / 2026-27","date":"2026-09-19","note":"DI awaited","letter":"<Drive link or id>","lines":[{"line":1,"item":"GI PIPE 150MM DIA CLASS-B","uom":"KM","qty":1.302}, …]}. Per line optional: "desc" (sheet description – breaks a tie between PO lines), "poLine" (PO line no.), "marks" ({"<BOM mark>": pcs}), "make" ("FAB" / "BOUGHT"); top level optional "callDate", "tag". key=value also works: po=…; call=…; date=…; l1=item|uom|qty[|PO line]; … Apply writes only the lines the dry run shows as ready. Inspection not done yet: "ready": true with "date" = ready-by date and no "call" – trail up to galvanising IN only.';
 
 /** Where each backfilled row is kept out of live checks (report sheet "Guards"; rule 227). */
 export const BACKFILL_GUARDS: { what: string; how: string }[] = [
@@ -197,8 +199,9 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
     raw: p.raw,
     supplyHold: p.supplyHold,
     assemblyPrefix: p.assemblyPrefix,
-    notFabricated: isNotFabricated(p.raw) || saleHits.has(i),
-    saleMaster: !isNotFabricated(p.raw) && saleHits.has(i) ? saleHits.get(i)!.reason : null,
+    // The row's Bought-out / Fabricated switch (rule 228) is read first – it wins over the sale-item master too.
+    notFabricated: isNotFabricated(p.raw) || (!fabOverrideOf(p.raw) && saleHits.has(i)),
+    saleMaster: !isNotFabricated(p.raw) && !fabOverrideOf(p.raw) && saleHits.has(i) ? saleHits.get(i)!.reason : null,
   }));
   const master = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((s) => [up(s.sectionKey), s.kgPerM.toNumber()]));
   const rowsOfMark = (m: string) => bom.filter((b) => up(b.markNo) === up(m));
@@ -627,17 +630,18 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
     'BOM marks': p.poItem ? `${p.poItem.mark} × ${p.poItem.qty} ${p.poItem.uom} (no BOM mark)` : p.marks.map((m) => `${m.mark} × ${m.pcs}`).join(', ') || '–',
     'Marks found by': p.marksNote || '–',
     'Candidate marks (section, cut length, unit kg)': p.reason && p.candidates.length ? p.candidates.join('; ') : '–',
-    Trail: p.make === 'BOUGHT' ? 'inward → inspected (bought-out)' : p.make === 'FAB' ? 'RM in → cut → galv → inspected' : '–',
+    Trail: inp.readyOnly ? (p.make === 'BOUGHT' ? 'inward (bought-out) – ready' : p.make === 'FAB' ? 'RM in → cut → stage check → galv – ready' : '–') : p.make === 'BOUGHT' ? 'inward → inspected (bought-out)' : p.make === 'FAB' ? 'RM in → cut → galv → inspected' : '–',
     'Why this trail': p.makeWhy || '–',
-    'Terminal result': outcomeText({ status: status(p), date: inp.date, qty: p.sheet.qty, uom: p.sheet.uom, poLine: p.poLine?.lineNo ?? null, make: p.make, steps: p.steps, note: inp.note, reason: p.reason ?? undefined, conv: p.conv }),
+    'Terminal result': outcomeText({ status: status(p), date: inp.date, qty: p.sheet.qty, uom: p.sheet.uom, poLine: p.poLine?.lineNo ?? null, make: p.make, steps: p.steps, note: inp.note, reason: p.reason ?? undefined, conv: p.conv, readyOnly: inp.readyOnly }),
   }));
   const done = plans.filter((p) => !p.reason);
   return {
     Summary: [
       { Item: 'Mode', Value: ctx.apply ? 'APPLY' : 'DRY RUN – nothing written' },
       { Item: 'Order', Value: `${o.po_number} (order #${o.id}${o.docket_no ? `, docket ${o.docket_no}` : ''}${o.client ? `, ${o.client}` : ''})` },
-      { Item: 'Inspection call', Value: `${inp.call} – inspected / passed ${dmy(inp.date)} – ${NO_IR_TEXT} – ${callAction}${callId ? ` (call #${callId})` : ''}` },
-      { Item: 'Status note', Value: `${inp.note} – no DI / dispatch made; order status "Inspected", next step "Get the DI"` },
+      { Item: 'Inspection call', Value: inp.readyOnly ? `none made – trail only, pieces ready for inspection by ${dmy(inp.date)}; raise the call from the app (Inspection), record its result there, then the DI` : `${inp.call} – inspected / passed ${dmy(inp.date)} – ${NO_IR_TEXT} – ${callAction}${callId ? ` (call #${callId})` : ''}` },
+      { Item: 'Status note', Value: inp.readyOnly ? 'Call checklist: stage + galvanising covered by the trail; "Mill TC / heat no." stays red (backfilled RM has no heat no. – upload the TCs or Admin override remark)' : `${inp.note} – no DI / dispatch made; order status "Inspected", next step "Get the DI"` },
+      ...(inp.readyOnly ? [{ Item: "Stage inspections to add (Puja's statement 16-12-2026: checked at production)", Value: `${prodAdds.length} rows (${[...new Set(prodAdds.map((p) => p.mark))].length} marks)` }] : []),
       { Item: 'Tag on every backfilled row', Value: inp.tag },
       { Item: 'PO lines from', Value: poSource },
       { Item: 'BOM', Value: upload ? `upload #${upload.id} ${upload.fileName} (${upload.status}), ${bom.length} rows` : 'none' },
@@ -655,7 +659,7 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
       { Item: 'Letter', Value: letter.summary },
     ],
     Lines: lineRows,
-    Inspection: callLines.map((l) => ({ 'Sheet line': l.line, Mark: l.markNo, Section: l.section ?? '', 'Length mm': l.lengthMm ?? '', 'Pcs inspected / accepted': l.inspQty, 'Unit kg (std)': l.unitWtKg ?? '–', 'Kg (std, black)': l.inspKg ?? '–', 'BOM qty': l.bomQty ?? '–', Date: dmy(inp.date), Result: `Passed – ${NO_IR_TEXT}` })),
+    Inspection: (inp.readyOnly ? [] : callLines).map((l) => ({ 'Sheet line': l.line, Mark: l.markNo, Section: l.section ?? '', 'Length mm': l.lengthMm ?? '', 'Pcs inspected / accepted': l.inspQty, 'Unit kg (std)': l.unitWtKg ?? '–', 'Kg (std, black)': l.inspKg ?? '–', 'BOM qty': l.bomQty ?? '–', Date: dmy(inp.date), Result: `Passed – ${NO_IR_TEXT}` })),
     Trail: trail.map((t) => ({ 'Sheet line': t.line, Mark: t.mark, Step: t.step, 'Needed by the date': t.wanted, 'Already recorded by the date': t.recorded, Added: t.add, Date: t.add ? dmy(inp.date) : '', Note: t.note })),
     Stock: stock,
     'Not done': plans
@@ -690,7 +694,7 @@ async function applyAll(a: {
   freeTakes: { lot: { id: number; receipt_no: string; section_key: string; nos: number }; bars: number; kg: number }[];
   boAdds: { line: number; mark: string; pieceId: number | null; boId: number | null; pcs: number; recorded: number; unit: string; lineQty: number | null }[];
   bom: BomFull[];
-}): Promise<{ callId: number; applied: Row[]; stepsOf: (line: number) => string[] }> {
+}): Promise<{ callId: number | null; applied: Row[]; stepsOf: (line: number) => string[] }> {
   const { prisma, user, inp, orderId } = a;
   // Run no. (from the run user "system:maint#<id> …") keeps backfill numbers unique per run.
   const run = /maint#(\d+)/.exec(user.name)?.[1] ?? String(Date.now() % 100000);
@@ -703,9 +707,11 @@ async function applyAll(a: {
     tx.editLog.create({ data: { tableName: table, recordId: id, fieldName: field, oldValue, newValue: typeof newValue === 'string' ? newValue : JSON.stringify(newValue), userId: user.id, userName: user.name } });
   const accPcs = a.callLines.reduce((t, l) => t + l.inspQty, 0);
   const result = `Inspected / passed ${dmy(inp.date)} (${tag}). ${NO_IR_TEXT}. ${inp.note}.`;
+  // Ready only: the inspection is still to come – no call / register row, and the rows say "ready", never "inspected".
+  const when = `${inp.readyOnly ? 'ready for inspection by' : 'inspected'} ${dmy(inp.date)}`;
 
   // 1. The call + its Inspection register row (one transaction).
-  const callId = await prisma.$transaction(async (tx) => {
+  const callId = inp.readyOnly ? null : await prisma.$transaction(async (tx) => {
     let id: number;
     if (!a.theCall) {
       const c = await tx.inspectionCall.create({
@@ -759,7 +765,7 @@ async function applyAll(a: {
     applied.push({ Step: 'Inspection register', Result: `${allPcs} pcs / ${allKg} kg cleared ${dmy(inp.date)} – MC / MDCC no. blank; "${inp.note}"` });
     return id;
   });
-  for (const l of a.callLines) step(l.line, `inspected ${l.markNo} × ${l.inspQty}`);
+  if (!inp.readyOnly) for (const l of a.callLines) step(l.line, `inspected ${l.markNo} × ${l.inspQty}`);
 
   // 2. RM: free lot bars re-allocated to the order (existing function, reason), then the backfilled inward.
   if (a.freeTakes.length) {
@@ -781,7 +787,7 @@ async function applyAll(a: {
         mine.bars += t.bars;
         map.set(String(orderId), mine);
         // Used-up reason (consumedReason): this order's share is never stock / planned again; quiet = no plan re-run.
-        await reallocateLot(t.lot.id, [...map.values()], consumedReason(tag, orderId, `${t.bars} free bar(s) used for the pieces inspected ${dmy(inp.date)} (received by then)`), au, { quiet: true });
+        await reallocateLot(t.lot.id, [...map.values()], consumedReason(tag, orderId, `${t.bars} free bar(s) used for the pieces ${when} (received by then)`), au, { quiet: true });
         applied.push({ Step: 'Free lot re-allocated', Result: `${t.lot.receipt_no} lot #${t.lot.id} (${t.lot.section_key}): ${t.bars} bars FREE → this order` });
       } catch (e) {
         applied.push({ Step: 'Free lot re-allocated', Result: `${t.lot.receipt_no} lot #${t.lot.id}: NOT done – ${(e as Error).message}` });
@@ -798,7 +804,7 @@ async function applyAll(a: {
           receiptDate: date,
           supplier: null,
           invoiceNo: null,
-          remarks: `${tag}: RM for the pieces inspected ${dmy(inp.date)} – received before, not entered in the app then. Invoice / heat / TC / vehicle not known (not invented); weights standard.`,
+          remarks: `${tag}: RM for the pieces ${when} – received before, not entered in the app then. Invoice / heat / TC / vehicle not known (not invented); weights standard.`,
           createdById: user.id,
           createdByName: user.name,
           lots: {
@@ -852,7 +858,7 @@ async function applyAll(a: {
         markNo: p.mark,
         pieces: p.pcs,
         labourBy: 'LEGACY',
-        remarks: `${tag}: pieces inspected ${dmy(inp.date)}; actual date / machine not known – no labour cost, no scrap booked; locked, never re-mapped`,
+        remarks: `${tag}: pieces ${when}; actual date / machine not known – no labour cost, no scrap booked; locked, never re-mapped`,
         createdById: user.id,
         createdByName: user.name,
         // No section key: never a weekly test lot / machine kg / steel recon cut (rule 227); the length stays.
@@ -865,6 +871,17 @@ async function applyAll(a: {
     step(p.line, `${p.op.toLowerCase()} ${p.mark} +${p.pcs}`);
   }
   if (a.prodAdds.length) applied.push({ Step: 'Production (backfill)', Result: `${a.prodAdds.length} entries, ${a.prodAdds.reduce((t, x) => t + x.pcs, 0)} pcs, dated ${dmy(inp.date)}, labour LEGACY` });
+  // 3b. Ready only: the call's ready qty = min(stage-accepted, galvanising IN), so the backfilled pieces get their in-house
+  // stage inspection on Puja's statement of 16-12-2026 (every piece made so far was checked at production; same rows as
+  // stageQcStatement.ts). Not written when the call itself is backfilled (it is already ACCEPTED).
+  if (inp.readyOnly && a.prodAdds.length) {
+    const made = await prisma.stageInspection.createManyAndReturn({
+      data: a.prodAdds.map((p) => ({ orderId, inspectionDate: date, stage: OPERATION_LABELS[p.op] ?? p.op, markNo: p.mark, piecesOffered: p.pcs, piecesAccepted: p.pcs, piecesRejected: 0, inspector: 'Puja Agarwal (statement)', remarks: `${tag}: ${STAGE_QC_NOTE}`.slice(0, 1000), createdById: user.id, createdByName: user.name })),
+      select: { id: true, markNo: true, stage: true, piecesAccepted: true },
+    });
+    for (const s of made) await log(prisma, 'stage_inspections', s.id, 'ALL_FIELDS', 'NONE (New Record)', { backfill: INSPECTION_BACKFILL_JOB, mark: s.markNo, stage: s.stage, accepted: s.piecesAccepted, basis: STAGE_QC_NOTE });
+    applied.push({ Step: 'Stage inspection (statement)', Result: `${made.length} rows – pieces accepted = pieces backfilled, on Puja's statement of 16-12-2026 (not measured in the app)` });
+  }
 
   // 4. Galvanising OUT + IN – one backfill lot each; galvaniser / challan no. not known.
   for (const [dir, list] of [['OUT', a.galvOut], ['IN', a.galvIn]] as const) {
@@ -885,7 +902,7 @@ async function applyAll(a: {
         vendorId: null,
         blackWtKg: null,
         galvWtKg: null,
-        remarks: `${tag}: galvanising ${dir} of the pieces inspected ${dmy(inp.date)} – galvaniser, challan no., kanta and kg not known (not invented)${black === null ? '' : `; standard black ${black} kg`}.`,
+        remarks: `${tag}: galvanising ${dir} of the pieces ${when} – galvaniser, challan no., kanta and kg not known (not invented)${black === null ? '' : `; standard black ${black} kg`}.`,
         createdById: user.id,
         createdByName: user.name,
         lines: { create: [...merged].map(([markNo, pieces]) => ({ markNo, pieces })) },
@@ -1025,6 +1042,9 @@ export async function undoInspectionBackfill(c: PgClient, runUser: string, bk: (
   const ich = await ids('inspections', "AND old_value IS DISTINCT FROM 'NONE (New Record)'");
   const rb = bi && ich.length ? ((await c.query(`UPDATE inspections x SET inspection_date = b.inspection_date, pieces_cleared = b.pieces_cleared, wt_cleared_kg = b.wt_cleared_kg, remarks = b.remarks FROM ${bi} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [ich])).rowCount ?? 0) : 0;
   out.push(`${dc} call(s) made by the run deleted, ${restored} call(s) restored from the copy, ${ri.rowCount ?? 0} Inspection register row(s) deleted, ${rb} restored`);
+  // Stage inspections of a "ready" run (on the statement) go with it.
+  const si = await c.query('DELETE FROM stage_inspections WHERE created_by_name = $1', [runUser]);
+  if (si.rowCount) out.push(`${si.rowCount} stage inspection row(s) of the run deleted`);
   // Galvanising backfill lots, RM inward (lots + their allocation with them), lot shares the run re-allocated.
   const gc = await c.query('DELETE FROM galv_challans WHERE created_by_name = $1', [runUser]);
   const hasAlloc = (await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t;

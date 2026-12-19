@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-19 – Inspection backfill: "ready" option for an order made before the app, inspection still to come
+- Why: PO UA26Y-00011 (order 162, CEE-000522) was made and galvanised before the app; only the order is in the app, so no inspection call (and later no DI) can be made against it. The existing backfill records an ACCEPTED call, which is wrong before the inspection.
+- What: Maintenance job INSPECTION_BACKFILL_1112 takes `"ready": true` with `"date"` = ready-by date and no `"call"`: RM in → route stages → stage inspection of those pieces (on Puja's statement of 16-12-2026) → galvanising OUT / IN. No call, no Inspection register row. Same tag prefix and guards as rule 227; Undo also removes the run's stage inspection rows. Rule 275.
+- Screens: Admin › Maintenance (same job, same box). No migration.
+- Test: `npm test` (inspectionBackfill). Maintenance › INSPECTION_BACKFILL_1112 › box `{"po":"UA26Y-00011","ready":true,"date":"2026-11-16","lines":[{"line":1,"item":"GALVANIZED FABRICATED STRUCTURAL MATERIALS","uom":"MT","qty":17.087,"poLine":1,"make":"FAB","marks":{…}}]}` › Dry run: Summary says "none made – trail only", Trail lists cutting + galvanising OUT / IN per mark, Inspection sheet empty. After apply: Inspection page shows the order with pieces available; raise the call there.
+
 ## 2026-12-19 – Deploys run one after another (no cancel)
 - What: `.github/workflows/deploy.yml` concurrency `cancel-in-progress: false`. A running deploy finishes; a newer push waits and deploys after it. Before, a newer push cancelled the running deploy. When several pushes wait, GitHub keeps only the newest (it contains the older commits).
 - Test: push twice within a few minutes – GitHub › Actions shows the first run finishing and the second "pending", then running.

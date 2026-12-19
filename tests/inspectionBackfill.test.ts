@@ -415,3 +415,16 @@ test('stage queue: backfilled pieces are done at every later stage, real work st
   assert.deepEqual(liftBackfilled([50, 0, 0, 0, 0], [50, 0, 0, 0, 0], 50), [50, 50, 50, 50, 50]);
   assert.deepEqual(liftBackfilled([5, 1, 0, 0, 0], [0, 0, 0, 0, 0], 0), [5, 1, 0, 0, 0]);
 });
+
+test('ready only (inspection still to come): no call needed, tag keeps the backfill prefix, text never says inspected', () => {
+  const r = parseBackfillInput({ po: 'UA26Y-00011', ready: true, date: '2026-11-16', lines: [{ line: 1, item: 'GALVANIZED FABRICATED STRUCTURAL MATERIALS', uom: 'MT', qty: 17.087, marks: { 'DP-6': 400 } }] }, '2026-12-19');
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.input?.readyOnly, true);
+  assert.ok(r.input?.tag.startsWith(BACKFILL_PREFIX));
+  assert.ok(isBackfillNo(backfillNo(r.input!.call, 7, 'RM')));
+  assert.ok(parseBackfillInput({ po: 'X', ready: true, call: 'CCPL/01', date: '2026-11-16', lines: [{ line: 1, item: 'x', uom: 'MT', qty: 1 }] }, '2026-12-19').errors.some((e) => /leave "call" out/.test(e)));
+  assert.equal(parseBackfillInput({ po: 'X', call: 'c', date: '2026-11-16', lines: [{ line: 1, item: 'x', uom: 'MT', qty: 1 }] }, '2026-12-19').input?.readyOnly, false);
+  const t = outcomeText({ status: 'DRY', date: '2026-11-16', qty: 17.087, uom: 'MT', poLine: 1, make: 'FAB', steps: [], note: 'DI awaited', readyOnly: true });
+  assert.match(t, /ready for inspection by 16-11-2026/);
+  assert.doesNotMatch(t, /inspected|passed/);
+});
