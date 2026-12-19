@@ -214,6 +214,18 @@ export async function runOnceFixes() {
     }
     return [`orders: ${orders.length}`, `validated on Puja's behalf: ${v}`, `held (rule check failed): ${h}`, ...out];
   }, { by: BY_PUJA, refId: null });
+  // Puja 19-12-2026 ("jo aa chuka hai uske hisaab se code m data update kro provider k naam se"): Satya's WhatsApp data of 18-12.
+  const { SATYA_1812, ssis121Lengths, lanarsyCutCount } = await import('./satyaData1812');
+  await once('once_20261219_ssis121_lengths', 'Shiw Shakti GRN RCV-261210-SSIS121: bar lengths as measured by Satya (18-12-2026)', () => ssis121Lengths(), { by: SATYA_1812, refId: 5 });
+  await once('once_20261219_lanarsy_cut_count', 'Lanarsy L50x50x6 cut pieces: Satya\'s count of 18-12-2026 (2296 x 36, 1940 x 36, 1737 x 69)', async () => {
+    const out = await lanarsyCutCount();
+    const gaps = out.filter((l) => /less|short|Head Office/.test(l));
+    if (gaps.length) {
+      const puja = await prisma.user.findFirst({ where: { name: { contains: 'Puja', mode: 'insensitive' }, isActive: true }, select: { id: true, name: true } });
+      await prisma.adminTask.create({ data: { title: 'Lanarsy L50x50x6: Satya\'s count is less than the app (18-12-2026) – check the production entries', details: `${gaps.join(' | ')} | Note: Souren started cutting 1737 mm from 5240 bars after Satya's count (18-12, 3:04 pm).`.slice(0, 2000), status: 'OPEN', source: 'ONCE_FIX', refTable: 'orders', refId: 2, createdByName: SATYA_1812.name, assignedToUserId: puja?.id ?? null, assignedToName: puja?.name ?? 'Puja Agarwal' } }).catch(() => null);
+    }
+    return out;
+  }, { by: SATYA_1812, refId: 2 });
 }
 
 const orderOk = async () => {

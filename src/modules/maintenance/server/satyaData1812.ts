@@ -1,0 +1,116 @@
+import 'server-only';
+import { prisma } from '@/lib/prisma';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
+
+// Data Satya sent on WhatsApp on 18-12-2026, entered by the system for Puja ("jo aa chuka hai uske hisaab se code mein
+// data update karo, provider ke naam se", Puja 19-12-2026):
+//  1. 2:57 pm "Shiw Shakti Iron Stores material details": bar-by-bar lengths of GRN RCV-261210-SSIS121 (invoice 121/26-27).
+//  2. 3:02 pm count of 50x50x6 pieces already cut for Lanarsy: 2296 mm 36 pcs, 1940 mm 36 pcs, 1737 mm 69 pcs.
+
+export const SATYA_1812 = { id: 0, username: 'system', name: 'Satya Nayak WhatsApp 18-12-2026 (entered by system for Puja)', role: 'Admin' } as AuthUser;
+
+export const SSIS121 = 'RCV-261210-SSIS121';
+
+/** [section numbers, invoice length, bars on invoice, measured bar lengths (blank = not measured)] */
+export const SSIS121_BARS: { sec: [number, number]; invoiceMm: number; nos: number; bars: number[] }[] = [
+  { sec: [200, 75], invoiceMm: 6034, nos: 2, bars: [6080] },
+  { sec: [150, 75], invoiceMm: 6075, nos: 16, bars: [6085, 6092, 6087, 6090, 6095, 6080, 6085, 6087, 6090, 6084, 6092, 6090, 6087, 6089, 6090, 6090] },
+  { sec: [150, 75], invoiceMm: 3500, nos: 2, bars: [3510, 3510] },
+  { sec: [150, 75], invoiceMm: 2995, nos: 16, bars: [3010, 3008, 3009, 3011, 3009, 3010, 3012, 3007, 3010, 3008, 3012, 3010, 3007, 3009, 3010, 3010] },
+  { sec: [125, 65], invoiceMm: 5260, nos: 8, bars: [5290, 5280, 5285, 5288, 5287, 5290, 5285, 5290] },
+  { sec: [125, 65], invoiceMm: 5890, nos: 2, bars: [5900, 5905] },
+  { sec: [125, 65], invoiceMm: 4250, nos: 8, bars: [4260, 4265, 4262, 4260, 4264, 4260, 4265, 4260] },
+  { sec: [125, 65], invoiceMm: 4540, nos: 2, bars: [4550, 4555] },
+];
+
+/** The length a lot is planned with: the shortest bar measured (no bar is assumed longer than it is). */
+export function plannedLength(bars: number[]): number {
+  return Math.min(...bars);
+}
+
+export function sectionMatches(key: string, sec: [number, number]): boolean {
+  const nums = (key.match(/\d+/g) ?? []).map(Number);
+  return nums.includes(sec[0]) && nums.includes(sec[1]);
+}
+
+export async function ssis121Lengths(by: AuthUser = SATYA_1812): Promise<string[]> {
+  const r = await prisma.rmReceipt.findFirst({ where: { receiptNo: SSIS121 }, include: { lots: true } });
+  if (!r) return [`${SSIS121} not found – nothing changed`];
+  const { editReceiptLot } = await import('@/modules/rm/server/receipts');
+  const out: string[] = [];
+  const used = new Set<number>();
+  for (const b of SSIS121_BARS) {
+    const lot = r.lots
+      .filter((l) => !used.has(l.id) && sectionMatches(l.sectionKey, b.sec) && Math.abs(l.orderedLengthMm - b.invoiceMm) <= 60)
+      .sort((x, y) => Math.abs(x.orderedLengthMm - b.invoiceMm) - Math.abs(y.orderedLengthMm - b.invoiceMm))[0];
+    const label = `${b.sec.join('x')} ${b.invoiceMm} mm x ${b.nos}`;
+    if (!lot) {
+      out.push(`${label}: no lot on the GRN – skipped`);
+      continue;
+    }
+    used.add(lot.id);
+    const measured = plannedLength(b.bars);
+    const note = `Satya 18-12-2026: bars measured ${b.bars.join(', ')} mm${b.bars.length < b.nos ? ` (${b.nos - b.bars.length} bar not measured)` : ''}; received ${b.nos} = invoice ${b.nos}`;
+    if (lot.measuredLengthMm !== measured || lot.nos !== b.nos) {
+      try {
+        await editReceiptLot(lot.id, { measuredLengthMm: measured, nos: b.nos, wtKg: lot.wtKg === null ? '' : String(lot.wtKg), heatNo: lot.heatNo ?? '' }, by);
+      } catch (e) {
+        out.push(`${label}: lot ${lot.id} not changed – ${(e as Error).message.slice(0, 150)}`);
+        continue;
+      }
+    }
+    if (!String(lot.remarks ?? '').includes('Satya 18-12-2026')) {
+      const remarks = [lot.remarks, note].filter(Boolean).join(' | ').slice(0, 1000);
+      await prisma.rmReceiptLot.update({ where: { id: lot.id }, data: { remarks } });
+      await prisma.editLog.create({ data: { tableName: 'rm_receipt_lots', recordId: lot.id, fieldName: 'remarks', oldValue: lot.remarks, newValue: remarks, ...auditUser(by) } });
+    }
+    out.push(`${label}: lot ${lot.id} length ${lot.measuredLengthMm} -> ${measured} mm, ${b.nos} bars`);
+  }
+  const left = r.lots.filter((l) => !used.has(l.id));
+  if (left.length) out.push(`lots on the GRN not in Satya's list: ${left.map((l) => `${l.sectionKey} ${l.orderedLengthMm} x ${l.nos}`).join(', ')}`);
+  return out;
+}
+
+/** Satya's count 18-12-2026 3:02 pm of 50x50x6 pieces already cut for Lanarsy (order 2). */
+export const LANARSY_CUT_COUNT: { lengthMm: number; found: number }[] = [
+  { lengthMm: 2296, found: 36 },
+  { lengthMm: 1940, found: 36 },
+  { lengthMm: 1737, found: 69 },
+];
+
+/**
+ * Loose cut pieces: counted through the normal physical count (short = Head Office request, nothing written off here).
+ * Pieces booked by production entries (FAB rows) cannot be counted there: the gap is recorded for Puja, entries stay.
+ */
+export async function lanarsyCutCount(by: AuthUser = SATYA_1812): Promise<string[]> {
+  const { stockCheckView, recordStockCount } = await import('@/modules/satya/server/stockCheck');
+  const view = await stockCheckView();
+  const out: string[] = [];
+  for (const c of LANARSY_CUT_COUNT) {
+    const rows = view.rows.filter((r) => r.factoryOrder === 'WO-2' && r.lengthMm === c.lengthMm && /50\s*x\s*50\s*x\s*6|l50|isa\s*50/i.test(r.section) && ['CUT', 'FAB'].includes(r.group));
+    const book = rows.reduce((s, r) => s + r.pcs, 0);
+    if (!rows.length) {
+      out.push(`${c.lengthMm} mm: no WO-2 row in stock – Satya found ${c.found}`);
+      continue;
+    }
+    let left = c.found;
+    const cutRows = rows.filter((r) => r.group === 'CUT');
+    for (const r of cutRows) {
+      const f = Math.min(left, r.pcs);
+      left -= f;
+      try {
+        out.push(`${c.lengthMm} mm ${r.key}: ${await recordStockCount(r.key, f, by)}`);
+      } catch (e) {
+        out.push(`${c.lengthMm} mm ${r.key}: not counted – ${(e as Error).message.slice(0, 120)}`);
+      }
+    }
+    const fabBook = rows.filter((r) => r.group === 'FAB').reduce((s, r) => s + r.pcs, 0);
+    if (fabBook) {
+      const gap = fabBook - left;
+      await prisma.editLog.create({ data: { tableName: 'orders', recordId: 2, fieldName: `physical count L50x50x6 ${c.lengthMm} mm`, oldValue: `book ${fabBook} (production entries)`, newValue: `Satya found ${left}${gap > 0 ? ` – ${gap} pcs less than booked, Puja to check the production entries` : ''}`, ...auditUser(by) } });
+      out.push(`${c.lengthMm} mm: production book ${fabBook}, Satya found ${left}${gap > 0 ? ` – ${gap} less (sent to Puja, entries not changed)` : ''}`);
+    }
+    if (!fabBook && book) out.push(`${c.lengthMm} mm: book ${book}, found ${c.found}`);
+  }
+  return out;
+}

@@ -21,6 +21,11 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Screens: Order › BOM tab (AI line above "To validate this BOM", Reopen for bom.validate logins). Migration 20261225200000_bom_ai_validate.
 - Test: open a draft BOM order, press Validate with AI – see Validated / differences; Reopen as a Production login.
 
+### 19-12-2026 – Satya's WhatsApp data of 18-12 entered (once-fixes, by "Satya Nayak WhatsApp 18-12-2026")
+- Shiw Shakti GRN RCV-261210-SSIS121: each lot's length = shortest bar Satya measured (all bars 10–30 mm over the invoice length, qty as invoiced); all bar lengths in the lot remarks. Length check, mapping and reservation re-run (editReceiptLot).
+- Lanarsy (WO-2) L50x50x6 cut pieces: Satya's count 2296 x 36, 1940 x 36, 1737 x 69. Loose cut-piece rows go through the normal physical count (short = Head Office request); pieces booked by production entries are not changed – the gap goes to Puja as an open admin task.
+- Test: tests/satyaData1812.test.ts. Check: GRN page of SSIS121 (lengths + remarks), Admin tasks.
+
 ### Part drawings validated on Puja's behalf – Satya removed (18-12-2026, Puja "hata do nd sab ko mere behalf pr validate krdo ek bar check krk")
 - What: every pending part drawing is checked once by rules (`src/lib/drawingValidation/pujaAuto.ts`): current drawing, mapped to an approved drawing, section and cut length = BOM line (and approved values where known), holes captured and hole count = approved sheet, no open change request, nothing "to confirm". All pass = VALIDATED in Puja's name ("Puja Agarwal (auto – rule check)", edit_logs); any fail = stays to validate with the reason. Runs with the auto-approval (gates, validation views, part approval) – `autoValidateForPuja`.
 - Data: once_20261218_puja_validate_all ran it on every live order with part drawings; Satya's open "Validate part drawings" tasks moved to Puja (closed when nothing is held).
