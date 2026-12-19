@@ -29,8 +29,10 @@ describe('contractor bill line -> order', () => {
     const r = mapLine({ lineNo: 1, date: '2026-09-04', mark: 'EW-ROD-20X2500', size: 'Ø20MM', lengthMm: 2500 }, [c(1, '72-02', 'FL50X8', 357)], opt);
     assert.equal(r.state, 'NOT_IN_BOM'); assert.equal(r.orderId, null);
   });
-  it('length outside the tolerance is not a fit', () => {
+  it('length outside the tolerance = Fix with the mark + size orders, never auto', () => {
     const r = mapLine({ lineNo: 1, date: null, mark: '38-01', size: '100X50', lengthMm: 3794 }, [c(1, '38-01', 'ISMC100X50', 3800)], opt);
-    assert.equal(r.state, 'NOT_IN_BOM');
+    assert.equal(r.state, 'FIX');
+    assert.equal(r.candidates.length, 1);
+    assert.equal(markKey('02-02.'), markKey('2-02'));
   });
 });

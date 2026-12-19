@@ -69,7 +69,8 @@ export async function runContractorBills(ctx: JobCtx): Promise<JobReport> {
 
   // Candidates: BOM pieces + planning register lines with the same mark (live, closed and supply-history orders).
   const keys = [...new Set(lines.map((l) => markKey(l.mark)))];
-  const norm = (col: Prisma.Sql) => sql`upper(regexp_replace(replace(${col}, '_', '-'), '\\s', '', 'g'))`;
+  const norm = (col: Prisma.Sql) =>
+    sql`regexp_replace(regexp_replace(upper(regexp_replace(replace(replace(${col}, '_', '-'), '–', '-'), '\\s', '', 'g')), '\\.+$', ''), '(^|[^0-9])0+([0-9])', '\\1\\2', 'g')`;
   const bom = await prisma.$queryRaw<{ order_id: number; label: string; mark: string; sk: string | null; len: number | null; src: string; d1: string | null; d2: string | null }[]>(sql`
     SELECT bp.order_id, o.po_number AS label, bp.mark_no AS mark, bp.section_key AS sk, bp.length_mm::float AS len, 'BOM' AS src, NULL::text AS d1, NULL::text AS d2
       FROM bom_pieces bp JOIN orders o ON o.id = bp.order_id
@@ -150,6 +151,7 @@ export async function runContractorBills(ctx: JobCtx): Promise<JobReport> {
       { item: 'Fix – several orders', value: `${count('FIX')} lines · ${kgOf('FIX')} kg` },
       { item: 'Not in any BOM / register', value: `${count('NOT_IN_BOM')} lines · ${kgOf('NOT_IN_BOM')} kg` },
       { item: 'Stock – steel not with us (no purchase / receipt of the size, or billed more than came in)', value: `${[...chk.stock.values()].filter((x) => x.state === 'NO_RM' || x.state === 'SHORT').length} lines` },
+      { item: 'Stock – before STEEL_STOCK_FROM (records not complete, shown only)', value: `${[...chk.stock.values()].filter((x) => x.state === 'BEFORE_RECORDS').length} lines` },
       { item: 'Stock – came cut to the piece length', value: `${[...chk.stock.values()].filter((x) => x.state === 'DIRECT_CUT').length} lines` },
       { item: 'Rate above the drawing work rate (contract)', value: `${[...chk.rate.values()].filter((x) => x.state === 'ABOVE').length} lines · Rs ${r2([...chk.rate.values()].reduce((a, x) => a + (x.state === 'ABOVE' ? x.excess ?? 0 : 0), 0))}` },
       { item: 'Rate – work not in the rate contract', value: `${[...chk.rate.values()].filter((x) => x.state === 'NO_CONTRACT').length} lines` },

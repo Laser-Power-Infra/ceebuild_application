@@ -11,7 +11,7 @@
 //     the excess Rs; per-piece lines and Rs 0 lines are not judged by this rule.
 import { sizeFits, sizeNums } from './contractorBillMap';
 
-export type StockState = 'OK' | 'SHORT' | 'NO_RM' | 'DIRECT_CUT' | 'NOT_CHECKED';
+export type StockState = 'OK' | 'SHORT' | 'NO_RM' | 'DIRECT_CUT' | 'NOT_CHECKED' | 'BEFORE_RECORDS';
 export type RateCat = 'NORMAL' | 'CLAMP' | 'THIN_CLAMP' | 'RADIUS' | 'WELD';
 export type RateState = 'OK' | 'ABOVE' | 'NO_ORDER' | 'NO_CONTRACT' | 'PIECE' | 'NO_RATE';
 
@@ -50,7 +50,9 @@ export interface RateResult { state: RateState; cat: RateCat | null; expected: n
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export function stockChecks(lines: CheckLine[], inward: Inward[], lenTolMm: number): Map<number, StockResult> {
+/** recordsFrom = acc_settings STEEL_STOCK_FROM: before it the inward records are not complete, so no line dated earlier is
+ *  called short / not with us (BEFORE_RECORDS, the figures shown as information only). */
+export function stockChecks(lines: CheckLine[], inward: Inward[], lenTolMm: number, recordsFrom: string | null = null): Map<number, StockResult> {
   const out = new Map<number, StockResult>();
   const sorted = [...lines].sort((a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999') || a.key - b.key);
   const billed = new Map<string, number>(); // size key (numbers) -> billed kg so far
@@ -64,7 +66,9 @@ export function stockChecks(lines: CheckLine[], inward: Inward[], lenTolMm: numb
     const tally = mine.filter((i) => i.source === 'TALLY').reduce((a, i) => a + i.kg, 0);
     const have = Math.max(app, tally);
     const cut = l.lengthMm ? mine.find((i) => i.source === 'APP' && i.lengthMm != null && Math.abs(i.lengthMm - l.lengthMm!) <= lenTolMm) : undefined;
-    if (cut) out.set(l.key, { state: 'DIRECT_CUT', note: `Came cut to ${cut.lengthMm} mm (${cut.ref}, ${cut.date}) – no cutting by the contractor?` });
+    const early = !!recordsFrom && l.date < recordsFrom;
+    if (early && !cut) out.set(l.key, { state: 'BEFORE_RECORDS', note: `Before ${recordsFrom} (steel records complete from then) – came in ${r2(have)} kg as recorded (app ${r2(app)}, Tally ${r2(tally)}), billed ${r2(cum)} kg; not judged` });
+    else if (cut) out.set(l.key, { state: 'DIRECT_CUT', note: `Came cut to ${cut.lengthMm} mm (${cut.ref}, ${cut.date}) – no cutting by the contractor?` });
     else if (!have) out.set(l.key, { state: 'NO_RM', note: `No purchase / receipt of ${l.size} up to ${l.date} – outsourced or direct supply?` });
     else if (cum > have) out.set(l.key, { state: 'SHORT', note: `Billed ${r2(cum)} kg of ${l.size} up to ${l.date}, came in ${r2(have)} kg (app ${r2(app)}, Tally ${r2(tally)})` });
     else out.set(l.key, { state: 'OK', note: `In stock: ${r2(have)} kg came in up to ${l.date}, billed ${r2(cum)} kg` });
@@ -77,12 +81,19 @@ export function rateCheck(l: CheckLine, contract: ContractLine[]): RateResult {
   if (l.amount != null && Math.abs(l.amount - l.kg * l.rate) > 1) return { state: 'PIECE', cat: null, expected: null, excess: null, note: 'Per-piece rate – check against the contract item rate' };
   if (!l.orderId) return { state: 'NO_ORDER', cat: null, expected: null, excess: null, note: 'Order not known yet – fix the order first' };
   const want = expectedCats(l.size, l.ops);
-  const live = contract.filter((c) => l.date && c.from <= l.date && (!c.to || c.to >= l.date));
+  let live = contract.filter((c) => l.date && c.from <= l.date && (!c.to || c.to >= l.date));
+  let assumed = '';
+  if (!live.length && contract.length) {
+    // No contract line was in force on the date: the earliest lines are applied back, marked "Assumed".
+    const first = [...contract].sort((a, b) => a.from.localeCompare(b.from))[0].from;
+    live = contract.filter((c) => c.from === first);
+    assumed = `Assumed – contract rate effective ${first} applied back · `;
+  }
   const rates = want.map((w) => ({ w, c: live.filter((c) => contractCat(c) === w).sort((a, b) => b.from.localeCompare(a.from))[0] })).filter((x) => x.c);
   const why = l.ops?.length ? `route (${l.routeSource ?? 'drawing'}): ${l.ops.join(' → ')}` : 'no route beyond cutting on the order';
-  if (!rates.length) return { state: 'NO_CONTRACT', cat: want[0], expected: null, excess: null, note: `${RATE_CAT_LABEL[want[0]]} not in the rate contract on ${l.date} – ${why}` };
+  if (!rates.length) return { state: 'NO_CONTRACT', cat: want[0], expected: null, excess: null, note: `${assumed}${RATE_CAT_LABEL[want[0]]} not in the rate contract on ${l.date} – ${why}` };
   const best = rates.reduce((a, b) => (b.c!.rate > a.c!.rate ? b : a));
   const exp = best.c!.rate;
-  if (l.rate > exp + 1e-9) return { state: 'ABOVE', cat: best.w, expected: exp, excess: r2((l.rate - exp) * l.kg), note: `Billed Rs ${l.rate}/kg, drawing work = ${RATE_CAT_LABEL[best.w]} Rs ${exp}/kg – ${why}` };
-  return { state: 'OK', cat: best.w, expected: exp, excess: 0, note: `${RATE_CAT_LABEL[best.w]} Rs ${exp}/kg – ${why}` };
+  if (l.rate > exp + 1e-9) return { state: 'ABOVE', cat: best.w, expected: exp, excess: r2((l.rate - exp) * l.kg), note: `${assumed}Billed Rs ${l.rate}/kg, drawing work = ${RATE_CAT_LABEL[best.w]} Rs ${exp}/kg – ${why}` };
+  return { state: 'OK', cat: best.w, expected: exp, excess: 0, note: `${assumed}${RATE_CAT_LABEL[best.w]} Rs ${exp}/kg – ${why}` };
 }

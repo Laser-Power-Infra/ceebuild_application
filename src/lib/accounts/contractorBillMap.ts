@@ -20,7 +20,8 @@ export type CbState = 'AUTO' | 'FIX' | 'NOT_IN_BOM';
 export interface CbResult { state: CbState; orderId: number | null; rule: string; candidates: { orderId: number; label: string; cut: string | null }[] }
 
 /** "8 ABCL-1" / "8abcl 1" -> "8ABCL-1"; "G-1 KIT-3" -> "G-1KIT-3". */
-export const markKey = (m: string) => m.toUpperCase().replace(/\s+/g, '').replace(/_/g, '-').replace(/–/g, '-');
+export const markKey = (m: string) =>
+  m.toUpperCase().replace(/\s+/g, '').replace(/_/g, '-').replace(/–/g, '-').replace(/\.+$/, '').replace(/(^|[^0-9])0+(?=[0-9])/g, '$1');
 
 /** Numbers of a size / section key: "100X50" -> [100, 50]; "ISMC100X50" -> [100, 50]; "Ø20MM" -> [20]. */
 export const sizeNums = (s: string | null) => (s ? (s.toUpperCase().match(/\d+(?:\.\d+)?/g) ?? []).map(Number) : []);
@@ -53,8 +54,19 @@ export function mapLine(line: CbLine, all: CbCandidate[], opt: { lenTolMm: numbe
     return ok.length ? ok[ok.length - 1] : null;
   };
   const cands = [...orders.values()].map((c) => ({ orderId: c.orderId, label: c.label, cut: lastCut(c) }));
+  if (!cands.length && byMark.length) {
+    // Same mark + size, length differs from the BOM: never linked by itself – Fix with those orders.
+    const seen = new Map<number, CbCandidate>();
+    for (const c of byMark) if (!seen.has(c.orderId)) seen.set(c.orderId, c);
+    return {
+      state: 'FIX',
+      orderId: null,
+      rule: `Fix – mark ${line.mark} (${line.size ?? 'no size'}) is in ${seen.size} order(s) but the BOM length differs (${[...new Set(byMark.map((c) => c.lengthMm))].join(' / ')} mm vs ${line.lengthMm} mm)`,
+      candidates: [...seen.values()].map((c) => ({ orderId: c.orderId, label: c.label, cut: null })),
+    };
+  }
   if (!cands.length) {
-    const why = byMark.length ? `mark ${line.mark} is in a BOM but no length within ${opt.lenTolMm} mm` : `mark ${line.mark} (${line.size ?? 'no size'}) is in no BOM / register`;
+    const why = `mark ${line.mark} (${line.size ?? 'no size'}) is in no BOM / register`;
     return { state: 'NOT_IN_BOM', orderId: null, rule: `Not in BOM – ${why}`, candidates: [] };
   }
   if (cands.length === 1) return { state: 'AUTO', orderId: cands[0].orderId, rule: 'Auto – mark + size + length, one order', candidates: cands };

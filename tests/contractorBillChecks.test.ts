@@ -42,3 +42,11 @@ test('stock: no inward, short, came cut, ok', () => {
   assert.equal(s.get(3)!.state, 'SHORT'); // 1600 billed > 1500 came in (larger of app / Tally, not added)
   assert.equal(s.get(4)!.state, 'DIRECT_CUT');
 });
+
+test('stock before the records date is not judged; contract applied back is marked Assumed', () => {
+  const s = stockChecks([L({ key: 1, date: '2026-09-04', size: 'Ø20MM', lengthMm: 2500 })], [], 2, '2026-11-24');
+  assert.equal(s.get(1)!.state, 'BEFORE_RECORDS');
+  const r = rateCheck(L({ date: '2026-05-05', ops: null }), contract.map((c) => ({ ...c, from: '2026-12-05' })));
+  assert.equal(r.state, 'ABOVE');
+  assert.match(r.note, /^Assumed/);
+});

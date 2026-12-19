@@ -108,7 +108,9 @@ export async function computeContractorChecks(lines: CheckInput[]): Promise<{ st
     const rt = l.orderId ? routes.get(l.orderId)?.get(l.mark.toUpperCase().replace(/\s+/g, '')) : undefined;
     return { key: l.key, date: l.date, size: l.size, lengthMm: l.lengthMm, nos: l.nos, kg: l.kg, rate: l.rate, amount: l.amount, orderId: l.orderId, ops: rt?.ops ?? null, routeSource: rt?.source ?? null };
   });
-  const stock = stockChecks(cl, inward, lenTol);
+  const from = await prisma.accSetting.findUnique({ where: { key: 'STEEL_STOCK_FROM' } }).catch(() => null);
+  const fromDay = from?.textValue && /^\d{4}-\d{2}-\d{2}$/.test(from.textValue) ? from.textValue : from?.textValue ? (() => { const m = from.textValue!.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null; })() : null;
+  const stock = stockChecks(cl, inward, lenTol, fromDay);
   const rate = new Map(cl.map((l) => [l.key, rateCheck(l, contracts.get(lines.find((x) => x.key === l.key)!.contractor) ?? [])]));
   return { stock, rate, lenTol };
 }
