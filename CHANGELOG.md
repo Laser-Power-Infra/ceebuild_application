@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Drawing "to confirm" follow-ups also automatic (19-12-2026, Puja "krdo", rule 265)
+- AUTO_KINDS now NOT_AVAILABLE + TO_CONFIRM. once_20261219_followup_to_confirm holds the LCC rows (client mails go through Arpan) and runs the follow-ups.
+
 ## 2026-12-19 – UPCL base channels as per DP-6 / DP-4, KESCo hinge pins, "Send back" on approved part drawings (rule 270)
 - What: Maintenance job BASE_CHNL_HINGE_1912 (dry run / apply / Undo): NC26Y-00016 base channels re-made with the client slots (replace the 2 round holes, new revision to validate); N926Y-00023 hinge pins get the Ceebuild L-pin design (For approval) and their part drawings. Order part approval: "Send back" on approved rows.
 - Screens: /admin/maintenance (job), Order › Drawings & mapping (Send back).

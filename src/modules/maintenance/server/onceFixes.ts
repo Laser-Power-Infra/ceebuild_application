@@ -226,6 +226,20 @@ export async function runOnceFixes() {
     }
     return out;
   }, { by: SATYA_1812, refId: 2 });
+  // Puja 19-12-2026 ("krdo"): "drawing to confirm" mails go out by themselves too; LCC's client mails go through Arpan
+  // (he forwards), so the LCC rows are held and sent to Arpan on WhatsApp instead.
+  await once('once_20261219_followup_to_confirm', 'Drawing "to confirm" follow-ups switched to automatic; LCC rows held (client mails go through Arpan)', async () => {
+    const out: string[] = [];
+    const { runDrawingFollowups, holdFollowup } = await import('@/modules/drawingmap/server/drawingFollowups');
+    const admin = { id: 0, username: 'system', name: 'Puja Agarwal instruction 19-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+    const lcc = await prisma.$queryRawUnsafe<{ id: number; po: string }[]>(
+      `SELECT f.id, o.po_number AS po FROM drawing_followups f JOIN orders o ON o.id = f.order_id WHERE f.status NOT IN ('CLOSED','HELD','SENT') AND (o.client ILIKE '%LCC%' OR f.to_emails ILIKE '%lccengineering%')`,
+    ).catch(() => []);
+    for (const r of lcc) out.push(`held ${r.po} #${r.id}: ${await holdFollowup(r.id, 'LCC client mails go through Arpan (he forwards) – sent to Arpan on WhatsApp', admin).catch((e: unknown) => msg(e))}`);
+    const res = await runDrawingFollowups(admin.name).catch((e: unknown) => ({ error: msg(e) }));
+    out.push(`run: ${JSON.stringify(res).slice(0, 1500)}`);
+    return out;
+  }, { refId: 5 });
 }
 
 const orderOk = async () => {

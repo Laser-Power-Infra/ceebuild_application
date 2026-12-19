@@ -18,8 +18,8 @@ export const OPEN_FOLLOWUP: FollowupStatus[] = ['DRAFT', 'QUEUED', 'SENT', 'FAIL
 /** Mail text approved by Puja? Until then every row stays DRAFT even with the switch on (as RM_ENQUIRY_TEMPLATE). */
 // Rule 265 (Puja 18-12-2026: "ड्राइंग नहीं है तो इमीडिएटली मेल चला जाए उसको जिसके पास से ऑर्डर आया है"): approved, signed by Puja.
 export const DRAWING_FOLLOWUP_TEMPLATE = { version: 'approved 18-12-2026', approved: true } as const;
-/** Kinds that go out by themselves (rule 265: drawings not available). "To confirm" stays a Draft for a person to send. */
-export const AUTO_KINDS: readonly FollowupKind[] = ['NOT_AVAILABLE'];
+/** Kinds that go out by themselves (rule 265: drawings not available; Puja 19-12-2026: "to confirm" too). */
+export const AUTO_KINDS: readonly FollowupKind[] = ['NOT_AVAILABLE', 'TO_CONFIRM'];
 /** Cc of every follow-up: Puja and Soumitra (techsupport) – the inspection-call rule (FIXED_CC). */
 export const FOLLOWUP_CC: readonly string[] = FIXED_CC;
 export const DEFAULT_SEND_TIME = '10:00';
