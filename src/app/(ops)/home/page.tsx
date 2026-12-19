@@ -226,7 +226,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
             value={coll ? inrShort(coll.thisMonth) : '–'}
             spark={coll ? coll.spark : undefined}
             drill={drillHref('collected-month', H)}
-            asOf={coll ? (tallyAt ?? coll.asOf) : null}
+            // Tile check 19-12-2026: the date of the receipts themselves (last T09 receipt loaded), not of the last Tally
+            // load of any report – showed "as of 18 Dec" while receipts stopped at 08-12, so the ₹0 never turned amber.
+            asOf={coll ? (coll.asOf ?? tallyAt) : null}
             src={coll ? 'Tally receipts (T09) dated this month' : 'Tally receipts (T09) not loaded'}
             info={<>Customer receipts dated in {new Date(today).toLocaleString('en-IN', { month: 'long', year: 'numeric' })} (Tally T09, as of the last Tally load), matched to an order or not. Receipts of other parties (marked &quot;not a customer receipt&quot; on Receipts → orders) are left out. Not the total since April.</>}
           >

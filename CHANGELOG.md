@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-19 – Tile figures check (Puja 19-12-2026): Orders billed / outstanding, Home Collected date
+- Orders page: Billed per order = the higher of app invoices and the Tally sales mapped to the order (taxable + tax, shares, credit notes out), the same Tally lines as executed / the profit card. It was app invoices only while Collected takes every Tally receipt, so Outstanding showed -Rs 18.17 Cr.
+- Home "Collected (month)": "as of" = date of the last Tally T09 receipt loaded (was the last Tally load of any report – showed 18-12 while receipts stopped at 08-12, so the Rs 0 never turned amber).
+- Checked: 38 drill lists show "List total = tile ✓", none ✗; Receivable split (customers Rs 1.62 Cr, Rs 1.617 Cr overdue; group Rs 9.86 Cr) matches the T10 list.
+- Test: Orders page totals (Outstanding no longer negative from app-invoice-only billing); Home Collected shows "as of 08-12" amber until T09 is loaded again.
+
 ## 2026-12-19 – RM indent: "Common lengths (6–7 m)" plan (rule 272, Puja 19-12-2026)
 - What: new plan choice on Generate indent. Each piece length of a section gets one common custom bar length (least bar metres, 6–7 m preferred, shorter only if it saves > 1 %, at least 2 bars, only when better than 6 m bars); 6 m pieces and small lots stay on 6 m bars. Stored as strategy COMMON; labels "Common lengths (6–7 m)" on the indent list, export and screens; re-plans keep COMMON. Planning settings max custom length set to 7000 mm.
 - Screens: Order › Indents › Generate indent (Step 2 – Plan). No migration.
