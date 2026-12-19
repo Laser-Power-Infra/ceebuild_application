@@ -63,7 +63,7 @@ interface PieceIn {
 }
 
 /** A BOM upload made from pieces read by the job (mixed workbook or the PO's own BOM table). Same checks as an xlsx import. */
-async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { fileName: string; source: string; s3Key: string | null; note: string }, user: AuthUser) {
+export async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { fileName: string; source: string; s3Key: string | null; note: string }, user: AuthUser) {
   const sectionRows = await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true, approved: true } });
   const master = new Map<string, SectionStd>(sectionRows.map((s) => [s.sectionKey, { kgPerM: s.kgPerM.toNumber(), approved: s.approved }]));
   const gtp = Object.fromEntries(sectionRows.map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
@@ -160,7 +160,7 @@ const fromPo = (p: PoBomPiece): PieceIn => ({ ...p });
  * Order of preference: attached BOM workbook, BOM table read from the PO documents. (The quotation
  * BOM is already copied in when the order is created.) Returns what it did.
  */
-async function loadBom(orderId: number, user: AuthUser, steps: string[]) {
+export async function loadBom(orderId: number, user: AuthUser, steps: string[]) {
   const [docs, uploads, order] = await Promise.all([
     prisma.orderDocument.findMany({ where: { orderId, kind: { in: ['BOM', 'DRAWING', 'PO'] } }, orderBy: { id: 'asc' } }),
     prisma.bomUpload.findMany({ where: { orderId }, select: { fileName: true, source: true, status: true } }),

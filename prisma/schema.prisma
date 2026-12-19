@@ -9943,3 +9943,16 @@ model RmRollingPlan {
   @@index([status, sectionKey, arrivalDate], map: "rm_rolling_plan_open_idx")
   @@map("rm_rolling_plan")
 }
+
+/// Office expenses entered by office staff (Expense page, Puja 19-12-2026): item name + amount.
+model OfficeExpense {
+  id            Int      @id @default(autoincrement())
+  itemName      String   @map("item_name")
+  amount        Decimal  @db.Decimal(14, 2)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById   Int?     @map("created_by_id")
+  createdByName String?  @map("created_by_name")
+
+  @@index([createdAt], map: "office_expenses_created_idx")
+  @@map("office_expenses")
+}

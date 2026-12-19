@@ -161,6 +161,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   enquiry: [
     L('Enquiries', '/costing/enquiries'),
     L('Offers & costing', '/?tab=dockets', ['Costing & Offers', 'Costing & offers']),
+    // Puja 19-12-2026: office expenses (item name + amount), right after Enquiry and Costing.
+    L('Expense', '/expense', ['Office expense', 'Expenses']),
     L('Follow-ups & pipeline', '/growth', ['Sales Pipeline', 'Sales pipeline']),
     // Rule 245 (Puja 11-12-2026): Laser's Power BI purchase data (values in crore, party names) – Admin / Management only.
     L('Project purchase history (Laser)', '/sales/laser-purchases', ['Project purchase review', 'Historical purchase', 'Power BI purchase', 'Laser purchases', 'Project purchase execution tracking'], { roleOnly: ['admin', 'management'] }),
