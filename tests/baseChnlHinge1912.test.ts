@@ -33,5 +33,7 @@ test('hinge pin L-pin, for approval', () => {
   assert.deepEqual(f[1].positionsMm, [158]);
   assert.ok(f.every((x) => x.toConfirm));
   assert.equal(hingePinFits({ section: 'RD 16', lengthMm: 168 }).ok, true);
+  assert.equal(hingePinFits({ section: 'RB16', lengthMm: 168 }).ok, true);
+  assert.equal(hingePinFits({ section: 'RB160', lengthMm: 168 }).ok, false);
   assert.equal(hingePinFits({ section: 'FLAT 50X6', lengthMm: 168 }).ok, false);
 });

@@ -75,7 +75,7 @@ export function channelSheetFits(p: ChannelPattern, sheet: { section: string | n
 }
 
 export const HINGE_PIN_MARKS = ['1-FHP-1', '3-FHP-1'];
-export const HINGE_PIN = { section: /RD\s*16|16\s*(MM)?\s*(DIA|Ø|RD)|ROUND.*16/i, lengthMm: 168, legMm: 40, holeDiaMm: 5, holeFromEndBMm: 10 };
+export const HINGE_PIN = { section: /\b(RD|RB|RND|ROUND(\s*BAR)?)\s*-?\s*16\b|16\s*(MM)?\s*(DIA|Ø|RD|RB)/i, lengthMm: 168, legMm: 40, holeDiaMm: 5, holeFromEndBMm: 10 };
 export const HINGE_PIN_NOTE = 'Ceebuild design (not on the KESCo approved drawing) – For approval; L-pin to fit the FH-1 rolled eyes (Ø16 bore), confirm on the first-off trial fit';
 
 export function hingePinFeatures(mark: string): FabFeature[] {
@@ -87,7 +87,7 @@ export function hingePinFeatures(mark: string): FabFeature[] {
 }
 
 export function hingePinFits(line: { section: string | null | undefined; lengthMm: number | null | undefined }): { ok: boolean; reason: string } {
-  if (!HINGE_PIN.section.test(String(line.section ?? ''))) return { ok: false, reason: `section ${line.section ?? '–'} is not RD 16 – not changed` };
+  if (!HINGE_PIN.section.test(String(line.section ?? ''))) return { ok: false, reason: `section ${line.section ?? '–'} is not RD / RB 16 – not changed` };
   if (Number(line.lengthMm) !== HINGE_PIN.lengthMm) return { ok: false, reason: `cut length ${line.lengthMm ?? '–'} ≠ ${HINGE_PIN.lengthMm} – not changed` };
   return { ok: true, reason: '' };
 }

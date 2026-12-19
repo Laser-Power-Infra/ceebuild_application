@@ -54,9 +54,11 @@ export async function runBaseChnlHinge1912(ctx: JobCtx): Promise<JobReport> {
       picked.push(norm(p.mark));
       marks.push({ ...base, Sheet: `${c.drawingNo} r${c.revision}`, Result: 'pattern set' });
     }
-    if (picked.length) {
+    // One mark at a time: both channels are pages of one sheet file, and the re-make takes one mark per file.
+    for (const mk of picked) {
       try {
-        const h = await holesRemakeForOrder(up.id, runUser, { apply, task: true, marks: picked, current, pending: new Map([[up.id, pending]]), replace: true, from: BASE_CHNL_FROM });
+        const cur = await currentPartDrawings([up.id]);
+        const h = await holesRemakeForOrder(up.id, runUser, { apply, task: true, marks: [mk], current: cur, pending: new Map([[up.id, new Map([[mk, pending.get(mk)!]])]]), replace: true, from: BASE_CHNL_FROM });
         for (const e of h.errors) errors.push({ PO: up.poNumber, Error: e });
         if (h.note) errors.push({ PO: up.poNumber, Error: h.note });
         for (const x of h.rows) {
