@@ -1,4 +1,5 @@
 import 'server-only';
+import { assertIndentAllowed } from '@/modules/orders/server/directDispatch';
 import { reserveStockForIndent, stockLotsFor } from './storeStock';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -81,6 +82,7 @@ export async function saveIndent(
   opts: { kind: 'PRIMARY' | 'SUPPLEMENTARY'; settings: IndentSettingsSnapshot; comparison: PlanComparison | null; bomUploadId: number | null; remarks?: string | null; fromStock?: FromStockLine[]; received?: ReceivedUse[]; alreadyCut?: AlreadyCutLine[]; proposed?: ProposedLine[] },
   user: AuthUser,
 ) {
+  await assertIndentAllowed(tx, orderId); // every indent path: OBND = direct dispatch, never an indent (Puja 19-12-2026)
   const indentNo = await nextIndentNo(tx, orderId);
   // Supplier routing (Puja 30-11): quoted sections to the route supplier at its dated rate, the rest local purchase.
   const ps = await getPlanSettings();
@@ -315,6 +317,7 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
   const proposed = opts.proposed?.length ? opts.proposed : null;
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
+    await assertIndentAllowed(tx, orderId); // OBND = direct dispatch, never an indent (Puja 19-12-2026)
     const block = pendingStockBlock(await pendingStockOf(tx, orderId), isAdminRole(user.role));
     if (block) throw new UserError(block);
     const planOpts = { ...(proposed ? { proposedFromStock: proposedPieces(proposed), lessStockBars: storeBarsTaken(proposed) } : {}), ...(opts.draftBom ? { draftBom: true } : {}) };

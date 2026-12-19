@@ -4210,3 +4210,4 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - Inspected qty on dispatch lines (insp_qty / insp_ref, migration 20261225140000) printed on the challan; HP11C4511 lines get UPCL DA 1583 dt 08-12-2026 quantities.
 - HP11C4511: GI flat line shown as 595 kg (Puja), kanta slips unchanged (migration 20261225150000).
 - DI consignee + dispatch-to address (DI form / edit, printed on the challan as Consignee / Buyer / Dispatch to); HV26Y-020 filled from the DI; HP11C4511 packing list GI flat 595.003 kg; entry name Tanmoy (migration 20261225160000).
+- Direct-dispatch (OBND) orders (Puja 19-12-2026): orders.direct_dispatch (migration 20261226063000, set for every order whose own PO copy is named OBND, e.g. O226Y-00051) – saveIndent / generateIndent / stock-first / indent job refuse any indent (job status DISPATCHED with the note); flag set by itself the first time an OBND PO copy of the order's own PO no. is on it (edit_logs).

@@ -1,4 +1,6 @@
 import 'server-only';
+import { isDirectDispatch } from '@/modules/orders/server/directDispatch';
+import { DIRECT_DISPATCH_MSG } from '@/lib/orders/directDispatch';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -223,6 +225,8 @@ export async function runIndentJob(orderId: number, user: AuthUser): Promise<Job
   if (!order) throw new UserError('Order not found.');
   const steps: string[] = [];
   try {
+    // OBND = direct dispatch: never a BOM indent / production (Puja 19-12-2026).
+    if (await isDirectDispatch(prisma, orderId)) return await record(orderId, { status: 'DISPATCHED', note: DIRECT_DISPATCH_MSG, steps }, user);
     if (order.onHold) return await record(orderId, { status: 'ON_HOLD', note: `${HOLD_LABEL}${order.holdReason ? `: ${order.holdReason.replace(/\.+$/, '')}` : ''}. Release the hold to continue.`, steps }, user);
 
     await loadBom(orderId, user, steps);

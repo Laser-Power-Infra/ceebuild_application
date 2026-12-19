@@ -1,4 +1,5 @@
 import 'server-only';
+import { assertIndentAllowed } from '@/modules/orders/server/directDispatch';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
@@ -174,6 +175,7 @@ async function previewWithPlan(orderId: number, strategyIn: unknown, user: Pick<
 export async function generateIndentStockFirst(orderId: number, strategyIn: unknown, remarks: unknown, user: AuthUser, opts: GenerateOpts = {}): Promise<StockFirstResult> {
   const strategy = strategyOf(strategyIn);
   const isAdmin = isAdminRole(user.role);
+  await assertIndentAllowed(prisma, orderId); // OBND = direct dispatch, never an indent (Puja 19-12-2026)
   const block = pendingStockBlock(await pendingStockOf(prisma, orderId), isAdmin);
   if (block) throw new UserError(block);
   const { mine } = await orderMatch(orderId);
