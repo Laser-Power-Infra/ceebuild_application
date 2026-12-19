@@ -86,7 +86,8 @@ export function finalView(i: FinalViewInput): FinalView | null {
   const nw = welds.length;
   const caption = [
     bends.length ? `${bends.length} bend${bends.length > 1 ? 's' : ''} (${bends.map((b) => `${Math.round(b.angleDeg)}°`).join(', ')})` : 'Straight',
-    nh ? `${nh} hole${nh > 1 ? 's' : ''}` : 'no holes',
+    // null / undefined = never captured (Puja 19-12-2026): never printed as "no holes".
+    nh ? `${nh} hole${nh > 1 ? 's' : ''}` : i.holes == null ? 'holes not captured – TO CONFIRM' : 'no holes',
     nw ? `${nw} welded piece${nw > 1 ? 's' : ''}` : null,
   ]
     .filter(Boolean)

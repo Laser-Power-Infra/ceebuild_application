@@ -144,6 +144,12 @@ export async function holesRemakeForOrder(orderId: number, user: HolesUser, opts
       const c = captured.get(m)?.sheet;
       if (any(c)) {
         cap = c!;
+        // Same part on another approved drawing of the order (src/lib/drawingmap/samePart.ts): say so, never "approved sheet".
+        const notes = [...(c!.holes ?? []).map((h) => h.note), ...c!.features.map((x) => x.note)].map((n) => String(n ?? ''));
+        const typed = notes.map((n) => /Entered by [^·]+?(?= – FOR APPROVAL|$)/.exec(n)?.[0]).find(Boolean);
+        const sp = notes.map((n) => /same part as [^·]+/.exec(n)?.[0]).find(Boolean);
+        if (typed) from = `holes ${typed.trim()} – FOR APPROVAL, to confirm on the first-off`;
+        else if (sp) from = `${sp.trim()} – FOR APPROVAL, to confirm on the first-off`;
         break;
       }
       const p = pendingCap(orderId, m);

@@ -63,6 +63,18 @@ export async function dvRequestChangeAction(input: unknown) {
   return write((u) => requestChange({ orderId: toId(i.orderId, 'order'), mark: String(i.mark ?? ''), comment: i.comment, changes: Object.keys(changes).length ? changes : null }, u), { roles: VALIDATORS, fallback: 'Could not record the modification' });
 }
 
+/** Rule 271 (Puja 19-12-2026): holes typed on a part drawing whose holes were never captured. */
+export async function dvAddHolesAction(input: unknown) {
+  const i = obj(input);
+  return write(
+    async (u) => {
+      const { addHolesForMark } = await import('@/modules/drawingmap/server/addHoles');
+      return addHolesForMark({ orderId: toId(i.orderId, 'order'), mark: String(i.mark ?? ''), text: String(i.text ?? ''), face: i.face ? String(i.face) : null, basis: String(i.basis ?? ''), samePart: i.samePart !== false }, u);
+    },
+    { roles: VALIDATORS, fallback: 'Could not add the holes' },
+  );
+}
+
 export async function dvConfirmRouteAAction(requestId: unknown) {
   return write((u) => confirmRouteA(toId(requestId, 'request'), u), { roles: VALIDATORS, fallback: 'Could not make the new revision' });
 }

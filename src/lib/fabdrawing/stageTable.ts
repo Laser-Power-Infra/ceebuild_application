@@ -203,7 +203,9 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
   }
 
   // Welding.
-  const weldOps = (p.operations ?? []).filter((o) => /\bweld/i.test(o));
+  // Rule 221 (Puja 19-12-2026, Lanarsy belting angles): the old template line "Weld to posts …" (from the member name)
+  // is no record – stored sheets that carry it get no welding stage unless a WELD feature / the route has it.
+  const weldOps = (p.operations ?? []).filter((o) => /\bweld/i.test(o) && (!/^Weld to posts\b/i.test(o) || welds.length > 0 || onRoute.has('WELD')));
   if (welds.length || onRoute.has('WELD') || weldOps.length) {
     const geo = welds.length > 0 || weldOps.length > 0;
     drafts.push({

@@ -18,6 +18,7 @@ import {
   dvOverrideAction,
   dvRejectRequestAction,
   dvRequestChangeAction,
+  dvAddHolesAction,
   dvResolveAction,
   dvSubmitQueryAction,
   dvUndoValidationAction,
@@ -218,6 +219,39 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
 
 type Run = <T>(p: Promise<ActionResult<T>>, ok: (d: T) => string) => Promise<void>;
 
+/** Rule 271 (Puja 19-12-2026): holes not captured – type them here; a new revision of the sheet is made at once. */
+function AddHolesBox({ m, orderId, busy, run }: { m: DvMarkRow; orderId: number; busy: boolean; run: Run }) {
+  const [text, setText] = useState('');
+  const [face, setFace] = useState('leg A');
+  const [basis, setBasis] = useState('');
+  const [same, setSame] = useState(true);
+  return (
+    <section className="rounded-xl border border-amber-300 bg-amber-50 p-3">
+      <h4 className="mb-1 text-sm font-semibold text-amber-900">Holes not captured – add holes</h4>
+      <p className="mb-2 text-[11px] text-amber-900">
+        Position from end A in mm. Hole: <b>18@50</b> · several positions: <b>18@385/1352</b> · gauge: <b>18@50 g28</b> · slot: <b>18x36@50</b>. Separate with commas. The sheet gets a new revision (FOR APPROVAL, to confirm on the first-off) and goes to validation; the old revision is superseded.
+      </p>
+      <textarea className={`${field} h-14`} value={text} onChange={(e) => setText(e.target.value)} placeholder="18x36@50/1687 g28, 18@385/1352 g28, 10@758.5/978.5 g28" />
+      <div className="mt-2 grid gap-2 md:grid-cols-3">
+        <input className={field} placeholder="Face (leg A / leg B / web)" value={face} onChange={(e) => setFace(e.target.value)} />
+        <input className={field} placeholder="Taken from (e.g. Lanarsy drg HT-025 rev 0)" value={basis} onChange={(e) => setBasis(e.target.value)} />
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={same} onChange={(e) => setSame(e.target.checked)} /> Also on the same part ({m.data.section ?? '–'} × {m.data.lengthMm ?? '–'} mm) on the order's other drawings
+        </label>
+      </div>
+      <button
+        className={`${btn} mt-2`}
+        disabled={busy || text.trim().length < 3 || basis.trim().length < 3}
+        onClick={() =>
+          run(dvAddHolesAction({ orderId, mark: m.mark, text, face, basis, samePart: same }), (d) => `Holes ${d.holes} added on ${d.marks.join(', ')}${d.remade.length ? ` – new revision made for ${d.remade.join(', ')}, to validate` : ''}${d.notes.length ? `. ${d.notes.join('; ')}` : ''}`)
+        }
+      >
+        Add holes and re-make the drawing
+      </button>
+    </section>
+  );
+}
+
 function MarkPanel({ m, orderId, busy, run, canValidate, isAdmin }: { m: DvMarkRow; orderId: number; busy: boolean; run: Run; canValidate: boolean; isAdmin: boolean }) {
   const [remarks, setRemarks] = useState('');
   const [comment, setComment] = useState('');
@@ -311,6 +345,8 @@ function MarkPanel({ m, orderId, busy, run, canValidate, isAdmin }: { m: DvMarkR
           </div>
         )}
       </section>
+
+      {canValidate && m.data.holes === null && !openReq && <AddHolesBox m={m} orderId={orderId} busy={busy} run={run} />}
 
       {canValidate && m.drawing && !openReq && (
         <section className="rounded-xl border border-slate-200 bg-white p-3">
