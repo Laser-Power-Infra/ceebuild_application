@@ -4,7 +4,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 
 ## 2026-12-19 – Same indent re-planned (no cancel) + cutting plan on the indent's bars (rule 273, Puja 19-12-2026)
 - What: Maintenance INDENT_REVISE_1612 box takes `plan=COMMON` (or MIXED / STANDARD): the issued indent keeps its number, status and trail (REVISED log, Undo), routing without a PO is carried over per section; only a supplier PO ref blocks. Material-to-come cutting jobs now follow the issued indent's bar patterns (bar length × bars, cuts per bar); production plan re-made right after the revision.
-- Screens: /admin/maintenance (INDENT_REVISE_1612), Order › Production (jobs "New RM – IND-… bar 6410 mm × 3"). No migration.
+- Screens: /admin/maintenance (INDENT_REVISE_1612), Order › Production (jobs "New RM – IND-… bar 6410 mm × 3"). Migration 20261226100000_indent_strategy_common (check constraint allows COMMON).
 - Test: `npm test` (indentBars); dry run `indent=IND-1-3; plan=COMMON`, then apply.
 
 ## 2026-12-19 – Unbilled dispatch = extra load from the factory only; galvaniser sends mapped both ways (Puja 19-12-2026)
