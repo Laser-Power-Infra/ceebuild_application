@@ -851,7 +851,7 @@ function isOldPo(poDate: string | null | undefined) {
   return Number.isFinite(at) && Date.now() - at > OLD_PO_DAYS * 86400000;
 }
 
-export async function autoCreateOrder(intakeId: number): Promise<AutoOrderResult> {
+export async function autoCreateOrder(intakeId: number, by: AuthUser = N8N_USER): Promise<AutoOrderResult> {
   const review = await getIntakeReview(intakeId);
   if (review.status !== 'EXTRACTED') return { intakeId, created: false, reason: `intake is ${review.status.toLowerCase()}` };
   const f = review.extraction.fields;
@@ -901,9 +901,9 @@ export async function autoCreateOrder(intakeId: number): Promise<AutoOrderResult
         fields,
         lines: review.extraction.lines,
         hold: review.suggestedHold,
-        remarks: `Made automatically from the PO mail "${review.mailSubject ?? ''}" – check the PO fields and docket ${docket.docketNo ?? docket.id} (${why}; ${docket.reasons.join(', ')}).${proposed}${left}`.slice(0, 2000),
+        remarks: `Made automatically from ${review.mailSubject ? `the PO mail "${review.mailSubject}"` : `the PO copy uploaded by ${by.name}`} – check the PO fields and docket ${docket.docketNo ?? docket.id} (${why}; ${docket.reasons.join(', ')}).${proposed}${left}`.slice(0, 2000),
       },
-      N8N_USER,
+      by,
     );
     return { intakeId, created: true, orderId: r.id, docketNo: docket.docketNo };
   } catch (e) {

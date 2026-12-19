@@ -563,8 +563,11 @@ export function PoIntakePage({ initialReview }: { initialReview?: IntakeReview |
     setBusy(false);
     if (!r) return;
     if (r.success) {
+      const auto = (r.data as { autoOrder?: { created: boolean; orderId?: number; reason?: string } }).autoOrder;
+      if (auto?.created && auto.orderId) return void router.push(`/orders/${auto.orderId}?tab=po`);
       setReview(r.data);
       window.history.replaceState(null, '', `/orders/new?intake=${r.data.intakeId}`);
+      if (auto && !auto.created && auto.reason) setError(`Order not made automatically: ${auto.reason} Check the fields below and confirm.`);
     } else setError(r.error);
   };
 

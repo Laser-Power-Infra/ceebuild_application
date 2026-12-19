@@ -58,7 +58,12 @@ export async function startIntakeAction(form: FormData) {
         if (typeof f === 'string') continue;
         list.push({ name: f.name || `file-${i + 1}`, type: f.type, buffer: Buffer.from(await f.arrayBuffer()), kind: toKind(kinds[i] ?? 'OTHER') });
       }
-      return startIntake(list, { source: 'UPLOAD' }, user);
+      const review = await startIntake(list, { source: 'UPLOAD' }, user);
+      // Puja 19-12-2026: upload -> read -> the order is made at once when it is safe (same rules as PO mails);
+      // otherwise the review screen opens with the reason.
+      const { autoCreateOrder } = await import('@/modules/poIntake/server/intake');
+      const autoOrder = await autoCreateOrder(review.intakeId, user).catch((e: Error) => ({ intakeId: review.intakeId, created: false, reason: e.message }) as const);
+      return { ...review, autoOrder };
     },
     { fallback: 'Could not read the PO' },
   );

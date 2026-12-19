@@ -64,6 +64,17 @@ function blocks(files: ClaudeFile[]): Anthropic.Beta.BetaContentBlockParam[] {
   });
 }
 
+/** Anthropic API / network errors -> a readable UserError (19-12-2026: "Could not read the PO" hid the reason). */
+export function claudeUserError(e: unknown): Error {
+  if (e instanceof UserError) return e;
+  const err = e as { status?: number; message?: string; error?: { error?: { message?: string } } };
+  const msg = err?.error?.error?.message || err?.message || String(e);
+  console.error('[claude]', err?.status ?? '', msg);
+  if (err?.status === 401) return new UserError('Claude rejected the API key (CLAUDE_API_KEY on the server).');
+  if (err?.status === 400 && /credit|billing/i.test(msg)) return new UserError(`Claude account has no credit: ${msg.slice(0, 200)}`);
+  return new UserError(`Claude error${err?.status ? ` ${err.status}` : ''}: ${msg.slice(0, 300)}`);
+}
+
 /**
  * One JSON answer from Claude for the files + prompt, inside the run budget. The input is counted first;
  * max_tokens is set so the call cannot take the run over its cap; a call that cannot fit is refused
@@ -84,7 +95,11 @@ export async function claudeJson<T = unknown>(opts: {
   if (!claudeConfigured()) throw new UserError('Claude is not configured on the server (CLAUDE_API_KEY).');
   const model = opts.model || DEFAULT_DRAWING_MODEL;
   const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: [...blocks(opts.files), { type: 'text', text: opts.prompt }] }];
-  const counted = await api().messages.countTokens({ model, system: opts.system, messages: messages as Anthropic.MessageParam[] });
+  const counted = await api()
+    .messages.countTokens({ model, system: opts.system, messages: messages as Anthropic.MessageParam[] })
+    .catch((e: unknown) => {
+      throw claudeUserError(e);
+    });
   const maxTokens = maxOutputTokens(counted.input_tokens, opts.budget.spentUsd, opts.budget.capUsd, WORST);
   if (maxTokens < MIN_USEFUL_OUTPUT_TOKENS) {
     const inUsd = (counted.input_tokens * WORST.inUsdPerM) / 1e6;
@@ -103,7 +118,12 @@ export async function claudeJson<T = unknown>(opts: {
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
     };
-    const msg = await api().beta.messages.stream(params as unknown as Parameters<Anthropic['beta']['messages']['stream']>[0]).finalMessage();
+    const msg = await api()
+      .beta.messages.stream(params as unknown as Parameters<Anthropic['beta']['messages']['stream']>[0])
+      .finalMessage()
+      .catch((e: unknown) => {
+        throw claudeUserError(e);
+      });
     const u = msg.usage;
     const inTok = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
     const outTok = u.output_tokens ?? 0;
@@ -113,6 +133,12 @@ export async function claudeJson<T = unknown>(opts: {
     if (msg.stop_reason === 'refusal') throw new UserError('The AI declined to read this file. Enter the values by hand.');
     if (msg.stop_reason === 'max_tokens') throw new UserError(`The AI answer was cut off at the per-run cost limit (USD ${opts.budget.capUsd.toFixed(2)}). Upload fewer pages per file.`);
     const text = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
-    return { data: parseJsonAnswer(text) as T, model: msg.model ?? model, costUsd: usd, inputTokens: inTok, outputTokens: outTok };
+    let data: T;
+    try {
+      data = parseJsonAnswer(text) as T;
+    } catch {
+      throw new UserError('Claude did not answer with valid JSON. Try Read again.');
+    }
+    return { data, model: msg.model ?? model, costUsd: usd, inputTokens: inTok, outputTokens: outTok };
   });
 }
