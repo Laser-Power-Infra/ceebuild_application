@@ -4,7 +4,6 @@ import { read, write, toId, UserError } from '@/lib/actionResult';
 import { assertCan } from '@/lib/useCanEdit';
 import { geminiConfigured, geminiVia, getGeminiModel } from '@/lib/gemini';
 import { mailDbConfigured } from '@/lib/mailDb';
-import { n8nConfigured } from '@/lib/n8n';
 import { readAiServiceStatus } from '@/lib/ai/serviceStatusDb';
 import { mailboxConfigured, mailboxName, searchMailbox, threadMails } from '@/lib/mailbox';
 import { s3Configured } from '@/lib/s3';
@@ -42,7 +41,7 @@ export async function intakeSetupAction() {
     mailboxName: mailboxName(),
     storage: s3Configured,
     // Mail archive (MySQL) + n8n: PO mails are picked from the archive and read by n8n.
-    archive: mailDbConfigured() && n8nConfigured(),
+    archive: mailDbConfigured(),
   }));
 }
 

@@ -126,6 +126,17 @@ export async function extractPo(files: GeminiFile[]): Promise<PoExtraction> {
   return normaliseExtraction(data, model);
 }
 
+/**
+ * A PO mail read inside the dashboard (19-12-2026, Puja: no n8n): the same prompt as n8n used, with the focus line of a
+ * multi-PO mail first and the mail text as context. Gemini (own key) first, Claude when Gemini is not there / fails.
+ */
+export async function extractPoMail(files: GeminiFile[], mailText: string | null, focus?: string | null): Promise<{ extraction: PoExtraction; model: string }> {
+  const today = new Date().toISOString().slice(0, 10);
+  const prompt = `${focus ? `${focus}\n\n` : ''}${buildPrompt(today)}${mailText ? `\n\nText of the mail the PO came with (context only - e.g. hold / price not agreed):\n${mailText.slice(0, 6000)}` : ''}`;
+  const { data, model } = await geminiJson<RawExtraction>({ files, prompt, schema: PO_SCHEMA, purpose: 'po_mail', provider: 'direct' });
+  return { extraction: normaliseExtraction(data, model), model };
+}
+
 /** What n8n needs to read a PO mail itself: the same prompt, schema and model as the dashboard. */
 export function geminiRequestSpec() {
   return { model: getGeminiModel(), prompt: buildPrompt(new Date().toISOString().slice(0, 10)), schema: PO_SCHEMA };

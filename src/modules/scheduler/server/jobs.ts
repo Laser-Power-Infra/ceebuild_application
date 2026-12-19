@@ -65,6 +65,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // Puja 07-12-2026 (CEE-000545): every open enquiry line gets its BOM by rule (plain section / single piece by section +
   // length / repeat product) without a page visit; one BOM check per docket; our proposal drawing; offer flow when it passes.
   'auto-bom': async () => (await import('@/modules/costing/server/autoBomDocket')).runAutoBomJob(),
+  // 19-12-2026 (Puja): PO mails read in the dashboard (Gemini own key, else Claude) - replaces the n8n "Read PO mails" workflow.
+  'po-mail-read': async () => (await import('@/modules/poIntake/server/intake')).runPoMailRead(),
   'po-copy-finder': async () => (await import('@/modules/orders/server/poCopyFinder')).runPoCopyFinder(),
   // Stock first (Puja 10-12-2026): safety net – stock allocations / stock assigns approved since exec_settings
   // STOCK_FIRST_FROM whose uncut plan was not reduced on approval (failed / missed) get it now. Never raises a request.

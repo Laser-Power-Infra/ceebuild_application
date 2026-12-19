@@ -21,9 +21,9 @@ import { autoDocketPick, matchQuotedItems, rankDockets, runPoChecks, type Docket
 import { getPlanSettings } from '@/modules/settings/server';
 import { createOrderInTx } from '@/modules/orders/server/mutations';
 import type { ConfirmIntakeInput, DocKind, IntakeDoc, IntakeReview } from '../types';
-import { extractPo, extractionFromAnswer, geminiRequestSpec } from './extract';
+import { extractPo, extractPoMail, extractionFromAnswer, geminiRequestSpec } from './extract';
 import { getMailThread, poMailCandidates, searchMailThreads, type MailFile, type MailThread } from '@/lib/mailDb';
-import { callN8n, N8N_USER } from '@/lib/n8n';
+import { N8N_USER } from '@/lib/n8n';
 import { columnsFromFields } from './columns';
 import { runIndentJob, type JobResult } from './job';
 import { readAllOnArrival, readOnArrival } from '@/modules/drawingCapture/server/autoReadHook';
@@ -565,6 +565,8 @@ export interface N8nIntakePayload {
   gemini?: { status?: number; text?: string } | null;
   model?: string | null;
   note?: string | null;
+  /** Already read inside the dashboard (readPoMailInSystem) - no raw Gemini answer. */
+  extraction?: PoExtraction | null;
 }
 
 const MAX_TOTAL_BYTES = 60 * 1024 * 1024;
@@ -623,10 +625,10 @@ export async function ingestN8nIntake(p: N8nIntakePayload) {
     files.push({ name, type: f.mimeType || geminiMimeOf(name) || 'application/octet-stream', buffer, kind: toKind(f.kind) });
   }
 
-  if (!p.gemini) return fail('FAILED', p.note || `No PO copy could be read from the mail.${fileErrors.length ? ' ' + fileErrors.join('; ') : ''}`);
+  if (!p.gemini && !p.extraction) return fail('FAILED', p.note || `No PO copy could be read from the mail.${fileErrors.length ? ' ' + fileErrors.join('; ') : ''}`);
   let extraction: PoExtraction;
   try {
-    extraction = extractionFromAnswer(Number(p.gemini.status) || 0, String(p.gemini.text ?? ''), model || 'gemini');
+    extraction = p.extraction ?? extractionFromAnswer(Number(p.gemini!.status) || 0, String(p.gemini!.text ?? ''), model || 'gemini');
   } catch (e) {
     return fail('FAILED', (e as Error).message);
   }
@@ -640,7 +642,7 @@ export async function ingestN8nIntake(p: N8nIntakePayload) {
   if (ours) return fail('DISCARDED', `Not a customer PO: ${ours}`, extraction);
   if (!s3Configured) return fail('FAILED', 'File storage (S3) is not configured on the dashboard.', extraction);
   if (fileErrors.length) extraction.warnings.push(`Not attached from the mail: ${fileErrors.join('; ')}`);
-  if (subject) extraction.warnings.push(`Read by n8n from the mail "${subject}"${p.sender ? ` (${p.sender})` : ''}.`);
+  if (subject) extraction.warnings.push(`Read ${p.extraction ? 'by the system' : 'by n8n'} from the mail "${subject}"${p.sender ? ` (${p.sender})` : ''}.`);
 
   const intake = await prisma.poIntake.create({
     data: { source: 'N8N_MAIL', gmailMessageId: ref, mailSubject: subject, model, extracted: extraction as unknown as Prisma.InputJsonValue, createdById: N8N_USER.id, createdByName: N8N_USER.name },
@@ -699,8 +701,65 @@ export async function requestMailRead(threadId: string, picks: { name: string; k
   // AI spend guard: n8n would call Gemini – refused while AI is paused (budget).
   const g = await import('@/lib/ai/guard');
   if (await g.aiPausedNow()) throw new UserError(g.AI_PAUSED_MESSAGE);
-  await callN8n('ceebuild-read-po-mail', { ...geminiRequestSpec(), mails: [{ threadId: id, subject: t.subject, sender: t.sender, date: t.date, mailText: t.text.slice(0, 6000), files, ...(part ? { focus: part.focus } : {}) }], requestedBy: user.name });
+  // 19-12-2026 (Puja): read inside the dashboard, not n8n. Not awaited - the UI polls intakeForThread.
+  void readPoMailInSystem({ threadId: id, subject: t.subject, sender: t.sender, date: t.date, mailText: t.text.slice(0, 6000), files, ...(part ? { focus: part.focus } : {}) }).catch((e) =>
+    console.error(`[po mail read] ${user.name}`, e),
+  );
   return { intakeId: null as number | null, status: 'QUEUED', since };
+}
+
+/**
+ * Read one PO mail inside the dashboard (replaces the n8n "Read PO mails" workflow + Gemini proxy, 19-12-2026):
+ * the mail's files from Drive -> Gemini (own key) or Claude -> the intake that waits on /orders/new.
+ */
+export async function readPoMailInSystem(m: N8nMail) {
+  const { driveDownload } = await import('@/lib/mailbox');
+  const { CLAUDE_MAX_FILE_BYTES, claudeConfigured } = await import('@/lib/ai/claudeRead');
+  const got: { name: string; kind: DocKind; mimeType: string; data: Buffer }[] = [];
+  const errors: { name: string; error: string }[] = [];
+  for (const f of m.files) {
+    if (!f.driveId) continue;
+    try {
+      const d = await driveDownload(f.driveId);
+      got.push({ name: f.name, kind: f.kind as DocKind, mimeType: geminiMimeOf(f.name) || d.mimeType, data: d.data });
+    } catch (e) {
+      errors.push({ name: f.name, error: `download failed: ${(e as Error).message}`.slice(0, 300) });
+    }
+  }
+  const base = { threadId: m.threadId, subject: m.subject, sender: m.sender, files: [...got.map((g) => ({ name: g.name, kind: g.kind, mimeType: g.mimeType, base64: g.data.toString('base64') })), ...errors] };
+  // PO pages first, drawings while they fit the reading limit.
+  const limit = claudeConfigured() ? CLAUDE_MAX_FILE_BYTES : GEMINI_MAX_INLINE_BYTES;
+  const readable = got.filter((g) => (g.kind === 'PO' || g.kind === 'DRAWING') && geminiMimeOf(g.name));
+  const send: typeof readable = [];
+  let bytes = 0;
+  for (const g of [...readable.filter((x) => x.kind === 'PO'), ...readable.filter((x) => x.kind === 'DRAWING')]) {
+    if (bytes + g.data.length > limit && send.length) continue;
+    send.push(g);
+    bytes += g.data.length;
+  }
+  if (!send.some((g) => g.kind === 'PO')) return ingestN8nIntake({ ...base, gemini: null, note: `No PO copy (PDF / image) could be taken from the mail.${errors.length ? ' ' + errors.map((e) => `${e.name}: ${e.error}`).join('; ') : ''}` });
+  try {
+    const { extraction, model } = await extractPoMail(send.map((g) => ({ name: g.name, mimeType: geminiMimeOf(g.name)!, data: g.data })), m.mailText, m.focus ?? null);
+    return ingestN8nIntake({ ...base, model, extraction });
+  } catch (e) {
+    return ingestN8nIntake({ ...base, gemini: null, note: `Reading failed: ${(e as Error).message}` });
+  }
+}
+
+/** Scheduler job "po-mail-read": safe PO mails -> orders, PO checks, then up to 5 new PO mails read in the dashboard. */
+export async function runPoMailRead(days = 21, wanted = 5) {
+  const autoOrders = await autoCreateOrders(5).catch((e: Error) => ({ error: e.message }));
+  try {
+    await (await import('@/modules/orders/server/statusWatch')).scanStatusWatch();
+  } catch (e) {
+    console.error('[po-mail-read] PO checks', e);
+  }
+  const g = await import('@/lib/ai/guard');
+  if (await g.aiPausedNow()) return { aiPaused: true, autoOrders };
+  const { mails } = await n8nPoMails(days, wanted);
+  const read: unknown[] = [];
+  for (const m of mails) read.push(await readPoMailInSystem(m).catch((e: Error) => ({ threadId: m.threadId, error: e.message })));
+  return { mails: mails.length, read, autoOrders };
 }
 
 /** Latest intake n8n made for a thread since `since` (the UI polls this after requestMailRead). */
