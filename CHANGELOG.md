@@ -13,6 +13,9 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Screens: Order › Indents › Generate indent (Step 2 – Plan). No migration.
 - Test: `npm test` (cuttingCommon); AKS order: ISMC 125x65 3200 → 2 per 6410, ISMC 100x50 2200 → 3 per 6610, Flat 40x3 300 → 21 per 6360.
 
+### 19-12-2026 – Lanarsy L50x50x6 double booking removed (once-fix, by "Satya Nayak WhatsApp 18-12-2026")
+- The old-stock cutting of 01-12-2026 (2296 x 36, 1940 x 36, 1737 x 69 – cut from old 6000 mm bars, no indent) was entered a second time from Satya's "Old offcut cutting sheet" (08-12). Satya's count 18-12 = the first booking. Later WO-2 cutting rows of 1940 / 1737 (02-12 to 17-12) are removed only when they add up exactly to 36 / 69; else listed, nothing changed. Card entries and scrap rows of removed rows go too; all copied to edit_logs.
+
 ### Drawing "to confirm" follow-ups also automatic (19-12-2026, Puja "krdo", rule 265)
 - AUTO_KINDS now NOT_AVAILABLE + TO_CONFIRM. once_20261219_followup_to_confirm holds the LCC rows (client mails go through Arpan) and runs the follow-ups.
 

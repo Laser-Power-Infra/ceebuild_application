@@ -114,3 +114,50 @@ export async function lanarsyCutCount(by: AuthUser = SATYA_1812): Promise<string
   }
   return out;
 }
+
+/**
+ * Lanarsy L50x50x6 double booking (Puja 19-12-2026 "tum code m fix kro"): the old-stock cutting of 01-12-2026 (Satya's
+ * "Required Part Drawings" 02-12 = Puja's sheet to Minmoy 04-12: 2296 x 36, 1940 x 36, 1737 x 69 – cut from old 6000 mm
+ * stock bars, so no indent) was entered again from Satya's "Old offcut cutting sheet" (mail 08-12). Satya's physical count
+ * of 18-12 is 36 / 36 / 69 = the first booking only. The later cutting rows of the same pieces (dated after 01-12 and
+ * before Souren's new cutting of 18-12) are removed only when they add up exactly to the double; otherwise nothing is
+ * changed and the rows are listed for Puja. Removed rows (production_entries, their card entries and scrap rows) are
+ * copied into edit_logs.
+ */
+export const LANARSY_DOUBLE: { lengthMm: number; marks: string[]; double: number }[] = [
+  { lengthMm: 1940, marks: ['EPC-PD-2023-HT-029/909'], double: 36 },
+  { lengthMm: 1737, marks: ['EPC-PD-2023-HT-025/910', 'EPC-PD-2023-HT-029/910'], double: 69 },
+];
+
+export async function lanarsyDoubleBooking(by: AuthUser = SATYA_1812): Promise<string[]> {
+  const out: string[] = [];
+  const from = new Date('2026-12-02T00:00:00Z');
+  const to = new Date('2026-12-18T00:00:00Z'); // before 18-12 (Souren's new cutting from 5240 bars)
+  for (const d of LANARSY_DOUBLE) {
+    const rows = await prisma.productionEntry.findMany({
+      where: { orderId: 2, operation: { in: ['CROPPING', 'SHEARING'] }, entryDate: { gte: from, lt: to }, OR: [{ lengthMm: d.lengthMm }, { markNo: { in: d.marks } }] },
+      orderBy: { id: 'asc' },
+    });
+    const sum = rows.reduce((s, r) => s + r.pieces, 0);
+    const list = rows.map((r) => `#${r.id} ${r.entryDate.toISOString().slice(0, 10)} ${r.markNo} ${r.pieces} pcs`).join(', ') || 'none';
+    if (sum !== d.double) {
+      out.push(`${d.lengthMm} mm: later cutting rows add up to ${sum}, the double is ${d.double} – nothing changed (${list})`);
+      continue;
+    }
+    await prisma.$transaction(async (tx) => {
+      for (const r of rows) {
+        const cards = await tx.cardEntry.findMany({ where: { productionEntriesId: r.id } });
+        const scrap = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM scrap_entries WHERE production_entry_id = ${r.id} AND deleted_at IS NULL`.catch(() => [] as { id: number }[]);
+        if (scrap.length) await tx.$executeRaw`UPDATE scrap_entries SET deleted_at = now() WHERE production_entry_id = ${r.id} AND deleted_at IS NULL`;
+        for (const c of cards) {
+          await tx.cardEntry.delete({ where: { id: c.id } });
+          await tx.editLog.create({ data: { tableName: 'production_entry', recordId: c.id, fieldName: 'DELETED (double booking, Satya count 18-12-2026)', oldValue: JSON.stringify(c).slice(0, 4000), newValue: null, ...auditUser(by) } });
+        }
+        await tx.productionEntry.delete({ where: { id: r.id } });
+        await tx.editLog.create({ data: { tableName: 'production_entries', recordId: r.id, fieldName: 'DELETED (double booking, Satya count 18-12-2026)', oldValue: JSON.stringify(r).slice(0, 4000), newValue: `same pieces as the old-stock cutting of 01-12-2026; ${cards.length} card entr(ies), ${scrap.length} scrap row(s) removed`, ...auditUser(by) } });
+      }
+    });
+    out.push(`${d.lengthMm} mm: ${rows.length} double row(s) removed, ${sum} pcs (${list})`);
+  }
+  return out;
+}
