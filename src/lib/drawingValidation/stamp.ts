@@ -22,7 +22,7 @@ export function gaPrintOptions(needsClientApproval: boolean | null | undefined):
   return { submittedForApproval: yes, clientApprovalBox: yes };
 }
 
-export type FactoryStampKind = 'FOR_VALIDATION' | 'APPROVED' | 'VALIDATED_AWAITING_CLIENT' | 'SUPERSEDED';
+export type FactoryStampKind = 'FOR_VALIDATION' | 'APPROVED' | 'VALIDATED_AWAITING_CLIENT' | 'VALIDATED_HOLES_MISSING' | 'SUPERSEDED';
 export interface FactoryStamp {
   kind: FactoryStampKind;
   /** First line big, the rest small. */
@@ -49,12 +49,15 @@ export function istDateTime(d: Date | string): string {
  * the client has not approved it) is never stamped "approved for production": after Satya it shows
  * "validated by factory – awaiting client approval".
  */
-export function factoryStamp(i: { kind: 'PART' | 'GA'; needsClientApproval: boolean | null; clientApproved: boolean; validation: ValidationInfo | null }): FactoryStamp {
+export function factoryStamp(i: { kind: 'PART' | 'GA'; needsClientApproval: boolean | null; clientApproved: boolean; validation: ValidationInfo | null; holesMissing?: boolean }): FactoryStamp {
   const v = i.validation;
   if (v && v.status === 'VALIDATED' && v.by && v.at) {
     const who = `validated by ${v.by}, ${istDateTime(v.at)}`;
     const remarks = v.remarks?.trim() ? [`Remarks: ${v.remarks.trim().slice(0, 160)}`] : [];
     if (i.kind === 'GA' && i.needsClientApproval !== false && !i.clientApproved) return { kind: 'VALIDATED_AWAITING_CLIENT', lines: ['VALIDATED BY FACTORY', `${who} – awaiting client approval, not for production`, ...remarks] };
+    // Puja 19-12-2026 (Lanarsy PO 112): a part drawing whose holes were never captured is never "approved for
+    // production" – the validation covers section / length only; punching waits for the holes.
+    if (i.kind === 'PART' && i.holesMissing) return { kind: 'VALIDATED_HOLES_MISSING', lines: ['HOLES NOT ON DRAWING – HOLD PUNCHING', `${who} (section / length only) – cutting allowed, punching / drilling only after the holes are added`, ...remarks] };
     return { kind: 'APPROVED', lines: ['APPROVED FOR PRODUCTION', who, ...remarks] };
   }
   if (v?.status === 'SUPERSEDED') return { kind: 'SUPERSEDED', lines: ['SUPERSEDED', 'Not for production – a newer revision of this drawing is issued'] };
@@ -72,7 +75,7 @@ export async function applyFactoryStamps(pdf: Uint8Array, stampFor: (pageIndex: 
     const st = stampFor(idx);
     if (!st) return;
     const { width, height } = page.getSize();
-    const color = st.kind === 'APPROVED' ? rgb(0.05, 0.45, 0.15) : st.kind === 'VALIDATED_AWAITING_CLIENT' ? rgb(0.75, 0.45, 0.0) : rgb(0.75, 0.1, 0.1);
+    const color = st.kind === 'APPROVED' ? rgb(0.05, 0.45, 0.15) : st.kind === 'VALIDATED_AWAITING_CLIENT' || st.kind === 'VALIDATED_HOLES_MISSING' ? rgb(0.75, 0.45, 0.0) : rgb(0.75, 0.1, 0.1);
     const boxW = Math.min(170 * MM, width * 0.5);
     const big = 14;
     const small = 7.5;

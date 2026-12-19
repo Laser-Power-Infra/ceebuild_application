@@ -14,6 +14,7 @@ import { drawingKey, norm, type MappingRow } from '@/lib/drawingmap/mapping';
 import { approvalRefText, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 import { TO_CONFIRM_KIND, toConfirmForMark, type ToConfirmFile } from '@/lib/drawingmap/toConfirm';
 import { capturedNote, fileFeaturesToAdd, sheetFeaturesByMark } from '@/lib/drawingmap/holesCapture';
+import { SAME_PART_KINDS, samePartFeatures, type SamePartRow } from '@/lib/drawingmap/samePart';
 import type { FabFeature } from '@/lib/fabdrawing/geometry';
 import { isCombinedFor, referenceLabel, sheetFileFacts } from '@/lib/drawingmap/sheetKind';
 import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type DrawingRef, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
@@ -327,6 +328,8 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
     const m = norm(r.markNo);
     if (m && !rowsByMark.has(m)) rowsByMark.set(m, r);
   }
+  const samePartRowOf = (r: MappingRow): SamePartRow => ({ drawingId: r.approved?.drawingId ?? null, drawingNo: r.approved?.drawingNo ?? null, dmark: norm(r.approved?.mark ?? r.markNo), sectionKey: r.sectionKey ?? null, lengthMm: r.lengthMm ?? null });
+  const samePartRows = mapping.rows.filter((r) => !!r.approved?.drawingId).map(samePartRowOf);
   const allMarks = new Set<string>([...rowsByMark.keys(), ...[...current.keys()].map((k) => k.slice(k.indexOf('|') + 1))]);
   for (const m of allMarks) {
     const row = rowsByMark.get(m) ?? null;
@@ -343,6 +346,12 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
     // Approved-file features fill only the kinds the mark has no row of (a library / typed value is never overwritten).
     const fromFile = fileFeaturesToAdd(ownFeats, fileFeats.get(m) ?? fileFeats.get(dmark) ?? []);
     if (fromFile.length) ownFeats = [...ownFeats, ...fromFile.map(fileFeatureRow)];
+    // Puja 19-12-2026 (Lanarsy): no hole / slot / bend of its own = the same part (mark + section + cut length) read on
+    // another approved drawing of this order – REFERENCE, to confirm, source in the note (src/lib/drawingmap/samePart.ts).
+    if (row && !ownFeats.some((f) => SAME_PART_KINDS.has(f.kind) && (f.source === 'DRAWING' || f.source === 'REFERENCE'))) {
+      const sp = samePartFeatures(samePartRowOf(row), samePartRows, feats);
+      if (sp.features.length) ownFeats = [...ownFeats, ...sp.features];
+    }
     // Read from a drawing: the approved sheet (DRAWING) or an earlier / part drawing (REFERENCE, always to confirm).
     const drawn = ownFeats.filter((f) => f.source === 'DRAWING' || f.source === 'REFERENCE');
     const val = lastVals.find((v) => norm(v.markNo) === m && cur && v.drawingRef === cur.ref && v.data);
@@ -1190,7 +1199,7 @@ export async function generatedPartPagePdf(fileId: number, pageNo: number | null
   const bytes = await renderGeneratedDrawingPdf(model);
   const vs = (await validationsFor(f.orderId, [ref])).filter((x) => x.unitKind === 'PART');
   const v = vs.find((x) => norm(x.markNo) === mark) ?? vs.find((x) => norm(x.markNo) === pageMark);
-  const st = factoryStamp({ kind: 'PART', needsClientApproval: null, clientApproved: true, validation: f.status !== 'CURRENT' ? { status: 'SUPERSEDED', by: null, at: null, remarks: null } : vInfo(v) });
+  const st = factoryStamp({ kind: 'PART', needsClientApproval: null, clientApproved: true, validation: f.status !== 'CURRENT' ? { status: 'SUPERSEDED', by: null, at: null, remarks: null } : vInfo(v), holesMissing: model.holes == null });
   return applyFactoryStamps(bytes, () => st);
 }
 

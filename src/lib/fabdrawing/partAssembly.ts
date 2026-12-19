@@ -125,7 +125,7 @@ function partOps(l: DraftBomLine): { ops: string[]; toConfirm: string[] } {
   if (/Post/i.test(l.member)) {
     ops.push('Drill / punch 18 dia earthing hole (approved drawing)');
     toConfirm.push('Hole dia and pitch for the mesh clamp strips (M1 / M2) – match the strips');
-  } else if (/Belting/i.test(l.member)) ops.push('Weld to posts, 6 mm continuous fillet (IS 813)');
+  } else if (/Belting/i.test(l.member)) toConfirm.push('Welding to posts – only if the approved drawing shows it (rule 221: never from the description)');
   else if (/clamp/i.test(l.member)) toConfirm.push('Bolt holes to match posts – dia and pitch');
   else if (/Gate/i.test(l.member)) ops.push('Weld into the gate frame, 6 mm continuous fillet (IS 813)');
   if (l.lengthMm === null && l.category !== 'BOUGHT_OUT') toConfirm.push('Cut length missing');
