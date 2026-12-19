@@ -322,7 +322,7 @@ export const JOBS = {
   // part_validations: lines the indent auto-approve accepts after the Generate (as the button does).
   CUT_PIECE_HOLD_1612: { label: CUT_PIECE_HOLD_LABEL, files: [] as string[], run: runCutPieceHold1612, tag: 'cut-piece-hold', input: CUT_PIECE_HOLD_INPUT_HELP, backup: ['cut_piece_stock'] },
   RECEIPT_MOVE_1612: { label: RECEIPT_MOVE_LABEL, files: [] as string[], run: runReceiptMove1612, tag: 'receipt-move', input: RECEIPT_MOVE_INPUT_HELP, backup: ['rm_receipts', 'rm_receipt_lots', 'rm_lot_allocations'] },
-  INDENT_REVISE_1612: { label: INDENT_REVISE_LABEL, files: [] as string[], run: runIndentRevise1612, tag: 'indent-revise', input: INDENT_REVISE_INPUT_HELP, backup: ['rm_indents', 'rm_indent_lines'] },
+  INDENT_REVISE_1612: { label: INDENT_REVISE_LABEL, files: [] as string[], run: runIndentRevise1612, tag: 'indent-revise', input: INDENT_REVISE_INPUT_HELP, backup: ['rm_indents', 'rm_indent_lines', 'rm_store_stock'] },
   INDENT_ALL_OPEN_1112: {
     label: INDENT_ALL_OPEN_LABEL,
     files: [] as string[],

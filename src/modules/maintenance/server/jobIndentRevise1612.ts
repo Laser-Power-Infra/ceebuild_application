@@ -5,7 +5,7 @@
 //  Box: indent=IND-26-2; lengths=Flat 50x6 @ 6100 x 1435 | Flat 50x6 @ 5900
 //  Refused: RM received, a PO / order ref on a line, store bars that differ from the issued plan.
 //  Undo: the indent and its lines come back from the run's copy (refused once received or ordered).
-import { asStrategy, type Strategy } from '@/lib/planning/cutting';
+import { asStrategy, type StockUse, type Strategy } from '@/lib/planning/cutting';
 import type { Client } from 'pg';
 import type { Prisma } from '@prisma/client';
 import type { AuthUser } from '@/lib/auth/server';
@@ -16,7 +16,7 @@ export const INDENT_REVISE_JOB = 'INDENT_REVISE_1612';
 export const INDENT_REVISE_LABEL =
   "Issued indent planned again on the corrected BOM, same indent no. (Puja 16-12-2026, KESCo IND-26-2): only while nothing is received and no PO is placed; named sections are nested on the supplier's available lengths, the rest by the normal planner. Dry run = old vs new lines.";
 export const INDENT_REVISE_INPUT_HELP =
-  'indent=IND-26-2; lengths=Flat 50x6 @ 6100 x 1435 | Flat 50x6 @ 5900 (section @ bar length mm x bars available; no "x" = not limited); plan=COMMON (optional: Mixed / Common lengths / 6 m only – default the indent\'s own plan)';
+  'indent=IND-26-2; lengths=Flat 50x6 @ 6100 x 1435 | Flat 50x6 @ 5900 (section @ bar length mm x bars available; no "x" = not limited); plan=COMMON (optional: Mixed / Common lengths / 6 m only – default the indent\'s own plan); stock=take (optional: store bars the new plan uses are reserved, when the issued indent took none)';
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 type LineRow = { sectionKey: string; sectionLabel: string | null; barLengthMm: number; bars: number; bufferBars: number; wtKg: unknown };
@@ -88,7 +88,11 @@ export async function runIndentRevise1612(ctx: JobCtx): Promise<JobReport> {
           .map((s) => `${/store#\d+/.exec(String(s.note ?? ''))?.[0] ?? 'store'} ${s.lengthMm} mm × ${s.barsUsed}`)
           .sort()
           .join(', ') || 'none';
-      if (stockOf(ind.plan) !== stockOf(plan)) problems.push(`Store bars differ from the issued plan (issued: ${stockOf(ind.plan)}; now: ${stockOf(plan)})`);
+      // stock=take (Puja 19-12-2026, store Angle 6 m bars for NC26Y-00016): store bars the new plan takes are allowed when
+      // the issued plan took none; they are reserved to the indent on apply (copy in the run's backup, Undo puts them back).
+      const takeStock = String(ctx.input?.stock ?? '').trim().toLowerCase() === 'take';
+      const newStock = (plan as { stock?: StockUse[] }).stock ?? [];
+      if (stockOf(ind.plan) !== stockOf(plan) && !(takeStock && stockOf(ind.plan) === 'none')) problems.push(`Store bars differ from the issued plan (issued: ${stockOf(ind.plan)}; now: ${stockOf(plan)})${stockOf(ind.plan) === 'none' ? ' – add stock=take to use them' : ''}`);
 
       // Every piece still to buy must be cut from a bar of the new plan.
       const cut = new Map<string, number>();
@@ -157,6 +161,10 @@ export async function runIndentRevise1612(ctx: JobCtx): Promise<JobReport> {
           data: { strategy, plan: t.plan as Prisma.InputJsonValue, settings: t.settings as Prisma.InputJsonValue, ...(t.comparison ? { comparison: t.comparison as Prisma.InputJsonValue } : {}), bomUploadId: t.bomUploadId, totalBars: t.totalBars, totalWtKg: t.totalWtKg },
         });
         await tx.rmIndent.delete({ where: { id: tmp.id } });
+        if (takeStock && stockOf(ind.plan) === 'none' && newStock.some((u) => u.barsUsed > 0)) {
+          const { reserveStockForIndent } = await import('@/modules/rm/server/storeStock');
+          await reserveStockForIndent(tx, newStock, indentNo, au);
+        }
         await audit(tx, au, 'rm_indents', ind.id, 'REVISED', { bomUploadId: ind.bomUploadId, bars: ind.totalBars, wtKg: Number(ind.totalWtKg), lines: lines.filter((l) => l['Bars now']).map((l) => `${l.Section} ${l['Bar length mm']} × ${l['Bars now']}`) }, { bomUploadId: t.bomUploadId, bars: t.totalBars, wtKg: Number(t.totalWtKg), lines: lines.filter((l) => l['Bars new']).map((l) => `${l.Section} ${l['Bar length mm']} × ${l['Bars new']}`) });
         result = `${indentNo} updated (still ISSUED, plan ${strategy}); routing kept: ${carried.join('; ') || 'none'}`;
         revisedOrderId = ind.orderId;
@@ -204,5 +212,11 @@ export async function undoIndentRevise(c: Client, runUser: string, bk: (t: strin
   const h = rel.length
     ? (await c.query(`UPDATE rm_indent_lines x SET ordered_to_kind = b.ordered_to_kind, ordered_to_name = b.ordered_to_name, order_note = b.order_note, ordered_by_name = b.ordered_by_name, ordered_at = b.ordered_at FROM ${bl} b WHERE x.id = b.id AND b.ordered_to_kind = 'HELD' AND x.order_ref IS NULL AND x.indent_id = ANY($1::int[])`, [rel])).rowCount
     : 0;
-  return `${ids.length} indent(s) back with ${n} line(s) as issued; ${h} released line(s) held again`;
+  const bs = bk('rm_store_stock');
+  let st = 0;
+  if (bs) {
+    const nos = (await c.query<{ indent_no: string }>('SELECT indent_no FROM rm_indents WHERE id = ANY($1::int[])', [ids])).rows.map((x) => x.indent_no);
+    st = (await c.query(`UPDATE rm_store_stock x SET qty = b.qty, active = b.active, reserved_indent_no = b.reserved_indent_no FROM ${bs} b WHERE x.id = b.id AND x.reserved_indent_no = ANY($1::text[]) AND b.reserved_indent_no IS DISTINCT FROM x.reserved_indent_no`, [nos])).rowCount ?? 0;
+  }
+  return `${ids.length} indent(s) back with ${n} line(s) as issued; ${h} released line(s) held again; ${st} store row(s) back`;
 }
