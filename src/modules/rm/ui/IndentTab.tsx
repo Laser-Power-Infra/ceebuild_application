@@ -5,6 +5,7 @@ import { SupplyHoldNote } from '@/modules/assembly/ui/SupplyHoldNote';
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, CheckCircle2, Download, Play, Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
+import { strategyLabel, type Strategy } from '@/lib/planning/cutting';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { boughtOutOnBomAction, cancelIndentAction, deleteIndentAction, exportIndentExcelAction, exportIndentSupplierCopyAction, generateIndentAction, issueIndentAction, listOrderIndentsAction, stockFirstPreviewAction } from '@/app/actions/rm';
@@ -66,7 +67,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
   const [selected, setSelected] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [generating, setGenerating] = useState(false);
-  const [strategy, setStrategy] = useState<'MIXED' | 'STANDARD'>('MIXED');
+  const [strategy, setStrategy] = useState<Strategy>('MIXED');
   const [remarks, setRemarks] = useState('');
   const [cancelling, setCancelling] = useState<IndentDetail | null>(null);
   const [reason, setReason] = useState('');
@@ -184,7 +185,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
                   {i.indentNo}
                 </button>,
                 i.kind === 'PRIMARY' ? 'Primary' : 'Supplementary',
-                i.strategy === 'MIXED' ? 'Mixed' : '6 m only',
+                strategyLabel(i.strategy),
                 <span key="s" className="inline-flex flex-wrap gap-1">
                   <Badge tone={STATUS_TONE[i.status]}>{statusWord(i.status)}</Badge>
                   {i.plannedOnDraftBom && i.status === 'DRAFT' && <Badge tone="red">BOM not validated – not issuable</Badge>}
@@ -223,7 +224,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             <h3 className="text-base font-semibold text-slate-900">{ind.indentNo}</h3>
             <Badge tone={STATUS_TONE[ind.status]}>{statusWord(ind.status)}</Badge>
             <Badge tone="blue">{ind.kind === 'PRIMARY' ? 'Primary' : 'Supplementary'}</Badge>
-            <span className="text-xs text-slate-500">{ind.strategy === 'MIXED' ? 'Mixed (custom + 6 m)' : '6 m only'}</span>
+            <span className="text-xs text-slate-500">{strategyLabel(ind.strategy)}</span>
             {ind.remarks && <span className="text-xs text-slate-500">· {ind.remarks}</span>}
             <div className="flex-1" />
             <Button variant="outline" onClick={() => downloadCsv(ind)} title="Internal: not for suppliers">
@@ -342,7 +343,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             <Kpi label="Indent weight (MT)" value={fmtNum(ind.totalWtKg / 1000, 3)} />
             {ind.comparison && (
               <>
-                <Kpi label="Yield" value={`${fmtNum((ind.strategy === 'MIXED' ? ind.comparison.mixed : ind.comparison.standard).totals.yieldPct, 1)}%`} tone="green" />
+                <Kpi label="Yield" value={`${fmtNum((ind.strategy !== 'STANDARD' ? ind.comparison.mixed : ind.comparison.standard).totals.yieldPct, 1)}%`} tone="green" />
                 <Kpi label="Mixed saves vs 6 m (MT)" value={fmtNum(ind.comparison.savingKg / 1000, 3)} tone={ind.comparison.savingKg > 0 ? 'green' : undefined} />
               </>
             )}
@@ -399,6 +400,12 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
                 <input type="radio" name="strategy" checked={strategy === 'MIXED'} onChange={() => setStrategy('MIXED')} className="mt-1" />
                 <span>
                   <strong>Mixed</strong> – custom exact-multiple lengths for high-volume marks, rest on 6 m bars
+                </span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input type="radio" name="strategy" checked={strategy === 'COMMON'} onChange={() => setStrategy('COMMON')} className="mt-1" />
+                <span>
+                  <strong>Common lengths (6–7 m)</strong> – every piece length gets one common bar length (mixed / new lengths up to the max bar), least bar metres
                 </span>
               </label>
               <label className="flex items-start gap-2">
@@ -474,7 +481,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
 const APPROVALS_HREF = '/production/approval-requests';
 
 /** Step 1 of the Generate window (Puja 11-12-2026): free stock that goes to this order before the indent is planned. */
-function StockFirstStepView({ preview: p, error, strategy }: { preview: StockFirstPreview | null; error: string; strategy: 'MIXED' | 'STANDARD' }) {
+function StockFirstStepView({ preview: p, error, strategy }: { preview: StockFirstPreview | null; error: string; strategy: Strategy }) {
   const list = (rows: { mark: string; cutLengthMm: number; pcs: number; source: string }[]) => rows.map((r) => `${r.mark} ${r.cutLengthMm} mm × ${r.pcs} (${r.source})`).join(', ');
   return (
     <fieldset className="flex flex-col gap-2 text-sm">
@@ -549,7 +556,7 @@ function StockFirstStepView({ preview: p, error, strategy }: { preview: StockFir
           {p.issuedIndent && p.proposed.length > 0 && <Notice tone="amber">Indent {p.issuedIndent} is already issued – it is never changed; what stock covers now shows as excess on it for Puja / Purchase.</Notice>}
           {p.indentAfter && (
             <p className="text-xs text-slate-600">
-              Then to buy ({strategy === 'MIXED' ? 'Mixed' : '6 m only'}
+              Then to buy ({strategyLabel(strategy)}
               {p.receivedBars.some((r) => (r.barsUsed ?? 0) > 0) ? ', after the received bars given to this order' : ''}
               {p.balance?.some((r) => r.alreadyCutPcs > 0) ? ', after the pieces already cut' : ''}): {fmtNum(p.indentAfter.bars, 0)} bars / {fmtNum(p.indentAfter.mt, 3)} MT.
             </p>

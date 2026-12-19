@@ -26,7 +26,7 @@ import {
 } from '@/lib/drawingmap/fixLine';
 import { cutsFromPatterns } from '@/lib/rm/indentCheck';
 import { LEN_TOL_PLUS_MM } from '@/lib/planning/mappingFix';
-import { planWithComparison, type BarPattern, type PlanPiece } from '@/lib/planning/cutting';
+import { asStrategy, planWithComparison, type BarPattern, type PlanPiece } from '@/lib/planning/cutting';
 import { applySupplierRule, capSectionsToMaxBar } from '@/lib/planning/indentView';
 import { allRates } from '@/modules/costing/server/master';
 import { getPlanSettings } from '@/modules/settings/server';
@@ -472,7 +472,7 @@ export async function addShortfall(indentId: number, orderId: number, pieces: Pl
       const sections = Object.fromEntries(Object.entries(input.sections).filter(([k]) => keys.has(k)));
       const ps = await getPlanSettings();
       const rule = { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm };
-      const { plan } = planWithComparison(pieces, capSectionsToMaxBar(sections, input.settings.maxCustomMm, rule), input.settings, ind.strategy === 'STANDARD' ? 'STANDARD' : 'MIXED');
+      const { plan } = planWithComparison(pieces, capSectionsToMaxBar(sections, input.settings.maxCustomMm, rule), input.settings, asStrategy(ind.strategy));
       const ruled = applySupplierRule(plan, rule, sections);
       const note = `Extra – Fix line ${pieces.map((p) => `${p.markNo} +${p.qty}`).join(', ')}`.slice(0, 500);
       await tx.rmIndentLine.createMany({

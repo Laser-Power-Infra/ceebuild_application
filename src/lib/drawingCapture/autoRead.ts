@@ -176,7 +176,7 @@ export interface RemakeDraft {
 export type RemakeDecision =
   | { action: 'SKIP'; why: string; stale: RemakeDraft[] }
   | { action: 'CANCEL_ONLY'; why: string; stale: RemakeDraft[]; by: string }
-  | { action: 'REMAKE'; why: string; stale: RemakeDraft[]; strategy: 'MIXED' | 'STANDARD'; autoRead: boolean };
+  | { action: 'REMAKE'; why: string; stale: RemakeDraft[]; strategy: 'MIXED' | 'STANDARD' | 'COMMON'; autoRead: boolean };
 
 /**
  * BOM marked ✓ Correct: the order's DRAFT primary indents planned on the draft BOM are made again from it (the existing
@@ -195,7 +195,7 @@ export function remakeOnValidation(f: { bomStatus: string | null; uploadId: numb
     action: 'REMAKE',
     why: `BOM now ✓ Correct – draft made again from it, ${nos} (planned on the draft BOM) cancelled`,
     stale,
-    strategy: stale[0].strategy === 'STANDARD' ? 'STANDARD' : 'MIXED',
+    strategy: (stale[0].strategy === 'STANDARD' ? 'STANDARD' : stale[0].strategy === 'COMMON' ? 'COMMON' : 'MIXED'),
     autoRead: stale.some((d) => d.autoRead),
   };
 }

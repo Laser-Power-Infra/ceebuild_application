@@ -73,7 +73,7 @@ function balanceOf(patterns: BarPattern[], fromStock: FromStockLine[], received:
 }
 
 /** The indent as it would be after the stock (planner run, nothing saved). planNote = why it cannot be planned. */
-async function planAfterStock(orderId: number, strategy: 'MIXED' | 'STANDARD', mine: Matched[], draftBom = false) {
+async function planAfterStock(orderId: number, strategy: 'MIXED' | 'STANDARD' | 'COMMON', mine: Matched[], draftBom = false) {
   const proposedFromStock = asProposed(mine);
   try {
     const r = await planOrderIndent(prisma as unknown as Tx, orderId, strategy, { proposedFromStock, lessStockBars: storeBarsTaken(mine), ...(draftBom ? { draftBom: true } : {}) });

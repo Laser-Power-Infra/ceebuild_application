@@ -5,6 +5,7 @@
 //  Box: indent=IND-26-2; lengths=Flat 50x6 @ 6100 x 1435 | Flat 50x6 @ 5900
 //  Refused: RM received, a PO / order ref on a line, store bars that differ from the issued plan.
 //  Undo: the indent and its lines come back from the run's copy (refused once received or ordered).
+import { asStrategy } from '@/lib/planning/cutting';
 import type { Client } from 'pg';
 import type { Prisma } from '@prisma/client';
 import type { AuthUser } from '@/lib/auth/server';
@@ -40,7 +41,7 @@ export async function runIndentRevise1612(ctx: JobCtx): Promise<JobReport> {
       const ind = await tx.rmIndent.findUniqueOrThrow({ where: { id: found.id }, include: { lines: { orderBy: { id: 'asc' } }, receipts: { select: { receiptNo: true } } } });
       const order = await tx.order.findUnique({ where: { id: ind.orderId }, select: { poNumber: true } });
 
-      const r = await planOrderIndent(tx, ind.orderId, ind.strategy === 'STANDARD' ? 'STANDARD' : 'MIXED');
+      const r = await planOrderIndent(tx, ind.orderId, asStrategy(ind.strategy));
       let plan = r.plan;
       const problems: string[] = [];
       for (const [label, lengths] of wanted) {

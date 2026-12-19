@@ -217,7 +217,7 @@ async function reviseIndents(orderId: number, oldUploadId: number, newUploadId: 
   const delta = revisionDelta(await planPieces(issued.bomUploadId ?? oldUploadId), await planPieces(newUploadId));
   if (!delta.length) return `Issued indent ${issued.indentNo} unchanged – it covers ${label} (less qty stays as stock).`;
   const { lockOrder, loadPlanningInput } = await import('@/modules/rm/server/common');
-  const { planWithComparison } = await import('@/lib/planning/cutting');
+  const { planWithComparison, asStrategy } = await import('@/lib/planning/cutting');
   const { applySupplierRule, capSectionsToMaxBar } = await import('@/lib/planning/indentView');
   const { getPlanSettings } = await import('@/modules/settings/server');
   const ps = await getPlanSettings();
@@ -228,7 +228,7 @@ async function reviseIndents(orderId: number, oldUploadId: number, newUploadId: 
         await lockOrder(tx, orderId);
         const input = await loadPlanningInput(tx, orderId);
         const sections = Object.fromEntries(Object.entries(input.sections).filter(([k]) => delta.some((p) => p.sectionKey === k)));
-        const result = planWithComparison(delta, capSectionsToMaxBar(sections, input.settings.maxCustomMm, rule), input.settings, issued.strategy === 'STANDARD' ? 'STANDARD' : 'MIXED', []);
+        const result = planWithComparison(delta, capSectionsToMaxBar(sections, input.settings.maxCustomMm, rule), input.settings, asStrategy(issued.strategy), []);
         const ruled = applySupplierRule(result.plan, rule, sections);
         return ind.saveIndent(
           tx,

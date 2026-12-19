@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-19 – RM indent: "Common lengths (6–7 m)" plan (rule 272, Puja 19-12-2026)
+- What: new plan choice on Generate indent. Each piece length of a section gets one common custom bar length (least bar metres, 6–7 m preferred, shorter only if it saves > 1 %, at least 2 bars, only when better than 6 m bars); 6 m pieces and small lots stay on 6 m bars. Stored as strategy COMMON; labels "Common lengths (6–7 m)" on the indent list, export and screens; re-plans keep COMMON. Planning settings max custom length set to 7000 mm.
+- Screens: Order › Indents › Generate indent (Step 2 – Plan). No migration.
+- Test: `npm test` (cuttingCommon); AKS order: ISMC 125x65 3200 → 2 per 6410, ISMC 100x50 2200 → 3 per 6610, Flat 40x3 300 → 21 per 6360.
+
 ### Drawing "to confirm" follow-ups also automatic (19-12-2026, Puja "krdo", rule 265)
 - AUTO_KINDS now NOT_AVAILABLE + TO_CONFIRM. once_20261219_followup_to_confirm holds the LCC rows (client mails go through Arpan) and runs the follow-ups.
 

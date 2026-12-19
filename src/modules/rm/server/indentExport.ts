@@ -1,7 +1,7 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
-import type { BarPattern, IndentLine, SectionInfo, StockUse } from '@/lib/planning/cutting';
+import { strategyLabel, type BarPattern, type IndentLine, type SectionInfo, type StockUse } from '@/lib/planning/cutting';
 import { buildIndentWorkbook, defaultIndentNotes, internalIndentLine, writeIndentXlsx } from '@/lib/planning/indentExcel';
 import { withoutPartyPo } from '@/lib/rm/indentRegister';
 import type { IndentSettingsSnapshot } from '../columns';
@@ -70,7 +70,7 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
   const status =
     ind.status === 'CANCELLED' ? 'CANCELLED – superseded, do not order' : ind.status === 'ISSUED' ? `Issued ${ind.issuedAt ? ddmmyyyy(ind.issuedAt) : ''}`.trim() : 'DRAFT – not issued';
   const revisionLine = [
-    `${ind.indentNo} (${ind.kind === 'SUPPLEMENTARY' ? 'Supplementary' : 'Primary'}, ${ind.strategy === 'STANDARD' ? '6 m only' : 'Mixed custom + 6 m'})`,
+    `${ind.indentNo} (${ind.kind === 'SUPPLEMENTARY' ? 'Supplementary' : 'Primary'}, ${strategyLabel(ind.strategy)})`,
     `Indent date: ${ddmmyyyy(ind.createdAt)}`,
     status,
     ind.remarks ? `Reason: ${ind.remarks}` : null,

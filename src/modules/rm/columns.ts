@@ -60,7 +60,7 @@ export interface IndentDetail {
   orderId: number;
   indentNo: string;
   kind: 'PRIMARY' | 'SUPPLEMENTARY';
-  strategy: 'MIXED' | 'STANDARD';
+  strategy: 'MIXED' | 'STANDARD' | 'COMMON';
   status: IndentStatus;
   settings: IndentSettingsSnapshot;
   comparison: PlanComparison | null;

@@ -7,7 +7,7 @@ import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { fetchFacet, fetchPage, plain, type FieldSql, type TableSpec } from '@/lib/serverTable';
-import { planWithComparison, type BarPattern, type IndentPlan, type PlanComparison, type StockLot, type StockUse, type Strategy } from '@/lib/planning/cutting';
+import { asStrategy, planWithComparison, type BarPattern, type IndentPlan, type PlanComparison, type StockLot, type StockUse, type Strategy } from '@/lib/planning/cutting';
 import type { TablePage, TableQuery } from '@/components/data-table/types';
 import type { IndentDetail, IndentLineView, IndentRow, IndentSettingsSnapshot, IndentsMeta } from '../columns';
 import { getPlanSettings } from '@/modules/settings/server';
@@ -296,7 +296,8 @@ export async function netOrderPieces(
   return { input, fromStock: fromStockLines, received, alreadyCut };
 }
 
-export const strategyOf = (strategyIn: unknown): Strategy => (strategyIn === 'STANDARD' ? 'STANDARD' : strategyIn === 'MIXED' ? 'MIXED' : (() => { throw new UserError('Choose Mixed or 6 m only.'); })());
+export const strategyOf = (strategyIn: unknown): Strategy =>
+  strategyIn === 'STANDARD' || strategyIn === 'MIXED' || strategyIn === 'COMMON' ? strategyIn : (() => { throw new UserError('Choose Mixed, Common lengths or 6 m only.'); })();
 
 /** PENDING stock allocations of an order (stock first: Generate waits for Puja's decision). */
 export async function pendingStockOf(db: Tx | typeof prisma, orderId: number): Promise<PendingAlloc[]> {
@@ -663,7 +664,7 @@ function orderIndentDetails(
       orderId: r.orderId,
       indentNo: r.indentNo,
       kind: r.kind === 'SUPPLEMENTARY' ? 'SUPPLEMENTARY' : 'PRIMARY',
-      strategy: r.strategy === 'STANDARD' ? 'STANDARD' : 'MIXED',
+      strategy: asStrategy(r.strategy),
       status: (['DRAFT', 'ISSUED', 'CANCELLED'].includes(r.status) ? r.status : 'DRAFT') as IndentDetail['status'],
       settings: r.settings as unknown as IndentSettingsSnapshot,
       comparison: (r.comparison ?? null) as unknown as PlanComparison | null,
@@ -790,7 +791,7 @@ const SPEC: TableSpec = {
     poNumber: txt(sql`o.po_number`),
     client: txt(CLIENT_LABEL_SQL),
     kind: txt(sql`(CASE r.kind WHEN 'SUPPLEMENTARY' THEN 'Supplementary' ELSE 'Primary' END)`),
-    strategy: txt(sql`(CASE r.strategy WHEN 'STANDARD' THEN '6 m only' ELSE 'Mixed' END)`),
+    strategy: txt(sql`(CASE r.strategy WHEN 'STANDARD' THEN '6 m only' WHEN 'COMMON' THEN 'Common lengths' ELSE 'Mixed' END)`),
     status: txt(sql`initcap(r.status)`),
     // Fix 17: a legacy indent without a known bar count shows "–" (never pieces read as bars).
     totalBars: { text: sql`(CASE WHEN r.status = 'LEGACY' AND r.total_bars = 0 THEN '–' ELSE r.total_bars::text END)`, raw: sql`r.total_bars`, kind: 'number', searchable: false },

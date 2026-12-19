@@ -18,7 +18,50 @@
 //    what still cannot be cut is the shortfall -> supplementary indent (6 m FFD). Offcuts >= minOffcut
 //    are listed for reuse.
 
-export type Strategy = 'MIXED' | 'STANDARD';
+/**
+ * MIXED = custom exact-multiple lengths for high-volume marks, rest on 6 m bars; STANDARD = 6 m only;
+ * COMMON (Puja 19-12-2026 "max bars of common lengths, 6–7 m, mix and make new lengths") = every piece
+ * length of a section gets ONE common custom bar length (pieces per bar chosen for the least bar metres,
+ * bar between stdBar − (maxCustom − stdBar) and maxCustom, at least 2 bars) when that beats 6 m bars.
+ */
+export type Strategy = 'MIXED' | 'STANDARD' | 'COMMON';
+/** Any stored strategy text -> a Strategy (unknown = MIXED). */
+export const asStrategy = (s: unknown): Strategy => (s === 'STANDARD' ? 'STANDARD' : s === 'COMMON' ? 'COMMON' : 'MIXED');
+/** Label for screens / exports. */
+export const strategyLabel = (s: unknown) => (s === 'STANDARD' ? '6 m only' : s === 'COMMON' ? 'Common lengths (6–7 m)' : 'Mixed (custom + 6 m)');
+
+/**
+ * COMMON rule for one piece length: pieces per bar k and ordered bar length with the least bar metres
+ * (ties: the longer bar), or null when 6 m bars are as good or the bar would be outside the band.
+ */
+/** Steel a 6–7 m common bar may cost over a shorter common bar and still be chosen (%). */
+export const COMMON_PREFER_67_PCT = 1;
+
+export function commonLengthChoice(lengthMm: number, qty: number, s: { stdBarMm: number; maxBarMm: number; allowMm: number; kerfMm: number; plusMm: number }): { k: number; barLengthMm: number; bars: number } | null {
+  const { stdBarMm, maxBarMm, allowMm, kerfMm, plusMm } = s;
+  if (!(qty > 0) || !(lengthMm > 0)) return null;
+  const minBar = Math.max(0, stdBarMm - Math.max(0, maxBarMm - stdBarMm));
+  const k6 = piecesPerBar(stdBarMm - allowMm + plusMm, lengthMm, kerfMm);
+  const stdMetres = k6 > 0 ? Math.ceil(qty / k6) * stdBarMm : Infinity;
+  const kMax = Math.min(qty, piecesPerBar(maxBarMm - allowMm + plusMm, lengthMm, kerfMm));
+  type Pick = { k: number; barLengthMm: number; bars: number; metres: number };
+  let best: Pick | null = null;
+  let best67: Pick | null = null;
+  for (let k = kMax; k >= 2; k--) {
+    const need = k * lengthMm + (k - 1) * kerfMm + allowMm;
+    const len = customOrderLength(need, maxBarMm, plusMm);
+    if (len == null || len < minBar || len > maxBarMm) continue;
+    const bars = Math.ceil(qty / k);
+    if (bars < 2) continue;
+    const metres = bars * len;
+    if (!best || metres < best.metres - 1e-9) best = { k, barLengthMm: len, bars, metres };
+    if (len >= stdBarMm && (!best67 || metres < best67.metres - 1e-9)) best67 = { k, barLengthMm: len, bars, metres };
+  }
+  // Puja asked for 6–7 m bars: a bar in that band wins unless a shorter one saves more than COMMON_PREFER_67_PCT.
+  if (best && best67 && best67.metres <= best.metres * (1 + COMMON_PREFER_67_PCT / 100)) best = best67;
+  if (!best || best.metres >= stdMetres || best.barLengthMm === stdBarMm) return null;
+  return { k: best.k, barLengthMm: best.barLengthMm, bars: best.bars };
+}
 /** STOCK is used on patterns only: store offcuts / full bars already in hand (nothing to order). */
 export type LineType = 'CUSTOM' | 'STANDARD' | 'OVERLENGTH' | 'STOCK';
 
@@ -329,7 +372,8 @@ export function planIndent(
   const patterns: BarPattern[] = [];
   const sectionSummaries: SectionSummary[] = [];
   const warnings: string[] = [...stock.warnings];
-  const lengthRule = (settings.customMinMetres ?? 0) > 0;
+  const common = strategy === 'COMMON';
+  const lengthRule = common || (settings.customMinMetres ?? 0) > 0;
 
   for (const [key, list] of bySection(pieces)) {
     const info = sectionInfo(sections, key);
@@ -340,12 +384,44 @@ export function planIndent(
     let netKg = list.reduce((a, p) => a + kg(p.lengthMm, info.kgPerM) * p.qty, 0);
 
     const sortedMarks = [...list].sort((a, b) => b.lengthMm - a.lengthMm || a.markNo.localeCompare(b.markNo));
-    if (strategy === 'MIXED' && lengthRule) {
+    if (strategy !== 'STANDARD' && lengthRule) {
       // Rev 2 length rule: all marks of one length share the custom bars.
       const byLength = new Map<number, PlanPiece[]>();
       for (const p of sortedMarks) byLength.set(p.lengthMm, [...(byLength.get(p.lengthMm) ?? []), p]);
       for (const [len, marks] of byLength) {
         const qty = marks.reduce((a, p) => a + p.qty, 0);
+        if (common) {
+          // COMMON: one bar length for all pieces of this length (last bar may be part-filled).
+          const c = len > stdUsable ? null : commonLengthChoice(len, qty, { stdBarMm, maxBarMm: maxBar, allowMm: allow, kerfMm: kerf, plusMm: plus });
+          if (!c) {
+            for (const p of marks) (len > stdUsable ? overlength : pool).push(p);
+            continue;
+          }
+          const bars: OpenBar[] = [];
+          let bar: OpenBar | null = null;
+          for (const p of marks) {
+            for (let i = 0; i < p.qty; i++) {
+              if (!bar || bar.cuts.length === c.k) bars.push((bar = { barLengthMm: c.barLengthMm, usable: c.barLengthMm - allow + plus, nominal: c.barLengthMm - allow, cuts: [], used: 0 }));
+              place(bar, { markNo: p.markNo, lengthMm: len }, kerf);
+            }
+          }
+          plusBars += bars.filter((b) => b.used > (b.nominal ?? b.usable)).length;
+          const markNos = marks.map((m) => m.markNo);
+          sectionLines.push({
+            sectionKey: key,
+            sectionLabel: info.label,
+            barLengthMm: c.barLengthMm,
+            lineType: 'CUSTOM',
+            forMark: markNos.length > 3 ? `${markNos.slice(0, 3).join(', ')} +${markNos.length - 3}` : markNos.join(', '),
+            piecesPerBar: c.k,
+            bars: c.bars,
+            bufferBars: 0,
+            kgPerM: info.kgPerM,
+            wtKg: 0,
+          });
+          patterns.push(...toPatterns(bars, key, info.label, 'CUSTOM'));
+          continue;
+        }
         const k = piecesPerBar(maxBar - allow + plus, len, kerf);
         const need = k * len + (k - 1) * kerf + allow;
         const customLen = customOrderLength(need, maxBar, plus) ?? need;
@@ -388,7 +464,7 @@ export function planIndent(
         patterns.push(...toPatterns(bars, key, info.label, 'CUSTOM'));
       }
     }
-    for (const p of strategy === 'MIXED' && lengthRule ? [] : sortedMarks) {
+    for (const p of strategy !== 'STANDARD' && lengthRule ? [] : sortedMarks) {
       if (strategy === 'MIXED') {
         const k = Math.min(p.qty, piecesPerBar(maxBar - allow + plus, p.lengthMm, kerf));
         const need = k * p.lengthMm + (k - 1) * kerf + allow;
@@ -618,6 +694,19 @@ export function planWithComparison(pieces: PlanPiece[], sections: Record<string,
     savingKg: r3(standard.totals.wtKg - mixed.totals.wtKg),
     savingBars: standard.totals.bars + standard.totals.bufferBars - (mixed.totals.bars + mixed.totals.bufferBars),
   };
+  if (strategy === 'COMMON') {
+    // The comparison's "custom" side is the common-length plan (vs 6 m only).
+    const common = planIndent(pieces, sections, settings, 'COMMON', stock);
+    return {
+      plan: common,
+      comparison: {
+        mixed: { sections: common.sections, totals: common.totals },
+        standard: comparison.standard,
+        savingKg: r3(standard.totals.wtKg - common.totals.wtKg),
+        savingBars: standard.totals.bars + standard.totals.bufferBars - (common.totals.bars + common.totals.bufferBars),
+      } as PlanComparison,
+    };
+  }
   return { plan: strategy === 'MIXED' ? mixed : standard, comparison };
 }
 
