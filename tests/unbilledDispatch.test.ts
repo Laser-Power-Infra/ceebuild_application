@@ -117,3 +117,36 @@ test('the same lot in App, Gate sheet and Tally counts once; two trucks of a day
   assert.deepEqual(kept.map((k) => k.id).sort(), ['APP1', 'APP2', 'TL3']);
   assert.equal(dropped.length, 4);
 });
+
+// Puja 19-12-2026: unbilled dispatch is declared only on extra load from the factory – galvaniser / job-work sends are out.
+test('only factory loads count as unbilled dispatch', async () => {
+  const { isFactoryDispatch } = await import('../src/lib/dispatch/unbilled');
+  assert.equal(isFactoryDispatch('SALE'), true);
+  assert.equal(isFactoryDispatch('SCRAP'), true);
+  assert.equal(isFactoryDispatch(null), true);
+  assert.equal(isFactoryDispatch('GALV'), false);
+  assert.equal(isFactoryDispatch('JOBWORK'), false);
+});
+
+// Puja 19-12-2026 "map both, reflect as an option": a galvaniser send maps to its return (auto when one fits) or to a
+// customer invoice (direct to site) offered as an option only; the tile counts factory loads only.
+test('galvaniser send: return auto-links, direct-to-site invoice is an option, tile counts factory loads only', () => {
+  const g = out({ id: 'G1', kind: 'GALV', party: 'SINHA', kg: 10000 });
+  const inv = doc({ id: 'S1', party: 'LASER', kg: 10500, date: '2026-11-10' });
+  const ret = doc({ id: 'R1', type: 'RETURN', party: 'SINHA', kg: 10600, date: '2026-11-08', source: 'Tally' });
+  const opt = candidatesFor(g, [inv], new Set(), S, same);
+  assert.equal(opt.length, 1);
+  assert.equal(opt[0].confirm, true);
+  assert.match(opt[0].rule, /Direct to site/);
+  const onlyOpt = matchOuts([g], [inv], new Map(), S, '2026-12-19', same)[0];
+  assert.equal(onlyOpt.autoNew, false);
+  assert.equal(onlyOpt.candidates.length, 1);
+  const withRet = matchOuts([g], [inv, ret], new Map(), S, '2026-12-19', same)[0];
+  assert.equal(withRet.autoNew, true);
+  assert.equal(withRet.state, 'RETURNED');
+  const sale = out({ id: 'D1', kg: 5000 });
+  const rows = matchOuts([g, sale], [], new Map(), S, '2026-12-19', same);
+  const sum = unbilledSummary(rows);
+  assert.equal(sum.lots, 1);
+  assert.equal(sum.kg, 5000);
+});

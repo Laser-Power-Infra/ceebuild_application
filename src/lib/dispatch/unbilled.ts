@@ -14,6 +14,13 @@ export const OUT_SOURCE_LABEL: Record<OutSource, string> = { APP: 'App', GATE: '
 /** Preferred record when the same OUT is in several (lower = kept). */
 const SOURCE_RANK: Record<OutSource, number> = { APP: 0, GATE: 1, SERVER: 2, TALLY: 3 };
 
+/**
+ * Unbilled dispatch is declared only on extra load from the factory (Puja 19-12-2026: "based on the extra load from
+ * factory, not otherwise"): sends to a galvaniser / job worker are not dispatches – galvanised material often goes from
+ * the galvaniser straight to site, so no return comes back – and are tracked on the galvanising / job-work balances.
+ */
+export const isFactoryDispatch = (k: OutKind): boolean => k !== 'GALV' && k !== 'JOBWORK';
+
 /** SALE / SCRAP = a sales invoice is due; GALV / JOBWORK = a return is due; null = not known (either closes it). */
 export type OutKind = 'SALE' | 'SCRAP' | 'GALV' | 'JOBWORK' | null;
 export const OUT_KIND_LABEL: Record<string, string> = { SALE: 'Sale', SCRAP: 'Scrap sale', GALV: 'To galvaniser', JOBWORK: 'Job work', NONE: 'Not known' };
@@ -70,6 +77,8 @@ export interface Candidate {
   days: number;
   rule: string;
   why: string;
+  /** Option only – never auto-linked; the user decides on Fix whether it closes the OUT (galvaniser → site, Puja 19-12-2026). */
+  confirm?: boolean;
 }
 
 export type OutState = 'BILLED' | 'RETURNED' | 'MARKED' | 'AWAITING' | 'UNBILLED';
@@ -210,6 +219,18 @@ export function candidatesFor(o: OutMove, docs: BillDoc[], used: Set<string>, s:
       }
     }
   }
+  // Galvaniser / job-work send gone straight to site (Puja 19-12-2026 "map both, and reflect as an option to consider it
+  // a fix or not"): a sales invoice of any party within the return window, size fitting and weight within tolerance +
+  // zinc gain, is offered as an option on Fix – never auto-linked, the user accepts it or not.
+  if (o.kind === 'GALV' || o.kind === 'JOBWORK') {
+    const galv = o.kind === 'GALV';
+    for (const d of docs) {
+      if (d.type !== 'INVOICE' || used.has(d.id) || !itemsFit(o.items, d.items)) continue;
+      const n = daysBetween(o.date, d.date);
+      if (n < 0 || n > s.returnDays || !kgFits(o.kg, d.kg, s, galv)) continue;
+      out.push({ docs: [d], kg: d.kg, diffPct: r1(((d.kg - o.kg) / o.kg) * 100), days: n, rule: 'Direct to site – to confirm', why: `invoice ${d.docNo ?? d.id} of ${d.date} to ${d.party ?? '?'}, ${Math.round(d.kg)} kg – material may have gone from the ${galv ? 'galvaniser' : 'job worker'} to site`, confirm: true });
+    }
+  }
   return out;
 }
 
@@ -235,8 +256,10 @@ export function matchOuts(outs: OutMove[], docs: BillDoc[], links: Map<string, O
       continue;
     }
     const cands = candidatesFor(o, docs, used, s, sameParty);
-    if (cands.length === 1) {
-      const c = cands[0];
+    // Options to confirm never auto-link; one rule fit among the others still does.
+    const sure = cands.filter((c) => !c.confirm);
+    if (sure.length === 1) {
+      const c = sure[0];
       c.docs.forEach((d) => used.add(d.id));
       const state: OutState = c.docs[0].type === 'INVOICE' ? 'BILLED' : 'RETURNED';
       res.push({ out: o, state, match: c, autoNew: true, link: null, candidates: cands, ageDays, value, tone: 'green', why: `Auto – ${c.rule}: ${c.why}` });
@@ -273,7 +296,9 @@ export interface UnbilledSummary {
 
 /** Tile figures: every OUT still without a bill / return (amber + red). */
 export function unbilledSummary(rows: OutResult[]): UnbilledSummary {
-  const open = rows.filter((r) => r.state === 'AWAITING' || r.state === 'UNBILLED');
+  // Declared only on extra load from the factory (Puja 19-12-2026); galvaniser / job-work sends are listed and mapped
+  // (return or direct-to-site option) but not counted.
+  const open = rows.filter((r) => (r.state === 'AWAITING' || r.state === 'UNBILLED') && isFactoryDispatch(r.out.kind));
   return {
     lots: open.length,
     kg: open.reduce((t, r) => t + r.out.kg, 0),

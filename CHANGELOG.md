@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-19 – Unbilled dispatch = extra load from the factory only; galvaniser sends mapped both ways (Puja 19-12-2026)
+- Why: the tile showed 871 entries / 4,454 MT (more than all dispatch, 3,745 MT) – mostly Tally job-work challans to galvanisers (Sinha, Sudarshan, Unistar, Vikram, KMC …) with no return, because galvanised material often goes from the galvaniser straight to site.
+- What: the Home tile / summary counts only factory loads (sale, scrap, not known) – `isFactoryDispatch`. Galvaniser / job-work sends stay listed and are mapped both ways: their return (auto-linked when exactly one fits) or a customer sales invoice of any party within the return window, size fitting, weight within tolerance + zinc gain, offered as "Direct to site – to confirm" on Fix (never auto-linked; the user accepts it as the fix or not). Tile wording "loads" (no "lot").
+- Screens: Home › Unbilled dispatch, Dispatch › Unbilled dispatch (note with the count of sends), Fix list `unbilled`.
+- Test: tests/unbilledDispatch.test.ts.
+
 ## 2026-12-19 – Tile figures check (Puja 19-12-2026): Orders billed / outstanding, Home Collected date
 - Orders page: Billed per order = the higher of app invoices and the Tally sales mapped to the order (taxable + tax, shares, credit notes out), the same Tally lines as executed / the profit card. It was app invoices only while Collected takes every Tally receipt, so Outstanding showed -Rs 18.17 Cr.
 - Home "Collected (month)": "as of" = date of the last Tally T09 receipt loaded (was the last Tally load of any report – showed 18-12 while receipts stopped at 08-12, so the Rs 0 never turned amber).

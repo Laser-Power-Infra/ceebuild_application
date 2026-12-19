@@ -52,7 +52,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       {d.notLoaded.length > 0 && <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">Not loaded: {d.notLoaded.join(' · ')}.</p>}
       {d.tallyFrom && (
         <p className="text-xs text-slate-500">
-          Checked from {dmy(d.tallyFrom)} (first Tally sales voucher loaded); {d.beforeTally.toLocaleString('en-IN')} OUT(s) before that date are not checked. {d.duplicates.toLocaleString('en-IN')} OUT(s) were the same lot in two records and are counted once (App &gt; Gate sheet &gt; Server &gt; Tally).
+          Checked from {dmy(d.tallyFrom)} (first Tally sales voucher loaded); {d.beforeTally.toLocaleString('en-IN')} OUT(s) before that date are not checked. {d.duplicates.toLocaleString('en-IN')} OUT(s) were the same lot in two records and are counted once (App &gt; Gate sheet &gt; Server &gt; Tally). {d.jobWorkOuts.toLocaleString('en-IN')} send(s) to galvanisers / job workers are listed with their return, or a customer invoice as a &quot;Direct to site – to confirm&quot; option on Fix (accept it or not); they are not counted in the unbilled total – only extra load from the factory is (Puja 19-12-2026).
         </p>
       )}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">

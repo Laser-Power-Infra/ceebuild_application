@@ -283,13 +283,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           <DrillTile
             {...t}
             label="Unbilled dispatch"
-            value={unb?.summary ? `${unb.summary.lots} lots` : '–'}
+            value={unb?.summary ? `${unb.summary.lots} loads` : '–'}
             drill="/dispatch/unbilled?from=/home"
             asOf={unb?.asOf ?? null}
             src={unb?.summary ? 'Material out (App, gate sheet, Tally) vs Tally invoices / returns' : unb ? 'Tally sales not loaded' : 'Unbilled dispatch not loaded'}
             info={
               <>
-                Every lot that left the factory without a Tally sales invoice (within the invoice window) or a return / job-work receipt (within the return window), same party, size and weight ±tolerance. Red = older than the wait days, owner Accounts + Dispatch.
+                Every load that left the factory without a Tally sales invoice (within the invoice window), same party, size and weight ±tolerance. Sends to galvanisers / job workers are not counted here (Puja 19-12-2026) – they are on the galvanising and job-work balances. Red = older than the wait days, owner Accounts + Dispatch.
                 {unb?.notLoaded.length ? ` Not loaded: ${unb.notLoaded.join(' · ')}.` : ''}
               </>
             }

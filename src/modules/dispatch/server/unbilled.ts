@@ -19,6 +19,7 @@ import {
   type OutMove,
   type OutResult,
   type UnbilledSettings,
+  isFactoryDispatch,
 } from '@/lib/dispatch/unbilled';
 
 // Unbilled dispatch check (Puja 06-12-2026): every OUT of material (app dispatches / galvanising + job-work challans,
@@ -80,6 +81,8 @@ export interface UnbilledData {
   /** First Tally sales voucher loaded; OUTs before it are not checked. null = Tally sales not loaded. */
   tallyFrom: string | null;
   beforeTally: number;
+  /** Galvaniser / job-work sends (mapped, not counted in the tile – Puja 19-12-2026). */
+  jobWorkOuts: number;
   notLoaded: string[];
   duplicates: number;
   docs: BillDoc[];
@@ -251,6 +254,8 @@ async function load(): Promise<UnbilledData> {
   const tallyFrom = sales.length ? sales.map((s) => ymd(s.d)!).sort()[0] : null;
   const same = (a: { partyId: number | null; party: string | null }, b: { partyId: number | null; party: string | null }) => (a.partyId && b.partyId ? a.partyId === b.partyId : sameName(a.party, b.party));
   const { kept, dropped } = dedupeOuts(outs, same, settings);
+  // Puja 19-12-2026: galvaniser / job-work sends are mapped (return or direct-to-site option on Fix) but not counted.
+  const jobWorkOuts = kept.filter((o) => !isFactoryDispatch(o.kind)).length;
   const checked = tallyFrom ? kept.filter((o) => o.date >= tallyFrom) : [];
   const today = istToday();
   const rows = matchOuts(checked, docs, links, settings, today, same);
@@ -261,7 +266,7 @@ async function load(): Promise<UnbilledData> {
   if (!tdn.length) notLoaded.push('Tally delivery notes – not loaded');
   if (!tjm.length) notLoaded.push('Tally job-work movements – not loaded');
   for (const f of failed) notLoaded.push(`${f} – failed to load`);
-  return { rows, settings, tallyFrom, beforeTally: kept.length - checked.length, notLoaded, duplicates: dropped.length, docs, today };
+  return { rows, settings, tallyFrom, beforeTally: kept.length - checked.length, jobWorkOuts, notLoaded, duplicates: dropped.length, docs, today };
 }
 
 export const unbilledData = cache(load);
