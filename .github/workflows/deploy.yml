@@ -10,10 +10,12 @@ permissions:
   contents: read
   packages: write
 
-# A newer push cancels a still-running deploy instead of racing it.
+# One deploy at a time: a running deploy always finishes, a newer push waits for it (19-12-2026; before, a newer
+# push cancelled the running one). GitHub keeps only the NEWEST waiting run: an older waiting run is dropped,
+# which loses nothing because the newest commit contains it.
 concurrency:
   group: deploy-ceebuild-dashboard
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-and-push:

@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-19 – Deploys run one after another (no cancel)
+- What: `.github/workflows/deploy.yml` concurrency `cancel-in-progress: false`. A running deploy finishes; a newer push waits and deploys after it. Before, a newer push cancelled the running deploy. When several pushes wait, GitHub keeps only the newest (it contains the older commits).
+- Test: push twice within a few minutes – GitHub › Actions shows the first run finishing and the second "pending", then running.
+
 ## 2026-12-19 – UIC zinc rate feed: a re-confirmed rate is a new version (age restarts)
 - Why: the n8n zinc job never reached the dashboard (workflow not published; its POST step is refused by Cloudflare Access, 403), so the rate in force is still Rs 390 of 26-11 while the sheet shows Rs 360 on 18-12. Also, a later sheet row with the same rate answered UNCHANGED and made no version, so "Zinc rate older than 15 days" kept counting from the first date.
 - What: `/api/n8n/rm-rate` makes a new dated version for every new sheet date (same rate or not); the same date + rate again is DUPLICATE. Reply UNCHANGED is gone. `docs/ZINC_RATE_FEED.md` matches the real workflow.
