@@ -53,3 +53,15 @@ test('input: empty = the Lanarsy PO', () => {
   assert.deepEqual(parseL50Input(null).pos, [LANARSY_PO_DEFAULT]);
   assert.deepEqual(parseL50Input({ po: 'A|B' }).pos, ['A', 'B']);
 });
+
+test('2344 bracing gets the Detail A end corner cut at both ends; kinds filter parsed', () => {
+  const m = matchL50Mark('EPC-PD-2023-HT-013/R08')!;
+  const notches = l50Features('EPC-PD-2023-HT-013/R08', m).filter((f) => f.kind === 'NOTCH');
+  assert.equal(notches.length, 2);
+  assert.deepEqual(notches.map((n) => n.positionsMm[0]), [0, 2344]);
+  assert.equal(notches[0].diaMm, 14);
+  assert.equal(notches[0].weldLength, 28);
+  assert.deepEqual(parseL50Input({ kinds: 'b2344' }).kinds, ['B2344']);
+  assert.deepEqual(parseL50Input(null).kinds, []);
+});
+

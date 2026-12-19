@@ -16,7 +16,7 @@ import { storedPartModel } from '@/lib/drawingmap/partDrawingCopy';
 
 export const LANARSY_L50_LABEL =
   'Lanarsy L50x50x6 part drawings as per the SBPDCL approved drawings (Puja 18-12-2026; PO LIL/SBPDCL/RDSS/GI Fabrication Material/2026-27/112). Bracing angles 2344 (HT-010/011/013/014/015), 2296 / 2234 and belting angles 1940 / 1737 (HT-025…029): holes, slots (gauge 28) and end cuts read from the approved sheets and checked by hand REPLACE the sheet\'s missing / wrong holes (old 354DM pattern on HT-028/907, HT-029/909, HT-029/910). Only marks whose sheet is L50X50X6 with the approved cut length. Each mark gets a NEW revision that waits for Satya\'s validation (his single "Validate part drawings of <PO>" task); the old revision is superseded and kept. Two approved-sheet doubts print "to confirm" (1940: label 4 slots vs 6 drawn; 2234: chain 2231). No AI call. Undo = re-made sheets and validations removed, old sheets current again.';
-export const LANARSY_L50_INPUT_HELP = 'po=<PO no.>|<PO no.> – empty = LIL/SBPDCL/RDSS/GI Fabrication Material/2026-27/112 (Lanarsy).';
+export const LANARSY_L50_INPUT_HELP = 'po=<PO no.>|<PO no.>, kinds=B2344|B2296|B2234|L1940|L1737 (optional) – empty = LIL/SBPDCL/RDSS/GI Fabrication Material/2026-27/112 (Lanarsy).';
 
 type Row = Record<string, unknown>;
 
@@ -48,7 +48,7 @@ export async function runLanarsyL50Holes1812(ctx: JobCtx): Promise<JobReport> {
       const mk = k.slice(k.indexOf('|') + 1);
       if (seen.has(mk)) continue;
       const match = matchL50Mark(mk);
-      if (!match) continue;
+      if (!match || (opts.kinds.length && !opts.kinds.includes(match.kind))) continue;
       seen.add(mk);
       t.marks++;
       const df = c.kind === 'DF' ? dfMeta.get(c.id) : null;

@@ -294,7 +294,7 @@ const countOf = (fs: Feature[], kind: string) => {
   return x.length ? x.reduce((a, f) => a + (f.count ?? (nums(f.positions).length || 1)), 0) : null;
 };
 
-interface MarkContext {
+export interface MarkContext {
   /** Slots / notches / welds of the mark (production drawing). */
   features: PartFeature[];
   row: MappingRow | null;
@@ -309,7 +309,7 @@ interface MarkContext {
   approvedRevision: string | null;
 }
 
-async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkContext>; mapping: Awaited<ReturnType<typeof loadMapping>> }> {
+export async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkContext>; mapping: Awaited<ReturnType<typeof loadMapping>> }> {
   const mapping = await loadMapping(orderId, { sync: false });
   const current = await currentPartDrawings([orderId]);
   const lastVals = await prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' } });

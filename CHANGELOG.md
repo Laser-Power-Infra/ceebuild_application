@@ -4282,3 +4282,8 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - HP11C4511: GI flat line shown as 595 kg (Puja), kanta slips unchanged (migration 20261225150000).
 - DI consignee + dispatch-to address (DI form / edit, printed on the challan as Consignee / Buyer / Dispatch to); HV26Y-020 filled from the DI; HP11C4511 packing list GI flat 595.003 kg; entry name Tanmoy (migration 20261225160000).
 - Direct-dispatch (OBND) orders (Puja 19-12-2026): orders.direct_dispatch (migration 20261226063000, set for every order whose own PO copy is named OBND, e.g. O226Y-00051) – saveIndent / generateIndent / stock-first / indent job refuse any indent (job status DISPATCHED with the note); flag set by itself the first time an OBND PO copy of the order's own PO no. is on it (edit_logs).
+
+## 19-12-2026 – Lanarsy 2344 end cut + complete drawing set PDF (Puja)
+- Lanarsy 2344 bracing angle (R08 / R09-2344, HT-010/011/013/014/015): Detail 'A' end corner cut BC 14x28 added at both ends (once fix `once_20261219_lanarsy_2344_endcut`: new revisions, validated in Puja's name). Job LANARSY_L50_HOLES_1812 takes `kinds=B2344|…`.
+- New: order → Drawings & mapping → "Drawing set (PDF)" (`/api/orders/<id>/drawing-set`): master list of all marks (full mark no., approved drawing, section, length, qty/set, sets, total qty, kg, part drawing rev, validated), then per approved drawing its client copy followed by the latest part drawings; missing items listed at the end.
+- Test: open Lanarsy order 2 → Drawings & mapping → Drawing set (PDF).

@@ -133,7 +133,12 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
   return (
     <div className="flex flex-col gap-4">
       {/* Backlog 1.9: one status line of the automatic part drawings. */}
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        <a href={`/api/orders/${orderId}/drawing-set`} target="_blank" rel="noreferrer">
+          <Button size="sm" variant="outline">
+            <Download /> Drawing set (PDF) – master list + approved + part drawings
+          </Button>
+        </a>
         <a href={`/api/orders/${orderId}/bom-export`} download>
           <Button size="sm" variant="outline">
             <Download /> Export BOM (Excel)

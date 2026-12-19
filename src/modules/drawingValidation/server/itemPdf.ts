@@ -12,7 +12,7 @@ import { generatedPartPagePdf, itemPartDrawings, stampGeneratedDrawing, type Ite
 const MM = 72 / 25.4;
 
 /** One-page PDF bytes of a part drawing (generated → rendered with the factory stamp; stored file → its page). */
-async function partPage(p: ItemPartDrawing): Promise<{ doc: PDFDocument; index: number } | null> {
+export async function partPage(p: ItemPartDrawing): Promise<{ doc: PDFDocument; index: number } | null> {
   if (!p.current) return null;
   if (p.current.kind === 'GD') {
     const { bytes } = await generatedDrawingPdf(p.current.id);
