@@ -138,7 +138,7 @@ export async function orderDrawingSetPdf(orderId: number): Promise<{ bytes: Uint
       section: r.section ?? r.sectionKey ?? '–',
       lengthMm: r.lengthMm,
       qtyPerSet: r.qtyPerSet,
-      sets: r.sets,
+      sets: r.sets ?? (r.qtyPerSet && r.totalQty ? Math.round((r.totalQty / r.qtyPerSet) * 100) / 100 : null),
       totalQty: rs.reduce((t, x) => t + (x.totalQty ?? 0), 0) || null,
       totalKg: rs.reduce((t, x) => t + (x.totalWtKg ?? 0), 0) || null,
       part: cur ? `${cur.drawingNo} r${cur.revision}` : 'NOT GENERATED',
