@@ -57,6 +57,7 @@ import { ASSEMBLY_ANNEX_INPUT_HELP, ASSEMBLY_ANNEX_LABEL, runAssemblyAnnex1012 }
 import { MAP_UNMAPPED_INPUT_HELP, MAP_UNMAPPED_LABEL, runMapUnmapped1012 } from './jobMapUnmapped1012';
 import { HOLES_CAPTURE_INPUT_HELP, HOLES_CAPTURE_LABEL, runHolesCapture1012 } from './jobHolesCapture1012';
 import { LANARSY_L50_INPUT_HELP, LANARSY_L50_LABEL, runLanarsyL50Holes1812 } from './jobLanarsyL50Holes1812';
+import { BASE_CHNL_HINGE_LABEL, runBaseChnlHinge1912 } from './jobBaseChnlHinge1912';
 import { WELD_ROUTE_INPUT_HELP, WELD_ROUTE_LABEL, runWeldRoute1012, undoWeldRoute } from './jobWeldRoute1012';
 import { PD_FEATURES_INPUT_HELP, PD_FEATURES_LABEL, runPdFeatures1312, undoPdFeatures } from './jobPdFeatures1312';
 import { MARKING_ROUTE_INPUT_HELP, MARKING_ROUTE_LABEL, runMarkingRoute1512, undoMarkingRoute } from './jobMarkingRoute1512';
@@ -219,6 +220,14 @@ export const JOBS = {
     run: runLanarsyL50Holes1812,
     tag: 'lanarsy-l50-holes',
     input: LANARSY_L50_INPUT_HELP,
+    backup: ['drawing_files', 'drawing_features', 'drawing_validations', 'part_validations', 'admin_tasks'],
+  },
+  // Puja 19-12-2026: UPCL base channels as per DP-6 / DP-4 + KESCo hinge pins (Ceebuild L-pin, For approval).
+  BASE_CHNL_HINGE_1912: {
+    label: BASE_CHNL_HINGE_LABEL,
+    files: [] as string[],
+    run: runBaseChnlHinge1912,
+    tag: 'base-chnl-hinge',
     backup: ['drawing_files', 'drawing_features', 'drawing_validations', 'part_validations', 'admin_tasks'],
   },
   // Rule 221 (Puja 10-12-2026 "Welding stage data – why not showing?"): welded marks by rules -> WELDING on their route.

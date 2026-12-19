@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-19 – UPCL base channels as per DP-6 / DP-4, KESCo hinge pins, "Send back" on approved part drawings (rule 270)
+- What: Maintenance job BASE_CHNL_HINGE_1912 (dry run / apply / Undo): NC26Y-00016 base channels re-made with the client slots (replace the 2 round holes, new revision to validate); N926Y-00023 hinge pins get the Ceebuild L-pin design (For approval) and their part drawings. Order part approval: "Send back" on approved rows.
+- Screens: /admin/maintenance (job), Order › Drawings & mapping (Send back).
+- Test: tests/baseChnlHinge1912.test.ts; dry run on the Maintenance page.
+
 ## 2026-12-19 – Contractor bills → orders (rule 269, Puja 19-12-2026)
 - What: Maa Bhagabati bills (TM nos.) with their mark-wise statements are loaded by the Maintenance job CONTRACTOR_BILLS (file "Contractor bills.xlsx", sheets Bills / Lines). Every statement line is mapped to its order: same mark + size + length (BOM_CHECK LEN_TOL_MM) on a BOM / register line, one order = Auto; several = the only order that cut it within CONTRACTOR_BILL_CUT_DAYS (acc_settings, 60) before the line date; else Fix; in no BOM = "Not in any BOM" (never guessed). Each bill's kanta kg vs our GI-out kanta slips (kanta_legacy_lines GALV_OUT) of its period.
 - Screens: Accounts › Contractor bills → orders (`/accounts/contractor-bills`): bills table, state tiles (list = tile), lines with Fix (pick a candidate order / No order + reason, edit_logs). Migration 20261226090000_contractor_bill_marks (additive). Undo per run deletes the run's bills and lines.
