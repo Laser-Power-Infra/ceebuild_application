@@ -83,18 +83,14 @@ export function checkFeed(body: Record<string, unknown>, today: string): FeedChe
   return { ok: true, kind: spec.kind, subject: spec.subject, unit: spec.unit, value: Math.round(value * 100) / 100, date, source };
 }
 
-export type FeedDecision = { action: 'CREATE' } | { action: 'DUPLICATE'; id: number } | { action: 'UNCHANGED'; id: number };
+export type FeedDecision = { action: 'CREATE' } | { action: 'DUPLICATE'; id: number };
 
 /**
- * Idempotency: the same date + value already stored = DUPLICATE; the version in force on that date has
- * the same value = UNCHANGED (no new version when the sheet has not changed); else CREATE a new version.
+ * Idempotency: the same date + value already stored = DUPLICATE; else CREATE a new version. A later sheet
+ * row with the same rate is a new version too: the rate age ("Zinc rate older than N days") counts from
+ * the version date, so a rate Samrat re-confirmed must not keep ageing from its first date.
  */
 export function feedDecision(existing: { id: number; value: number; effectiveFrom: string }[], value: number, date: string): FeedDecision {
   const same = existing.find((r) => r.effectiveFrom === date && Math.abs(r.value - value) < 0.005);
-  if (same) return { action: 'DUPLICATE', id: same.id };
-  const inForce = existing
-    .filter((r) => r.effectiveFrom <= date)
-    .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : a.effectiveFrom > b.effectiveFrom ? -1 : b.id - a.id))[0];
-  if (inForce && Math.abs(inForce.value - value) < 0.005 && inForce.effectiveFrom !== date) return { action: 'UNCHANGED', id: inForce.id };
-  return { action: 'CREATE' };
+  return same ? { action: 'DUPLICATE', id: same.id } : { action: 'CREATE' };
 }

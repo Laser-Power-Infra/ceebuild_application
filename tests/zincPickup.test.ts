@@ -157,7 +157,7 @@ test('zinc rate feed (UIC RM RATE sheet via n8n): parsing and versioning is idem
     { id: 4, value: 390, effectiveFrom: '2026-11-26' },
   ];
   assert.deepEqual(feedDecision(hist, 390, '2026-11-26'), { action: 'DUPLICATE', id: 4 });
-  assert.deepEqual(feedDecision(hist, 390, '2026-11-29'), { action: 'UNCHANGED', id: 4 });
+  assert.deepEqual(feedDecision(hist, 390, '2026-11-29'), { action: 'CREATE' }); // same rate re-confirmed later: new version, age restarts
   assert.deepEqual(feedDecision(hist, 395, '2026-11-29'), { action: 'CREATE' });
   assert.deepEqual(feedDecision(hist, 392, '2026-11-26'), { action: 'CREATE' }); // same day, corrected value
   assert.deepEqual(feedDecision([], 390, '2026-11-26'), { action: 'CREATE' });

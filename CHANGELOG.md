@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-19 – UIC zinc rate feed: a re-confirmed rate is a new version (age restarts)
+- Why: the n8n zinc job never reached the dashboard (workflow not published; its POST step is refused by Cloudflare Access, 403), so the rate in force is still Rs 390 of 26-11 while the sheet shows Rs 360 on 18-12. Also, a later sheet row with the same rate answered UNCHANGED and made no version, so "Zinc rate older than 15 days" kept counting from the first date.
+- What: `/api/n8n/rm-rate` makes a new dated version for every new sheet date (same rate or not); the same date + rate again is DUPLICATE. Reply UNCHANGED is gone. `docs/ZINC_RATE_FEED.md` matches the real workflow.
+- Screens: Admin › Costing Master (Zinc rate versions), costing rate banner, Control Tower flag. No migration.
+- Test: `npm test` (zincPickup). n8n: the POST node's credential needs the dashboard key + Cloudflare service token, then run the workflow once (expect CREATED Rs 360 dated 18-12-2026) and publish it.
+
 ## 2026-12-19 – Same indent re-planned (no cancel) + cutting plan on the indent's bars (rule 273, Puja 19-12-2026)
 - What: Maintenance INDENT_REVISE_1612 box takes `plan=COMMON` (or MIXED / STANDARD): the issued indent keeps its number, status and trail (REVISED log, Undo), routing without a PO is carried over per section; only a supplier PO ref blocks. Material-to-come cutting jobs now follow the issued indent's bar patterns (bar length × bars, cuts per bar); production plan re-made right after the revision.
 - Screens: /admin/maintenance (INDENT_REVISE_1612), Order › Production (jobs "New RM – IND-… bar 6410 mm × 3"). Migration 20261226100000_indent_strategy_common (check constraint allows COMMON).

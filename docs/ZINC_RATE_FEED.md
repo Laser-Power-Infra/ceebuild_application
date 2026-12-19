@@ -21,30 +21,21 @@ Body: one row, or an array of up to 50 rows:
 - `date`: `26-11-2026`, `26/11/26`, `2026-11-26`, `26-Nov-2026`, or a Sheets serial number. A future date is refused.
 - `source`: free text that goes into the reference. It is stored as `ACTUAL – UIC zinc purchase rate, <source>`.
 
-Reply: `{ "status": "CREATED" | "UNCHANGED" | "DUPLICATE", "id": 123, "value": 390, "date": "2026-11-26" }`, or `{ "error": "..." }` with HTTP 400.
+Reply: `{ "status": "CREATED" | "DUPLICATE", "id": 123, "value": 390, "date": "2026-11-26" }`, or `{ "error": "..." }` with HTTP 400.
 For an array, the reply is `{ "results": [...] }`.
 
 The feed is idempotent:
 - **DUPLICATE**: the same date and value are already stored.
-- **UNCHANGED**: the version in force on that date already has this value, so no new version is made when the sheet has not changed.
-- **CREATED**: a new dated version (`cost_rates` kind `ZINC_RATE`, rate type ACTUAL, owner "Samrat (UIC RM RATE sheet)"), written to `edit_logs` as "n8n – UIC RM RATE sheet".
+- **CREATED**: a new dated version (`cost_rates` kind `ZINC_RATE`, rate type ACTUAL, owner "Samrat (UIC RM RATE sheet)"), written to `edit_logs` as "n8n – UIC RM RATE sheet". A later sheet row with the same rate is a new version too (19-12-2026): the age flag counts from the version date, so a re-confirmed rate does not keep ageing.
 - If the value for an existing date is corrected, a second row is made on that date and the newest one wins.
 
-## n8n workflow "Ceebuild – Zinc rate (UIC RM RATE)"
+## n8n workflow "Ceebuild – UIC zinc rate (UIC RM RATE → dashboard)"
 
-1. **Schedule Trigger**: daily at 10:30 and 16:30.
-2. **Google Sheets → Get row(s)**: Google credential of the account that can read Samrat's sheet. Document "UIC RM RATE", sheet "UIC RM RATE". Options: *Output formatted values* (dates as shown).
-3. **Code** ("latest ZINC row"): keep the rows whose item column is ZINC, take the one with the latest date (parse dd-mm-yyyy), and return:
-   ```js
-   const rows = $input.all().map(i => i.json).filter(r => /^\s*(SHG\s+)?ZINC/i.test(String(r.ITEM ?? r.Item ?? '')));
-   const d = s => { const m = String(s).match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/); return m ? new Date(+(m[3].length === 2 ? '20' + m[3] : m[3]), m[2] - 1, +m[1]) : new Date(s); };
-   rows.sort((a, b) => d(b.DATE ?? b.Date) - d(a.DATE ?? a.Date));
-   const r = rows[0];
-   return r ? [{ json: { item: 'ZINC', rate: r.RATE ?? r.Rate, date: r.DATE ?? r.Date, source: `UIC RM RATE sheet, ${r.DATE ?? r.Date}` } }] : [];
-   ```
-   Change the column names (`ITEM`, `DATE`, `RATE`) to the sheet's real headers.
-4. **HTTP Request**: POST `https://ceebuild.gmdalui.co.in/api/n8n/rm-rate`, JSON body = the item. Headers: `x-api-key` and the Cloudflare Access service-token headers (`CF-Access-Client-Id`, `CF-Access-Client-Secret`), the same as the other Ceebuild workflows.
-5. **IF** `status == CREATED` → (optional) a note to Puja that the zinc rate changed. An `error` reply → mail to Minmoy.
+1. **Schedule Trigger**: daily at 10:30 and 16:30 IST, plus POST webhook `ceebuild-zinc-rate` for a manual run.
+2. **Google Sheets read**: credential sales@uicwires (read only). Document "UIC RM RATE", tab "UIC RM RATE". Columns: TYPE OF STEEL WIRE / RM RATE / RATE UPDATION DATE.
+3. **Code** ("Pick latest ZINC row"): the ZINC row with a numeric rate and the latest date on or before today (IST) → `{ item, rate, date DD-MM-YYYY, source }`.
+4. **HTTP Request**: POST `https://ceebuild.gmdalui.co.in/api/n8n/rm-rate`. It needs `x-api-key` and the Cloudflare Access service-token headers (`CF-Access-Client-Id`, `CF-Access-Client-Secret`), the same values as the other Ceebuild workflows. A 403 "Cloudflare Access" page means these headers are missing or wrong on the node's credential.
+5. A reply other than CREATED / DUPLICATE, or any error, marks the run failed (no mail).
 
 ## Age flag
 

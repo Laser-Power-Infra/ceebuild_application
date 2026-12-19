@@ -7,8 +7,8 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const FEED_USER = 'n8n – UIC RM RATE sheet';
 
 /**
- * Item 26: one row of the Google Sheet "UIC RM RATE" (owner Samrat) posted by n8n. A changed zinc rate
- * becomes a new dated Costing Master version (rate type ACTUAL, owner Samrat), logged in edit_logs;
+ * Item 26: one row of the Google Sheet "UIC RM RATE" (owner Samrat) posted by n8n. A new sheet date or a
+ * changed zinc rate becomes a new dated Costing Master version (rate type ACTUAL, owner Samrat), logged in edit_logs;
  * the same row posted again changes nothing (idempotent).
  */
 export async function versionRateFromFeed(body: Record<string, unknown>) {
