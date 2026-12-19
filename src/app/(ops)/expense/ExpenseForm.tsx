@@ -3,8 +3,9 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import { cellInput } from '@/modules/costing/ui/shared';
 import { addOfficeExpenseAction } from '@/app/actions/expense';
+
+const cellInput = 'h-8 w-full rounded border border-slate-300 bg-white px-2 text-[13px] text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600';
 
 export function ExpenseForm() {
   const router = useRouter();

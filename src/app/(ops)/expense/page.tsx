@@ -1,6 +1,11 @@
-import { card, inr, td, th } from '@/modules/costing/ui/shared';
 import { listOfficeExpenses } from '@/app/actions/expense';
 import { ExpenseForm } from './ExpenseForm';
+
+// Server page: these must not come from a 'use client' module (19-12-2026: inr() from costing/ui/shared crashed the page).
+const card = 'rounded-xl border border-slate-200 bg-white p-4';
+const th = 'border-b border-slate-300 bg-slate-100 px-2 py-2 text-left text-xs font-bold uppercase tracking-wide text-slate-800';
+const td = 'border-b border-slate-200 px-2 py-1.5 align-middle text-[13px] text-slate-900';
+const inr = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const metadata = { title: 'Expense · Ceebuild' };
 export const dynamic = 'force-dynamic';
