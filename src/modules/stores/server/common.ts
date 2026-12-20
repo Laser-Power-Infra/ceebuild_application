@@ -330,6 +330,27 @@ export async function listOutbox(kind?: string, statuses?: string[], q?: string)
   return prisma.waOutbox.findMany({ where: { ...(kind ? { kind } : {}), ...(statuses?.length ? { status: { in: statuses } } : {}), ...(or ? { OR: or } : {}) }, orderBy: { id: 'desc' }, take: 300 });
 }
 
+/** Every copy the app sent of one item (row provider id + follow-up record) deleted for everyone. */
+async function deleteSentCopies(row: { id: number; providerId: string | null; toNumber: string | null; error: string | null }): Promise<string> {
+  const { Prisma } = await import('@prisma/client');
+  const ev = await prisma.$queryRaw<{ provider_id: string | null; sent_to: string | null }[]>(Prisma.sql`SELECT provider_id, sent_to FROM wa_outbox_events WHERE outbox_id = ${row.id} AND provider_id IS NOT NULL`).catch(() => []);
+  const ids = [...new Set([row.providerId, ...ev.map((e) => e.provider_id)].filter((x): x is string => !!x))];
+  if (!ids.length) return 'nothing to delete';
+  const groupName = (row.error ?? '').match(/in group (.+)$/)?.[1] ?? ev.map((e) => e.sent_to?.match(/^(.+?) \(/)?.[1]).find(Boolean) ?? null;
+  const jid = groupName ? await import('@/modules/factory/server/stagePlanWa').then((m) => m.groupJid(groupName)).catch(() => null) : row.toNumber ? `${row.toNumber.replace(/\D/g, '').replace(/^(\d{10})$/, '91$1')}@s.whatsapp.net` : null;
+  if (!jid) return 'chat not found – delete by hand';
+  const { deleteWhatsAppForEveryone } = await import('@/lib/whatsapp');
+  let ok = 0;
+  const errs: string[] = [];
+  for (const mid of ids) {
+    const r = await deleteWhatsAppForEveryone(jid, mid);
+    if (r.ok) ok++;
+    else errs.push(r.error ?? 'failed');
+  }
+  await (await import('@/lib/wa/events')).waEvent([row.id], 'DELETED', { detail: `${ok} of ${ids.length} deleted for everyone${errs.length ? ` – ${errs[0]}` : ''}`, sentTo: jid });
+  return `${ok} of ${ids.length} old cop${ids.length === 1 ? 'y' : 'ies'} deleted`;
+}
+
 /** Admin › WhatsApp (Puja 20-12-2026): mark an outbox row done / release a held one / cancel – logged in edit_logs. */
 export async function outboxAction(id: number, action: 'DONE' | 'RELEASE' | 'CANCEL' | 'RETRY' | 'RESEND', byName: string) {
   const row = await prisma.waOutbox.findUnique({ where: { id } });
@@ -339,7 +360,9 @@ export async function outboxAction(id: number, action: 'DONE' | 'RELEASE' | 'CAN
     // deleted in WhatsApp by hand); "Satya, " at the start of an old text is dropped.
     if (!['SENT', 'DONE', 'REPLIED'].includes(row.status)) throw new Error('Only a sent message can be sent again corrected.');
     const body = row.body.replace(/^Satya,\s*app mein/i, 'App mein');
-    await prisma.waOutbox.update({ where: { id }, data: { status: 'QUEUED', body, sentAt: null, error: 'resend corrected' } });
+    // The wrong message(s) are deleted for everyone first (the app is the sender – WhatsApp allows ~2 days).
+    const deleted = await deleteSentCopies(row);
+    await prisma.waOutbox.update({ where: { id }, data: { status: 'QUEUED', body, sentAt: null, error: `resend corrected (${deleted})` } });
     await prisma.editLog.create({ data: { tableName: 'wa_outbox', recordId: id, fieldName: 'status', oldValue: row.status, newValue: 'QUEUED (resend corrected)', userName: byName } });
     await (await import('@/lib/wa/events')).waEvent([id], 'RESEND', { detail: 'sent again corrected', by: byName });
     return `Message #${id} will be sent again corrected.`;

@@ -86,3 +86,20 @@ export async function sendWhatsAppDocument(to: string, file: { base64: string; f
     return { to: number, ok: false, error: (e as Error).message };
   }
 }
+
+/** Delete a message the app sent, for everyone (Evolution; WhatsApp allows it for about 2 days after sending). */
+export async function deleteWhatsAppForEveryone(remoteJid: string, id: string, key?: string | null): Promise<{ ok: boolean; error?: string }> {
+  const apiKey = clean(process.env.EVOLUTION_API_KEY) || clean(key ?? undefined);
+  if (!apiKey) return { ok: false, error: 'EVOLUTION_API_KEY missing' };
+  try {
+    const res = await fetch(`${baseUrl()}/chat/deleteMessageForEveryone/${encodeURIComponent(instance())}`, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json', apikey: apiKey },
+      body: JSON.stringify({ id, remoteJid, fromMe: true }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}` };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
