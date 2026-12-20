@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Lanarsy PSC-001 + remaining part drawings
+- Part drawings for PSC-001 (838, 937, 839, 938, 830, 925, 926), 925 / 926 / 911 on HT-022 / 022A / 022C / 024 / 026 / 028 / 029, 930, R11 (HT-014 / 015), EH-023; PSC-001 page 4 stored as the approved sheet; all double-checked on upload.
+- Clamp generator scales tall clamps (911) so the finished view stays clear.
+
 ## 2026-12-21 – Stock auto-assign result to Puja on WhatsApp (rule 286, in rule 168)
 - The daily stock-auto-assign job queues one WhatsApp to Puja (satya_settings PUJA_NOTICE_MOBILE) through the app outbox (kind STOCK_AUTO_ASSIGN) listing every bar assigned / moved, only when something changed.
 - Test: Admin › Scheduler › stock-auto-assign › Run now → WhatsApp outbox has the STOCK_AUTO_ASSIGN row.

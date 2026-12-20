@@ -84,7 +84,7 @@ def sheet(c, p):
     txt(c, x0, y0 - 20 * mm, f"Holes Ø{p['dia']} punched on the flat BEFORE bending: {p['edge']} from each end, {p['pitch']} c/c when bent (matches the mating part). Dashed = bend lines (4 x 90°).", 7.5)
     txt(c, x0, y0 - 24 * mm, 'Bend lines are for marking; the first piece is checked against the finished sizes below and the lines adjusted equally if needed.', 7.5)
     # 2. finished
-    s2 = 0.55 * mm
+    s2 = min(0.55 * mm, 95 * mm / max(rise, 1))  # tall clamps (911 rise 252) scale down so they stay clear of section 1
     xf, yf = 40 * mm, 70 * mm
     txt(c, x0, yf + rise * s2 + 22 * mm, '2. FINISHED CLAMP (as per the approved drawing)', 9, True)
     pts2 = [(0, 0), (foot, 0), (foot, rise), (foot + top, rise), (foot + top, 0), (2 * foot + top, 0)]
@@ -122,6 +122,13 @@ def sheet(c, p):
 
 
 CLAMPS = {
+    '839': dict(L=441, t=8, b=50, foot=60, rise=70, top=165, edge=30, pitch=241, dia=18, desc='BACK CLAMP FOR CUTPOINT CHANNEL FLAT SIDE (8M PSC)', mate='cut point channel 838 (241 c/c)', note='PSC-001 item 3: 30 | 241 | 30, rise 70, top 165.'),
+    '938': dict(L=502, t=8, b=50, foot=60, rise=80, top=206, edge=30, pitch=282, dia=18, desc='BACK CLAMP FOR CUTPOINT CHANNEL FLAT SIDE (9M PSC)', mate='cut point channel 937 (282 c/c)', note='PSC-001 item 4: 30 | 282 | 30, rise 80, top 206.'),
+    '830': dict(L=358, t=8, b=50, foot=60, rise=64, top=94, edge=30, pitch=170, dia=18, desc='CLAMP FOR FIXING STAIN INSULATOR (8M PSC) / STAY CLAMP-B', mate='stay insulator', note='PSC-001 item 5: 30 | 170 | 30, rise 64, top 94.'),
+    '925': dict(L=410, t=8, b=50, foot=60, rise=85, top=104, edge=30, pitch=181, dia=18, desc='CLAMP FOR FIXING STAIN INSULATOR (9M PSC) / STAY SET CLAMP-B', mate='stay insulator / stay set', note='PSC-001 item 6: 30 | 181 | 30, rise 85, top 104 (HT-029 stay set clamp-B 30 | 180 | 30 – same part).'),
+    '926': dict(L=423, t=8, b=50, foot=60, rise=40, top=207, edge=30, pitch=283, dia=18, desc='CLAMP FOR STAIN INSULATOR FLAT SIDE / STAY CLAMP', mate='stay insulator flat side', note='PSC-001 item 7: 30 | 283 | 30, rise 40, top 207.'),
+    '911': dict(L=754, t=3, b=30, foot=70, rise=252, top=104, edge=15, pitch=220, dia=10, desc='BACK CLAMP FOR DANGER BOARD', mate='danger board (Ø10)', note='HT-022 item 8 / HT-022C item 15: 30x3, feet 15 + 55, rise 252, top 104, Ø10 15 | 220 | 15.'),
+    '911-024': dict(L=754, t=3, b=30, foot=84.5, rise=200, top=105, edge=30, pitch=220, dia=10, desc='BACK CLAMP FOR DANGER BOARD', mate='danger board (Ø10)', note='HT-024 item 9: 30x3, feet 30 + 54.5, rise 200, top 105, Ø10 30 | 220 | 30.'),
     '918A': dict(L=605, t=8, b=50, foot=60, rise=182, top=105, edge=30, pitch=181, dia=18, desc='BACK CLAMP FOR TAPPING CROSS ARM', mate='tapping cross arm 903 (slots 181 c/c)', note='Approved item 5 (HT-024): 30 | 181 | 30, rise 182, top 105.'),
     'R16': dict(L=437, t=8, b=50, foot=60, rise=71, top=159, edge=30, pitch=235, dia=18, desc='CLAMP FOR STAY SET-B', mate='stay set', note='Approved item 7 (Dummy clamp-A / stay set clamp-1): 30 | 235 | 30, rise 71, top 159.'),
     'R17': dict(L=572, t=8, b=50, foot=60, rise=135, top=166, edge=30, pitch=242, dia=18, desc='CLAMP FOR BELTING ANGLE-B', mate='belting angle R11', note='Approved item 17 (HT-014): 30 | 242 | 30 = 302, rise 135, top 166.'),
