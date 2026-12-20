@@ -8,6 +8,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Test: tests/clientFollowup.test.ts; Orders › Client query follow-ups › Next message shows the text; Admin › Scheduler › client-query-followup › Run now.
 ## 2026-12-21 – Double check: Gemini through n8n too
 - Reader A uses Gemini by key or through n8n (was key only, so it never read); the result names both models.
+
 ## 2026-12-21 – Bare-size cut pieces matched to open orders (rule 290)
 - What: Start from stock / open-stock match reads cut-piece keys like "50X6" as FLAT50X6 (and "100X50X6" as ISMC100X50, "50X50X6" as ISA50X50X6) when the master has that key.
 - Stored rows: Maintenance job CUT_PIECE_KEYS_2112 moves cut-piece rows from the bare size to the master key + label (dry run, Undo); stock-take Add cut piece saves the master key.
@@ -23,6 +24,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - What: Daily Plan "Plan now" and the bar list of a plan line leave out store bars reserved against another order's indent; the owner order keeps them.
 - Screens: Factory › Production plan › Daily Plan (Plan now, bar dropdown).
 - Test: tests/planNoReserved.test.ts; KESCo N926Y-00023 Flat 50x6 no longer offered the Lanarsy-reserved 6000 mm bars.
+
 ## 2026-12-21 – Common cutting cards for received material + Material column (rule 287)
 - Plan from received material: cards are now common per section + bar length (like the Daily Plan) – all orders on one card, each cut tagged PO + mark; lot shares / priority still decided order by order. Plan line item = the WO nos. on the card.
 - Every new card stores Material / Location / Received from (migration 20261229000000_card_material_source; `src/lib/planning/materialSource.ts`, `cardMaterial` in dailyPlan); shown under the card head on Daily Plan and on the printed card; open cards back-filled once (once_20261221_card_material_backfill). Lot location is not captured at inward yet, so received bars show "RM yard (inward) – location not recorded".
