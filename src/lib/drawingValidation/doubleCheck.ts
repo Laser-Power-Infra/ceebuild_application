@@ -100,7 +100,8 @@ function checkOne(f: PartFeatures, r: SheetReading, who: 'A' | 'B', tol: number)
       ['top width', f.bent.top, b?.top],
       ['hole c/c after bending', f.bent.holeCc, b?.holeCc],
     ];
-    if (f.bent.foot != null && b?.foot != null) pairs.push(['foot', f.bent.foot, b.foot]);
+    // Foot is not compared (Puja 21-12-2026 run): readers add the two foot dimensions differently ("15 55" read as 55,
+    // 70 or 140); rise, top and hole c/c fix the clamp and the foot follows from the BOM blank length.
     for (const [what, ours, got] of pairs) {
       if (ours == null) continue;
       if (got == null) d.push({ what, ours: String(ours), reader: who, found: 'not read' });
