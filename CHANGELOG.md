@@ -4421,3 +4421,7 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - Outbox sends any time (exec_settings WA_STAFF_HOURS_ONLY false); an item stays open until its approval is decided, its task is closed, it is marked Done or a reply comes (`/api/n8n/wa-reply`: quoted message or "#id" in the text → REPLIED); open items are re-sent every WA_REMIND_HOURS (24) as "Reminder – still open: #id". Every message ends "Reply to this message or with #id when done".
 - Routes, tagged together in the group: WA_ROUTE_STOCK_CHECK "Abhijit via Pandeyji", WA_ROUTE_PART_DRAWING "Souren via Tanmoy" ("Name:mobile | Name:mobile"; Abhijit, Pandeyji, Souren mobiles to be filled). Open "Validate part drawings" tasks get one WhatsApp each (kind PART_DRAWING_VALIDATION), closed with the task.
 - Enquiries: the two "Same docket on two enquiries" pairs settled as the same enquiry (#42 on CEE-000418, #44 on CEE-000531 – same subject / thread / party).
+
+## 20-12-2026 (22:27) – WhatsApp messages and follow-up records kept in the app (Puja)
+- `wa_outbox_events` (migration 20261228200000, additive – apply on Admin › Maintenance): every QUEUED / SENT / REMINDER / HELD / FAILED / BLOCKED / REPLIED / CLOSED / DONE / CANCELLED / RELEASED of each WhatsApp item, with time, who / which group it went to, the text sent and who acted; never changed.
+- Admin › WhatsApp outbox: "All messages" tab, search (person, number, #no., text), person-wise follow-up (open, sent, reminders, replied, last follow-up) and a "Follow-up record" under each message.

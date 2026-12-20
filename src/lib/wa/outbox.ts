@@ -28,6 +28,7 @@ export async function waQueue(
       const row = await prisma.waOutbox.create({
         data: { kind: o.kind.slice(0, 60), toNumber: n, toName: o.toName ?? null, body: text.slice(0, 3800), refTable: o.refTable ?? null, refId: o.refId ?? null, status: o.urgent ? 'QUEUED_URGENT' : 'QUEUED', createdByName: o.by ?? 'system' },
       });
+      await (await import('./events')).waEvent([row.id], 'QUEUED', { detail: o.kind, sentTo: n, by: o.by ?? 'system' });
       out.push({ to: n, ok: true, id: `outbox#${row.id}`, queued: true });
     } catch (e) {
       out.push({ to: n, ok: false, error: (e as Error).message.slice(0, 200) });

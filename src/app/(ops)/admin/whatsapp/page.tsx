@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { listOutbox, outboxSummary } from '@/modules/stores/server/common';
 import { flushOutboxForm, outboxActionForm } from '@/app/actions/stores';
 import { evolutionConfigured } from '@/lib/whatsapp';
+import { waEvents } from '@/lib/wa/events';
 import { btn, Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card } from '@/components/hub/ui';
 
@@ -13,6 +14,7 @@ const TABS: { key: string; label: string; statuses: string[] }[] = [
   { key: 'sent', label: 'Sent – not done', statuses: ['SENT'] },
   { key: 'problem', label: 'Failed / blocked', statuses: ['FAILED', 'BLOCKED'] },
   { key: 'done', label: 'Closed (done / replied)', statuses: ['DONE', 'REPLIED', 'CANCELLED'] },
+  { key: 'all', label: 'All messages', statuses: [] },
 ];
 const LABEL: Record<string, string> = {
   QUEUED: 'Queued',
@@ -33,12 +35,28 @@ const ist = (d: Date | null) => (d ? new Date(d.getTime() + 5.5 * 3600_000).toIS
  * Every WhatsApp the app sends (Puja 20-12-2026: all triggers inside the app). One outbox: staff hours, one numbered,
  * tagged message per item in the person's group with their pending items, never to the sending number; Done closes it.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string; msg?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string; msg?: string; q?: string }> }) {
   const sp = await searchParams;
   const tab = TABS.find((t) => t.key === sp.tab) ?? TABS[0];
-  const [rows, sum] = await Promise.all([listOutbox(undefined, tab.statuses), outboxSummary()]);
-  const count = (t: (typeof TABS)[number]) => t.statuses.reduce((s, k) => s + (sum[k] ?? 0), 0);
-  const back = `/admin/whatsapp?tab=${tab.key}`;
+  const q = (sp.q ?? '').trim();
+  const [rows, sum] = await Promise.all([listOutbox(undefined, tab.statuses, q), outboxSummary()]);
+  const history = await waEvents(rows.map((r) => r.id));
+  const count = (t: (typeof TABS)[number]) => (t.statuses.length ? t.statuses.reduce((s, k) => s + (sum[k] ?? 0), 0) : Object.values(sum).reduce((a, b) => a + b, 0));
+  const back = `/admin/whatsapp?tab=${tab.key}${q ? `&q=${encodeURIComponent(q)}` : ''}`;
+  // Person-wise follow-up record of the rows shown.
+  const people = new Map<string, { name: string; open: number; sent: number; reminders: number; replied: number; last: string }>();
+  for (const r of rows) {
+    const k = r.toNumber ?? r.toName ?? '–';
+    const p = people.get(k) ?? { name: `${r.toName ?? ''} ${r.toNumber ?? ''}`.trim() || '–', open: 0, sent: 0, reminders: 0, replied: 0, last: '' };
+    const ev = history.get(r.id) ?? [];
+    if (['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS', 'SENT', 'HELD_AUTO_SEND_OFF', 'NO_NUMBER', 'FAILED'].includes(r.status)) p.open++;
+    p.sent += ev.filter((e) => e.event === 'SENT').length;
+    p.reminders += ev.filter((e) => e.event === 'REMINDER').length;
+    p.replied += r.status === 'REPLIED' ? 1 : 0;
+    const lastEv = ev[ev.length - 1]?.at ?? '';
+    if (lastEv && lastEv.split(' ')[0].split('-').reverse().join('') + lastEv.slice(11) > p.last.split(' ')[0].split('-').reverse().join('') + p.last.slice(11)) p.last = lastEv;
+    people.set(k, p);
+  }
   return (
     <Screen>
       <PageHead eyebrow="Admin" title="WhatsApp outbox – every message the app sends" />
@@ -56,11 +74,31 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
             {t.label} · {count(t)}
           </Link>
         ))}
+        <form action="/admin/whatsapp" className="flex gap-1">
+          <input type="hidden" name="tab" value={tab.key} />
+          <input name="q" defaultValue={q} placeholder="Person, number, #no., text…" className="rounded border border-slate-300 px-2 py-1 text-sm" />
+          <button className={btn}>Search</button>
+        </form>
         <form action={flushOutboxForm}>
           <input type="hidden" name="_back" value={back} />
           <button className={btn}>Send queued now</button>
         </form>
       </div>
+      <Card icon="users" title={`Person-wise follow-up (${people.size})`}>
+        <table className="w-full border-collapse text-[13px]">
+          <thead>
+            <tr className="bg-slate-100 text-left text-xs uppercase"><th className="p-1.5">Person</th><th className="p-1.5 text-right">Open</th><th className="p-1.5 text-right">Sent</th><th className="p-1.5 text-right">Reminders</th><th className="p-1.5 text-right">Replied</th><th className="p-1.5">Last follow-up</th></tr>
+          </thead>
+          <tbody>
+            {[...people.entries()].sort((a, b) => b[1].open - a[1].open).map(([k, p]) => (
+              <tr key={k} className="border-b border-slate-200">
+                <td className="p-1.5"><Link className="text-blue-800 hover:underline" href={`/admin/whatsapp?tab=all&q=${encodeURIComponent(k)}`}>{p.name}</Link></td>
+                <td className="p-1.5 text-right">{p.open}</td><td className="p-1.5 text-right">{p.sent}</td><td className="p-1.5 text-right">{p.reminders}</td><td className="p-1.5 text-right">{p.replied}</td><td className="p-1.5">{p.last || '–'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
       <Card icon="mail" title={`${tab.label} (${rows.length})`}>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-[13px]">
@@ -75,7 +113,22 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
                   <td className="p-1.5">{r.id}</td>
                   <td className="p-1.5">{r.toName ?? ''}<div className="text-xs text-slate-500">{r.toNumber ?? '–'}</div></td>
                   <td className="p-1.5 text-xs">{r.kind}</td>
-                  <td className="p-1.5 whitespace-pre-wrap" style={{ maxWidth: 520 }}>{r.body.length > 600 ? `${r.body.slice(0, 600)}…` : r.body}</td>
+                  <td className="p-1.5 whitespace-pre-wrap" style={{ maxWidth: 520 }}>
+                    {r.body.length > 600 ? `${r.body.slice(0, 600)}…` : r.body}
+                    {(history.get(r.id) ?? []).length > 0 && (
+                      <details className="mt-1 text-xs">
+                        <summary className="cursor-pointer text-blue-800">Follow-up record ({(history.get(r.id) ?? []).length})</summary>
+                        <ul className="mt-1 list-none pl-0">
+                          {(history.get(r.id) ?? []).map((e, i) => (
+                            <li key={i} className="border-l-2 border-slate-300 pl-2">
+                              <b>{e.at}</b> {e.event}{e.sentTo ? ` → ${e.sentTo}` : ''}{e.by && e.by !== 'system' ? ` · ${e.by}` : ''}
+                              {e.detail && e.event !== 'SENT' && e.event !== 'REMINDER' && <div className="text-slate-600">{e.detail.slice(0, 300)}</div>}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </td>
                   <td className="p-1.5">{LABEL[r.status] ?? r.status}{r.error && <div className="text-xs text-slate-500">{r.error}</div>}</td>
                   <td className="p-1.5 text-xs">{ist(r.createdAt)}{r.sentAt && <div>sent {ist(r.sentAt)}</div>}<div>{r.createdByName}</div></td>
                   <td className="p-1.5">
