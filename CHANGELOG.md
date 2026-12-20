@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Old order booking sheet + old supply history
+- Maintenance job LEGACY_ORDER_SHEETS: "Order booking sheet.csv" saves our Tally SO no. as an order ref alias on the app order of the client PO (sales map links SO-only vouchers); "Order history.csv" (POs 2004–2016) into lg_old_order_history, reference only. Migration 20261228260000_lg_old_order_history. Undo per run.
+
 ## 2026-12-21 – Legacy daily operations 2025
 - New Maintenance job LEGACY_DAILY_OPS: upload "Daily operation entry.csv" (tab ORDER TO EXEC – DAILY OPERATION ENTRY AGAINST PLANING of "Ceebuild – All Sheets"). Loads date-wise pcs per process (cutting … sale) and GI out / in challans into lg_daily_operation, linked to the S4 planning line + legacy order (one fit only). Migration 20261228250000_lg_daily_operation (additive). Undo per run.
 - Test: dry run → report Summary (linked / not linked, pcs by process), then apply.
