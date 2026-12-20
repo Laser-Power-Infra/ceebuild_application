@@ -2,9 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
-## 2026-12-20 – Maintenance job KESCO_SAMPLE_REMAP_2012 (Puja 20-12-2026 "app me update kr dia kro")
-- What: KESCo PO N926Y-00023 – card PC-261205-002 lines cut from the old BOM Rev 1 (1-FCH-2 at 2000 mm, 1-FCH-3 at 900 mm) moved with their bookings to Type B 3-FCH-2 (2000) / 3-FCH-3 (900), no trim; LCC PO 42008150 4P-45 – a booking of 6 with no cutting entry behind it is taken off (made = 6), only when exactly that is found. edit_logs; backup + Undo (card lines, bookings, the deleted 4P-45 row).
-- Screens: Admin › Maintenance (dry run, then apply). Check: Traceability q=3-FCH-2 / 3-FCH-3 / 4P-45; Section release step 3 (orders 26 / 5).
+## 2026-12-20 – One-time fix once_20261220_kesco_sample_lcc_4p45 (Puja 20-12-2026 "app me update kr dia kro", no maintenance job)
+- What: KESCo PO N926Y-00023 – card PC-261205-002 lines cut from the old BOM Rev 1 (1-FCH-2 at 2000 mm, 1-FCH-3 at 900 mm) moved with their bookings to Type B 3-FCH-2 (2000) / 3-FCH-3 (900), no trim; LCC PO 42008150 4P-45 – a booking of 6 with no cutting entry behind it is taken off (made = 6), only when exactly that is found. edit_logs; runs once at app start (onceFixes), result in Admin tasks (ONCE_FIX).
+- Check: Traceability q=3-FCH-2 / 3-FCH-3 / 4P-45; Section release step 3 (orders 26 / 5).
 - Test: `npm run typecheck`, `npm test`.
 
 ## 2026-12-20 – Dispatch documents as PDF (rule 276, Puja 20-12-2026 "fix krdo")

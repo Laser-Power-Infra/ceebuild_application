@@ -7,7 +7,7 @@
 //  2. LCC Chheligada (PO 42008150) 4P-45: the part drawing and the BOM need 6 nos; the cutting entry (card
 //     PC-261202-001, 10-12-2026) is 6, but the order shows 12 made. A booking of 6 for 4P-45 that no cutting entry stands
 //     behind is taken off (only when exactly that is found – anything else is reported, not changed).
-// Every change is written to edit_logs; tables are copied before apply (Undo from the Runs list).
+// Run once at app start (onceFixes once_20261220_kesco_sample_lcc_4p45); every change is written to edit_logs.
 import type { JobCtx, JobReport } from './jobTypes';
 import { needUser } from './jobTypes';
 
@@ -111,10 +111,10 @@ export async function runKescoSampleRemap2012(ctx: JobCtx): Promise<JobReport> {
 
   // ------------------------------------------------------------------ apply
   if (ctx.apply && user) {
-    const stamp = `Puja 20-12-2026 (run #${ctx.runId ?? '–'})`;
+    const stamp = 'Puja 20-12-2026';
     await prisma.$transaction(async (tx) => {
       const log = (table: string, id: number, field: string, from: unknown, to: unknown) =>
-        tx.editLog.create({ data: { tableName: table, recordId: id, fieldName: field, oldValue: String(from ?? ''), newValue: String(to ?? ''), userId: user.id, userName: by } });
+        tx.editLog.create({ data: { tableName: table, recordId: id, fieldName: field, oldValue: String(from ?? ''), newValue: String(to ?? ''), userId: user.id || null, userName: by } });
       for (const p of plans.filter((x) => x.ok)) {
         await tx.$executeRawUnsafe(
           `UPDATE production_card_line SET mark_no = $2, bom_line_id = $3, part_drawing_file_id = coalesce($4, part_drawing_file_id),

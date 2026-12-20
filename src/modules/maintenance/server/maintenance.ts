@@ -36,7 +36,6 @@ import { runIndentBalance, runStockToIndents } from './jobStockToIndents';
 import { runStockAssignAuto } from './jobStockAssignAuto';
 import { runFencingReady65 } from './jobFencingReady65';
 import { runSasaramReady2012 } from './jobSasaramReady2012';
-import { runKescoSampleRemap2012 } from './jobKescoSampleRemap2012';
 import { FLAT50X6_SURPLUS_LABEL, runFlat50x6Surplus } from './jobFlat50x6Surplus';
 import { LCC_PLATES_LABEL, runLccPlatesStock, undoLccPlatesStock } from './jobLccPlatesStock';
 import { AIL1340_INPUT_HELP, AIL1340_LABEL, runAil1340 } from './jobAil1340';
@@ -123,7 +122,6 @@ export const JOBS = {
   INDENT_BALANCE_0912: { label: 'After Puja approves the STOCK_TO_INDENTS_0912 requests: new balance per indent line + PO amendments needed (per supplier, listed only – no mail); apply reduces only Draft / not-ordered indent lines to the balance (fully covered = From stock), edit_logs; Undo restores the lines', files: [] as string[], run: runIndentBalance, tag: 'indent-balance', backup: ['rm_indent_lines'] },
   STOCK_ASSIGN_AUTO_0912: { label: 'Stock assign requests – auto rule over the requests already pending (Puja 09-12-2026): dry run = decision per pending request with reasons (wastage > plan_settings.stock_assign_auto_max_scrap_pct (5 %), confusion – another order within stock_assign_tie_pct (1 pt) or another request on the row, over-assignment, substitution, kept row, draft BOM / not live / supply hold); apply = the clear ones approved through the same approve path by "Auto (rule)" (edit_logs, Puja\'s review: not OK = bars back to free), the rest stay pending with the reasons – needs migration 20261214210000_stock_assign_auto for the settings (else 5 % / 1 pt)', files: [] as string[], run: runStockAssignAuto, tag: 'stock-assign-auto', backup: ['approval_requests', 'rm_store_stock'] },
   SASARAM_READY_2012: { label: 'Bihar Sasaram PO UA26Y-00011 (Puja 20-12-2026): material already made, galvanised and lying ready at the works for inspection is created in stock – mark-wise from the order\'s galvanising IN challans (less dispatched), tagged [GALVANISED] [FINISHED] ready for inspection, standard kg from the BOM line; allocated to the order and approved at once by the rule (no approval, no WhatsApp check), so the marks count as made. Above the BOM open qty = free + flagged; marks with no IN or not on the BOM are not loaded. Box: order=<id> to point at another order.', files: [] as string[], run: runSasaramReady2012, tag: 'sasaram-ready-2012', backup: ['cut_piece_stock', 'stock_allocations', 'approval_requests', 'production_entries'] },
-  KESCO_SAMPLE_REMAP_2012: { label: 'Mark corrections from the cutting check (Puja 20-12-2026): KESCo PO N926Y-00023 – the two first-off sample pieces cut on card PC-261205-002 from the old BOM Rev 1 (1-FCH-2 at 2000 mm, 1-FCH-3 at 900 mm) are marked against Type B 3-FCH-2 (2000) and 3-FCH-3 (900), no trim – card lines + their bookings moved, 1-FCH-2 / 1-FCH-3 then cut fresh at 1940 / 1000; LCC PO 42008150 4P-45 – a booking of 6 with no cutting entry behind it is taken off (made = 6 = drawing qty), only when exactly that is found.', files: [] as string[], run: runKescoSampleRemap2012, tag: 'kesco-sample-remap-2012', backup: ['production_card_line', 'production_entries'] },
   FENCING_READY_65_0912: { label: 'Assam DTR fencing – Satya "Fencing - planning 65" finished parts (Cachar planning CPL0000065, PO OZ25120-001, mail 03-12-2026; Puja 09-12-2026): loaded mark-wise as finished-part stock (standard kg from the BOM line), allocated to "PO AWAITED – ADV-33SETS" through ONE stock-allocation request for Puja (B1 +14 free, L2 on hold – cut 50 mm vs BOM 65 mm, above the open qty = free + flagged; mark not on the BOM = not loaded); on approval the pieces count as done (daily plan, RM indent From stock). Dry run also compares Satya\'s "BOM Rev1 (2)" with the order\'s BOM Rev 2 mark by mark – flag only, not applied.', files: [] as string[], run: runFencingReady65, tag: 'fencing-ready-65', backup: ['cut_piece_stock', 'stock_allocations', 'approval_requests'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
   FLAT50X6_SURPLUS_0912: { label: FLAT50X6_SURPLUS_LABEL, files: [] as string[], run: runFlat50x6Surplus, tag: 'flat50x6-surplus', backup: ['approval_requests', 'rm_store_stock'] },
@@ -969,22 +967,6 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
         const sr = await c.query("DELETE FROM rm_store_stock s WHERE s.created_by_name = $1 AND s.reserved_indent_no IS NULL AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.ref_table = 'rm_store_stock' AND a.ref_id = s.id AND a.status <> 'PENDING')", [r.run_user]);
         done.push(`${ar.rowCount} pending stock-assign requests and ${sr.rowCount} added store row(s) deleted (approved / decided ones kept)`);
-      }
-      // KESCo sample re-map + LCC 4P-45 (KESCO_SAMPLE_REMAP_2012): card lines / bookings the run changed get their copied
-      // values back; the 4P-45 booking it took off is put back from the copy.
-      if (r.job === 'KESCO_SAMPLE_REMAP_2012') {
-        const tag = `(run #${id})`;
-        const bl = bk('production_card_line');
-        const be = bk('production_entries');
-        const cl = bl
-          ? await c.query(`UPDATE production_card_line x SET mark_no = b.mark_no, bom_line_id = b.bom_line_id, part_drawing_file_id = b.part_drawing_file_id, priority_note = b.priority_note FROM ${bl} b WHERE x.card_line_id = b.card_line_id AND position($1 in coalesce(x.priority_note, '')) > 0`, [tag])
-          : { rowCount: 0 };
-        const pe = be
-          ? await c.query(`UPDATE production_entries x SET mark_no = b.mark_no, remarks = b.remarks FROM ${be} b WHERE x.id = b.id AND position($1 in coalesce(x.remarks, '')) > 0`, [tag])
-          : { rowCount: 0 };
-        const del = (await c.query(`SELECT record_id FROM "edit-logs" WHERE table_name = 'production_entries' AND field_name LIKE 'DELETED (4P-45%' AND position($1 in coalesce(new_value, '')) > 0`, [tag])).rows.map((x) => Number(x.record_id));
-        const back = be && del.length ? await c.query(`INSERT INTO production_entries SELECT b.* FROM ${be} b WHERE b.id = ANY($1::int[]) AND NOT EXISTS (SELECT 1 FROM production_entries x WHERE x.id = b.id)`, [del]) : { rowCount: 0 };
-        done.push(`${cl.rowCount} card line(s) and ${pe.rowCount} booking(s) given their old mark back; ${back.rowCount} 4P-45 booking(s) put back`);
       }
       // Planning 65 finished parts: the pending request, its allocations and the stock rows go (an approved one is kept).
       if (r.job === 'FENCING_READY_65_0912' || r.job === 'SASARAM_READY_2012') {
