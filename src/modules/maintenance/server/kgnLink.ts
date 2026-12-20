@@ -85,3 +85,40 @@ export async function kgnRecheck(): Promise<string[]> {
   out.push(`Tally invoices: ${inv.map((i) => `${i.d.toISOString().slice(0, 10)} ${i.v} ${i.item.replace('GALVANIZED FABRICATED STRUCTURAL MATERIALS', 'GFS')} ${i.qty} ${i.uom ?? ''} Rs ${Math.round(i.val ?? 0)}`).join('; ')}`);
   return out;
 }
+
+/** Puja 20-12-2026 "yes": (1) where the 4,760 kg of KGN bill CB/40 (31-05) came from; (2) where the rest of the galvanised CPL0000081 material went. */
+export async function kgnTrace(): Promise<string[]> {
+  const out: string[] = [];
+  const p = await prisma.$queryRaw<{ dt: Date; party: string; inv: string | null; item: string; qty: number | null; uom: string | null; amt: number | null; ref: string | null }[]>(sql`
+    SELECT voucher_date AS dt, party_name AS party, coalesce(supplier_invoice_no, voucher_no) AS inv, item_name AS item, sum(qty)::float AS qty, max(uom) AS uom, sum(amount)::float AS amt, max(order_ref) AS ref
+    FROM tl_purchase WHERE voucher_date BETWEEN '2026-04-01' AND '2026-06-05'
+      AND item_name !~* '^(MS|M\\.S\\.) (CHANNEL|ANGLE|FLAT|ROUND|PLATE|PIPE)|OXYGEN|ARGON|CO2|GAS|TONER|REGULATOR'
+      AND (item_name ~* 'FABRICAT|STRUCTUR|GALVANI|GI |CROSS|CLAMP|STAY|BRACKET|CHANNEL|ANGLE' OR (uom ~* 'KG|MT' AND qty BETWEEN 4000 AND 5500))
+    GROUP BY 1, 2, 3, 4 ORDER BY 1`);
+  out.push(`PURCHASES Apr–5 Jun (not raw steel/gas): ${p.map((r) => `${r.dt.toISOString().slice(5, 10)} ${r.party.slice(0, 22)} | ${r.item.slice(0, 40)} ${r.qty} ${r.uom ?? ''} Rs ${Math.round(r.amt ?? 0)}${r.ref ? ` [${r.ref}]` : ''}`).join('; ')}`.slice(0, 1800));
+  const sj = await prisma.$queryRaw<Record<string, unknown>[]>(sql`SELECT * FROM tl_stock_journal WHERE voucher_date BETWEEN '2026-05-20' AND '2026-06-05' LIMIT 15`).catch(() => []);
+  out.push(`stock journals 20-05..05-06: ${sj.length} – ${sj.map((r) => `${String(r.voucher_date).slice(0, 10)} ${r.item_name ?? ''} ${r.qty ?? ''} ${r.narration ?? ''}`).join('; ').slice(0, 500)}`);
+  const dn = await prisma.$queryRaw<Record<string, unknown>[]>(sql`SELECT * FROM tl_delivery_note WHERE party_name ~* 'K\\.?\\s*G\\.?\\s*N' LIMIT 15`).catch(() => []);
+  out.push(`delivery notes to KGN: ${dn.length} – ${dn.map((r) => `${String(r.voucher_date).slice(0, 10)} ${r.voucher_no ?? ''} ${r.item_name ?? ''} ${r.qty ?? ''}`).join('; ').slice(0, 500)}`);
+  // (2) every OUT movement / dispatch of the CPL0000081 marks, any planning, after galvanising
+  const marks = await prisma.$queryRaw<{ m: string }[]>(sql`SELECT DISTINCT pl.mark_no AS m FROM lg_planning_line pl JOIN lg_planning p ON p.id = pl.planning_id WHERE p.planning_no LIKE '%0000081' AND pl.mark_no IS NOT NULL`);
+  const ms = marks.map((x) => x.m);
+  if (ms.length) {
+    const sales = await prisma.$queryRaw<{ k: string; party: string | null; n: number; kg: number | null; d1: Date | null; d2: Date | null }[]>(sql`
+      SELECT split_part(m.planning_key, '@', 1) AS k, m.party_raw AS party, count(*)::int AS n, sum(coalesce(m.kg_legacy, m.kg_std))::float AS kg, min(m.move_date) AS d1, max(m.move_date) AS d2
+      FROM lg_movement_link m JOIN lg_planning_line pl ON pl.lg_row_id = m.planning_lg_row_id
+      WHERE pl.mark_no IN (${Prisma.join(ms)}) AND m.move_type ~* 'SALE|DISPATCH' AND m.move_date >= '2026-06-01' GROUP BY 1, 2 ORDER BY 5`);
+    out.push(`SALE OUT of the same marks after 1-06 (any planning): ${sales.map((s) => `${s.k} → ${s.party ?? ''} ${s.n} lines ${Math.round(s.kg ?? 0)} kg ${s.d1?.toISOString().slice(0, 10)}..${s.d2?.toISOString().slice(0, 10)}`).join('; ') || 'none'}`);
+  }
+  const bal = await prisma.$queryRaw<{ mark: string | null; galv_in: number | null; sold: number | null }[]>(sql`
+    SELECT pl.mark_no AS mark,
+      sum(CASE WHEN m.move_type ~* 'GAL IN' THEN coalesce(m.kg_legacy, m.kg_std) END)::float AS galv_in,
+      sum(CASE WHEN m.move_type ~* 'SALE' THEN coalesce(m.kg_legacy, m.kg_std) END)::float AS sold
+    FROM lg_movement_link m JOIN lg_planning_line pl ON pl.lg_row_id = m.planning_lg_row_id JOIN lg_planning p ON p.id = pl.planning_id
+    WHERE p.planning_no LIKE '%0000081' GROUP BY 1 ORDER BY 1`);
+  out.push(`CPL0000081 per mark (galv in / sold kg): ${bal.map((b) => `${b.mark} ${Math.round(b.galv_in ?? 0)}/${Math.round(b.sold ?? 0)}`).join('; ')}`);
+  const stock = await prisma.$queryRaw<{ n: number; kg: number | null }[]>(sql`
+    SELECT count(*)::int AS n, sum(c.pcs)::float AS kg FROM cut_piece_stock c WHERE c.active AND c.mark_no IN (${Prisma.join(ms.length ? ms : ['-'])})`).catch(() => [{ n: -1, kg: null }]);
+  out.push(`cut-piece / store rows with these marks: ${stock[0]?.n} rows, ${Math.round(stock[0]?.kg ?? 0)} pcs`);
+  return out;
+}
