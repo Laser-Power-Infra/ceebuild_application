@@ -40,3 +40,25 @@ export async function sendWhatsApp(to: string[], text: string, key?: string | nu
   }
   return out;
 }
+
+/**
+ * Text to a WhatsApp group with people tagged (Puja 20-12-2026: one message per item, tagged, in the group). The text
+ * carries "@91xxxxxxxxxx" for each tagged number; Evolution v2 reads `mentioned`, v1 `options.mentions`.
+ */
+export async function sendWhatsAppMention(groupJid: string, text: string, mention: string[], key?: string | null): Promise<{ to: string; ok: boolean; id?: string; error?: string }> {
+  const apiKey = clean(process.env.EVOLUTION_API_KEY) || clean(key ?? undefined);
+  if (!apiKey) throw new Error('WhatsApp is not set up: EVOLUTION_API_KEY missing.');
+  const nums = mention.map((m) => waNumber(m)).filter((x): x is string => !!x && !x.endsWith('@g.us'));
+  try {
+    const res = await fetch(`${baseUrl()}/message/sendText/${encodeURIComponent(instance())}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', apikey: apiKey },
+      body: JSON.stringify({ number: groupJid, text: waText(text), mentioned: nums, options: { mentions: { mentioned: nums } } }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const body = (await res.json().catch(() => ({}))) as { key?: { id?: string } };
+    return res.ok ? { to: groupJid, ok: true, id: body.key?.id } : { to: groupJid, ok: false, error: `${res.status} ${JSON.stringify(body).slice(0, 200)}` };
+  } catch (e) {
+    return { to: groupJid, ok: false, error: (e as Error).message };
+  }
+}

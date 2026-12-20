@@ -121,8 +121,9 @@ export async function queueWa(db: Db, m: { kind: string; to: string | null; toNa
 /**
  * Send the queued WhatsApp messages of every trigger (Puja 20-12-2026, one outbox for the whole app): by the outbox rules
  * (src/lib/wa/outboxRules.ts) – staff hours (Mon–Sat 9–7, not holidays; Puja's number and urgent alerts any time),
- * never to the sending number, ONE combined message per person with the earlier items not yet done. HELD_AUTO_SEND_OFF
- * rows are never sent. Scrap voice notes keep their own job. All rows of one message get the same provider id.
+ * never to the sending number; a SEPARATE numbered message per item, in the person's WhatsApp group (exec_settings
+ * WA_GROUP_FACTORY / WA_GROUP_OFFICE) with the person tagged and their pending items listed; Puja and WA_PERSONAL_KINDS
+ * go to the own number. HELD_AUTO_SEND_OFF rows are never sent. Scrap voice notes keep their own job.
  */
 export async function flushOutbox(limit = 200, key?: string | null) {
   const { planFlush, digits } = await import('@/lib/wa/outboxRules');
@@ -137,24 +138,31 @@ export async function flushOutbox(limit = 200, key?: string | null) {
   const bossNumbers = [satya?.pujaMobile ?? undefined, ex.WA_BOSS_NUMBERS].filter((x): x is string => !!x).flatMap((x) => x.split(/[\s,;]+/));
   const numbers = [...new Set(rows.map((r) => r.toNumber ?? '').filter(Boolean))];
   const since = new Date(Date.now() - 7 * 86400_000);
-  const sentBefore = await prisma.waOutbox.findMany({ where: { status: 'SENT', toNumber: { in: numbers }, sentAt: { gte: since }, kind: { not: 'SCRAP_VOICE' } }, select: { toNumber: true, body: true, refTable: true, refId: true }, orderBy: { id: 'asc' } });
-  // An approval already decided is not "still pending".
-  const apprIds = sentBefore.filter((r) => r.refTable === 'approval_requests' && r.refId).map((r) => r.refId!) as number[];
+  // Each person's open items (queued / held / sent and not marked done in the last 7 days) – listed under every message.
+  const open = await prisma.waOutbox.findMany({ where: { status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS', 'SENT'] }, toNumber: { in: numbers }, createdAt: { gte: since }, kind: { not: 'SCRAP_VOICE' } }, select: { id: true, toNumber: true, body: true, refTable: true, refId: true }, orderBy: { id: 'asc' } });
+  const apprIds = open.filter((r) => r.refTable === 'approval_requests' && r.refId).map((r) => r.refId!) as number[];
   const decided = new Set(apprIds.length ? (await prisma.approvalRequest.findMany({ where: { id: { in: apprIds }, status: { not: 'PENDING' } }, select: { id: true } }).catch(() => [])).map((x) => x.id) : []);
-  const earlier = new Map<string, string[]>();
-  for (const r of sentBefore) {
+  const pendingOf = new Map<string, { id: number; body: string }[]>();
+  for (const r of open) {
     if (r.refTable === 'approval_requests' && r.refId && decided.has(r.refId)) continue;
-    if (/^Ceebuild app – \d+ new item/.test(r.body)) continue;
     const k = digits(r.toNumber);
-    const list = earlier.get(k) ?? [];
-    if (!list.includes(r.body)) list.push(r.body);
-    earlier.set(k, list);
+    pendingOf.set(k, [...(pendingOf.get(k) ?? []), { id: r.id, body: r.body }]);
   }
   const plan = planFlush(
     rows.map((r) => ({ id: r.id, kind: r.kind, toNumber: r.toNumber, toName: r.toName, body: r.body, urgent: r.status === 'QUEUED_URGENT' })),
-    earlier,
+    new Map(),
     { now: new Date(), holidays: ex.CUTTING_REVIEW_HOLIDAYS ?? '', fromNumbers, bossNumbers },
   );
+  const { itemText, groupFor } = await import('@/lib/wa/outboxRules');
+  const { sendWhatsAppMention } = await import('@/lib/whatsapp');
+  const groups = { factory: ex.WA_GROUP_FACTORY ?? 'CEEBUILD FACTORY', office: ex.WA_GROUP_OFFICE ?? 'CEEBUILD ORDERS' };
+  const personalKinds = String(ex.WA_PERSONAL_KINDS ?? 'VENDOR_NOTICE,SYNC_FAILED,AI_GUARD,SCHEDULED_JOB').split(/[\s,;]+/).filter(Boolean);
+  const boss = new Set(bossNumbers.map(digits));
+  const jidCache = new Map<string, string | null>();
+  const jid = async (name: string) => {
+    if (!jidCache.has(name)) jidCache.set(name, await import('@/modules/factory/server/stagePlanWa').then((m) => m.groupJid(name)).catch(() => null));
+    return jidCache.get(name) ?? null;
+  };
   const out: { id: number; ok: boolean; error?: string }[] = [];
   for (const d of plan) {
     if ('hold' in d) {
@@ -166,14 +174,20 @@ export async function flushOutbox(limit = 200, key?: string | null) {
       d.block.forEach((r) => out.push({ id: r.id, ok: false, error: d.why }));
       continue;
     }
-    const ids = d.send.map((r) => r.id);
-    try {
-      const [res] = await sendWhatsApp([d.to], d.text, key);
-      await prisma.waOutbox.updateMany({ where: { id: { in: ids } }, data: res?.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: ids.length > 1 ? `sent together (${ids.length} items)` : null } : { status: 'FAILED', error: res?.error ?? 'not sent' } });
-      ids.forEach((id) => out.push({ id, ok: !!res?.ok, error: res?.error }));
-    } catch (e) {
-      await prisma.waOutbox.updateMany({ where: { id: { in: ids } }, data: { status: 'FAILED', error: (e as Error).message.slice(0, 500) } });
-      ids.forEach((id) => out.push({ id, ok: false, error: (e as Error).message }));
+    // Puja 20-12-2026: a separate, numbered message for every item – in the person's group with the person tagged
+    // (Puja and personal kinds: to the person's own number), with the person's pending items under it.
+    for (const r of d.send) {
+      const gName = boss.has(d.to) ? null : groupFor(r.kind, groups, personalKinds);
+      const gid = gName ? await jid(gName) : null;
+      const text = itemText(r, pendingOf.get(d.to) ?? [], !!gid);
+      try {
+        const res = gid ? await sendWhatsAppMention(gid, text, [d.to], key) : (await sendWhatsApp([d.to], text, key))[0];
+        await prisma.waOutbox.update({ where: { id: r.id }, data: res?.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: gid ? `in group ${gName}` : gName ? `group ${gName} not found – sent personally` : null } : { status: 'FAILED', error: res?.error ?? 'not sent' } });
+        out.push({ id: r.id, ok: !!res?.ok, error: res?.error });
+      } catch (e) {
+        await prisma.waOutbox.update({ where: { id: r.id }, data: { status: 'FAILED', error: (e as Error).message.slice(0, 500) } });
+        out.push({ id: r.id, ok: false, error: (e as Error).message });
+      }
     }
   }
   return out;

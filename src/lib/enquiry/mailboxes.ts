@@ -37,3 +37,32 @@ export function sameEnquiryMail(a: MailSeen, b: MailSeen): boolean {
   if (!a.mailDate || !b.mailDate) return false;
   return Math.abs(a.mailDate.getTime() - b.mailDate.getTime()) <= 3 * 86400_000;
 }
+
+/** Sender e-mail (lower case) from "Name <a@b.com>" or a bare address. */
+export function senderEmail(sender: string | null | undefined): string | null {
+  const m = String(sender ?? '').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  return m ? m[0].toLowerCase() : null;
+}
+
+/**
+ * Puja 20-12-2026 ("how is it matched as same enquiry – sender, subject, date of receipt, content"): without an
+ * enquiry no., a mail joins an existing docket only when an enquiry on that docket has the same subject (Re: / Fwd:
+ * ignored) and the same sender (a new ENQUIRY) or the same sender domain (an amendment / clarification reply). Party,
+ * utility or state alone never put two mails on one docket. A repeat ENQUIRY so linked is listed under "Same docket
+ * on two enquiries" for Puja (Own docket no. / Same enquiry) – never merged silently.
+ */
+export function sameMailAsDocket(
+  mail: { sender: string | null; subject: string | null; kind: string },
+  onDocket: { sender: string | null; subject: string | null }[],
+): boolean {
+  const s = subjectKey(mail.subject);
+  const from = senderEmail(mail.sender);
+  if (!s || !from) return false;
+  const dom = from.split('@')[1];
+  return onDocket.some((d) => {
+    if (subjectKey(d.subject) !== s) return false;
+    const f = senderEmail(d.sender);
+    if (!f) return false;
+    return mail.kind === 'ENQUIRY' ? f === from : f.split('@')[1] === dom;
+  });
+}

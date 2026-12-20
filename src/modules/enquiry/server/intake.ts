@@ -292,7 +292,7 @@ async function orderRequestFor(e: RawEnquiry, subject: string | null) {
   );
 }
 
-async function existingDocket(e: RawEnquiry, mailDate: Date | null, subject: string | null, excludeIntakeId?: number) {
+async function existingDocket(e: RawEnquiry, mailDate: Date | null, subject: string | null, excludeIntakeId?: number, mail?: { sender: string | null; kind: string }) {
   const from = new Date((mailDate ?? new Date()).getTime() - 60 * 86400000);
   const dockets = await prisma.dockerPartyName.findMany({
     where: { createdAt: { gte: from } },
@@ -325,16 +325,11 @@ async function existingDocket(e: RawEnquiry, mailDate: Date | null, subject: str
     // The party's only docket, unless it is clearly for another utility.
     (same.length === 1 && (!uKey || !same[0].utility) ? same[0] : undefined);
   if (!hit) return null;
-  // Matched only on party / utility / state: a NEW enquiry with its own item list joins that docket only if
-  // at least one item is the same material + size (30-11: the Nagaon AIIB GI flat enquiry was put on the
-  // GI earthing-strip docket CEE-000540 because both came from Laser).
-  const asked = (e.items ?? []).map((i) => itemKey(i.description)).filter((k): k is string => !!k);
-  if (asked.length) {
-    const d = await prisma.dockerPartyName.findUnique({ where: { id: hit.id }, select: { docketNoQtnNo: true } });
-    const have = d?.docketNoQtnNo ? await prisma.itemTable.findMany({ where: { docketNoQtnNo: d.docketNoQtnNo }, select: { itemNameParty: true } }) : [];
-    const haveKeys = new Set(have.map((i) => itemKey(i.itemNameParty)).filter(Boolean));
-    if (have.length && !asked.some((k) => haveKeys.has(k))) return null;
-  }
+  // Puja 20-12-2026: party / utility / state only narrow the search – the mail joins the docket only when an enquiry
+  // on it has the same subject and the same sender (same sender domain for an amendment / clarification).
+  const onDocket = await prisma.enquiryIntake.findMany({ where: { docketId: hit.id, ...(excludeIntakeId ? { id: { not: excludeIntakeId } } : {}) }, select: { sender: true, subject: true } });
+  const { sameMailAsDocket } = await import('@/lib/enquiry/mailboxes');
+  if (!sameMailAsDocket({ sender: mail?.sender ?? null, subject, kind: mail?.kind ?? String(e.mailClass ?? 'ENQUIRY') }, onDocket)) return null;
   return hit.id;
 }
 
@@ -344,7 +339,7 @@ export async function relinkEnquiries() {
   const changes: string[] = [];
   for (const r of rows) {
     const e = (r.extracted ?? {}) as RawEnquiry;
-    const id = await existingDocket(e, r.mailDate, r.subject, r.id);
+    const id = await existingDocket(e, r.mailDate, r.subject, r.id, { sender: r.sender, kind: r.classification });
     const status = id ? 'LINKED' : r.classification === 'ENQUIRY' ? 'BACKLOG' : 'NOT_ENQUIRY';
     if (id === r.docketId && status === r.status) continue;
     const d = id ? await prisma.dockerPartyName.findUnique({ where: { id }, select: { docketNoQtnNo: true } }) : null;
@@ -426,7 +421,7 @@ async function ingestEnquiryThread(p: N8nEnquiryPayload, ref: string) {
   const extracted = e as unknown as Prisma.InputJsonValue;
   const common = { ...base, classification: cls, extracted, partyName: str(e.party, 300), enquiryNo: str(e.enquiryNo, 100), dueDate: dateOf(e.dueDate) };
   // An amendment / clarification belongs to its docket (a revised BOQ updates the existing docket, E2).
-  let linkId = cls === 'ENQUIRY' || cls === 'AMENDMENT' || cls === 'CLARIFICATION' ? await existingDocket(e, base.mailDate, base.subject) : null;
+  let linkId = cls === 'ENQUIRY' || cls === 'AMENDMENT' || cls === 'CLARIFICATION' ? await existingDocket(e, base.mailDate, base.subject, undefined, { sender: base.sender, kind: cls }) : null;
   // Fix 31 (CEE-000543 on two enquiries): a new ENQUIRY whose enquiry no. differs from the docket's enquiry is a
   // separate enquiry – it gets its own docket number instead of sharing that docket.
   if (linkId && cls === 'ENQUIRY') {

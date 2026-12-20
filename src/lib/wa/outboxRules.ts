@@ -3,8 +3,8 @@
 // - staff messages only Mon–Sat 9 am – 7 pm IST and not on a company holiday (exec_settings CUTTING_REVIEW_HOLIDAYS);
 //   Puja's own number and urgent alerts (machine stopped, sync failed) go at any time;
 // - never to the sending number ("never message yourself") – such a row is BLOCKED_SELF;
-// - one message per person: everything queued for a number goes together, with the earlier items still not done
-//   ("still pending from earlier") so the latest list is always in the last message.
+// - Puja 20-12-2026 (21:34): a SEPARATE message for each item, numbered, tagged (@person) in the group the person is
+//   in, with that person's pending items listed under it (itemText).
 
 export const digits = (s: string | null | undefined) => {
   const d = String(s ?? '').replace(/\D/g, '');
@@ -76,4 +76,23 @@ export function combinedText(rows: OutRow[], earlier: string[], maxItems = 25): 
   const parts = [`Ceebuild app – ${items.length} new item(s)${old.length ? ` + ${old.length} still pending` : ''}:`, ...list(items)];
   if (old.length) parts.push('', 'Still pending from earlier:', ...list(old));
   return parts.join('\n');
+}
+
+/** One group message per item: "#id · @9198…(Name)", the item, then the person's other open items. */
+export function itemText(r: { id: number; body: string; toNumber: string | null; toName: string | null }, pending: { id: number; body: string }[], tag: boolean): string {
+  const n = String(r.toNumber ?? '').replace(/\D/g, '');
+  const who = tag && n ? `@${n.length === 10 ? `91${n}` : n}${r.toName ? ` (${r.toName})` : ''}` : (r.toName ?? '');
+  const others = pending.filter((p) => p.id !== r.id);
+  const head = `#${r.id}${who ? ` · ${who}` : ''}`;
+  const tail = others.length
+    ? ['', `Pending with you (${others.length}):`, ...others.slice(0, 15).map((p) => `#${p.id} ${p.body.split('\n')[0].slice(0, 90)}`), ...(others.length > 15 ? [`… and ${others.length - 15} more`] : [])]
+    : [];
+  return [head, r.body.trim(), ...tail].join('\n');
+}
+
+/** Which group an item goes to (factory work → factory group, the rest → office group); null = personal message. */
+export function groupFor(kind: string, groups: { factory: string; office: string }, personalKinds: string[]): string | null {
+  if (personalKinds.includes(kind)) return null;
+  const factory = /FACTORY|MACHINE|HOURLY|CALIBRATION|STOCK_CHECK|YARD|SCRAP|STAGE|QC/i.test(kind);
+  return (factory ? groups.factory : groups.office) || null;
 }

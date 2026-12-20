@@ -29,9 +29,8 @@ const LABEL: Record<string, string> = {
 const ist = (d: Date | null) => (d ? new Date(d.getTime() + 5.5 * 3600_000).toISOString().slice(0, 16).replace('T', ' ') : '–');
 
 /**
- * Every WhatsApp the app sends (Puja 20-12-2026: all triggers inside the app). One outbox: staff hours, one combined
- * message per person with the earlier items still pending, never to the sending number; Done closes an item so it
- * is not repeated in the next message.
+ * Every WhatsApp the app sends (Puja 20-12-2026: all triggers inside the app). One outbox: staff hours, one numbered,
+ * tagged message per item in the person's group with their pending items, never to the sending number; Done closes it.
  */
 export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string; msg?: string }> }) {
   const sp = await searchParams;
@@ -45,8 +44,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
       <Msg msg={sp.msg} />
       <p className="small">
         All WhatsApp triggers of the app (approvals, factory checks, stock checks, vendor notices, calibration, machine issues, scheduled reports, n8n alerts) come here.
-        Staff get messages Mon–Sat 9 am – 7 pm only (not holidays); Puja&apos;s number and urgent alerts any time. One message per person: new items together with
-        the earlier ones still not done. Never sent to the sending number. {evolutionConfigured() ? '' : <b style={{ color: 'var(--bad)' }}>WhatsApp key (EVOLUTION_API_KEY) is not on the server – messages go out when n8n flushes the outbox with its key.</b>}
+        Each item goes as its own numbered message (#id) in the person&apos;s WhatsApp group with the person tagged (factory work → WA_GROUP_FACTORY, the rest →
+        WA_GROUP_OFFICE), with that person&apos;s pending items listed under it; Puja and vendors get it on their own number. Staff only Mon–Sat 9 am – 7 pm
+        (not holidays); Puja and urgent alerts any time. Never to the sending number. Done closes an item so it leaves the pending list. {evolutionConfigured() ? '' : <b style={{ color: 'var(--bad)' }}>WhatsApp key (EVOLUTION_API_KEY) is not on the server – messages go out when n8n flushes the outbox with its key.</b>}
       </p>
       <div className="flex flex-wrap items-center gap-2" style={{ margin: '8px 0' }}>
         {TABS.map((t) => (

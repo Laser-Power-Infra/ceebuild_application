@@ -31,3 +31,13 @@ test('one message per person, earlier items added, held outside hours, never to 
 test('single new item with nothing earlier goes as it is', () => {
   assert.equal(combinedText([row(1, 'x', 'Only one')], []), 'Only one');
 });
+
+import { groupFor, itemText } from '@/lib/wa/outboxRules';
+
+test('one numbered message per item, tagged, with the person\'s pending items', () => {
+  const t = itemText({ id: 12, body: 'Validate part drawings of WO-160', toNumber: '9163231208', toName: 'Tanmoy' }, [{ id: 9, body: 'Stock check WO-157\nmore' }, { id: 12, body: 'x' }], true);
+  assert.equal(t, '#12 · @919163231208 (Tanmoy)\nValidate part drawings of WO-160\n\nPending with you (1):\n#9 Stock check WO-157');
+  assert.equal(groupFor('MACHINE_ISSUE', { factory: 'CEEBUILD FACTORY', office: 'CEEBUILD ORDERS' }, []), 'CEEBUILD FACTORY');
+  assert.equal(groupFor('APPROVAL_LINK', { factory: 'CEEBUILD FACTORY', office: 'CEEBUILD ORDERS' }, []), 'CEEBUILD ORDERS');
+  assert.equal(groupFor('VENDOR_NOTICE', { factory: 'F', office: 'O' }, ['VENDOR_NOTICE']), null);
+});

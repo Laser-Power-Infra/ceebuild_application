@@ -92,6 +92,11 @@ export const EXEC_DEFAULTS: SettingsMap = {
   TRANSPORTER_BILL_TOL_RS: '100',
   // Puja 20-12-2026: biometric first in / last out vs the manual register – minutes allowed before a mismatch flag.
   BIOMETRIC_TOL_MIN: '15',
+  // Puja 20-12-2026: WhatsApp outbox items go one by one, tagged, to the person's group (names as on WhatsApp).
+  WA_GROUP_FACTORY: 'CEEBUILD FACTORY',
+  WA_GROUP_OFFICE: 'CEEBUILD ORDERS',
+  WA_PERSONAL_KINDS: 'VENDOR_NOTICE,SYNC_FAILED,AI_GUARD,SCHEDULED_JOB',
+  WA_BOSS_NUMBERS: '',
 };
 
 export function numSetting(s: SettingsMap, key: string): number {
