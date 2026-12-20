@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-20 – DI -> Accounts group with draft tax invoice; contractor rate chart + gate inward loads
+- What: a new DI queues a WhatsApp outbox message to the CEEBUILD Accounts group (exec WA_GROUP_ACCOUNTS) tagging the accountant (WA_ACCOUNTS_BILLING_TO) to create the invoice after checking the kanta slips, with a draft tax invoice PDF attached (PO line HSN / rate, GST from DRAFT_INVOICE_GST_PCT). Outbox rows can carry a group and an attachment (sent as a document). New Maintenance jobs CONTRACTOR_MASTER (rate chart JSON) and GATE_INWARD (AD Report IN-OUT); contractor bill checks use them (size-specific contract lines, NO_ROUTE, OUTSOURCED).
+- Screens: Admin › WhatsApp outbox (DI_BILLING rows), Accounts › Contractor bills, Maintenance.
+- Test: add a DI on a test order → outbox row DI_BILLING with the PDF; `npm test` (draftInvoice, contractorBillChecks). Migration 20261228200000_gate_inward_di_billing (additive).
+
 ## 2026-12-20 – One-time fix once_20261220_kesco_sample_lcc_4p45 (Puja 20-12-2026 "app me update kr dia kro", no maintenance job)
 - What: KESCo PO N926Y-00023 – card PC-261205-002 lines cut from the old BOM Rev 1 (1-FCH-2 at 2000 mm, 1-FCH-3 at 900 mm) moved with their bookings to Type B 3-FCH-2 (2000) / 3-FCH-3 (900), no trim; LCC PO 42008150 4P-45 – a booking of 6 with no cutting entry behind it is taken off (made = 6), only when exactly that is found. edit_logs; runs once at app start (onceFixes), result in Admin tasks (ONCE_FIX).
 - Check: Traceability q=3-FCH-2 / 3-FCH-3 / 4P-45; Section release step 3 (orders 26 / 5).

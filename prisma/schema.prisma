@@ -4851,6 +4851,9 @@ model WaOutbox {
   createdByName String?   @map("created_by_name")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   sentAt        DateTime? @map("sent_at") @db.Timestamptz(6)
+  groupName      String?   @map("group_name")
+  attachmentKey  String?   @map("attachment_key")
+  attachmentName String?   @map("attachment_name")
 
   @@index([status, kind], map: "wa_outbox_status_idx")
   @@index([refTable, refId], map: "wa_outbox_ref_idx")

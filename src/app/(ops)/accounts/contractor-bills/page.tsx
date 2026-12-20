@@ -9,9 +9,9 @@ export const dynamic = 'force-dynamic';
 const BACK = '/accounts/contractor-bills';
 const STATES = ['FIX', 'AUTO', 'MANUAL', 'NOT_IN_BOM', 'NO_ORDER', 'NO_STOCK', 'DIRECT_CUT', 'RATE_ABOVE', 'ALL'] as const;
 type St = (typeof STATES)[number];
-const LABEL: Record<St, string> = { FIX: 'Fix – several orders', AUTO: 'Auto-linked', MANUAL: 'Linked on Fix', NOT_IN_BOM: 'Not in any BOM', NO_ORDER: 'No order', NO_STOCK: 'Steel not with us', DIRECT_CUT: 'Came cut', RATE_ABOVE: 'Rate above drawing work', ALL: 'All lines' };
+const LABEL: Record<St, string> = { FIX: 'Fix – several orders', AUTO: 'Auto-linked', MANUAL: 'Linked on Fix', NOT_IN_BOM: 'Not in any BOM', NO_ORDER: 'No order', NO_STOCK: 'Steel not with us / outsourced', DIRECT_CUT: 'Came cut', RATE_ABOVE: 'Rate above drawing work', ALL: 'All lines' };
 const inState = (m: { state: string; stockState: string | null; rateState: string | null }, x: St) =>
-  x === 'ALL' ? true : x === 'NO_STOCK' ? m.stockState === 'NO_RM' || m.stockState === 'SHORT' : x === 'DIRECT_CUT' ? m.stockState === 'DIRECT_CUT' : x === 'RATE_ABOVE' ? m.rateState === 'ABOVE' : m.state === x;
+  x === 'ALL' ? true : x === 'NO_STOCK' ? m.stockState === 'NO_RM' || m.stockState === 'SHORT' || m.stockState === 'OUTSOURCED' : x === 'DIRECT_CUT' ? m.stockState === 'DIRECT_CUT' : x === 'RATE_ABOVE' ? m.rateState === 'ABOVE' : m.state === x;
 const dmy = (s: string | null) => (s ? s.split('-').reverse().join('-') : '–');
 const kg = (n: number | null | undefined) => (n == null ? '–' : (Math.round(n * 10) / 10).toLocaleString('en-IN'));
 
@@ -90,7 +90,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 {m.candidates.length > 1 && <div className="text-slate-500">{m.candidates.map((c) => `${c.label}${c.cut ? ` (cut ${dmy(c.cut)})` : ''}`).join(' | ')}</div>}
               </Td>
               <Td cls="whitespace-normal text-xs">
-                <span className={m.stockState === 'NO_RM' || m.stockState === 'SHORT' ? 'font-semibold text-rose-700' : m.stockState === 'DIRECT_CUT' ? 'font-semibold text-amber-700' : 'text-slate-600'}>{m.stockNote ?? '–'}</span>
+                <span className={m.stockState === 'NO_RM' || m.stockState === 'SHORT' || m.stockState === 'OUTSOURCED' ? 'font-semibold text-rose-700' : m.stockState === 'DIRECT_CUT' ? 'font-semibold text-amber-700' : 'text-slate-600'}>{m.stockNote ?? '–'}</span>
               </Td>
               <Td cls="whitespace-normal text-xs">
                 <span className={m.rateState === 'ABOVE' ? 'font-semibold text-rose-700' : m.rateState === 'NO_CONTRACT' ? 'text-amber-700' : 'text-slate-600'}>

@@ -87,6 +87,16 @@ export async function computeContractorChecks(lines: CheckInput[]): Promise<{ st
           FROM tally_voucher_size v JOIN tl_purchase p ON p.id = v.tl_purchase_id WHERE p.item_name !~ '[0-9]'`))
         inward.push({ date: r.d, size: r.s, kg: r.kg, source: 'TALLY', lengthMm: null, ref: r.ref });
   }
+  // Gate inward register (AD Report IN-OUT): steel bought = RM, made pieces from job workers = outsourced.
+  let gateFrom: string | null = null;
+  if (await reg('gate_inward_lines')) {
+    for (const r of await prisma.$queryRaw<{ d: string; s: string; kg: number | null; kind: string; ref: string }[]>(sql`
+      SELECT to_char(received_date, 'YYYY-MM-DD') AS d, size_key AS s, kg::float AS kg, kind, coalesce(party, '') || coalesce(' / ' || weight_slip, '') AS ref
+        FROM gate_inward_lines WHERE size_key IS NOT NULL AND received_date IS NOT NULL AND kind IN ('RM', 'OUTSOURCED')`)) {
+      inward.push({ date: r.d, size: r.s, kg: r.kg ?? 0, source: 'GATE', lengthMm: null, ref: `gate ${r.ref}`, outsourced: r.kind === 'OUTSOURCED' });
+      if (!gateFrom || r.d < gateFrom) gateFrom = r.d;
+    }
+  }
   // Routes of the mapped orders' marks (drawing / card / register / edited).
   const { markRoutesFor } = await import('@/modules/production/server/markRoutes');
   const routes = new Map<number, Map<string, { ops: string[]; source: string }>>();
@@ -110,7 +120,10 @@ export async function computeContractorChecks(lines: CheckInput[]): Promise<{ st
   });
   const from = await prisma.accSetting.findUnique({ where: { key: 'STEEL_STOCK_FROM' } }).catch(() => null);
   const fromDay = from?.textValue && /^\d{4}-\d{2}-\d{2}$/.test(from.textValue) ? from.textValue : from?.textValue ? (() => { const m = from.textValue!.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null; })() : null;
-  const stock = stockChecks(cl, inward, lenTol, fromDay);
+  const cut = await prisma.accSetting.findUnique({ where: { key: 'CONTRACTOR_BILL_CUT_DAYS' } }).catch(() => null);
+  // Gate register loaded = inward known from its first date: lines after it are judged.
+  const recordsFrom = gateFrom && (!fromDay || gateFrom < fromDay) ? gateFrom : fromDay;
+  const stock = stockChecks(cl, inward, lenTol, recordsFrom, cut?.numValue?.toNumber() ?? 60);
   const rate = new Map(cl.map((l) => [l.key, rateCheck(l, contracts.get(lines.find((x) => x.key === l.key)!.contractor) ?? [])]));
   return { stock, rate, lenTol };
 }

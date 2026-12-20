@@ -151,6 +151,7 @@ export async function runContractorBills(ctx: JobCtx): Promise<JobReport> {
       { item: 'Fix – several orders', value: `${count('FIX')} lines · ${kgOf('FIX')} kg` },
       { item: 'Not in any BOM / register', value: `${count('NOT_IN_BOM')} lines · ${kgOf('NOT_IN_BOM')} kg` },
       { item: 'Stock – steel not with us (no purchase / receipt of the size, or billed more than came in)', value: `${[...chk.stock.values()].filter((x) => x.state === 'NO_RM' || x.state === 'SHORT').length} lines` },
+      { item: 'Stock – made pieces came from a job worker (outsourced)', value: `${[...chk.stock.values()].filter((x) => x.state === 'OUTSOURCED').length} lines` },
       { item: 'Stock – before STEEL_STOCK_FROM (records not complete, shown only)', value: `${[...chk.stock.values()].filter((x) => x.state === 'BEFORE_RECORDS').length} lines` },
       { item: 'Stock – came cut to the piece length', value: `${[...chk.stock.values()].filter((x) => x.state === 'DIRECT_CUT').length} lines` },
       { item: 'Rate above the drawing work rate (contract)', value: `${[...chk.rate.values()].filter((x) => x.state === 'ABOVE').length} lines · Rs ${r2([...chk.rate.values()].reduce((a, x) => a + (x.state === 'ABOVE' ? x.excess ?? 0 : 0), 0))}` },

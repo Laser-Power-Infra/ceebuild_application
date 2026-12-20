@@ -112,9 +112,9 @@ export async function forbiddenNames(orderIds: number[]): Promise<string[]> {
 }
 
 /** Queue one WhatsApp message (status from the auto-send flag; nothing is sent here). */
-export async function queueWa(db: Db, m: { kind: string; to: string | null; toName: string | null; body: string; lang?: string; refTable: string; refId: number; autoSend: boolean; byName: string }) {
+export async function queueWa(db: Db, m: { kind: string; to: string | null; toName: string | null; body: string; lang?: string; refTable: string; refId: number; autoSend: boolean; byName: string; groupName?: string | null; attachmentKey?: string | null; attachmentName?: string | null }) {
   return db.waOutbox.create({
-    data: { kind: m.kind, toNumber: m.to, toName: m.toName, body: m.body, lang: m.lang ?? 'en', refTable: m.refTable, refId: m.refId, status: outboxStatusFor(m.autoSend, m.to), createdByName: m.byName },
+    data: { kind: m.kind, toNumber: m.to, toName: m.toName, body: m.body, lang: m.lang ?? 'en', refTable: m.refTable, refId: m.refId, status: outboxStatusFor(m.autoSend, m.to), createdByName: m.byName, groupName: m.groupName ?? null, attachmentKey: m.attachmentKey ?? null, attachmentName: m.attachmentName ?? null },
   });
 }
 
@@ -149,8 +149,33 @@ export async function flushOutbox(limit = 200, key?: string | null) {
     const k = digits(r.toNumber);
     pendingOf.set(k, [...(pendingOf.get(k) ?? []), { id: r.id, body: r.body }]);
   }
+  // Group messages without a person (e.g. DI -> Accounts group before the accountant's mobile is set): straight to the
+  // group within staff hours, attachment as a document.
+  const groupOnly = rows.filter((r) => r.groupName && !digits(r.toNumber));
+  if (groupOnly.length) {
+    const { inStaffHours } = await import('@/lib/wa/outboxRules');
+    const { sendWhatsAppMention: sendG, sendWhatsAppDocument: sendD } = await import('@/lib/whatsapp');
+    const okNow = inStaffHours(new Date(), ex.CUTTING_REVIEW_HOLIDAYS ?? '');
+    for (const r of groupOnly) {
+      if (!okNow) {
+        await prisma.waOutbox.update({ where: { id: r.id }, data: { status: 'HELD_HOURS', error: 'Pending – office hours (Mon–Sat 9 am – 7 pm, not holidays)' } });
+        continue;
+      }
+      const gid = await import('@/modules/factory/server/stagePlanWa').then((m) => m.groupJid(r.groupName!)).catch(() => null);
+      if (!gid) {
+        await prisma.waOutbox.update({ where: { id: r.id }, data: { status: 'FAILED', error: `group ${r.groupName} not found` } });
+        continue;
+      }
+      const att = r.attachmentKey ? await import('@/lib/s3').then((m) => m.getObject(r.attachmentKey!)).catch(() => null) : null;
+      const text = `#${r.id}\n${r.body.trim()}`;
+      const res = att ? await sendD(gid, { base64: Buffer.from(att.body).toString('base64'), fileName: r.attachmentName ?? 'document.pdf', mimetype: att.contentType || 'application/pdf' }, text, [], key) : await sendG(gid, text, [], key);
+      await prisma.waOutbox.update({ where: { id: r.id }, data: res.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: `in group ${r.groupName}` } : { status: 'FAILED', error: res.error ?? 'not sent' } });
+    }
+  }
+  const viaPlan = rows.filter((r) => !(r.groupName && !digits(r.toNumber)));
+  if (!viaPlan.length) return [];
   const plan = planFlush(
-    rows.map((r) => ({ id: r.id, kind: r.kind, toNumber: r.toNumber, toName: r.toName, body: r.body, urgent: r.status === 'QUEUED_URGENT' })),
+    viaPlan.map((r) => ({ id: r.id, kind: r.kind, toNumber: r.toNumber, toName: r.toName, body: r.body, urgent: r.status === 'QUEUED_URGENT' })),
     new Map(),
     { now: new Date(), holidays: ex.CUTTING_REVIEW_HOLIDAYS ?? '', fromNumbers, bossNumbers, anyTime: String(ex.WA_STAFF_HOURS_ONLY ?? 'false') !== 'true' },
   );
@@ -158,7 +183,8 @@ export async function flushOutbox(limit = 200, key?: string | null) {
   // Puja 20-12-2026: who does the work, via whom – tagged together in the group.
   const routeOf = (kind: string) => parseRoute(kind === 'STOCK_CHECK' ? ex.WA_ROUTE_STOCK_CHECK : kind === 'PART_DRAWING_VALIDATION' || kind === 'FACTORY_APPROVAL' ? ex.WA_ROUTE_PART_DRAWING : '');
   const sentBeforeIds = new Set(rows.filter((r) => r.sentAt).map((r) => r.id));
-  const { sendWhatsAppMention } = await import('@/lib/whatsapp');
+  const { sendWhatsAppMention, sendWhatsAppDocument } = await import('@/lib/whatsapp');
+  const extra = new Map(rows.map((r) => [r.id, r]));
   const groups = { factory: ex.WA_GROUP_FACTORY ?? 'CEEBUILD FACTORY', office: ex.WA_GROUP_OFFICE ?? 'CEEBUILD ORDERS' };
   const personalKinds = String(ex.WA_PERSONAL_KINDS ?? 'VENDOR_NOTICE,SYNC_FAILED,AI_GUARD,SCHEDULED_JOB').split(/[\s,;]+/).filter(Boolean);
   const boss = new Set(bossNumbers.map(digits));
@@ -182,13 +208,19 @@ export async function flushOutbox(limit = 200, key?: string | null) {
     // (Puja and personal kinds: to the person's own number), with the person's pending items under it.
     for (const r of d.send) {
       const route = routeOf(r.kind);
-      const gName = boss.has(d.to) && !route.length ? null : groupFor(r.kind, groups, personalKinds);
+      const x = extra.get(r.id);
+      const gName = x?.groupName || (boss.has(d.to) && !route.length ? null : groupFor(r.kind, groups, personalKinds));
       const gid = gName ? await jid(gName) : null;
       const text = itemText(r, pendingOf.get(d.to) ?? [], !!gid, { route, reminder: sentBeforeIds.has(r.id) });
       const routeTags = route.map((p) => p.mobile).filter((m) => m.length >= 10);
       const tags = routeTags.length ? routeTags : [d.to];
       try {
-        const res = gid ? await sendWhatsAppMention(gid, text, tags, key) : (await sendWhatsApp(tags, text, key))[0];
+        // Attachment (DI draft tax invoice): sent as a document with the text as caption.
+        const att = x?.attachmentKey ? await import('@/lib/s3').then((m) => m.getObject(x.attachmentKey!)).catch(() => null) : null;
+        if (x?.attachmentKey && !att) throw new Error(`attachment ${x.attachmentName ?? x.attachmentKey} not found in the file store`);
+        const res = att
+          ? await sendWhatsAppDocument(gid ?? tags[0], { base64: Buffer.from(att.body).toString('base64'), fileName: x!.attachmentName ?? 'document.pdf', mimetype: att.contentType || 'application/pdf' }, text, gid ? tags : [], key)
+          : gid ? await sendWhatsAppMention(gid, text, tags, key) : (await sendWhatsApp(tags, text, key))[0];
         await prisma.waOutbox.update({ where: { id: r.id }, data: res?.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: gid ? `in group ${gName}` : gName ? `group ${gName} not found – sent personally` : null } : { status: 'FAILED', error: res?.error ?? 'not sent' } });
         out.push({ id: r.id, ok: !!res?.ok, error: res?.error });
       } catch (e) {

@@ -62,3 +62,27 @@ export async function sendWhatsAppMention(groupJid: string, text: string, mentio
     return { to: groupJid, ok: false, error: (e as Error).message };
   }
 }
+
+/**
+ * A document (PDF) with a caption, to a group (people tagged) or a number (Puja 20-12-2026: DI -> Accounts group with
+ * the draft tax invoice attached). Evolution v2 /message/sendMedia with base64 media.
+ */
+export async function sendWhatsAppDocument(to: string, file: { base64: string; fileName: string; mimetype: string }, caption: string, mention: string[] = [], key?: string | null): Promise<{ to: string; ok: boolean; id?: string; error?: string }> {
+  const apiKey = clean(process.env.EVOLUTION_API_KEY) || clean(key ?? undefined);
+  if (!apiKey) throw new Error('WhatsApp is not set up: EVOLUTION_API_KEY missing.');
+  const number = to.endsWith('@g.us') ? to : waNumber(to);
+  if (!number) return { to, ok: false, error: 'not a mobile number' };
+  const nums = mention.map((m) => waNumber(m)).filter((x): x is string => !!x && !x.endsWith('@g.us'));
+  try {
+    const res = await fetch(`${baseUrl()}/message/sendMedia/${encodeURIComponent(instance())}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', apikey: apiKey },
+      body: JSON.stringify({ number, mediatype: 'document', mimetype: file.mimetype, media: file.base64, fileName: file.fileName, caption: waText(caption), mentioned: nums, options: { mentions: { mentioned: nums } } }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const body = (await res.json().catch(() => ({}))) as { key?: { id?: string } };
+    return res.ok ? { to: number, ok: true, id: body.key?.id } : { to: number, ok: false, error: `${res.status} ${JSON.stringify(body).slice(0, 200)}` };
+  } catch (e) {
+    return { to: number, ok: false, error: (e as Error).message };
+  }
+}

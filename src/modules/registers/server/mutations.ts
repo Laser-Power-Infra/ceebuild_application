@@ -464,6 +464,11 @@ export async function addRegisterEntry(key: RegisterKey, orderId: number, input:
   });
   // Zinc issued -> lots (Puja 09-12-2026): a new OUT lot takes the galvaniser's advance zinc (re-map, never fails the save).
   if (key === 'galv') await import('./galvLots').then((m) => m.remapZincForChallan(row.id, user.name)).catch(() => undefined);
+  // New DI -> Accounts WhatsApp group with the draft tax invoice (Puja 20-12-2026); never fails the save.
+  if (key === 'di') {
+    const note = await import('@/modules/accounts/server/diBilling').then((m) => m.queueDiBilling(row.id, user.name)).catch((e) => `Accounts message not queued: ${(e as Error).message}`);
+    return { id: row.id, warning: /not queued|set the accountant/.test(note) ? note : null };
+  }
   if (key === 'dispatch') {
     const lw = (row as { lineWarnings?: string[] }).lineWarnings ?? [];
     const w = [await dispatchWarning(orderId), lw.length ? `Check: ${lw.join('; ')}.` : null].filter(Boolean).join(' ');
