@@ -16,10 +16,26 @@ export const labourMissing = (v: LabourValue) => (v.labourBy ? null : 'Choose wh
 
 export function LabourPicker({ value, onChange, big = false, idPrefix = 'lab' }: { value: LabourValue; onChange: (v: LabourValue) => void; big?: boolean; idPrefix?: string }) {
   const [contractors, setContractors] = useState<{ id: number; name: string }[] | null>(null);
+  // No contractor from 1 Dec 2026 (Puja 20-12-2026: "totally in-house labour and operators"): in-house is chosen by
+  // itself; the contractor choice stays only behind "old entry" for back-entries of work done before 1 Dec 2026.
+  const [old, setOld] = useState(value.labourBy === 'CONTRACTOR');
   useEffect(() => {
-    void labourOptionsAction().then((r) => setContractors(r.success ? r.data : []));
-  }, []);
+    if (!value.labourBy) onChange({ labourBy: 'INHOUSE', contractorPartyId: '' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value.labourBy]);
+  useEffect(() => {
+    if (old) void labourOptionsAction().then((r) => setContractors(r.success ? r.data : []));
+  }, [old]);
   const h = big ? 'h-12 text-sm' : 'h-9 text-sm';
+  if (!old)
+    return (
+      <div className="text-sm text-slate-700">
+        <span className="font-semibold">Production done by:</span> In-house labour{' '}
+        <button type="button" className="ml-2 text-xs text-slate-500 underline" onClick={() => setOld(true)}>
+          old entry (before 1 Dec 2026)?
+        </button>
+      </div>
+    );
   return (
     <div>
       <span className="mb-1 block text-sm font-semibold text-slate-700">Production done by <span className="text-red-600">*</span></span>

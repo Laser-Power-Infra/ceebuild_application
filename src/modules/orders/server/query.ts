@@ -173,6 +173,13 @@ const SPEC: TableSpec = {
     quotedMt: { ...mt(sql`s.quoted_mt`), kind: 'number', searchable: false },
     bomMt: { ...mt(sql`s.bom_wt / 1000`), kind: 'number', searchable: false },
     dispatchedMt: { ...mt(sql`s.disp_wt / 1000`), kind: 'number', searchable: false },
+    // Made / balance (Puja 20-12-2026): pieces cut or taken from stock per mark of the latest BOM, capped at the BOM qty.
+    madeMt: { ...mt(sql`(SELECT sum(least(p.total_qty, coalesce(c.n, 0)) * p.total_wt_kg / nullif(p.total_qty, 0)) / 1000
+        FROM bom_pieces p
+        LEFT JOIN LATERAL (SELECT coalesce((SELECT sum(pe.pieces) FROM production_entries pe WHERE pe.order_id = o.id AND upper(btrim(pe.mark_no)) = upper(btrim(p.mark_no)) AND pe.operation IN ('CROPPING', 'SHEARING')), 0)
+          + coalesce((SELECT sum(sa.pcs) FROM stock_allocations sa WHERE sa.order_id = o.id AND upper(btrim(sa.mark_no)) = upper(btrim(p.mark_no)) AND sa.status = 'APPROVED' AND sa.source_kind <> 'CUT_PIECE'), 0) AS n) c ON true
+       WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id) AND coalesce(p.total_qty, 0) > 0 AND NOT p.scope_removed AND NOT p.client_supply)`), kind: 'number', searchable: false },
+    balanceMt: { ...mt(sql`greatest(coalesce(s.bom_wt, s.quoted_mt * 1000, 0) - coalesce(s.disp_wt, 0), 0) / 1000`), kind: 'number', searchable: false },
     deliveryDue: { text: sql`to_char(o.delivery_due, 'YYYY-MM-DD')`, raw: sql`o.delivery_due`, kind: 'date', searchable: false },
     billedRs: { ...rs(sql`s.inv_total`), kind: 'number', searchable: false },
     collectedRs: { ...rs(sql`s.coll_total`), kind: 'number', searchable: false },

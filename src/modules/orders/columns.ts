@@ -15,6 +15,9 @@ export interface OrderRow {
   quotedMt: number | null;
   bomMt: number | null;
   dispatchedMt: number | null;
+  /** Made (cut + from stock, capped at BOM qty) and balance to dispatch, MT (Puja 20-12-2026). */
+  madeMt: number | null;
+  balanceMt: number | null;
   deliveryDue: string | null;
   billedRs: number | null;
   collectedRs: number | null;
@@ -95,7 +98,9 @@ export const ORDER_COLUMNS: DataColumn<OrderRow>[] = [
   { key: 'utility', label: 'Utility', kind: 'text', sortable: true, filter: true, width: 110 },
   { key: 'quotedMt', label: 'Quoted MT', kind: 'number', sortable: true, align: 'right', width: 110 },
   { key: 'bomMt', label: 'BOM MT', kind: 'number', sortable: true, align: 'right', width: 100 },
+  { key: 'madeMt', label: 'Made MT', kind: 'number', sortable: true, align: 'right', width: 100 },
   { key: 'dispatchedMt', label: 'Dispatched MT', kind: 'number', sortable: true, align: 'right', width: 120 },
+  { key: 'balanceMt', label: 'Balance MT', kind: 'number', sortable: true, align: 'right', width: 110 },
   { key: 'deliveryDue', label: 'Delivery due', kind: 'date', sortable: true, width: 120 },
   { key: 'billedRs', label: 'Billed (Rs)', kind: 'number', sortable: true, align: 'right', width: 130 },
   { key: 'collectedRs', label: 'Collected (Rs)', kind: 'number', sortable: true, align: 'right', width: 130 },

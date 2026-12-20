@@ -23,6 +23,8 @@ import { drillHref } from '@/lib/ui/drill';
 import { Screen, PageHead, Primary, Card, TileBox, Ring, TodoRow, Chip, SegBar, Mod, Empty, RuleTag, asOfInfo, type Status } from '@/components/hub/ui';
 import { BomChip } from '@/components/BomChip';
 import { bomStatusFor } from '@/lib/bom/statusDb';
+import { workInHand } from '@/modules/viewBy/server/workInHand';
+import { ViewByPanel } from '@/modules/viewBy/ui/ViewByPanel';
 import type { BomStatus } from '@/lib/bom/chip';
 
 export const metadata = { title: 'Home · Ceebuild' };
@@ -151,6 +153,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   const approveN = groups.find((g) => g.group === 'Approve')?.items.length ?? 0;
   const reds = acts.filter((a) => a.tone === 'red').length;
   const held = acts.filter((a) => a.hold).length;
+  // View by (Puja 20-12-2026): work in hand grouped by client / order / mark / section. A failed read hides the card.
+  const wih = await workInHand().catch(() => null);
   const board = [...data.board].sort((a, b) => (b.daysLate ?? -1) - (a.daysLate ?? -1)).slice(0, 6);
   // Puja 10-12-2026: BOM status + link on every order card (one read for the board).
   const bom = await bomStatusFor(board.map((o) => o.orderId)).catch(() => new Map<number, BomStatus>());
@@ -418,6 +422,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
               {board.length ? board.map((o) => <OrderCard key={o.orderId} o={o} lang={lang} bom={bom.get(o.orderId)} />) : <Empty icon="order" title="No open orders." />}
             </div>
           </Card>
+          {wih && wih.length > 0 && (
+            <Card title={tr(lang, 'Work in hand', 'काम बाकी')}>
+              <ViewByPanel rows={wih} initial={office ? 'client' : 'section'} />
+            </Card>
+          )}
           <Card title={tr(lang, 'Modules', 'मॉड्यूल')}>
             <div className="modules" id="home-modules">
               {modules.map((s) => (

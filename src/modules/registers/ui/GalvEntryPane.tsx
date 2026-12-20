@@ -86,7 +86,12 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
     const r = await saveGalvEntriesAction(direction === 'OUT' ? { direction, date: h.date, vendorId: h.vendorId, remarks: h.remarks, vehicleNo, moveKey, blackBasis: basis, lines } : { direction, ...h, moveKey, lines });
     setBusy(false);
     if (!r.success) return setMsg({ ok: false, text: r.error });
-    setMsg({ ok: true, text: r.data });
+    // After save (Puja 20-12-2026): how the move split over orders / marks, and what has to come back.
+    const byOrder = new Map<number, number>();
+    for (const l of lines) byOrder.set(l.orderId, (byOrder.get(l.orderId) ?? 0) + l.pieces);
+    const split = [...byOrder].map(([o, n]) => `${worksOrderNo(o)} ${n.toLocaleString('en-IN')} pcs`).join(' · ');
+    const back = direction === 'OUT' ? (netKg ? ` · ${Math.round(netKg).toLocaleString('en-IN')} kg black out – expected back = this + zinc as per the galvaniser contract` : ' · kanta weight missing – the galvaniser bill cannot be checked until it is added') : '';
+    setMsg({ ok: true, text: `${r.data} Split: ${split}${back}.` });
     setPick({});
     setMoveKey(newMoveKey());
     if (direction === 'OUT') {

@@ -1,4 +1,6 @@
 import { Fragment } from 'react';
+import { markStages } from '@/modules/viewBy/server/markStages';
+import { MarkStagesPanel } from '@/modules/viewBy/ui/MarkStagesPanel';
 import { ToValidateStrip } from '@/modules/drawingValidation/ui/ToValidateStrip';
 import { BomChip } from '@/components/BomChip';
 import { isAdminRole } from '@/lib/auth/session';
@@ -254,6 +256,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   return (
     <Screen>
       <PageHead eyebrow={tr(lang, 'Factory entry', 'फैक्ट्री एंट्री')} title={tr(lang, TITLE[home][0], TITLE[home][1])} />
+      {home === 'production' && (await markStages().then((rows) => (rows.length ? (
+        <details className="mb-3 rounded-lg border border-slate-200 bg-white p-3">
+          <summary className="cursor-pointer text-sm font-semibold">{tr(lang, 'Where every mark stands – all stages, all orders', 'हर मार्क कहाँ है – सभी स्टेज')} · {rows.length}</summary>
+          <div className="mt-2"><MarkStagesPanel rows={rows} /></div>
+        </details>
+      ) : null)).catch(() => null))}
       <ToValidateStrip user={user} />
       {homeTabs}
       <Msg msg={sp.msg} />

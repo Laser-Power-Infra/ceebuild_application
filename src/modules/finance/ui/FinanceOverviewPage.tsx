@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Kpi } from '@/components/ServerTable';
-import { financeOverviewAction } from '@/app/actions/finance';
+import { financeOverviewAction, orderCostRemarksAction } from '@/app/actions/finance';
+import type { CostRemark } from '@/modules/finance/server/costRemarks';
 import { drillHref } from '@/lib/ui/drill';
 import { Card } from '@/modules/rm/ui/parts';
 import type { RollUpRow } from '@/lib/finance/profit';
@@ -33,10 +34,12 @@ function RollUp({ title, rows }: { title: string; rows: RollUpRow[] }) {
 /** Finance → Profit: every order's revenue / cost / profit, roll-ups and month-wise trend (Puja 01-12-2026). */
 export function FinanceOverviewPage({ tallyLine }: { tallyLine?: React.ReactNode } = {}) {
   const [d, setD] = useState<FinanceOverview | null>(null);
+  const [remarks, setRemarks] = useState<Record<number, CostRemark[]>>({});
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
   useEffect(() => {
     void financeOverviewAction().then((r) => (r.success ? setD(r.data) : setError(r.error)));
+    void orderCostRemarksAction().then((r) => r.success && setRemarks(r.data));
   }, []);
   const orders = useMemo(() => (d?.orders ?? []).filter((o) => !q || `${o.poNumber} ${o.client ?? ''} ${o.project ?? ''}`.toLowerCase().includes(q.toLowerCase())), [d, q]);
   const header = <FinanceHeader title="Finance – profit" sub="Revenue, actual cost to date, earned and projected profit per order, from Tally (T01 / T05 / T06 / T09 / T14) and the app's production entries." active="/finance" tallyLine={tallyLine} />;
@@ -93,7 +96,7 @@ export function FinanceOverviewPage({ tallyLine }: { tallyLine?: React.ReactNode
         )}
       </Card>
       <Card title={`Orders (${d.orders.length})`} actions={<input aria-label="Search orders" className="rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Search PO / client / project" value={q} onChange={(e) => setQ(e.target.value)} />}>
-        <Table head={['PO', 'Client', 'Project', 'PO value', 'Billed', 'Collected', 'Actual cost', 'Interest', 'Bank / BG / LC', 'Earned profit', 'Projected profit', 'VA quoted', 'VA actual', 'Flag', 'App estimate net']}>
+        <Table head={['PO', 'Client', 'Project', 'PO value', 'Billed', 'Collected', 'Actual cost', 'Interest', 'Bank / BG / LC', 'Earned profit', 'Projected profit', 'VA quoted', 'VA actual', 'Flag', 'Where extra cost came', 'App estimate net']}>
           {orders.map((o) => (
             <tr key={o.orderId} className="border-t border-slate-100">
               <td className="whitespace-nowrap px-2 py-1"><Link className="text-blue-700 underline" href={`/finance/orders/${o.orderId}`}>{o.poNumber}</Link></td>
@@ -110,6 +113,7 @@ export function FinanceOverviewPage({ tallyLine }: { tallyLine?: React.ReactNode
               <td className="px-2 text-right">{pct(o.quotedVaPct)}</td>
               <td className="px-2 text-right">{pct(o.earnedVaPct ?? o.projectedVaPct)}</td>
               <td className="px-2"><FlagBadge flag={o.flag} /></td>
+              <td className="px-2 text-xs">{(remarks[o.orderId] ?? []).map((r, i) => <span key={i} className={`mr-1 inline-block rounded px-1 ${r.tone === 'red' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800'}`}><b>{r.stage}</b> {r.text}</span>)}{(remarks[o.orderId] ?? []).length ? null : <span className="text-slate-400">–</span>}</td>
               <td className="px-2 text-right tabular-nums text-slate-500" title="The app's PO cost-progress estimate (Costing Master rates on app entries) – not Tally">{rs(o.appNet)}</td>
             </tr>
           ))}

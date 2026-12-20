@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Same look, new engine – all at once (20-12-2026, Puja, rule 279)
+- Home / Stock: View by card (client · order · mark · section). Orders list: Made MT, Balance MT.
+- Stage entry: "Where every mark stands" table; labour defaults to in-house (contractor only for entries before 1 Dec 2026).
+- Scrap: norm column (Costing Master SCRAP_NORM_PCT – set it there) + sold vs booked line.
+- Galvanising: save message shows split by order and black kg out / kanta missing.
+- Profitability: "Where extra cost came" column. Order › Production: note when no job card. Stock: Fix – measure.
+- Test: open Home, Orders, Factory › Stage entry, Scrap, Stock, Management › Profitability.
+
 ### Planning nos. 104 / 105 → Sasaram UA26Y-00011 (20-12-2026, Puja)
 - once_20261220_sasaram_planning_104_105: legacy planning lines + register lots of planning 104 / 105 linked to the Sasaram order, their legacy dispatch lines without PO take UA26Y-00011, backward mapping re-run; old values in edit_logs.
 - Test: /admin/audit?q=once_20261220_sasaram_planning_104_105.

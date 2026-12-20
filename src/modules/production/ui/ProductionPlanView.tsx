@@ -171,6 +171,11 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
         <Kpi label="Pending from new RM" value={fmtNum(s.piecesPendingNewRm, 0)} tone={s.piecesPendingNewRm ? 'red' : undefined} />
         <Kpi label="Marks on hold" value={fmtNum(s.marksOnHold, 0)} tone={s.marksOnHold ? 'red' : undefined} />
       </div>
+      {s.piecesTotal === 0 && (
+        <p className="text-xs text-slate-600">
+          No job card on this order. Pieces booked another way (back-entry, galvanising IN, from stock) show in Overview › Order quantity &amp; marks (Made / Galvanised).
+        </p>
+      )}
       <FormError error={error} />
       {notice && <Notice tone="green">{notice}</Notice>}
 

@@ -81,3 +81,12 @@ export async function tallyLinkDecideAction(id: unknown, decision: unknown, rema
 export async function reconSettingsAction(input: unknown) {
   return write((user) => saveReconSettings(input && typeof input === 'object' ? (input as Record<string, unknown>) : {}, user), { roles: ADMIN_ROLES });
 }
+
+// Puja 20-12-2026: stage where extra cost came, per order (rules only).
+export async function orderCostRemarksAction() {
+  return read(async () => {
+    await assertCan('money.view');
+    const { orderCostRemarks } = await import('@/modules/finance/server/costRemarks');
+    return orderCostRemarks();
+  });
+}

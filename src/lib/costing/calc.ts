@@ -66,6 +66,7 @@ export const RATE_KINDS = [
   'BOUGHT_OUT',
   'BO_MARGIN_PCT',
   'SCRAP_RATE',
+  'SCRAP_NORM_PCT',
   'BOM_CHECK',
   'COATING_GSM',
   'GALV_EFFICIENCY',
@@ -114,6 +115,8 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   INSPECTION: { label: 'Inspection', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   PACKING: { label: 'Packing', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   SCRAP_RATE: { label: 'Scrap credit (cut-offs under 300 mm)', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
+  // Puja 20-12-2026: scrap norm per stage for the Scrap page (subject = stage name, DEFAULT = all stages).
+  SCRAP_NORM_PCT: { label: 'Scrap norm % of input (per stage; DEFAULT = all)', units: ['%'], subject: 'DEFAULT', perSubject: true },
   MIN_VA_PCT: { label: 'Minimum VA %', units: ['%'], subject: 'DEFAULT', perSubject: false },
   VA_FLOOR_PCT: { label: 'VA floor % – per set / no. / m items (rule 39: never under it)', units: ['%'], subject: 'DEFAULT', perSubject: false },
   VA_PCT: { label: 'Default VA % (on full cost base incl. zinc)', units: ['%'], subject: 'DEFAULT', perSubject: false },

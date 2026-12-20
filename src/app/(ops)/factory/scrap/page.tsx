@@ -1,4 +1,5 @@
 import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
+import { prisma } from '@/lib/prisma';
 import { drillHref } from '@/lib/ui/drill';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
@@ -26,7 +27,10 @@ const AUTO = new Set(['CUT_AUTO', 'STAGE_AUTO']);
 // stage / section / order / machine / date with scrap % of input. Manual scrap only as an Admin correction with a reason.
 // Square bar pieces are never scrap (keyway bin – G.M. Dalui). Weekly Hindi voice note to the MD (n8n).
 
-function TotalsTable({ title, rows, name }: { title: string; rows: ScrapTotalRow[]; name: string }) {
+function TotalsTable({ title, rows, name, norms }: { title: string; rows: ScrapTotalRow[]; name: string; norms?: Map<string, number> }) {
+  // Scrap norm (Costing Master SCRAP_NORM_PCT, per stage, DEFAULT = all – Puja 20-12-2026): above norm = amber flag.
+  const normOf = (k: string) => (norms ? (norms.get(k.toUpperCase()) ?? norms.get('DEFAULT') ?? null) : null);
+  const showNorm = name === 'stage' && !!norms;
   return (
     <TemplateTable
       exportName={`scrap-by-${name}`}
@@ -37,9 +41,14 @@ function TotalsTable({ title, rows, name }: { title: string; rows: ScrapTotalRow
         { key: 'kg', label: 'Scrap kg', align: 'right' },
         { key: 'inputKg', label: 'Input kg', align: 'right' },
         { key: 'pct', label: 'Scrap % of input', align: 'right' },
+        ...(showNorm ? [{ key: 'norm', label: 'Norm %', align: 'right' as const }, { key: 'check', label: 'Check' }] : []),
         { key: 'rows', label: 'Entries', align: 'right' },
       ]}
-      rows={rows.map((r) => ({ id: `${name}-${r.key}`, values: { key: r.key, kg: r.kg, inputKg: r.inputKg || null, pct: r.pct, rows: r.rows } }))}
+      rows={rows.map((r) => {
+        const n = showNorm ? normOf(r.key) : null;
+        const check = !showNorm ? null : n === null ? 'norm not set' : r.pct === null ? '–' : r.pct > n ? `above norm by ${Math.round((r.pct - n) * 10) / 10} %` : 'OK';
+        return { id: `${name}-${r.key}`, values: { key: r.key, kg: r.kg, inputKg: r.inputKg || null, pct: r.pct, ...(showNorm ? { norm: n, check } : {}), rows: r.rows } };
+      })}
       empty="No scrap booked yet."
     />
   );
@@ -56,6 +65,12 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const back = '/factory/scrap';
   const [y, l, t, chk] = await Promise.all([scrapYard(), scrapLists(), scrapTotals(), barSplitCheck({ wo: true }).catch(() => null)]);
   const saleKanta = await kantaTextsByRef('SCRAP_SALE', l.sales.map((s) => s.id));
+  const allSales = await prisma.scrapSale.findMany({ where: { deletedAt: null }, select: { kg: true } }).catch(() => null);
+  const norms = await prisma.$queryRawUnsafe<{ subject: string; value: number }[]>(
+    `SELECT DISTINCT ON (upper(subject)) upper(subject) AS subject, value::float AS value FROM cost_rates
+      WHERE kind = 'SCRAP_NORM_PCT' AND withdrawn_at IS NULL AND effective_from <= CURRENT_DATE AND (valid_to IS NULL OR valid_to >= CURRENT_DATE)
+      ORDER BY upper(subject), effective_from DESC, id DESC`,
+  ).then((r) => new Map(r.map((x) => [x.subject, Number(x.value)]))).catch(() => new Map<string, number>());
   const auto =t.rows.filter((e) => AUTO.has(e.source));
   const by = (['stage', 'section', 'order', 'machine', 'date'] as const).includes(sp.by as never) ? (sp.by as 'stage') : 'stage';
   const byRows = { stage: t.byStage, section: t.bySection, order: t.byOrder, machine: t.byMachine, date: t.byDate }[by];
@@ -108,7 +123,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
           ))}
           <span className="text-xs text-slate-500">Scrap % = scrap of the entries with an input kg ÷ their input kg (cutting). Total {kg(t.total.kg)}.</span>
         </div>
-        <TotalsTable title={byLabel} rows={byRows} name={by} />
+        <TotalsTable title={byLabel} rows={byRows} name={by} norms={norms} />
       </Card>
 
       <Card title="Bar card → orders split (check)" id="bar-split">
@@ -154,6 +169,16 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       )}
       {office && (
         <Card title="Scrap sale">
+          {/* Puja 20-12-2026: sold vs booked – selling more than was scrapped is flagged. */}
+          {(() => {
+            const sold = (allSales ?? []).reduce((a, x) => a + Number(x.kg), 0);
+            const booked = t.total.kg;
+            return (
+              <p className={`mb-2 text-sm ${sold > booked + 1 ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
+                Sold {kg(sold)} against scrap booked {kg(booked)}{sold > booked + 1 ? ` – ${kg(sold - booked)} sold more than booked: check the weighment / missing scrap entries` : ''}.
+              </p>
+            );
+          })()}
           <form id="scrap-sale-form" action={addScrapSaleForm} className="flex flex-wrap gap-2">
             <Back to={back} />
             {/* Rule 218 (Puja 10-12-2026): kanta slips of the buyer's vehicle (empty / loaded) – net fills kg, slip no. fills Weighbridge slip (check, then save). */}

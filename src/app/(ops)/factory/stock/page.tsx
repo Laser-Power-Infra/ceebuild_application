@@ -25,6 +25,8 @@ import { STOCK_FILTERS, STOCK_PAGE, STORE_REGISTER, rowsOfFilter, stockFilterHre
 import { dayRangeText, filterStockList, hasStockListFilter, parseStockListQuery, stockListFilterText, stockListOptions } from '@/lib/factory/stockListFilter';
 import { ddmmyyyy } from '@/lib/ui/drill';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
+import { workInHand } from '@/modules/viewBy/server/workInHand';
+import { ViewByPanel } from '@/modules/viewBy/ui/ViewByPanel';
 
 export const metadata = { title: 'Stock · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -77,8 +79,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
     // What is still to be settled on the row and where (Puja 17-12-2026: a remark, not a separate stock).
     if (r.remark) {
       const cut = /not to be cut/i.test(r.remark);
-      const href = cut ? fixHref(role, '/factory/stock?f=store') : /with (Puja|Admin)/.test(r.remark) ? approvalsHref : null;
-      return <span className="flex flex-col gap-1"><Chip s="amber">{r.remark}</Chip>{href ? <Lnk href={href}>{cut ? 'Edit store row →' : 'Approvals →'}</Lnk> : null}</span>;
+      // Fix button (Puja 20-12-2026): a row to measure opens the store register row to enter length / weight.
+      const measure = /measure|length and weight/i.test(r.remark);
+      const href = cut || measure ? fixHref(role, '/factory/stock?f=store') : /with (Puja|Admin)/.test(r.remark) ? approvalsHref : null;
+      return <span className="flex flex-col gap-1"><Chip s="amber">{r.remark}</Chip>{href ? <Lnk href={href}>{cut ? 'Edit store row →' : measure ? 'Fix – measure →' : 'Approvals →'}</Lnk> : null}</span>;
     }
     const assign = r.key.startsWith('STORE|') && r.sourceId ? <Lnk href={`/stock/assign?id=${r.sourceId}`}>{tr(lang, 'Assign to order', 'ऑर्डर पर दें')}</Lnk> : null;
     // Store bars reserved to an order (Puja 09-12-2026): reassign to another order goes through Puja's approval.
@@ -108,6 +112,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
         {chip(null, tr(lang, 'All stock', 'पूरा स्टॉक'), '#0f172a', stockTotals(rows))}
         {STOCK_FILTERS.map((f) => chip(f.key, tr(lang, f.en, f.hi), f.color, stockTotals(rowsOfFilter(rows, f))))}
       </div>
+      {!sel && (await workInHand().then((w) => (w.length ? <Card title={tr(lang, 'Work in hand · cut, made and balance', 'काम बाकी')}><ViewByPanel rows={w} initial="section" /></Card> : null)).catch(() => null))}
       {sel && !sel.groups ? (
         <Card id="stock-list" title={tr(lang, sel.en, sel.hi)} icon="stock" right={<Link className="lnk small" href={STOCK_PAGE}>{tr(lang, 'All stock', 'पूरा स्टॉक')}</Link>}>
           <FilterHead back={STOCK_PAGE} tile={tr(lang, sel.en, sel.hi)} n={list.length} noun={['row', 'rows']} filter={tr(lang, 'store register (add / edit offcuts below)', 'स्टोर रजिस्टर')} />
@@ -123,7 +128,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
             tile={sel ? tr(lang, sel.en, sel.hi) : tr(lang, 'All stock', 'पूरा स्टॉक')}
             figure={mt(tot.kg)}
             n={list.length}
-            noun={['lot', 'lots']}
+            noun={['row', 'rows']}
             filter={filterText ?? (sel ? null : tr(lang, 'no filter', 'कोई फ़िल्टर नहीं'))}
             why0={readErr ? `stock could not be read: ${readErr}` : tr(lang, 'no stock row in this filter today', 'आज इस फ़िल्टर में कुछ नहीं')}
           />
