@@ -372,6 +372,7 @@ export async function runOnceFixes() {
     return out;
   }, { refId: null });
   await once('once_20261220_lg_orders_report', 'Report: legacy orders linked by rule 280 + those still on no app order (nothing changed)', async () => (await import('@/modules/legacy/server/lgOrderLink')).lgOrderLinkReport(), { refId: null });
+  await once('once_20261220_lg_orders_report2', 'Report: legacy orders linked by rule 280 + those still on no app order (nothing changed)', async () => (await import('@/modules/legacy/server/lgOrderLink')).lgOrderLinkReport(), { refId: null });
 }
 
 const orderOk = async () => {

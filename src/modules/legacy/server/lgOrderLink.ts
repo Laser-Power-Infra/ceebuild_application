@@ -39,18 +39,31 @@ export async function linkLegacyOrdersByPo(byName: string, dry = false): Promise
 export async function lgOrderLinkReport(): Promise<string[]> {
   const linked = await prisma.$queryRaw<{ po: string; client: string | null; plans: string | null }[]>(sql`
     SELECT l.po_no AS po, left(coalesce(o.client, l.client, ''), 20) AS client, array_to_string(l.planning_nos, ' ') AS plans
-    FROM edit_logs e JOIN lg_order l ON l.id = e.record_id LEFT JOIN orders o ON o.id = l.order_id
+    FROM "edit-logs" e JOIN lg_order l ON l.id = e.record_id LEFT JOIN orders o ON o.id = l.order_id
     WHERE e.table_name = 'lg_order' AND e.field_name = 'order_id' AND e.new_value LIKE '%rule 280%' ORDER BY l.po_no`).catch(async () => prisma.$queryRaw<{ po: string; client: string | null; plans: string | null }[]>(sql`
     SELECT l.po_no AS po, left(coalesce(l.client, ''), 20) AS client, array_to_string(l.planning_nos, ' ') AS plans
-    FROM edit_logs e JOIN lg_order l ON l.id = e.record_id WHERE e.table_name = 'lg_order' AND e.field_name = 'order_id' AND e.new_value LIKE '%rule 280%' ORDER BY l.po_no`));
+    FROM "edit-logs" e JOIN lg_order l ON l.id = e.record_id WHERE e.table_name = 'lg_order' AND e.field_name = 'order_id' AND e.new_value LIKE '%rule 280%' ORDER BY l.po_no`)).catch(() => []);
   const left = await prisma.$queryRaw<{ po: string; client: string | null; plans: string | null; lines: number; disp: number }[]>(sql`
     SELECT po_no AS po, left(coalesce(client, ''), 25) AS client, array_to_string(planning_nos, ' ') AS plans, planning_lines AS lines, dispatch_lines AS disp
     FROM lg_order WHERE order_id IS NULL ORDER BY po_no`);
-  const out: string[] = [`LINKED ${linked.length}`];
+  const out: string[] = [];
+  const head: string[] = [`LINKED ${linked.length}`];
   const fmt = (r: { po: string; client: string | null; plans: string | null }) => `${r.po} (${r.client ?? ''}; planning ${r.plans || '–'})`;
   let buf = '';
   for (const r of linked) { const x = fmt(r); if ((buf + x).length > 900) { out.push(buf); buf = ''; } buf += (buf ? '; ' : '') + x; }
   if (buf) out.push(buf);
-  out.push(`NOT LINKED ${left.length}: ${left.map((r) => `${r.po} (${r.client ?? ''}; planning ${r.plans || '–'}; ${r.lines} plan lines, ${r.disp} dispatch lines)`).join('; ')}`);
+  out.unshift(...head);
+  // candidates for the unlinked ones: PO key one inside the other, Tally order ref alias, same client + planning on an app order
+  const cands = await prisma.$queryRaw<{ po: string; cand: string | null }[]>(sql`
+    SELECT l.po_no AS po, string_agg(DISTINCT o.po_number || ' [' || coalesce(o.client, '') || ']', ' / ') AS cand
+    FROM lg_order l
+    LEFT JOIN orders o ON length(${Prisma.raw(poNoKeySql('l.po_no'))}) >= 5 AND (
+      ${Prisma.raw(poNoKeySql('o.po_number'))} LIKE '%' || ${Prisma.raw(poNoKeySql('l.po_no'))} || '%'
+      OR (length(${Prisma.raw(poNoKeySql('o.po_number'))}) >= 6 AND ${Prisma.raw(poNoKeySql('l.po_no'))} LIKE '%' || ${Prisma.raw(poNoKeySql('o.po_number'))} || '%')
+      OR o.id IN (SELECT a.order_id FROM order_ref_aliases a WHERE a.alias_key = ${Prisma.raw(poNoKeySql('l.po_no'))})
+      OR (l.tally_so_no IS NOT NULL AND o.id IN (SELECT a.order_id FROM order_ref_aliases a WHERE a.alias_key = ${Prisma.raw(poNoKeySql('l.tally_so_no'))})))
+    WHERE l.order_id IS NULL GROUP BY 1`).catch(() => []);
+  const cOf = new Map(cands.map((c) => [c.po, c.cand]));
+  out.push(`NOT LINKED ${left.length}: ${left.map((r) => `${r.po} (${r.client ?? ''}; planning ${r.plans || '–'}; ${r.lines} plan lines, ${r.disp} dispatch lines; app candidates: ${cOf.get(r.po) ?? 'none'})`).join('; ')}`);
   return out;
 }
