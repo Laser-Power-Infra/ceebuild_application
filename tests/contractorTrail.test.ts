@@ -24,8 +24,9 @@ test('gate record by challan no., else same flow + party + date; segregation is 
 
 test('order summary counts each stage and names the mismatch', () => {
   const t = trailFor({ date: '2026-10-27', mark: 'SC-1' }, 1, moves, gates, { afterDays: 60, gateDays: 1 });
-  const [s] = orderSummary([{ orderId: 1, kg: 500, trail: t }]);
+  const [s] = orderSummary([{ orderId: 1, kg: 500, nos: 500, trail: t }]);
   assert.equal(s.counts.GI_OUT, 2);
-  assert.match(s.flags.join(' '), /sent twice/);
+  assert.equal(s.giOutPcs, 1000);
+  assert.match(s.flags.join(' '), /GI-out 1000 pcs, billed 500 pcs/);
   assert.match(s.flags.join(' '), /without a gate/);
 });

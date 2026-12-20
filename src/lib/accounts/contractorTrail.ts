@@ -37,7 +37,8 @@ export function trailFor(line: { date: string | null; mark: string }, orderId: n
   if (!line.date) return [];
   const mk = markKey(line.mark);
   return moves
-    .filter((m) => m.orderId === orderId && markKey(m.mark) === mk && days(m.date, line.date!) >= -7 && days(m.date, line.date!) <= o.afterDays)
+    // GI-outs only around the statement date (other lots of the same mark go out on other dates); later stages up to afterDays.
+    .filter((m) => m.orderId === orderId && markKey(m.mark) === mk && days(m.date, line.date!) >= -7 && days(m.date, line.date!) <= (m.stage === 'GI_OUT' || m.stage === 'REGI_OUT' ? 7 : o.afterDays))
     .sort((a, b) => a.date.localeCompare(b.date))
     .map((m) => {
       const g = gateFor(m, gates, o.gateDays);
@@ -45,26 +46,40 @@ export function trailFor(line: { date: string | null; mark: string }, orderId: n
     });
 }
 
-export interface OrderSummary { orderId: number; billed: number; billedKg: number; counts: Partial<Record<Stage, number>>; noGate: number; flags: string[] }
+export interface OrderSummary { orderId: number; billed: number; billedKg: number; billedPcs: number; giOutPcs: number; counts: Partial<Record<Stage, number>>; noGate: number; flags: string[] }
 
 /** Per order: contractor bill lines and how many times each stage was booked, with the obvious mismatches named. */
-export function orderSummary(lines: { orderId: number | null; kg: number | null; trail: TrailStep[] }[]): OrderSummary[] {
+export function orderSummary(lines: { orderId: number | null; kg: number | null; nos?: number | null; trail: TrailStep[] }[]): OrderSummary[] {
   const by = new Map<number, OrderSummary>();
   for (const l of lines) {
     if (!l.orderId) continue;
-    const s = by.get(l.orderId) ?? { orderId: l.orderId, billed: 0, billedKg: 0, counts: {}, noGate: 0, flags: [] };
+    const s = by.get(l.orderId) ?? { orderId: l.orderId, billed: 0, billedKg: 0, billedPcs: 0, giOutPcs: 0, counts: {}, noGate: 0, flags: [] };
     s.billed += 1;
     s.billedKg += l.kg ?? 0;
+    s.billedPcs += l.nos ?? 0;
+    // A GI-out of the same mark seen by several bill lines is counted once (same date + challan).
     for (const t of l.trail) {
       s.counts[t.stage] = (s.counts[t.stage] ?? 0) + 1;
       if (!t.gate) s.noGate += 1;
     }
     by.set(l.orderId, s);
   }
+  const seen = new Map<number, Set<string>>();
+  for (const l of lines) {
+    if (!l.orderId) continue;
+    const set = seen.get(l.orderId) ?? new Set<string>();
+    for (const t of l.trail) if (t.stage === 'GI_OUT') {
+      const k = `${t.date}|${t.challan ?? ''}|${t.pcs ?? ''}`;
+      if (!set.has(k)) {
+        set.add(k);
+        by.get(l.orderId)!.giOutPcs += t.pcs ?? 0;
+      }
+    }
+    seen.set(l.orderId, set);
+  }
   for (const s of by.values()) {
-    const out = s.counts.GI_OUT ?? 0;
-    if (s.billed > out) s.flags.push(`${s.billed - out} billed line(s) without a GI-out on our records`);
-    if (out > s.billed) s.flags.push(`${out - s.billed} GI-out(s) more than billed lines – sent twice?`);
+    if (s.billedPcs > s.giOutPcs * 1.05) s.flags.push(`billed ${Math.round(s.billedPcs)} pcs, GI-out on our records ${Math.round(s.giOutPcs)} pcs`);
+    if (s.giOutPcs > s.billedPcs * 1.05) s.flags.push(`GI-out ${Math.round(s.giOutPcs)} pcs, billed ${Math.round(s.billedPcs)} pcs`);
     if ((s.counts.REGI_OUT ?? 0) > 0) s.flags.push(`${s.counts.REGI_OUT} re-GI`);
     if (s.noGate) s.flags.push(`${s.noGate} stage(s) without a gate / kanta record`);
   }

@@ -74,8 +74,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       </div>
 
       <Section title="Order-wise: how many times each stage was booked (contractor bill lines vs GI out / in, re-GI, segregation, sale with gate / kanta records)">
-        <Tbl head={['Order', 'Bill lines', 'Billed kg', 'GI out', 'GI in', 'Re-GI out', 'Re-GI in', 'Segregation', 'Sale', 'No gate record', 'Check']} empty="No mapped lines">
-          {orderSummary(inBill.map((m) => ({ orderId: m.orderId, kg: m.kg, trail: m.trail ?? [] }))).map((o) => {
+        <Tbl head={['Order', 'Bill lines', 'Billed kg', 'Billed pcs', 'GI-out pcs', 'GI out', 'GI in', 'Re-GI out', 'Re-GI in', 'Segregation', 'Sale', 'No gate record', 'Check']} empty="No mapped lines">
+          {orderSummary(inBill.map((m) => ({ orderId: m.orderId, kg: m.kg, nos: m.nos, trail: m.trail ?? [] }))).map((o) => {
             const po = inBill.find((m) => m.orderId === o.orderId)?.po ?? String(o.orderId);
             const c = (k: Stage) => o.counts[k] ?? 0;
             return (
@@ -83,6 +83,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 <Td><a className="text-blue-700 underline" href={`/orders/${o.orderId}`}>{po}</a></Td>
                 <Td r>{o.billed}</Td>
                 <Td r>{kg(o.billedKg)}</Td>
+                <Td r>{Math.round(o.billedPcs).toLocaleString('en-IN')}</Td>
+                <Td r>{Math.round(o.giOutPcs).toLocaleString('en-IN')}</Td>
                 <Td r>{c('GI_OUT')}</Td>
                 <Td r>{c('GI_IN')}</Td>
                 <Td r cls={c('REGI_OUT') ? 'text-amber-700 font-semibold' : ''}>{c('REGI_OUT')}</Td>
