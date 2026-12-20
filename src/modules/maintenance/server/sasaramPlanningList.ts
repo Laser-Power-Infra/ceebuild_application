@@ -11,8 +11,11 @@ export async function sasaramPlanningList(): Promise<string[]> {
   const order = (await prisma.$queryRaw<{ id: number; po: string }[]>(sql`
     SELECT id, po_number AS po FROM orders WHERE regexp_replace(upper(po_number), '[^A-Z0-9]', '', 'g') LIKE '%UA26Y00011%' ORDER BY id LIMIT 1`))[0];
   if (!order) return ['Sasaram order not found'];
-  const lgIds = (await prisma.$queryRaw<{ id: number }[]>(sql`SELECT id FROM lg_order WHERE order_id = ${order.id}`)).map((x) => x.id);
-  out.push(`order ${order.po} (#${order.id}); legacy orders: ${lgIds.join(', ') || 'none'}`);
+  // legacy orders linked to the app order OR written with the same PO no. (Sasaram's planning lines sit on those)
+  const lgs = await prisma.$queryRaw<{ id: number; po_no: string | null; order_id: number | null }[]>(sql`
+    SELECT id, po_no, order_id FROM lg_order WHERE order_id = ${order.id} OR regexp_replace(upper(coalesce(po_no, '')), '[^A-Z0-9]', '', 'g') LIKE '%UA26Y00011%'`);
+  const lgIds = lgs.map((x) => x.id);
+  out.push(`order ${order.po} (#${order.id}); legacy orders: ${lgs.map((l) => `#${l.id} "${l.po_no}" -> ${l.order_id ? `order #${l.order_id}` : 'not linked'}`).join(', ') || 'none'}`);
   if (!lgIds.length) return out;
   const plan = await prisma.$queryRaw<{ no: string; lines: number; via: string }[]>(sql`
     SELECT p.planning_no AS no, count(DISTINCT pl.lg_row_id)::int AS lines,
