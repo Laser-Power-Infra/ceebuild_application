@@ -4360,3 +4360,8 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - Enquiries › "Approved – not sent": offers mailed from the mailbox are found in the mail archive (offer PDF named with the docket no.) and recorded SENT (offer_sends mode MAIL, edit_logs) – daily with `enquiry-auto-lost` and on "Check mail now"; "Already mailed" records one by hand with a remark. OFFER_AUTO_SEND untouched.
 - Hold point 4.1 is released automatically where no QAP is required (QAP_NOT_REQUIRED_FOR: Bihar / KESCo / Assam): galvanising OUT, Galvanising ready list, QC "Waiting release 4.1".
 - A login with Production inside a combined role (e.g. User+Production+Costing – Tanmoy) can validate drawings / part drawings, propose planning settings and use rework.
+
+## 20-12-2026 – Biometric check of the attendance register, factory cash voucher (Puja)
+- Attendance (Factory › Production entry › "Attendance (register + biometric)"): upload the biometric device export (CSV) or n8n POST `/api/n8n/biometric-punches`; punches stored once per user + time (`biometric_punches`), mapped to people by emp code; each register line shows the punch in / out and differences beyond exec setting BIOMETRIC_TOL_MIN (15). The manual register stays the record.
+- Factory › "Cash voucher" (`/factory/cash-voucher`, also Accounts › Payments & bank): date (no future), paid to, head, amount, optional order PO, remark; month list with total and by head; never deleted, Admin void with reason; edit_logs.
+- Migration 20261227100000_biometric_cash_vouchers (additive) – apply on Admin › Maintenance.

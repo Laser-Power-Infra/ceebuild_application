@@ -86,6 +86,8 @@ export const EXEC_DEFAULTS: SettingsMap = {
   DELAY_ALERT_DAYS: '1',
   TRANSPORTER_BILL_TOL_PCT: '1',
   TRANSPORTER_BILL_TOL_RS: '100',
+  // Puja 20-12-2026: biometric first in / last out vs the manual register – minutes allowed before a mismatch flag.
+  BIOMETRIC_TOL_MIN: '15',
 };
 
 export function numSetting(s: SettingsMap, key: string): number {

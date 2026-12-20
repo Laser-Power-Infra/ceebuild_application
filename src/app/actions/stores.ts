@@ -931,3 +931,22 @@ export async function autoAssignStockForm(fd: FormData) {
     return `${ok.reduce((t, x) => t + x.bars, 0)} bar(s) from ${new Set(ok.map((x) => x.stockId)).size} stock row(s) assigned to orders.${bad.length ? ` ${bad.length} not assigned: ${bad.map((x) => `#${x.stockId} ${x.note}`).join('; ')}` : ''}`;
   });
 }
+
+/** Biometric punch export (CSV) uploaded on Attendance (Puja 20-12-2026): saved once per user + time, validated against the register. */
+export async function importBiometricForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, _i, f) => {
+    const file = f.get('file');
+    const text = file && typeof file === 'object' && 'text' in file ? await (file as File).text() : String(f.get('csv') ?? '');
+    if (!text.trim()) throw new UserError('Choose the biometric export file (CSV) first.');
+    const { importPunchFile } = await import('@/modules/factory/server/biometric');
+    return importPunchFile(text, u);
+  });
+}
+
+/** Factory cash voucher (Puja 20-12-2026): cash expenses at the factory, logged; Admin voids with a reason. */
+export async function addCashVoucherForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => (await import('@/modules/factory/server/cashVoucher')).addCashVoucher(i as Record<string, string>, u));
+}
+export async function voidCashVoucherForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => (await import('@/modules/factory/server/cashVoucher')).voidCashVoucher(id(i.id), String(i.reason ?? ''), u));
+}

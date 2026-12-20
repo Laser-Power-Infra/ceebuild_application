@@ -2,7 +2,8 @@ import { getSessionUser } from '@/lib/auth/server';
 import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { attendanceDay, ATT_STATUS } from '@/modules/factory/server/attendance';
-import { saveAttendanceForm } from '@/app/actions/stores';
+import { importBiometricForm, saveAttendanceForm } from '@/app/actions/stores';
+import { biometricForDay } from '@/modules/factory/server/biometric';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card } from '@/components/hub/ui';
 
@@ -20,6 +21,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
   const present = rows.filter((r) => r.status === 'PRESENT' || r.status === 'HALF_DAY').length;
   const ot = rows.reduce((t, r) => t + r.otHours, 0);
   const back = `/attendance?day=${day}`;
+  const bio = await biometricForDay(day, rows).catch(() => null);
+  const bioIssues = bio ? [...bio.byPerson.values()].filter((b) => b.issues.length).length : 0;
   return (
     <Screen>
       <PageHead eyebrow={tr(lang, 'Attendance & overtime', 'हाज़िरी और ओवरटाइम')} title={`${day.split('-').reverse().join('-')} · ${present} / ${rows.length} ${tr(lang, 'present', 'हाज़िर')} · OT ${ot} h`} />
@@ -28,6 +31,22 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
         <label className="text-sm">{tr(lang, 'Date', 'तारीख')} <input type="date" name="day" max={today} defaultValue={day} className={field} /></label>
         <button className={btn}>{tr(lang, 'Show', 'दिखाएँ')}</button>
       </form>
+      <Card icon="scan" title={tr(lang, 'Biometric punches – check against this register', 'बायोमेट्रिक पंच – रजिस्टर से मिलान')}>
+        {!bio?.setUp ? (
+          <p className="small" style={{ color: 'var(--bad)' }}>Biometric is not set up on the server yet – apply migration 20261227100000_biometric_cash_vouchers on Admin › Maintenance.</p>
+        ) : (
+          <p className="small">
+            Last punch received: <b>{bio.lastPunchAt ?? 'none yet'}</b> · {bioIssues ? <b style={{ color: 'var(--bad)' }}>{bioIssues} register line(s) differ from the punches</b> : 'register matches the punches'} (tolerance {bio.tolMin} min, setting BIOMETRIC_TOL_MIN)
+            {bio.unmapped.length > 0 && <> · <b>{bio.unmapped.length} device id(s) not in the employee master</b>: {bio.unmapped.map((u) => `${u.userId} (${u.firstIn}${u.lastOut ? `–${u.lastOut}` : ''})`).join(', ')} – put the device id as the person&apos;s emp code</>}
+          </p>
+        )}
+        <form action={importBiometricForm} className="flex flex-wrap items-center gap-2" style={{ marginTop: 6 }}>
+          <input type="hidden" name="_back" value={back} />
+          <input type="file" name="file" accept=".csv,.txt,text/csv" className={field} />
+          <button className={btn}>{tr(lang, 'Upload biometric export', 'बायोमेट्रिक फ़ाइल अपलोड')}</button>
+          <span className="small muted">Device export (CSV): emp code / user id + date-time. Or n8n posts to /api/n8n/biometric-punches. The register below stays the record.</span>
+        </form>
+      </Card>
       {!setUp && <p className="small" style={{ color: 'var(--bad)' }}>{tr(lang, 'Attendance is not set up on the server yet – the list is shown, saving works after the update.', 'सर्वर पर अभी चालू नहीं।')}</p>}
       <Card icon="users" title={tr(lang, 'People – status, in / out, overtime', 'लोग – हाज़िरी, आना / जाना, ओवरटाइम')}>
         <div className="grid" style={{ gap: 6 }}>
@@ -45,6 +64,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
               <label className="text-xs">OT h <input type="number" name="otHours" step="0.5" min="0" max="24" defaultValue={r.otHours || ''} className={field} style={{ width: 70 }} /></label>
               <input name="remark" defaultValue={r.remark ?? ''} placeholder={tr(lang, 'Remark', 'रिमार्क')} className={field} />
               <button className={btn}>{r.status ? tr(lang, 'Update', 'अपडेट') : tr(lang, 'Save', 'सेव')}</button>
+              {(() => {
+                const b = bio?.byPerson.get(r.personId);
+                if (!b) return null;
+                return (
+                  <span className="text-xs" style={{ color: b.issues.length ? 'var(--bad)' : undefined }}>
+                    {b.punch ? `Biometric ${b.punch.firstIn}${b.punch.lastOut ? `–${b.punch.lastOut}` : ''}` : 'No punch'}
+                    {b.issues.length ? ` · ${b.issues.join('; ')}` : b.punch ? ' ✓' : ''}
+                  </span>
+                );
+              })()}
             </form>
           ))}
           {!rows.length && <p className="small muted">{tr(lang, 'No people in the master yet – add them under Summary → Who does what.', 'कोई व्यक्ति नहीं।')}</p>}

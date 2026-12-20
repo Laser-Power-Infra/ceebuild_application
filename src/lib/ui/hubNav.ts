@@ -224,6 +224,9 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       // Puja 08-12-2026: scrap is made by the stage entries (cutting, holing, notching, rejects) – listed right after them.
       L('Scrap', '/factory/scrap', ['Scrap stock', 'Scrap sale']),
       L('Late entry (older than 60 days)', '/production/late-entry', ['Late entry', 'Back entry']),
+      // Puja 20-12-2026: cash expenses at the factory; attendance register checked against biometric punches.
+      L('Cash voucher', '/factory/cash-voucher', ['Cash expense', 'Petty cash', 'Factory cash']),
+      L('Attendance (register + biometric)', '/attendance', ['Biometric', 'Punch report', 'Manual entry register']),
     ]),
     G('Plan & job cards', [
       // Puja 08-12-2026: one page with tabs instead of Release cards, Master production plan, Machine plan – next 5 days,
@@ -279,7 +282,6 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       // Puja 20-12-2026 ("kuch cheezein multiple jagah h jo user ko confuse kr rha h"): only for a login without Purchase.
       L('Indent lines to approve', '/planning/indent/approve', ['Approve indent lines', 'Indent lines', 'Approve'], { unless: 'purchase' }),
       L('Who entered what', '/receive?home=audit', []),
-      L('Attendance & overtime', '/attendance', ['Attendance', 'Overtime']),
       L('Tally book stock', '/factory/stores?tab=tally', []),
       L('Stores (all tabs)', '/factory/stores', ['Stores']),
       L('Stock other than RM', '/factory/stores?tab=items', []),
@@ -348,6 +350,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Tally receipts → orders', '/accounts/receipts-map', ['Collections from Tally', 'Receipts to orders', 'Tally receipts', 'Tally receipts → orders (collections)']),
     ], ['Money to collect']),
     G('Payments & bank', [
+      L('Factory cash vouchers', '/factory/cash-voucher', ['Cash vouchers (factory)']),
       L('Payables (Tally)', '/finance/payables', ['Payables']),
       L('Payment plan', '/accounts/payments', ['Payables & payment plan']),
       L('Banking', '/accounts/banking'),
