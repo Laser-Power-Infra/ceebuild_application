@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Lanarsy R02 part drawing R3
+- R02 (HT-009 horizontal cross arm): 650 is the centre marking only, no flange hole – flange holes 40 / 100 / 710 / 1200 / 1260; web slots 235 c/c about the centre (Puja validated). Generator scripts/drawings/lanarsy_features.py writes the double-check features.
+
 ## 2026-12-21 – Rule book: overlapping rules merged (Puja 21-12-2026 "overlapping rules ko merge kro if reqd")
 - `src/lib/ui/rules.ts`: 300 → 268 entries. 27 rules of the same topic were merged into one primary rule. The old text is kept in full under "MERGED … [R<old>]", the status is the weaker of the two, and the notes are kept. The topics:
   - AI validation (41 → 0)
