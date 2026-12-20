@@ -161,3 +161,23 @@ export async function lanarsyDoubleBooking(by: AuthUser = SATYA_1812): Promise<s
   }
   return out;
 }
+
+/** Read-only (Puja 20-12-2026 "tum hi confirm krdo"): every WO-2 cutting row of 1737 mm dated 18-12-2026 – who, when, card, bars. */
+export async function lanarsy1737On1812(): Promise<string[]> {
+  const day = new Date('2026-12-18T00:00:00Z');
+  const rows = await prisma.productionEntry.findMany({
+    where: { orderId: 2, entryDate: day, operation: { in: ['CROPPING', 'SHEARING'] }, OR: [{ lengthMm: 1737 }, { markNo: { endsWith: '/910' } }] },
+    orderBy: { id: 'asc' },
+  });
+  const out = [`rows ${rows.length}, pieces ${rows.reduce((s, r) => s + r.pieces, 0)}`];
+  for (const r of rows) {
+    const cards = await prisma.cardEntry.findMany({ where: { productionEntriesId: r.id }, select: { id: true, cardNo: true, cardLineId: true, qtyMade: true, enteredBy: true, enteredAt: true, machineCode: true, materialSource: true, remark: true, splitGroup: true } });
+    out.push(`#${r.id} ${r.markNo} ${r.pieces} pcs · by ${r.createdByName ?? '–'} at ${r.createdAt.toISOString()} · machine ${r.machineId} · ${r.remarks ?? ''} · card ${cards.map((c) => `${c.cardNo ?? '–'}/line ${c.cardLineId} ${c.qtyMade} pcs by ${c.enteredBy} ${c.enteredAt.toISOString()} ${c.machineCode} ${c.materialSource ?? ''} ${c.remark ?? ''} ${c.splitGroup ?? ''}`).join('; ') || 'none'}`.slice(0, 600));
+  }
+  const lineIds = [...new Set((await prisma.cardEntry.findMany({ where: { productionEntriesId: { in: rows.map((r) => r.id) } }, select: { cardLineId: true } })).map((c) => c.cardLineId).filter((x): x is number => !!x))];
+  if (lineIds.length) {
+    const lines = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(`SELECT l.card_line_id, l.card_no, l.mark_no, l.cut_length_mm, l.planned_pcs, c.* FROM production_card_line l LEFT JOIN production_card c ON c.card_id = l.card_id WHERE l.card_line_id = ANY($1::int[])`, lineIds).catch((e) => [{ error: String(e).slice(0, 200) }]);
+    for (const l of lines) out.push(`card line ${JSON.stringify(l).slice(0, 500)}`);
+  }
+  return out;
+}
