@@ -17,7 +17,7 @@ export function reservedOrderOf(reservedIndentNo: string | null | undefined): nu
 }
 
 /** Bars offered for an order line: those whose length was indented for the order; all available bars when the order has
- *  no indent for the section. Puja 20-12-2026 (rule 291): bars reserved for ANOTHER order are never offered – with an
+ *  no indent for the section. Puja 20-12-2026 (rule 293): bars reserved for ANOTHER order are never offered – with an
  *  orderId, a length's available count is reduced by the bars reserved for other orders (own reserved bars stay). */
 export function barsForOrder<T extends OfferBar>(bars: T[], indentedLengths: number[], orderId?: number | null): T[] {
   const own = (b: T): T => {

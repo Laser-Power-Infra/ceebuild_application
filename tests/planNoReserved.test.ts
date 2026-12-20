@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { barsForOrder, reservedOrderOf } from '../src/lib/planning/stockMissing';
 
-test('rule 291: bars reserved for another order are never offered', () => {
+test('rule 293: bars reserved for another order are never offered', () => {
   const bars = [
     { lengthMm: 6000, available: 144, source: 'old stock (reserved PO 112)', reservedBy: [{ orderId: 2, nos: 144 }] },
     { lengthMm: 5500, available: 10, source: 'old stock + old stock (reserved X)', reservedBy: [{ orderId: 2, nos: 4 }] },

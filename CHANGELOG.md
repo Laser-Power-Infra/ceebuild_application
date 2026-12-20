@@ -12,7 +12,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 2026-12-21 – Double check: Gemini through n8n too
 - Reader A uses Gemini by key or through n8n (was key only, so it never read); the result names both models.
 
-## 2026-12-21 – Bare-size cut pieces matched to open orders (rule 290)
+## 2026-12-21 – Bare-size cut pieces matched to open orders (rule 292)
 - What: Start from stock / open-stock match reads cut-piece keys like "50X6" as FLAT50X6 (and "100X50X6" as ISMC100X50, "50X50X6" as ISA50X50X6) when the master has that key.
 - Stored rows: Maintenance job CUT_PIECE_KEYS_2112 moves cut-piece rows from the bare size to the master key + label (dry run, Undo); stock-take Add cut piece saves the master key.
 - Screens: Factory › Start from stock, Factory › Stock, Admin › Maintenance.
@@ -23,7 +23,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Screens: drawing validation rows show the auto result / differences in remarks.
 - Test: tests/partDoubleCheck.test.ts; upload a Lanarsy part sheet with features → check row + validation status.
 
-## 2026-12-21 – Plan never offers bars reserved for another order (rule 291)
+## 2026-12-21 – Plan never offers bars reserved for another order (rule 293)
 - What: Daily Plan "Plan now" and the bar list of a plan line leave out store bars reserved against another order's indent; the owner order keeps them.
 - Screens: Factory › Production plan › Daily Plan (Plan now, bar dropdown).
 - Test: tests/planNoReserved.test.ts; KESCo N926Y-00023 Flat 50x6 no longer offered the Lanarsy-reserved 6000 mm bars.

@@ -47,7 +47,7 @@ async function loadSources(): Promise<(StockSource & { label: string })[]> {
   const { earmarkOrders, earmarkSetting } = await import('@/modules/production/server/openNeed');
   const [setting, eOrders] = await Promise.all([earmarkSetting().catch(() => []), earmarkOrders().catch(() => [])]);
   const onlyFor = (note: string | null) => stockEarmark({ note }, setting, eOrders)?.orderIds ?? null;
-  // Bare-size cut-piece keys ("50X6", "100X50X6") matched as their section (Puja 20-12-2026, rule 290).
+  // Bare-size cut-piece keys ("50X6", "100X50X6") matched as their section (Puja 20-12-2026, rule 292).
   const masterKeys = new Set((await prisma.sectionMaster.findMany({ select: { sectionKey: true } })).map((m) => m.sectionKey));
   const out: (StockSource & { label: string })[] = [];
   for (const s of store) {
@@ -287,7 +287,7 @@ export async function fromStockForOrder(db: Tx | typeof prisma, orderId: number)
 /** Stock take: add unassigned cut pieces (physical verification pending until checked). */
 export async function addCutPiece(input: Record<string, unknown>, user: AuthUser) {
   const typedKey = String(input.sectionKey ?? '').trim().toUpperCase().replace(/\s+/g, '');
-  // Rule 290: a bare size ("50X6") is stored on its master section (FLAT50X6), never as typed.
+  // Rule 292: a bare size ("50X6") is stored on its master section (FLAT50X6), never as typed.
   const sectionKey = typedKey ? canonicalStockKey(typedKey, new Set((await prisma.sectionMaster.findMany({ select: { sectionKey: true } })).map((r) => r.sectionKey.toUpperCase()))) : '';
   const lengthMm = Number(input.lengthMm);
   const pcs = Number(input.pcs);
