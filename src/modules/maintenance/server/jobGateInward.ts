@@ -67,7 +67,7 @@ export async function runGateInward(ctx: JobCtx): Promise<JobReport> {
     if (out.length < 3000) out.push({ date, party, matched: p?.name ?? '–', kind, goods: desc, unit: unit ?? '', qty: Number.isFinite(qty) ? qty : '', kg: kg ?? '', 'weight slip': txt(r['WEIGHT SLIP NO.']), new: fresh ? 'yes' : 'already loaded' });
   }
   // OUT tab: every outgoing challan. kind: galvaniser = GALV_OUT, job worker = JOB_OUT, else SALE when a customer /
-  // the goods carry a size, else OTHER. WT (MT) column holds kg in practice; a value under 100 is taken as MT.
+  // a party in the master (customer), else OTHER (party not in the master: scrap buyers, misc). WT (MT) column holds kg in practice; a value under 100 is taken as MT.
   const outRows = outFile ? sheetRows(outFile) : [];
   let outAdded = 0;
   const outKinds: Record<string, number> = {};
@@ -87,7 +87,7 @@ export async function runGateInward(ctx: JobCtx): Promise<JobReport> {
     const kg = Number.isFinite(wRaw) && wRaw > 0 ? (wRaw < 100 && !/KG/i.test(unit ?? '') ? wRaw * 1000 : /KG/i.test(unit ?? '') || !unit ? wRaw : null) : null;
     const p = byName.get(norm(party)) ?? null;
     const vt = new Set([...(p?.vendorTypes ?? []), ...(p?.partyTypes ?? []).map((x) => x.toUpperCase())]);
-    const kind = vt.has('GALVANISER') ? 'GALV_OUT' : vt.has('JOB_WORKER') || vt.has('FAB_CONTRACTOR') ? 'JOB_OUT' : party ? 'SALE' : 'OTHER';
+    const kind = vt.has('GALVANISER') ? 'GALV_OUT' : vt.has('JOB_WORKER') || vt.has('FAB_CONTRACTOR') ? 'JOB_OUT' : p ? 'SALE' : 'OTHER';
     const key = [txt(r['S.N.']), challan, party, desc, txt(r['WT. (MT)'])].join('|').slice(0, 500);
     outKinds[kind] = (outKinds[kind] ?? 0) + 1;
     const fresh = !haveOut.has(key);
