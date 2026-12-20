@@ -39,3 +39,19 @@ export async function kgnFabPurchase(): Promise<string[]> {
   return [`by party: ${[...tot].map(([p, q]) => `${p.slice(0, 30)} ${Math.round(q)}`).join('; ')}`,
     ...rows.slice(0, 40).map((r) => `${d(r.dt)} | ${(r.party ?? '').slice(0, 28)} | inv ${r.inv ?? r.vno} | ${(r.item ?? '').slice(0, 45)} ${r.qty} ${r.uom ?? ''} Rs ${Math.round(r.amt ?? 0)} | ref ${r.ref ?? '–'} | ${r.narr ?? ''}`)];
 }
+
+/** Puja 20-12-2026: "isi date ke aas paas ki purchase check kro" – every purchase 15-05 .. 10-06-2026 (around the KGN earthing buy of 26-05). */
+export async function purchasesAround2605(): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ dt: Date | null; party: string | null; inv: string | null; item: string | null; qty: number | null; uom: string | null; amt: number | null; ref: string | null }[]>(sql`
+    SELECT voucher_date AS dt, party_name AS party, coalesce(supplier_invoice_no, voucher_no) AS inv, item_name AS item, sum(qty)::float AS qty, max(uom) AS uom, sum(amount)::float AS amt, max(order_ref) AS ref
+    FROM tl_purchase WHERE voucher_date BETWEEN '2026-05-15' AND '2026-06-10' GROUP BY 1, 2, 3, 4 ORDER BY 1, 2`);
+  const out: string[] = [`purchases 15-05..10-06-2026: ${rows.length} lines`];
+  let buf = '';
+  for (const r of rows) {
+    const x = `${d(r.dt).slice(5)} ${(r.party ?? '').slice(0, 22)} | ${(r.item ?? '').slice(0, 40)} ${r.qty ?? ''} ${r.uom ?? ''} Rs ${Math.round(r.amt ?? 0)}${r.ref ? ` [${r.ref}]` : ''}`;
+    if ((buf + x).length > 950) { out.push(buf); buf = ''; }
+    buf += (buf ? '; ' : '') + x;
+  }
+  if (buf) out.push(buf);
+  return out;
+}
