@@ -32,7 +32,12 @@ export async function kgnSplit(byName: string): Promise<string[]> {
   const lg = (await prisma.$queryRaw<{ id: number; po_no: string }[]>(sql`SELECT id, po_no FROM lg_order WHERE po_no LIKE '%117%118%NBPDCL%' ORDER BY id LIMIT 1`))[0];
   const sasLg = sas ? (await prisma.$queryRaw<{ id: number }[]>(sql`SELECT id FROM lg_order WHERE order_id = ${sas.id} ORDER BY id LIMIT 1`))[0] : undefined;
   if (!sas || !o123 || !lg || !sasLg) return [`not found: Sasaram ${!!sas}, 123 ${!!o123}, legacy ${!!lg}, Sasaram legacy ${!!sasLg}`];
-  const pieces = async (id: number) => prisma.$queryRaw<Piece[]>(sql`SELECT mark_no AS mark, coalesce(section_key, section) AS sec, length_mm AS len FROM bom_pieces WHERE order_id = ${id}`);
+  // BOM pieces + the order's other legacy planning lines (Sasaram planning CPL0000104 / 105), never the 117/118 order itself
+  const pieces = async (id: number) => prisma.$queryRaw<Piece[]>(sql`
+    SELECT mark_no AS mark, coalesce(section_key, section) AS sec, length_mm::float AS len FROM bom_pieces WHERE order_id = ${id}
+    UNION ALL
+    SELECT pl.mark_no, pl.section_key, pl.length_mm::float FROM lg_planning_line pl JOIN lg_order lo ON lo.id = pl.lg_order_id
+    WHERE lo.order_id = ${id} AND pl.lg_order_id <> ${lg.id} AND pl.lg_row_id NOT IN (SELECT lg_row_id FROM lg_planning_line WHERE planning_id IN (SELECT planning_id FROM lg_planning_line WHERE lg_order_id = ${lg.id}))`);
   const [pS, p1] = [await pieces(sas.id), await pieces(o123.id)];
   out.push(`BOM pieces: Sasaram ${pS.length}, 123/PR/NBPDCL/2025 ${p1.length}`);
   const lines = await prisma.$queryRaw<(Piece & { row: bigint; pcs: number | null })[]>(sql`

@@ -389,6 +389,7 @@ export async function runOnceFixes() {
   }, { refId: null });
   // Puja 20-12-2026: "line items se match krk map krdo, 117/118 to Sasaram ka hi tha".
   await once('once_20261220_kgn_117_118_sasaram', 'Legacy "117, 118/123/PR/NBPDCL/2025" (CPL0000081): lines matching Sasaram BOM → UA26Y-00011, rest → 123/PR/NBPDCL/2025', async () => (await import('./kgnSplit')).kgnSplit(BY_PUJA.name), { refId: null });
+  await once('once_20261220_kgn_117_118_sasaram2', 'Legacy "117, 118/123/PR/NBPDCL/2025" (CPL0000081): lines matching Sasaram BOM / Sasaram legacy planning lines → UA26Y-00011, rest → 123/PR/NBPDCL/2025', async () => (await import('./kgnSplit')).kgnSplit(BY_PUJA.name), { refId: null });
 }
 
 const orderOk = async () => {
