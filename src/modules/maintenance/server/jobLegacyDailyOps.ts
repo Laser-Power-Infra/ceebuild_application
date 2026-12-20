@@ -41,10 +41,13 @@ export async function runLegacyDailyOps(ctx: JobCtx): Promise<JobReport> {
     SELECT pl.lg_row_id AS id, p.planning_no AS pno, pl.mark_no AS mark, pl.section_key AS sec, pl.length_mm::float AS len, pl.lg_order_id AS ord
       FROM lg_planning_line pl JOIN lg_planning p ON p.id = pl.planning_id`).catch(() => []);
   const byPm = new Map<string, typeof lines>();
+  const byP = new Map<string, typeof lines>();
   for (const l of lines) {
     const k = `${l.pno.trim().toUpperCase()}|${mk(l.mark ?? '')}`;
     byPm.set(k, [...(byPm.get(k) ?? []), l]);
+    byP.set(l.pno.trim().toUpperCase(), [...(byP.get(l.pno.trim().toUpperCase()) ?? []), l]);
   }
+  const why: Record<string, number> = {};
   const have = new Set((await prisma.$queryRaw<{ k: string }[]>(sql`SELECT row_key || '|' || process AS k FROM lg_daily_operation`).catch(() => [])).map((r) => r.k));
 
   const report: Record<string, unknown>[] = [];
@@ -64,8 +67,15 @@ export async function runLegacyDailyOps(ctx: JobCtx): Promise<JobReport> {
     const [pno, , , mark, , section, lenRaw] = parts;
     const len = num(lenRaw);
     const secNums = sizeNums(section).join('x');
-    const cands = (byPm.get(`${pno.trim().toUpperCase()}|${mk(mark)}`) ?? []).filter((l) => (len === null || l.len === null || Math.abs(l.len - len) < 1) && (!l.sec || !secNums || sizeNums(l.sec).join('x') === secNums));
+    const fits = (l: (typeof lines)[number]) => (len === null || l.len === null || Math.abs(l.len - len) < 1) && (!l.sec || !secNums || sizeNums(l.sec).join('x') === secNums);
+    const inPlan = byP.get(pno.trim().toUpperCase()) ?? [];
+    const byMark = (byPm.get(`${pno.trim().toUpperCase()}|${mk(mark)}`) ?? []).filter(fits);
+    // mark spelled differently in S4 ("1" vs "C7X-1"): the S4 mark is the tail of the sheet mark + same section / length
+    const byTail = byMark.length ? [] : inPlan.filter((l) => l.mark && mk(mark).endsWith(mk(l.mark)) && fits(l));
+    const cands = byMark.length ? byMark : byTail;
     const line = cands.length === 1 ? cands[0] : null;
+    const state = line ? (byMark.length ? 'linked' : 'linked – mark tail + section + length') : !inPlan.length ? 'planning no. not in the S4 register' : cands.length > 1 ? `${cands.length} lines fit` : `mark not in S4 planning (S4 marks e.g. ${[...new Set(inPlan.map((l) => l.mark))].slice(0, 4).join(', ')})`;
+    why[state.replace(/ \(S4 marks.*$/, '')] = (why[state.replace(/ \(S4 marks.*$/, '')] ?? 0) + 1;
     if (line) linked += 1; else unlinked += 1;
     for (const p of PROCESSES) {
       const c = procCol[p];
@@ -86,13 +96,14 @@ export async function runLegacyDailyOps(ctx: JobCtx): Promise<JobReport> {
         have.add(`${rowKey}|${process}`);
       }
       if (fresh) added += 1;
-      if (report.length < 3000) report.push({ date, planning: pno, mark, section, length: len ?? '', process, pcs, party: clean(party) ?? '', challan: clean(challan) ?? '', 'planning line': line ? String(line.id) : cands.length > 1 ? `${cands.length} fit – not linked` : 'not found', new: fresh ? 'yes' : 'already loaded' });
+      if (report.length < 12000) report.push({ date, planning: pno, mark, section, length: len ?? '', process, pcs, party: clean(party) ?? '', challan: clean(challan) ?? '', 'planning line': line ? String(line.id) : '', link: state, new: fresh ? 'yes' : 'already loaded' });
     }
   }
   return {
     Summary: [
       { item: 'Sheet rows read', value: rowsRead },
       { item: 'Linked to a planning line / not linked', value: `${linked} / ${unlinked}` },
+      { item: 'Link result (sheet rows)', value: Object.entries(why).map(([k, v]) => `${k}: ${v}`).join(' · ') },
       { item: 'Process rows new', value: added },
       { item: 'Pcs by process', value: Object.entries(perProc).map(([k, v]) => `${k} ${v}`).join(' · ') || '–' },
       { item: 'Skipped (no date / bad key)', value: skipped.length },
