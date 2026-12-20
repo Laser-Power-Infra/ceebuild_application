@@ -439,6 +439,20 @@ export async function runOnceFixes() {
         FROM "edit-logs" WHERE table_name = 'vendor_rate_contracts' AND record_id = ANY(${rows.map((r) => r.id)}) ORDER BY id`;
     return [...out, ...logs.map((l) => `log #${l.rid} ${l.f} by ${l.u ?? '?'} ${l.at}: ${l.o ?? ''} -> ${l.n ?? ''}`)];
   }, { refId: null });
+  // RT-005 (welding 2.50) was closed by the loader's rate-id match ("RT-006" found in RT-005's remarks): valid_to before
+  // its own start. Reopened (only when valid_to < effective_from), logged; contractor bill checks re-run.
+  await once('once_20261221_rt005_reopen', 'Maa Bhagabati RT-005 welding rate (Rs 2.50) reopened – closed by mistake by the loader (valid_to before its own start)', async () => {
+    const rows = await prisma.$queryRaw<{ id: number; vt: string }[]>`
+      SELECT v.id, to_char(v.valid_to, 'YYYY-MM-DD') AS vt FROM vendor_rate_contracts v JOIN party_master p ON p.id = v.party_id
+       WHERE p.name ILIKE '%bhagabati%' AND v.remarks LIKE '%(RT-005)%' AND v.valid_to IS NOT NULL AND v.valid_to < v.effective_from`;
+    for (const r of rows) {
+      await prisma.$executeRaw`UPDATE vendor_rate_contracts SET valid_to = NULL WHERE id = ${r.id}`;
+      await prisma.editLog.create({ data: { tableName: 'vendor_rate_contracts', recordId: r.id, fieldName: 'valid_to', oldValue: r.vt, newValue: null, userName: BY.name } });
+    }
+    const { recheckContractorBills } = await import('@/modules/accounts/server/contractorBillMarks');
+    const n = await recheckContractorBills().catch(() => 0);
+    return [`${rows.length} rate line(s) reopened`, `contractor bill checks re-run on ${n} lines`];
+  }, { refId: null });
   await once('once_20261220_kgn_recheck', 'Report: KGN – Ceebuild planning / movement / dispatch vs Tally invoices', async () => (await import('./kgnLink')).kgnRecheck(), { refId: null });
   await once('once_20261220_kgn_trace', 'Report: KGN – source of the 4,760 kg (bill CB/40) and where the rest of the galvanised CPL0000081 material went', async () => (await import('./kgnLink')).kgnTrace(), { refId: null });
   // Puja 20-12-2026 ("app me update kr dia kro", no maintenance job): KESCo sample pieces cut on the old BOM → Type B marks;

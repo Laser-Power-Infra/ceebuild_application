@@ -88,7 +88,7 @@ export async function runContractorMaster(ctx: JobCtx): Promise<JobReport> {
   for (const r of plan.rates) {
     const pid = partyOf.get(r.contractorId);
     const from = plan.effectiveFrom[r.contractorId];
-    const ex = pid && pid > 0 ? await prisma.vendorRateContract.findFirst({ where: { partyId: pid, remarks: { contains: r.rateId } } }) : null;
+    const ex = pid && pid > 0 ? await prisma.vendorRateContract.findFirst({ where: { partyId: pid, remarks: { contains: `(${r.rateId})` } } }) : null;
     const action = !r.load ? `NOT LOADED – ${r.why}` : pid === null ? 'SKIPPED – party not loaded' : !from ? 'SKIPPED – no effective-from date' : ex ? (Number(ex.rate) === r.rate ? 'KEPT (same rate)' : `RATE CHANGE ${ex.rate} -> ${r.rate}`) : 'NEW';
     report.Rates.push({ Rate: r.rateId, Contractor: plan.parties.find((p) => p.contractorId === r.contractorId)?.code, Item: r.item, Rate_Rs: r.rate, Unit: r.unit, Basis: r.rateBasis, Process: r.process ?? 'ALL (general)', 'To confirm': r.toConfirm ? 'YES' : '', 'Effective from': from, Action: action, Why: r.why });
     if (!apply || !r.load || !pid || pid < 0 || !from) continue;
