@@ -163,7 +163,7 @@ export async function kgnLeftoverLanarsy(): Promise<string[]> {
     const hits = await prisma.$queryRaw<{ po: string; mark: string | null; len: number | null; qty: number | null }[]>(sql`
       SELECT o.po_number AS po, b.mark_no AS mark, b.length_mm::float AS len, b.total_qty::float AS qty FROM bom_pieces b JOIN orders o ON o.id = b.order_id
       WHERE b.order_id IN (${Prisma.join(lan.map((o) => o.id))}) AND regexp_replace(upper(coalesce(b.section_key, b.section, '')), '[^A-Z0-9]', '', 'g') = regexp_replace(upper(${r.sec}), '[^A-Z0-9]', '', 'g')
-        AND abs(b.length_mm - ${r.len}) <= 2`);
+        AND abs(b.length_mm::float - ${Number(r.len)}::float) <= 2`);
     out.push(`${r.mark} ${r.sec} ${r.len}mm → Lanarsy: ${hits.length ? hits.map((h) => `${h.po} mark ${h.mark} ${h.len}mm qty ${h.qty}`).join('; ') : 'no same section + length'}`);
   }
   return out;
