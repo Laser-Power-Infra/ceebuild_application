@@ -122,6 +122,11 @@ def sheet(c, p):
 
 
 CLAMPS = {
+    # 912 / 913: HT-022..029 'CLAMP FOR BARBED WIRE (TOP / BOTTOM)' 40x5 – feet 30+30, offset 40, straight 260 / 278, Ø12 at 30
+    '912': dict(L=470, t=5, b=40, foot=60, rise=40, top=260, edge=30, pitch=336, dia=12, desc='CLAMP FOR BARBED WIRE (TOP)', mate='pair 912 + 913 bolted round the pole (Ø12, M10)',
+                note='Approved: 40x5, 30 | 336 | 30, offset 40, straight 260. BOM says 45x5 – confirm the flat (approved 40x5).'),
+    '913': dict(L=488, t=5, b=40, foot=60, rise=40, top=278, edge=30, pitch=354, dia=12, desc='CLAMP FOR BARBED WIRE (BOTTOM)', mate='pair 912 + 913 bolted round the pole (Ø12, M10)',
+                note='Approved: 40x5, 30 | 354 | 30, offset 40, straight 278. BOM says 45x5 – confirm the flat (approved 40x5).'),
     # R18: HT-007 item 6 'BACK CLAMP FOR V CROSS ARM / GUARDING CROSS ARM / BELTING ANGLE' – feet 30+30, rise 135, top 166 inner, Ø18 242 c/c
     'R18': dict(L=573, t=8, b=50, foot=60, rise=135, top=182, edge=30, pitch=242, dia=18, desc='BACK CLAMP FOR V-CROSS ARM / GUARDING CROSS ARM / BELTING ANGLE',
                 mate='V-cross arm R04 slots 242 c/c · guarding cross arm R05 · belting angle', note='Approved: Ø18 2 nos, 30 | 242 | 30 = 302 overall, rise 135, inside 166 (outer 182).'),
