@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Client query follow-ups on WhatsApp, every 3 h (rule 290, Puja)
+- New: Orders › Client query follow-ups. A follow-up = client points awaiting reply + the client's WhatsApp group; the app number (AI Team) re-posts the pending points (numbered reminder, days waiting, tags) every interval (default 3 h) via job client-query-followup (hourly, 9–19 Mon–Sat, holidays off) until every point is marked answered. Hold / Close / Re-open / Add point / Tags / Interval; Send now (Admin).
+- Migration 20261231000000_client_query_followups: table, job row (auto-send ON), first row = LCC Chelligada PO 42008150 points (a)–(d), last sent 21-12 00:06.
+- Test: tests/clientFollowup.test.ts; Orders › Client query follow-ups › Next message shows the text; Admin › Scheduler › client-query-followup › Run now.
 ## 2026-12-21 – Double check: Gemini through n8n too
 - Reader A uses Gemini by key or through n8n (was key only, so it never read); the result names both models.
 
