@@ -454,6 +454,14 @@ export async function runOnceFixes() {
     const r = await runKescoSampleRemap2012({ apply: true, user: { id: 0, name: BY_PUJA.name.replace('18-12-2026', '20-12-2026') }, files: {} });
     return [...r.Summary.map((x) => `${x.item}: ${x.value}`), ...r.Changes.map((x) => `${x.area} ${x.record}: ${x.from} → ${x.to} [${x.status}]`)];
   }, { refId: null });
+
+  // Puja 21-12-2026: Souren + Pandeyji mobiles (from her WhatsApp contacts) for the weekly cut pieces register tags.
+  await once('once_20261221_cut_register_mobiles', 'Cut pieces register: Souren 9836465917 + Pandeyji 6394349347 tagged (WA_ROUTE_CUT_REGISTER)', async () => {
+    const val = 'Souren:9836465917 | Pandeyji:6394349347';
+    const old = await prisma.$queryRaw<{ value: string | null }[]>`SELECT value FROM exec_settings WHERE key = 'WA_ROUTE_CUT_REGISTER'`;
+    await prisma.$executeRaw`INSERT INTO exec_settings (key, value, label, grp, pending_input) VALUES ('WA_ROUTE_CUT_REGISTER', ${val}, 'Cut pieces register (weekly, factory group): people tagged to validate – Name:mobile | Name:mobile', 'WhatsApp', FALSE) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    return [`WA_ROUTE_CUT_REGISTER: ${old[0]?.value ?? '(none)'} → ${val}`];
+  }, { refId: null });
 }
 
 const orderOk = async () => {
