@@ -7,7 +7,7 @@
 //  - BOM tasks are admin_tasks rows (source BOM_VALIDATE, ref orders) shown on the assignee's My tasks.
 // Pure rules: src/lib/satya/bomValidatedRematch.ts (tests/bomValidatedRematch.test.ts).
 import 'server-only';
-import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
+import { FACTORY_OWNER_NAME, FACTORY_OWNER_RE, OFFICE_OWNER_NAME, OFFICE_OWNER_RE } from '@/lib/people/owners';
 import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/auth/server';
 import { rematchDecision, type AssignRequestFact } from '@/lib/satya/bomValidatedRematch';
@@ -58,8 +58,12 @@ export async function officeOwnerUser(): Promise<{ id: number; name: string } | 
   return userByName(OFFICE_OWNER_NAME);
 }
 async function userByName(name: string): Promise<{ id: number; name: string } | null> {
-  const us = await prisma.user.findMany({ where: { isActive: true, name: { startsWith: name, mode: 'insensitive' } }, select: { id: true, name: true, role: true }, orderBy: { id: 'asc' } });
-  const u = us.find((x) => x.role === 'Production') ?? us[0];
+  // Name or username, either spelling (Tanmay / Tanmoy); a duplicate login without surname is skipped when the full one exists.
+  const re = name === FACTORY_OWNER_NAME ? FACTORY_OWNER_RE : OFFICE_OWNER_RE;
+  const stem = name.slice(0, 4);
+  const us = (await prisma.user.findMany({ where: { isActive: true, OR: [{ name: { startsWith: stem, mode: 'insensitive' } }, { username: { startsWith: stem, mode: 'insensitive' } }] }, select: { id: true, name: true, username: true, role: true }, orderBy: { id: 'asc' } }))
+    .filter((x) => re.test(x.name) || re.test(x.username));
+  const u = us.find((x) => /production|factory/i.test(x.role)) ?? us.find((x) => /\s/.test(x.name.trim())) ?? us[0];
   return u ? { id: u.id, name: u.name } : null;
 }
 

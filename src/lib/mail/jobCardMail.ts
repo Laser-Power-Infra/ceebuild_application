@@ -53,7 +53,7 @@ export interface RecipientPick {
  */
 export function pickRecipient(users: UserRow[], input: Record<string, unknown> | null | undefined): RecipientPick {
   const candidates = users
-    .filter((u) => u.isActive && /^\s*tanmay/i.test(u.name) && rolePartsOf(u.role).some((r) => FACTORY_ROLES.has(r)))
+    .filter((u) => u.isActive && /^\s*tanm[ao]y/i.test(u.name) && rolePartsOf(u.role).some((r) => FACTORY_ROLES.has(r)))
     .map((u) => ({ id: u.id, name: u.name, role: u.role, email: mailOf(u) }));
   const ccRaw = input?.cc;
   const cc = splitEmails(ccRaw);
