@@ -272,9 +272,16 @@ async function closeAndRemind() {
   ]);
   const closedAppr = new Set(appr.map((x) => x.id));
   const closedTask = new Set(tasks.map((x) => x.id));
+  // A "Validate part drawings" item whose order has no part drawing left to validate is closed too.
+  const openTaskIds = ids('admin_tasks').filter((x) => !closedTask.has(x));
+  if (openTaskIds.length) {
+    const pt = await prisma.adminTask.findMany({ where: { id: { in: openTaskIds }, title: { startsWith: 'Validate part drawings' }, refTable: 'orders', refId: { not: null } }, select: { id: true, refId: true } });
+    const pend = await partDrawingsPending(pt.map((t) => t.refId!));
+    pt.filter((t) => !(pend.get(t.refId!) ?? 0)).forEach((t) => closedTask.add(t.id));
+  }
   const done = open.filter((r) => (r.refTable === 'approval_requests' ? closedAppr : closedTask).has(r.refId!)).map((r) => r.id);
   if (done.length) {
-    await prisma.waOutbox.updateMany({ where: { id: { in: done } }, data: { status: 'DONE', error: 'Closed – approval decided / task closed' } });
+    await prisma.waOutbox.updateMany({ where: { id: { in: done } }, data: { status: 'DONE', error: 'Closed – approval decided / task closed / drawings validated' } });
     await (await import('@/lib/wa/events')).waEvent(done, 'CLOSED', { detail: 'approval decided / task closed' });
   }
   const ex = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
@@ -282,9 +289,24 @@ async function closeAndRemind() {
   if (hours > 0) await prisma.waOutbox.updateMany({ where: { status: 'SENT', sentAt: { lt: new Date(Date.now() - hours * 3600_000) }, kind: { notIn: ['SCRAP_VOICE', 'SCHEDULED_JOB', 'SYNC_FAILED', 'AI_GUARD'] } }, data: { status: 'QUEUED', error: 'reminder – still open' } });
 }
 
-/** One WhatsApp per open "Validate part drawings" task (Puja 20-12-2026: Souren via Tanmoy); closes with the task. */
+/** Part drawings still waiting for validation per order (drawing_validations PART: pending / change asked / clarification). */
+export async function partDrawingsPending(orderIds: number[]): Promise<Map<number, number>> {
+  if (!orderIds.length) return new Map();
+  const g = await prisma.drawingValidation.groupBy({ by: ['orderId'], where: { orderId: { in: orderIds }, unitKind: 'PART', status: { in: ['PENDING', 'CHANGE_REQUESTED', 'CLARIFICATION_AWAITED'] } }, _count: { _all: true } });
+  return new Map(g.map((x) => [x.orderId, x._count._all]));
+}
+
+/**
+ * One WhatsApp per open "Validate part drawings" task (Puja 20-12-2026: Souren via Tanmoy); closes with the task.
+ * Puja 20-12-2026 ("validated drawing ke liye bhi msg kr dia?"): only while the order still has part drawings waiting –
+ * the message says the live count; a task whose drawings are all validated gets no message.
+ */
 export async function queuePartDrawingTasks() {
-  const tasks = await prisma.adminTask.findMany({ where: { status: 'OPEN', title: { startsWith: 'Validate part drawings' } }, select: { id: true, title: true, details: true } });
+  const all = await prisma.adminTask.findMany({ where: { status: 'OPEN', title: { startsWith: 'Validate part drawings' } }, select: { id: true, title: true, details: true, refTable: true, refId: true } });
+  const pend = await partDrawingsPending(all.filter((t) => t.refTable === 'orders' && t.refId).map((t) => t.refId!));
+  const tasks = all
+    .filter((t) => t.refTable !== 'orders' || !t.refId || (pend.get(t.refId) ?? 0) > 0)
+    .map((t) => ({ ...t, title: t.refTable === 'orders' && t.refId ? `${t.title.split(':')[0]}: ${pend.get(t.refId)} part drawing(s) still to validate` : t.title }));
   if (!tasks.length) return 0;
   const have = new Set((await prisma.waOutbox.findMany({ where: { refTable: 'admin_tasks', refId: { in: tasks.map((t) => t.id) } }, select: { refId: true } })).map((r) => r.refId));
   const ex = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
@@ -352,9 +374,16 @@ async function deleteSentCopies(row: { id: number; providerId: string | null; to
 }
 
 /** Admin › WhatsApp (Puja 20-12-2026): mark an outbox row done / release a held one / cancel – logged in edit_logs. */
-export async function outboxAction(id: number, action: 'DONE' | 'RELEASE' | 'CANCEL' | 'RETRY' | 'RESEND', byName: string) {
+export async function outboxAction(id: number, action: 'DONE' | 'RELEASE' | 'CANCEL' | 'RETRY' | 'RESEND' | 'UNSEND', byName: string) {
   const row = await prisma.waOutbox.findUnique({ where: { id } });
   if (!row) throw new Error('Message not found.');
+  if (action === 'UNSEND') {
+    // Sent by mistake (e.g. for drawings already validated): deleted for everyone in WhatsApp, item closed.
+    const deleted = await deleteSentCopies(row);
+    await prisma.waOutbox.update({ where: { id }, data: { status: 'CANCELLED', error: `deleted from WhatsApp (${deleted})` } });
+    await prisma.editLog.create({ data: { tableName: 'wa_outbox', recordId: id, fieldName: 'status', oldValue: row.status, newValue: 'CANCELLED (deleted from WhatsApp)', userName: byName } });
+    return `Message #${id}: ${deleted}.`;
+  }
   if (action === 'RESEND') {
     // Puja 20-12-2026: a message sent with a wrong tag / old owner's name is sent again corrected (the old one is
     // deleted in WhatsApp by hand); "Satya, " at the start of an old text is dropped.
