@@ -80,6 +80,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // Backlog 3.7 (Puja 08-12-2026): daily 6 am cutting-plan review – remnant fill, free offcuts, drawing-tolerance fill
   // (approved drawing only); every proposal is an approval request for Puja; WhatsApp summary only with the job's
   // auto-send ON (default OFF = "would send" logged); Sundays / CUTTING_REVIEW_HOLIDAYS skipped.
+  // Rule 286 (Puja 21-12-2026): before the 6 am cutting review – free stock auto-assigned at the lowest scrap, then uncut
+  // bars an order no longer needs move to the open order with the least scrap (never a bar still needed or on a job).
+  'stock-auto-assign': async () => (await import('@/modules/satya/server/stockReassign')).runStockAutoAssignJob(BY),
   'cutting-review-6am': async () => (await import('@/modules/production/server/cuttingReview')).runCuttingReviewJob(),
   // Puja 07-12-2026: approved sheets inside the PO documents -> BOM drawing nos. (file name rule, then one cached AI
   // title-block reading per file, capped by exec_settings APPROVED_DWG_AI_MAX; AI links in Puja's AI review).

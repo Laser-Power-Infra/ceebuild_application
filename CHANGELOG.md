@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Stock auto-assign + reassign of uncut surplus bars, daily (rule 286, Puja)
+- What: new scheduler job stock-auto-assign (05:45 Mon–Sat, before the 6 am cutting review): (1) free store stock auto-assigned to the open order with the lowest scrap (same rule as "Auto-assign free stock"); (2) uncut bars assigned to an order that no longer needs them (BOM / plan changed, order not live, over-covered) move to the open order with the least scrap, up to stock_assign_auto_max_scrap_pct. Never moves a bar its order still needs, a held row or a row picked for a cutting job. No approval; edit_logs; production plans refreshed (applyStockAssign). Migration 20261228230000_stock_auto_assign (job row).
+- Screens: Admin › Scheduler (stock-auto-assign, Run now); Factory › Stock shows the new assignments.
+- Test: Admin › Scheduler › stock-auto-assign › Run now – the result names the bars assigned / moved.
+
 ## 2026-12-21 – Clubbed indent made automatically, no approval (rule 285, Puja)
 - What: every merged plan (Monday 7 am job merged-indent-plan and the "Create a merged plan now" button) now makes the clubbed indent at once on the issued indents without a PO. No Admin approval; Undo stays until a PO or receipt. If the indents changed during the run, nothing is clubbed and the plan message says why.
 - Screens: Purchase › Indents › Merged plan (button now "Make the clubbed indent now", only shown if the auto step could not run).
