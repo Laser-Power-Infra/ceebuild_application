@@ -74,16 +74,29 @@ def h902_holes():
     return h + [('flange', x, 'hole', 18, 25) for x in (30, 1100, 2170)]
 
 
+def ang(L, slots, holes18, holes10=(), g=None):
+    return [('leg', x, 'slot', (18, 36), g) for x in slots] + [('leg', x, 'hole', 18, g) for x in holes18] + [('leg', x, 'hole', 10, g) for x in holes10]
+
+
 TYPES = {
+    'R09': dict(L=1832, section='L 75x75x6 (approved 65x65x6)', faces=[('leg', 75)], holes=ang(1832, (50, 285, 1547, 1782), (362, 1470), g=40), desc='BELTING ANGLE',
+                mate='clamps R19 (235 c/c)', note='Approved item 11 (65x65x6): slots 50 / 285 each end, Ø18 at 362. Section 75x75x6 as per the Lanarsy BOM (Puja 20-12-2026); gauge 40.'),
+    'R10': dict(L=1832, section='L 75x75x6 (approved 65x65x6)', faces=[('leg', 75)], holes=ang(1832, (50, 285, 1547, 1782), (362, 1470), (586, 806, 951, 1226), g=40), desc='BELTING ANGLE-A',
+                mate='clamps R19 · danger board (Ø10)', note='Approved item 11A: as R09 + Ø10 at 586 / 806 / 951 / 1226. Section 75x75x6 as per the Lanarsy BOM.'),
+    '909': dict(L=1940, section='L 50x50x6', faces=[('leg', 50)], holes=ang(1940, (55, 385, 535, 1405, 1555, 1885), (), (860, 1080), g=28), desc='BELTING ANGLE-B',
+                mate='clamps 916 / 917 (330 c/c)', note='Approved item 17 (HT-029): slots 55 / 385 / 535 each end, Ø10 at 860 / 1080.'),
+    '910': dict(L=1737, section='L 50x50x6', faces=[('leg', 50)], holes=ang(1737, (30, 211, 357, 1380, 1526, 1707), (), (758, 978), g=28), desc='BELTING ANGLE-A',
+                mate='clamps 914 / 915 (181 c/c)', note='Approved item 10 (HT-029): slots 30 / 211 / 357 each end, Ø10 at 758 / 978.'),
+    '907': dict(L=2296, section='L 50x50x6', faces=[('leg', 50)], holes=ang(2296, (), (25, 1148, 2271), g=28), desc='BRACING ANGLE',
+                mate='top channel / pole clamps', note='Approved item 11 (HT-029): Ø18 at 25 / 1148 / 2271; END CUTS BC 14x27 at A and BC 17x33 at B (corner cut on the holed leg).'),
     'R01': dict(L=2200, section='ISMC 100x50', faces=[('web', 100), ('flange', 50)], holes=r01_holes(), desc='TOP CHANNEL',
                 mate='pole clamps (web slots) · pin insulators (flange Ø18 at 30 / 1100 / 2170)', note='Approved item 10 (HT-010): web slots Ø18x36 at 245 / 455 / 1745 / 1955; flange Ø18 at 30, 1070 c/c.'),
     '902': dict(L=2200, section='ISMC 100x50', faces=[('web', 100), ('flange', 50)], holes=h902_holes(), desc='TOP CHANNEL',
                 mate='back clamps (web) · pin insulators (flange)', note='Approved item 09 (HT-025..029): web Ø18 at 210 / 460, slots Ø18x36 at 280 / 390 (each end); flange Ø18 at 30, 1070 c/c.'),
     'R12': dict(L=264, section='FL 50x8', faces=[('face', 50)], holes=[('face', 27, 'slot', (18, 36), None), ('face', 132, 'hole', 22, None), ('face', 237, 'slot', (18, 36), None)],
                 desc='FISH PLATE', mate='belting angles', note='Approved item 16 (HT-010): slots Ø18x36 at 27 from each end, Ø22 at centre (105 / 105).'),
-    '928': dict(L=300, section='FL 50x8 (approved 60x8)', faces=[('face', 60)], holes=[('face', 31.5, 'slot', (18, 36), None), ('face', 150, 'hole', 22, None), ('face', 268.5, 'slot', (18, 36), None)],
-                desc='FISH PLATE-A', mate='belting angles', note='Approved item 15 (HT-029): 297 long, slots at 30 + 118.5 + 118.5 + 30, Ø22 centre (positions on the BOM 300).',
-                flag='BOM 50x8 / 300 vs approved 60x8 / 297 – confirm the flat size before cutting'),
+    '928': dict(L=297, section='FL 60x8', faces=[('face', 60)], holes=[('face', 30, 'slot', (18, 36), None), ('face', 148.5, 'hole', 22, None), ('face', 267, 'slot', (18, 36), None)],
+                desc='FISH PLATE-A', mate='belting angles', note='Approved item 15 (HT-029): 60x8 x 297, slots at 30 / 267, Ø22 at 148.5 – as per the approved drawing (BOM line 50x8 / 300 to be corrected).'),
 }
 
 

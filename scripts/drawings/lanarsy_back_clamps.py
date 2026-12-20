@@ -122,11 +122,21 @@ def sheet(c, p):
 
 
 CLAMPS = {
+    'R14': dict(L=437, t=8, b=50, foot=60, rise=71, top=159, edge=30, pitch=235, dia=18, desc='DUMMY CLAMP', mate='pole (pair), Ø18 235 c/c', note='Approved: 30 | 235 | 30 = 295, rise 71, top 159.'),
+    'R07': dict(L=431, t=5, b=45, foot=60, rise=71, top=159, edge=30, pitch=235, dia=12, desc='CLAMP FOR BARBED WIRE / PIPE EARTHING', mate='pair round the pole, Ø12 (M10)', note='Approved: 40x5 (BOM 45x5 – Lanarsy size kept), 30 | 235 | 30, rise 71, top 159.'),
+    'R19': dict(L=579, t=8, b=50, foot=60, rise=142, top=159, edge=30, pitch=235, dia=18, desc='CLAMP FOR BELTING ANGLE', mate='belting angle R09 / R10 slots', note='Approved item 13: 30 | 235 | 30, rise 142, top 159.'),
+    'R15': dict(L=436, t=8, b=50, foot=60, rise=67, top=166, edge=30, pitch=242, dia=18, desc='CLAMP FOR STAY SET-A', mate='stay set', note='Approved item 14: 30 | 242 | 30 = 302, rise 67, top 166.'),
+    '914': dict(L=685, t=8, b=50, foot=60, rise=222, top=105, edge=30, pitch=181, dia=18, desc='BELTING ANGLE CLAMP-A', mate='belting angle 910 / 909', note='Approved item 12: 30 | 181 | 30, rise 222, top 105.'),
+    '915': dict(L=761, t=8, b=50, foot=60, rise=260, top=105, edge=30, pitch=181, dia=18, desc='BELTING ANGLE CLAMP-B', mate='belting angle 910 / 909', note='Approved item 13: 30 | 181 | 30, rise 260, top 105.'),
+    '916': dict(L=550, t=8, b=50, foot=63, rise=80, top=248, edge=30, pitch=330, dia=18, desc='TOP CLAMP FOR BELTING ANGLE CLAMP-C', mate='belting angle 909', note='Approved item 19: 30 | 330 | 30, feet 30+33, rise 80, top 248.'),
+    '923': dict(L=412, t=8, b=50, foot=60, rise=40, top=196, edge=30, pitch=272, dia=18, desc='STAY SET CLAMP-A', mate='stay set', note='Approved item 14: 30 | 272 | 30, rise 40, top 196.'),
+    '924': dict(L=412, t=8, b=50, foot=60, rise=40, top=196, edge=30, pitch=272, dia=18, desc='DUMMY CLAMP', mate='pole', note='Approved item 24: 30 | 272 | 30, rise 40, top 196.'),
+    '925': dict(L=410, t=8, b=50, foot=60, rise=85, top=104, edge=30, pitch=180, dia=18, desc='STAY SET CLAMP-B', mate='stay set', note='Approved item 16: 30 | 180 | 30, rise 85, top 104.'),
     # 912 / 913: HT-022..029 'CLAMP FOR BARBED WIRE (TOP / BOTTOM)' 40x5 – feet 30+30, offset 40, straight 260 / 278, Ø12 at 30
-    '912': dict(L=470, t=5, b=40, foot=60, rise=40, top=260, edge=30, pitch=336, dia=12, desc='CLAMP FOR BARBED WIRE (TOP)', mate='pair 912 + 913 bolted round the pole (Ø12, M10)',
-                note='Approved: 40x5, 30 | 336 | 30, offset 40, straight 260. BOM says 45x5 – confirm the flat (approved 40x5).'),
-    '913': dict(L=488, t=5, b=40, foot=60, rise=40, top=278, edge=30, pitch=354, dia=12, desc='CLAMP FOR BARBED WIRE (BOTTOM)', mate='pair 912 + 913 bolted round the pole (Ø12, M10)',
-                note='Approved: 40x5, 30 | 354 | 30, offset 40, straight 278. BOM says 45x5 – confirm the flat (approved 40x5).'),
+    '912': dict(L=470, t=5, b=45, foot=60, rise=40, top=260, edge=30, pitch=336, dia=12, desc='CLAMP FOR BARBED WIRE (TOP)', mate='pair 912 + 913 bolted round the pole (Ø12, M10)',
+                note='Approved: 40x5, 30 | 336 | 30, offset 40, straight 260. flat 45x5 as per the Lanarsy BOM (40x5 not our standard, Puja 20-12-2026).'),
+    '913': dict(L=488, t=5, b=45, foot=60, rise=40, top=278, edge=30, pitch=354, dia=12, desc='CLAMP FOR BARBED WIRE (BOTTOM)', mate='pair 912 + 913 bolted round the pole (Ø12, M10)',
+                note='Approved: 40x5, 30 | 354 | 30, offset 40, straight 278. flat 45x5 as per the Lanarsy BOM (40x5 not our standard, Puja 20-12-2026).'),
     # R18: HT-007 item 6 'BACK CLAMP FOR V CROSS ARM / GUARDING CROSS ARM / BELTING ANGLE' – feet 30+30, rise 135, top 166 inner, Ø18 242 c/c
     'R18': dict(L=573, t=8, b=50, foot=60, rise=135, top=182, edge=30, pitch=242, dia=18, desc='BACK CLAMP FOR V-CROSS ARM / GUARDING CROSS ARM / BELTING ANGLE',
                 mate='V-cross arm R04 slots 242 c/c · guarding cross arm R05 · belting angle', note='Approved: Ø18 2 nos, 30 | 242 | 30 = 302 overall, rise 135, inside 166 (outer 182).'),
