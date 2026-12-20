@@ -26,3 +26,16 @@ export async function kgnPurchase(): Promise<string[]> {
   out.push(`APP ORDER: ${o.map((x) => `${x.po}: ${(x.lines ?? '').slice(0, 600)}`).join(' | ') || 'none'}`);
   return out;
 }
+
+/** Puja 20-12-2026: "ek aur party se fabricated material aya tha" – fabricated / structural purchases Jan–Aug 2026 by voucher. */
+export async function kgnFabPurchase(): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ party: string | null; vno: string | null; inv: string | null; dt: Date | null; item: string | null; qty: number | null; uom: string | null; amt: number | null; ref: string | null; narr: string | null }[]>(sql`
+    SELECT party_name AS party, voucher_no AS vno, supplier_invoice_no AS inv, voucher_date AS dt, item_name AS item, sum(qty)::float AS qty, max(uom) AS uom, sum(amount)::float AS amt,
+      max(order_ref) AS ref, left(max(narration), 80) AS narr
+    FROM tl_purchase WHERE voucher_date BETWEEN '2026-01-01' AND '2026-08-31' AND item_name ~* 'fabricat|structur|stay ?set|v.?cross|cross ?arm|clamp'
+    GROUP BY 1, 2, 3, 4, 5 ORDER BY 4`);
+  const tot = new Map<string, number>();
+  for (const r of rows) tot.set(r.party ?? '', (tot.get(r.party ?? '') ?? 0) + (r.qty ?? 0));
+  return [`by party: ${[...tot].map(([p, q]) => `${p.slice(0, 30)} ${Math.round(q)}`).join('; ')}`,
+    ...rows.slice(0, 40).map((r) => `${d(r.dt)} | ${(r.party ?? '').slice(0, 28)} | inv ${r.inv ?? r.vno} | ${(r.item ?? '').slice(0, 45)} ${r.qty} ${r.uom ?? ''} Rs ${Math.round(r.amt ?? 0)} | ref ${r.ref ?? '–'} | ${r.narr ?? ''}`)];
+}
