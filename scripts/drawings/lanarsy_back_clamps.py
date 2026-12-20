@@ -122,6 +122,12 @@ def sheet(c, p):
 
 
 CLAMPS = {
+    '918A': dict(L=605, t=8, b=50, foot=60, rise=182, top=105, edge=30, pitch=181, dia=18, desc='BACK CLAMP FOR TAPPING CROSS ARM', mate='tapping cross arm 903 (slots 181 c/c)', note='Approved item 5 (HT-024): 30 | 181 | 30, rise 182, top 105.'),
+    'R16': dict(L=437, t=8, b=50, foot=60, rise=71, top=159, edge=30, pitch=235, dia=18, desc='CLAMP FOR STAY SET-B', mate='stay set', note='Approved item 7 (Dummy clamp-A / stay set clamp-1): 30 | 235 | 30, rise 71, top 159.'),
+    'R17': dict(L=572, t=8, b=50, foot=60, rise=135, top=167, edge=30, pitch=243, dia=18, desc='CLAMP FOR BELTING ANGLE-B', mate='belting angle R11', note='As the approved back clamp 30 | 243 | 30 = 303, rise 135, top 167 (HT-008 / 009 sheets) – first piece check.'),
+    'R19H': dict(L=579, t=8, b=50, foot=60, rise=142, top=159, edge=30, pitch=235, dia=18, desc='BACK CLAMP FOR H-CROSS ARM', mate='horizontal cross arm R02', note='Approved item 10 (HT-009): 30 | 235 | 30, rise 142, top 159.'),
+    'R06': dict(L=564, t=3, b=30, foot=57, rise=142, top=159, edge=30, pitch=220, dia=10, desc='BACK CLAMP FOR DANGER BOARD', mate='danger board (Ø10)', note='Approved item 11 (HT-007): 30x3, Ø10, feet 30+27.5, rise 142, top 159; hole c/c 220 as shown.'),
+    '917': dict(L=550, t=8, b=50, foot=45, rise=30, top=284, edge=30, pitch=330, dia=18, desc='BOTTOM CLAMP FOR BELTING ANGLE CLAMP-D', mate='belting angle 909', note='Approved item 20 (HT-029): 30 | 330 | 30, feet 30+15, rise 30, top 284 – first piece check (blank 550 as BOM).'),
     'R14': dict(L=437, t=8, b=50, foot=60, rise=71, top=159, edge=30, pitch=235, dia=18, desc='DUMMY CLAMP', mate='pole (pair), Ø18 235 c/c', note='Approved: 30 | 235 | 30 = 295, rise 71, top 159.'),
     'R07': dict(L=431, t=5, b=45, foot=60, rise=71, top=159, edge=30, pitch=235, dia=12, desc='CLAMP FOR BARBED WIRE / PIPE EARTHING', mate='pair round the pole, Ø12 (M10)', note='Approved: 40x5 (BOM 45x5 – Lanarsy size kept), 30 | 235 | 30, rise 71, top 159.'),
     'R19': dict(L=579, t=8, b=50, foot=60, rise=142, top=159, edge=30, pitch=235, dia=18, desc='CLAMP FOR BELTING ANGLE', mate='belting angle R09 / R10 slots', note='Approved item 13: 30 | 235 | 30, rise 142, top 159.'),

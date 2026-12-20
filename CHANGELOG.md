@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-20 – Lanarsy part drawings batch 5/6 + 928 R3
+- 928 fish plate R3: 50x8 x 300 as per the Lanarsy BOM (holes from the approved drawing).
+- New validated part drawings (order 2): R05 / 906 guarding cross arms, EB-008 eye bolt, R19 H-arm back clamp, R16, R17, R06, R03 pole top bracket + 75 piece, R04-50 welded plate, 917, 903 tapping cross arm, R02, 918A (23 sheets, bulk route, validateAs=puja).
+- Generators: scripts/drawings/lanarsy_back_clamps.py, lanarsy_straight_parts.py, lanarsy_batch5.py.
+- Test: Order 2 › Drawing mapping – each mark shows its latest part drawing; drawing-set PDF lists them.
 ## 2026-12-20 – DI -> Accounts group with draft tax invoice; contractor rate chart + gate inward loads
 - What: a new DI queues a WhatsApp outbox message to the CEEBUILD Accounts group (exec WA_GROUP_ACCOUNTS) tagging the accountant (WA_ACCOUNTS_BILLING_TO) to create the invoice after checking the kanta slips, with a draft tax invoice PDF attached (PO line HSN / rate, GST from DRAFT_INVOICE_GST_PCT). Outbox rows can carry a group and an attachment (sent as a document). New Maintenance jobs CONTRACTOR_MASTER (rate chart JSON) and GATE_INWARD (AD Report IN-OUT); contractor bill checks use them (size-specific contract lines, NO_ROUTE, OUTSOURCED).
 - Screens: Admin › WhatsApp outbox (DI_BILLING rows), Accounts › Contractor bills, Maintenance.

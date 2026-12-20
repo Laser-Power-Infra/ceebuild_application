@@ -79,6 +79,22 @@ def ang(L, slots, holes18, holes10=(), g=None):
 
 
 TYPES = {
+    '903': dict(L=1300, section='ISMC 100x50', faces=[('web', 100), ('flange', 50)], holes=[('web', 559.5, 'slot', (18, 36), None), ('web', 740.5, 'slot', (18, 36), None)] + [('flange', 40, 'hole', 18, 20), ('flange', 100, 'hole', 22, 20), ('flange', 650, 'hole', 18, 20), ('flange', 710, 'hole', 22, 20), ('flange', 1200, 'hole', 18, 20), ('flange', 1260, 'hole', 22, 20)],
+                desc='TAPPING CROSS ARM', mate='back clamp 918A (181 c/c) · pin insulators Ø22', note='Approved item 04 (HT-024): web slots 559.5 | 181 | 559.5; flange 40 | 60 | 550 | 60 | 490 | 60 | 40 (Ø18 + Ø22 pairs).'),
+    'R02': dict(L=1300, section='ISMC 100x50', faces=[('web', 100), ('flange', 50)], holes=[('web', 532.5, 'slot', (18, 36), None), ('web', 767.5, 'slot', (18, 36), None)] + [('flange', 40, 'hole', 18, 20), ('flange', 100, 'hole', 22, 20), ('flange', 650, 'hole', 18, 20), ('flange', 710, 'hole', 22, 20), ('flange', 1200, 'hole', 18, 20), ('flange', 1260, 'hole', 22, 20)],
+                desc='HORIZONTAL CROSS ARM FOR TAPPING', mate='back clamp R19 (235 c/c) · pin insulators Ø22', note='Approved HT-009: flange 40 | 60 | 550 | 60 | 490 | 60 | 40 (Ø18 + Ø22); web slots 235 c/c centred to suit clamp R19 – first piece check.'),
+    'R05': dict(L=2210, section='ISMC 75x40', faces=[('web', 75), ('flange', 40)], holes=[('web', 30, 'hole', 18, None), ('web', 983.5, 'slot', (18, 36), None), ('web', 1226.5, 'slot', (18, 36), None), ('web', 2180, 'hole', 18, None), ('flange', 50, 'hole', 18, 20), ('flange', 2160, 'hole', 18, 20)],
+                desc='GUARDING CROSS ARM', mate='back clamp R18 (243 c/c) · eye bolts Ø16', note='Approved item 4 (HT-008): Ø18 at 30 each end, slots Ø18x36 984 | 243 | 984, eye-bolt holes 50 from each end.'),
+    '906': dict(L=2210, section='ISMC 75x40', faces=[('web', 75), ('flange', 40)], holes=[('web', 30, 'hole', 18, None), ('web', 966, 'slot', (18, 36), None), ('web', 1244, 'slot', (18, 36), None), ('web', 2180, 'hole', 18, None), ('flange', 50, 'hole', 18, 20), ('flange', 2160, 'hole', 18, 20)],
+                desc='GUARDING CROSS ARM', mate='back clamp 919 (278 c/c) · eye hooks', note='As guarding cross arm R05, slots at 278 c/c to suit back clamp 919 (HT-023) – first piece check.'),
+    'R03P': dict(L=385, section='ISMC 75x40', faces=[('web', 75)], holes=[('web', 25, 'hole', 18, None), ('web', 125, 'hole', 18, None)], desc='POLE TOP BRACKET',
+                 mate='pole (Ø18) · welded channel 75x40 x 75 at the top (R03-75)', note='Approved item 4 (HT-007): Ø18 at 25 and 125 from the bottom; 75 long channel piece welded at the top (260 above the holes), Ø22 pin hole.'),
+    'R03W': dict(L=75, section='ISMC 75x40', faces=[('flange', 40)], holes=[('flange', 37.5, 'hole', 22, 20)], desc='WELDED CHANNEL PIECE (POLE TOP BRACKET)',
+                 mate='pole top bracket R03 (welded) · pin insulator Ø22', note='Approved item 4: 75 long 75x40 piece, Ø22 through both flanges, welded on top of the bracket.'),
+    'R04W': dict(L=50, section='FL 50x6', faces=[('face', 50)], holes=[('face', 25, 'hole', 22, None)], desc='WELDED PLATE 50x50x6 (V-CROSS ARM)',
+                 mate='V-cross arm ends (top + bottom), Ø22', note='Approved item 5: 50x50x6 plate, Ø22 at centre, welded top + bottom at both ends of the V-cross arm (4 per arm).'),
+    'EB': dict(L=355, section='16 Dia round', faces=[('bar', 16)], holes=[], desc='EYE BOLT Ø16', mate='guarding cross arm (eye-bolt holes)',
+               note='Approved item 6: Ø16 round, eye Ø40 (inside), 35 + 89 straight + 75 threaded M16 with nut + flat washer; blank 355 as BOM.'),
     'R09': dict(L=1832, section='L 75x75x6 (approved 65x65x6)', faces=[('leg', 75)], holes=ang(1832, (50, 285, 1547, 1782), (362, 1470), g=40), desc='BELTING ANGLE',
                 mate='clamps R19 (235 c/c)', note='Approved item 11 (65x65x6): slots 50 / 285 each end, Ø18 at 362. Section 75x75x6 as per the Lanarsy BOM (Puja 20-12-2026); gauge 40.'),
     'R10': dict(L=1832, section='L 75x75x6 (approved 65x65x6)', faces=[('leg', 75)], holes=ang(1832, (50, 285, 1547, 1782), (362, 1470), (586, 806, 951, 1226), g=40), desc='BELTING ANGLE-A',
@@ -95,8 +111,8 @@ TYPES = {
                 mate='back clamps (web) · pin insulators (flange)', note='Approved item 09 (HT-025..029): web Ø18 at 210 / 460, slots Ø18x36 at 280 / 390 (each end); flange Ø18 at 30, 1070 c/c.'),
     'R12': dict(L=264, section='FL 50x8', faces=[('face', 50)], holes=[('face', 27, 'slot', (18, 36), None), ('face', 132, 'hole', 22, None), ('face', 237, 'slot', (18, 36), None)],
                 desc='FISH PLATE', mate='belting angles', note='Approved item 16 (HT-010): slots Ø18x36 at 27 from each end, Ø22 at centre (105 / 105).'),
-    '928': dict(L=297, section='FL 60x8', faces=[('face', 60)], holes=[('face', 30, 'slot', (18, 36), None), ('face', 148.5, 'hole', 22, None), ('face', 267, 'slot', (18, 36), None)],
-                desc='FISH PLATE-A', mate='belting angles', note='Approved item 15 (HT-029): 60x8 x 297, slots at 30 / 267, Ø22 at 148.5 – as per the approved drawing (BOM line 50x8 / 300 to be corrected).'),
+    '928': dict(L=300, section='FL 50x8', faces=[('face', 50)], holes=[('face', 30, 'slot', (18, 36), None), ('face', 150, 'hole', 22, None), ('face', 270, 'slot', (18, 36), None)],
+                desc='FISH PLATE-A', mate='belting angles', note='Section / length as per the Lanarsy BOM (50x8 x 300, Puja 20-12-2026); holes as the approved item 15: slots 30 from each end, Ø22 at centre.'),
 }
 
 
