@@ -1,4 +1,4 @@
-import { RULES, type RuleStatus } from '@/lib/ui/rules';
+import { MERGED_INTO, RULES, type RuleStatus } from '@/lib/ui/rules';
 import { Screen, PageHead, Chip, Tbl, type Status } from '@/components/hub/ui';
 
 export const metadata = { title: 'Rule book · Ceebuild' };
@@ -22,14 +22,19 @@ export default function Page() {
         <Tbl
           head={['#', 'Rule', 'Live app today', 'Where built / what is pending']}
           rows={RULES.slice().sort((a, b) => a[0] - b[0]).map((r) => [
-            <span key="n" className="mono" id={`rule-${r[0]}`}>R{r[0]}</span>,
+            <span key="n" className="mono" id={`rule-${r[0]}`}>
+              R{r[0]}
+              {Object.entries(MERGED_INTO).filter(([, k]) => k === r[0]).map(([o]) => (
+                <span key={o} id={`rule-${o}`} className="small muted" style={{ display: 'block' }}>+R{o}</span>
+              ))}
+            </span>,
             r[1],
             <Chip key="s" s={RS[r[2]]}>{r[2]}</Chip>,
             <span key="w" className="small muted">{r[3] ?? '–'}</span>,
           ])}
         />
       </div>
-      <p className="src-note">Done = built and wired (page and logic), with where to find it. Partly / Not done = the note says what is still pending. Checked against the code 06-12-2026. Tap an R-tag on any screen to jump here.</p>
+      <p className="src-note">Done = built and wired (page and logic), with where to find it. Partly / Not done = the note says what is still pending. Checked against the code 06-12-2026. Tap an R-tag on any screen to jump here. Rules of the same topic were merged on 21-12-2026: a merged number (+R…) opens the rule that now holds its text, marked [R…].</p>
     </Screen>
   );
 }
