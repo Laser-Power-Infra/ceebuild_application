@@ -2,6 +2,28 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Rule book: overlapping rules merged (Puja 21-12-2026 "overlapping rules ko merge kro if reqd")
+- `src/lib/ui/rules.ts`: 300 → 268 entries. 27 rules of the same topic were merged into one primary rule. The old text is kept in full under "MERGED … [R<old>]", the status is the weaker of the two, and the notes are kept. The topics:
+  - AI validation (41 → 0)
+  - gallery / approved sheets (40, 98 → 29)
+  - drawings from mail / files (232, 242 → 28)
+  - part drawings made automatically (54, 177, 198, 206 → 31)
+  - BOM validation (200 → 194)
+  - stage priority (204 → 179)
+  - stock first (224, 237 → 213)
+  - holes / features from the approved sheet (249, 267, 271 → 214)
+  - stock auto-assign without approval (186, 255, 278, 286 → 168)
+  - no maintenance step (257 → 136)
+  - drawing missing mail (265 → 211)
+  - cutting plan on receipt (287 → 253)
+  - contractor bills (284, 289 → 269)
+  - 6 am review / tolerance (294, 295 → 220)
+  - one table per page (dup no. 279 → 26)
+  - C3 soft fail (dup no. 223 → 113)
+- Exact duplicate rows (287 twice, 290 / 291 copies of 292 / 293) were removed. No rule number is used twice now.
+- `MERGED_INTO` maps each old number to its rule. On the Rule book page an old R-tag link (#rule-<old>) jumps to the merged rule, which shows "+R<old>". Rule 245 is unchanged.
+- Test: open /rules. It shows 267 rules + rule zero, and /rules#rule-271 lands on R214.
+
 ## 2026-12-21 – 6 am review without approvals, offcut cut WhatsApp to Pandeyji, tolerances for every mark (rule 295, Puja 21-12-2026)
 - Remnant fill applied automatically (CUTTING_REVIEW_REMNANT_AUTO, default true), like the tolerance fill (rule 294).
 - Offcut allocations (auto since 20-12) queue a personal WhatsApp to Pandeyji per offcut (OFFCUT_CUT, status WAITING_PREV); `releaseOffcutQueue` lets the oldest go when the previous one to that number is replied / done (before every flush and after every reply). Holes / slots on the mark = "part drawing from Tanmay, match" + drawing link.
