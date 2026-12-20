@@ -241,6 +241,28 @@ export async function runOnceFixes() {
     out.push(`Other orders – V-cross arm 75x40 marks: ${others.length}`, ...others.map((o) => `order ${o.order_id} ${o.mark_no} ${o.length_mm ?? '–'} mm x ${o.total_qty ?? '–'}`));
     return out;
   }, { by: BY_PUJA, refId: 2 });
+  // v2: an uploaded sheet has no validation row until one is made – create the VALIDATED row per mark (Puja's name).
+  await once('once_20261220_lanarsy_v_cross_arm_validate_v2', 'Lanarsy V-cross arm part drawings (notch-and-bend) – validation rows created, validated by Puja', async () => {
+    const out: string[] = [];
+    const files = await prisma.drawingFile.findMany({ where: { kind: 'PRODUCTION', status: 'CURRENT', fileName: { startsWith: 'VCA_HT-0' } }, select: { id: true, orderId: true, drawingNo: true, revision: true, marks: true, basisDrawingNo: true } });
+    const who = 'Puja Agarwal (Admin) – V-cross arm notch-and-bend calculated from the SBPDCL approved V, no Satya validation (20-12-2026)';
+    const remarks = 'Validated by Puja – V-cross arm: 4 V-notches 63 x 68 + 4 bends 49.5 deg, Ø22 flange holes, web slots, 4 plates (Puja 20-12-2026)';
+    const now = new Date();
+    for (const f of files) {
+      const marks = (Array.isArray(f.marks) ? (f.marks as string[]) : String(f.marks ?? '').split(/[,;]/)).map((m) => String(m).trim()).filter(Boolean);
+      for (const m of marks) {
+        const ref = `DF:${f.id}`;
+        const has = await prisma.drawingValidation.findFirst({ where: { orderId: f.orderId ?? 2, unitKind: 'PART', deletedAt: null, markNo: m, drawingRef: ref }, select: { id: true, status: true } });
+        if (has?.status === 'VALIDATED') { out.push(`${m}: already validated`); continue; }
+        const row = has
+          ? await prisma.drawingValidation.update({ where: { id: has.id }, data: { status: 'VALIDATED', validatedById: null, validatedByName: who, validatedAt: now, remarks, updatedAt: now } })
+          : await prisma.drawingValidation.create({ data: { orderId: f.orderId ?? 2, unitKind: 'PART', markNo: m, drawingRef: ref, drawingNo: f.drawingNo, revision: f.revision, approvedDrawingNo: f.basisDrawingNo ?? null, status: 'VALIDATED', remarks, validatedById: null, validatedByName: who, validatedAt: now, createdByName: BY_PUJA.name } });
+        await prisma.editLog.create({ data: { tableName: 'drawing_validations', recordId: row.id, fieldName: 'status', oldValue: has?.status ?? 'NONE', newValue: `VALIDATED – ${who}`, userId: null, userName: BY_PUJA.name } });
+        out.push(`${m} ${f.drawingNo} r${f.revision}: validated`);
+      }
+    }
+    return out.length ? out : ['no V-cross arm sheet found'];
+  }, { by: BY_PUJA, refId: 2 });
   // Puja 18-12-2026 ("Satya ko hata do, sab ko mere behalf par validate kar do, ek bar check karke"): every live order's
   // pending part drawings checked once by the rules (autoValidateForPuja) – pass = validated in Puja's name; Satya's open
   // "Validate part drawings" tasks move to Puja with what is still held and why.
