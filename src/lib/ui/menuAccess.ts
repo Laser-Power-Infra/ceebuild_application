@@ -13,7 +13,7 @@ import { isHrefHidden, type HiddenRule } from '@/lib/moduleVisibility';
 export const COMMON_PAGES = [
   // Puja 06-12-2026: the workflow explainer is for every role.
   '/my-tasks', '/workflow', '/change-password', '/account', '/search', '/assistant', '/fix', '/login', '/signup', '/_module-hidden',
-  '/approve', '/client-report', '/vendor-ack', '/qa-form', '/job-card', '/qc-print', '/machine-card', '/nomination-print', '/maintenance-print',
+  '/approve', '/client-report', '/vendor-ack', '/qa-form', '/job-card', '/qc-print', '/machine-card', '/nomination-print', '/maintenance-print', '/cutting-sheet',
   // List behind a tile (/drill/<key>): the page checks the tile source's own capability (Puja 06-12-2026 tile rule).
   '/drill',
   // Record page of an order: opened from every role's lists (money / PO tabs follow the capabilities).

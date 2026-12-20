@@ -17,6 +17,9 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 20-12-2026 – Sasaram legacy order linked
 - `once_20261220_sasaram_lg_order_link`: the legacy order written "UA26Y-00011" (planning CPL0000104 / 105, ~54 t of movement) had no app order; it is linked to Sasaram (order #162, edit_logs), then the 104 / 105 bill rule and the backward mapping re-run. Report jobs `once_20261220_sasaram_planning_list(2)`.
 
+### 20-12-2026 – Cutting plan – one sheet (print) (Puja 20-12-2026)
+- New page /cutting-sheet (Factory › Plan & job cards › "Cutting plan – one sheet (print)"): every open card of a DRAFT / RELEASED plan with a balance (planned − cut per line), grouped section → bar length + bar type (offcut / old stock vs new bar) → card, with the cutting pattern per bar, bars left / planned and order · mark · cut length · planned / cut / balance. Rebuilt on every open (the day's updated plan); a newly approved plan's cards join their section / bar group; cards not validated / released say "approval pending". A4 landscape print. Pure logic src/lib/planning/cuttingSheet.ts, test tests/cuttingSheet.test.ts.
+
 ### 20-12-2026 – Card PC-261202-001 closed / merged (once-fix, Puja 20-12-2026)
 - Old 02-12 old-stock card (never released): open lines of cancelled / superseded / short-closed / closed orders are closed; lines of live orders are closed so their balance (planned − cut) returns to the open need and is planned with the new bars in the next cutting plan. Entries already made (LCC 6, Lanarsy 1737 x 22) stay. edit_logs per line.
 

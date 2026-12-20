@@ -237,6 +237,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
         'Drawings (production drawing approval)', 'Drawing validation', 'Production & approved drawings', 'Production & Approved Drawings', 'Bar lengths',
         'BOM & drawings (orders)', 'BOM', 'Full mapping', 'Drawings & mapping', 'Order drawings', 'Approved drawings', 'RM receipt & cutting plan', 'RM Receipt & Cutting Plan',
       ]),
+      // Puja 20-12-2026: one cutting plan sheet, updated every time it is opened, section / bar wise, print view.
+      L('Cutting plan – one sheet (print)', '/cutting-sheet', ['Cutting sheet', 'Daily cutting plan', 'Cutting plan print', 'Single sheet cutting plan']),
       H('Summary & people'),
       L('Orders progress (graphs)', '/receive?home=summary'),
       L('Factory summary', '/factory/summary', ['Factory Summary']),
