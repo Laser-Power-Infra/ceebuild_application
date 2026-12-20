@@ -230,14 +230,21 @@ export async function flushOutbox(limit = 200, key?: string | null) {
       const gid = gName ? await jid(gName) : null;
       const text = itemText(r, pendingOf.get(d.to) ?? [], !!gid, { route, reminder: sentBeforeIds.has(r.id) });
       const routeTags = route.map((p) => p.mobile).filter((m) => m.length >= 10);
-      const tags = routeTags.length ? routeTags : [d.to];
+      // A routed item (doer via coordinator) never falls back to the row's own number – that number may be an old
+      // owner's (Satya) or wrong; without route numbers it goes to the group with the names only, untagged.
+      const tags = route.length ? routeTags : [d.to];
+      if (route.length && !tags.length && !gid) {
+        await prisma.waOutbox.update({ where: { id: r.id }, data: { status: 'NO_NUMBER', error: 'No mobile on the route (exec_settings WA_ROUTE_*) and no group – not sent' } });
+        await waEvent([r.id], 'HELD', { detail: 'route has no mobile, no group' });
+        continue;
+      }
       try {
         // Attachment (DI draft tax invoice): sent as a document with the text as caption.
         const att = x?.attachmentKey ? await import('@/lib/s3').then((m) => m.getObject(x.attachmentKey!)).catch(() => null) : null;
         if (x?.attachmentKey && !att) throw new Error(`attachment ${x.attachmentName ?? x.attachmentKey} not found in the file store`);
         const res = att
           ? await sendWhatsAppDocument(gid ?? tags[0], { base64: Buffer.from(att.body).toString('base64'), fileName: x!.attachmentName ?? 'document.pdf', mimetype: att.contentType || 'application/pdf' }, text, gid ? tags : [], key)
-          : gid ? await sendWhatsAppMention(gid, text, tags, key) : (await sendWhatsApp(tags, text, key))[0];
+          : gid ? await sendWhatsAppMention(gid, text, tags, key) : (await sendWhatsApp(tags.length ? tags : [d.to], text, key))[0];
         await prisma.waOutbox.update({ where: { id: r.id }, data: res?.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: gid ? `in group ${gName}` : gName ? `group ${gName} not found – sent personally` : null } : { status: 'FAILED', error: res?.error ?? 'not sent' } });
         await waEvent([r.id], res?.ok ? (sentBeforeIds.has(r.id) ? 'REMINDER' : 'SENT') : 'FAILED', { detail: res?.ok ? text : (res?.error ?? 'not sent'), sentTo: gid ? `${gName} (${tags.join(', ')})` : tags.join(', '), providerId: res?.id ?? null });
         out.push({ id: r.id, ok: !!res?.ok, error: res?.error });

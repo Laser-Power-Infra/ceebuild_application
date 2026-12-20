@@ -153,7 +153,7 @@ async function remakeDraft(orderId: number, why: string): Promise<string> {
   }
 }
 
-/** Everything new that waits for the factory's approval → one WhatsApp to Satya (each item once; last 2 days only). */
+/** Everything new that waits for the factory's approval → one WhatsApp (route WA_ROUTE_PART_DRAWING: Souren via Tanmoy; each item once; last 2 days only). */
 export async function queueFactoryApprovalNotice(sources: readonly string[]): Promise<number> {
   const { getSatyaSettings } = await import('./settings');
   const to = (await getSatyaSettings()).factoryApprovalMobile;
@@ -177,6 +177,6 @@ export async function queueFactoryApprovalNotice(sources: readonly string[]): Pr
   if (!items.length) return 0;
   const { queueWa } = await import('@/modules/stores/server/common');
   const link = `${(process.env.APP_URL || process.env.NEXTAUTH_URL || 'https://ceebuild.gmdalui.co.in').replace(/\/+$/, '')}/my-tasks`;
-  await queueWa(prisma, { kind: 'FACTORY_APPROVAL', to, toName: 'Tanmay', body: factoryApprovalText(items.map((x) => x.text), link), refTable: items.map((x) => x.key).join(','), refId: 0, autoSend: true, byName: AUTO_RULE_USER.name });
+  await queueWa(prisma, { kind: 'FACTORY_APPROVAL', to, toName: 'Souren via Tanmoy', body: factoryApprovalText(items.map((x) => x.text), link), refTable: items.map((x) => x.key).join(','), refId: 0, autoSend: true, byName: AUTO_RULE_USER.name });
   return items.length;
 }

@@ -126,6 +126,6 @@ export function replyTargets(text: string): number[] {
 /** Which group an item goes to (factory work → factory group, the rest → office group); null = personal message. */
 export function groupFor(kind: string, groups: { factory: string; office: string }, personalKinds: string[]): string | null {
   if (personalKinds.includes(kind)) return null;
-  const factory = /FACTORY|MACHINE|HOURLY|CALIBRATION|STOCK_CHECK|YARD|SCRAP|STAGE|QC/i.test(kind);
+  const factory = /FACTORY|MACHINE|HOURLY|CALIBRATION|STOCK_CHECK|YARD|SCRAP|STAGE|QC|PART_DRAWING/i.test(kind);
   return (factory ? groups.factory : groups.office) || null;
 }
