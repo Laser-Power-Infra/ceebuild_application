@@ -39,6 +39,9 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 20-12-2026 – Sasaram legacy order linked
 - `once_20261220_sasaram_lg_order_link`: the legacy order written "UA26Y-00011" (planning CPL0000104 / 105, ~54 t of movement) had no app order; it is linked to Sasaram (order #162, edit_logs), then the 104 / 105 bill rule and the backward mapping re-run. Report jobs `once_20261220_sasaram_planning_list(2)`.
 
+### 20-12-2026 – Approved drawing follow-up to Arpan from the app (Puja 20-12-2026)
+- Scheduler job `approved-drawing-followup` (09:15 Mon–Sat, auto-send ON, group:CEEBUILD ORDERS): marks on open cutting cards of live orders without the client's approved drawing, by order, tagging Arpan (INSPECTION_NOTICE_MOBILE, else inspection contact mobile). Repeats daily until the drawings are in; nothing missing = no message. Admin › Scheduler for on / off / time.
+
 ### 20-12-2026 – Merge correction
 - The merge had raised some lines up to the full BOM qty (e.g. N926Y 1-FH-1 2 → 786). Corrected: open qty = min(planned before merge, BOM qty) − cut; never above what was planned. Report rows "merge fix 20-12 nnn".
 
