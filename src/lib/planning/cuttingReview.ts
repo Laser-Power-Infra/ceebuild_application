@@ -418,8 +418,8 @@ export interface ReviewTotals {
   cards: number;
   bars: number;
   beingCut: number;
-  remnant: { cards: number; bars: number; pieces: number; kg: number };
-  tolerance: { cards: number; marks: number; kg: number };
+  remnant: { cards: number; bars: number; pieces: number; kg: number; /** Rule 291: remnant fills applied automatically. */ applied?: number };
+  tolerance: { cards: number; marks: number; kg: number; /** Rule 290: tolerance fills applied automatically. */ applied?: number };
   offcut: { orders: number; pieces: number; kg: number };
   missingTolerance: number;
   requests: number;
@@ -434,8 +434,8 @@ export function reviewSummaryText(t: ReviewTotals, link?: string | null): string
   const lines = [
     `Ceebuild – 6 am cutting review ${dmy(t.date)}`,
     `Cards reviewed ${t.cards} (${t.bars} bars)${t.beingCut ? `; being cut, left as is: ${t.beingCut}` : ''}`,
-    `Remnant fill: ${t.remnant.bars} bar(s) on ${t.remnant.cards} card(s), ${t.remnant.pieces} pcs, ${kgText(t.remnant.kg)} saved`,
-    `Drawing tolerance: ${t.tolerance.marks} mark(s) on ${t.tolerance.cards} card(s), ${kgText(t.tolerance.kg)} billable gained`,
+    `Remnant fill: ${t.remnant.bars} bar(s) on ${t.remnant.cards} card(s), ${t.remnant.pieces} pcs, ${kgText(t.remnant.kg)} saved${t.remnant.applied ? ` (applied automatically on ${t.remnant.applied} card(s))` : ''}`,
+    `Drawing tolerance: ${t.tolerance.marks} mark(s) on ${t.tolerance.cards} card(s), ${kgText(t.tolerance.kg)} billable gained${t.tolerance.applied ? ` (applied automatically on ${t.tolerance.applied} card(s))` : ''}`,
     `Free offcuts: ${t.offcut.pieces} pcs for ${t.offcut.orders} order(s), ${kgText(t.offcut.kg)}`,
   ];
   if (t.missingTolerance) lines.push(`Marks without drawing tolerance: ${t.missingTolerance}`);

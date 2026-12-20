@@ -128,6 +128,7 @@ export async function queueWa(db: Db, m: { kind: string; to: string | null; toNa
 export async function flushOutbox(limit = 200, key?: string | null) {
   const { planFlush, digits } = await import('@/lib/wa/outboxRules');
   await closeAndRemind().catch((e: Error) => console.error('[wa-outbox close/remind]', e.message));
+  await import('@/modules/satya/server/offcutCutWa').then((m) => m.releaseOffcutQueue()).catch((e: Error) => console.error('[offcut cut release]', e.message));
   const rows = await prisma.waOutbox.findMany({ where: { status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS'] }, kind: { not: 'SCRAP_VOICE' } }, orderBy: { id: 'asc' }, take: limit });
   if (!rows.length) return [];
   const [exec, satya] = await Promise.all([
@@ -341,6 +342,8 @@ export async function recordWaReply(from: string, text: string, quotedId: string
   if (!ids.size) return { closed: 0 };
   const res = await prisma.waOutbox.updateMany({ where: { id: { in: [...ids] }, status: { notIn: ['DONE', 'CANCELLED'] } }, data: { status: 'REPLIED', error: `Reply from ${from}: ${text}`.slice(0, 500) } });
   await (await import('@/lib/wa/events')).waEvent([...ids], 'REPLIED', { detail: text, sentTo: from, by: from });
+  // Rule 291: a reply to an offcut cut message lets the next one go.
+  await import('@/modules/satya/server/offcutCutWa').then((m) => m.releaseOffcutQueue()).catch(() => 0);
   return { closed: res.count };
 }
 

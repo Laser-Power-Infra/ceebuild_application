@@ -174,6 +174,12 @@ export async function raiseAllocationRequest(orderId: number, mine: (Allocation 
     await prisma.approvalRequest.updateMany({ where: { id: req.id, status: 'PENDING' }, data: { result: `Auto approve failed: ${(e as Error).message}`.slice(0, 1000) } });
   }
   if (!autoApproved) autoPartDrawingsOnEvent({ kind: 'STOCK_ALLOCATED', orderId, status: 'PENDING' }); // backlog 1.9 (approved = fired by applyAllocation)
+  // Rule 291 (Puja 21-12-2026): offcuts allocated -> personal WhatsApp to Pandeyji (cut to length; holes = part drawing
+  // via Tanmay), one at a time – the next after a reply. Never fails the allocation.
+  if (autoApproved) {
+    const labels = new Map(mine.map((a) => [`${a.sourceKind}|${a.sourceId}`, a.sourceLabel]));
+    await import('./offcutCutWa').then((m) => m.queueOffcutCutMessages(orderId, rows, labels, user.name)).catch((e: Error) => console.error('[offcut cut WhatsApp]', e.message));
+  }
   return { requestId: req.id, lines: rows.length, pcs, kg, autoApproved };
 }
 

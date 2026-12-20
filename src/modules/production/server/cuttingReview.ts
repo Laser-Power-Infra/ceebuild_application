@@ -11,7 +11,7 @@ import { mappedMachine } from '@/lib/factory/machineTypeBoard';
 import { drawingKey, norm } from '@/lib/drawingmap/mapping';
 import { isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 import { matchOpenStock, type Allocation, type UncoveredNeed } from '@/lib/satya/openStock';
-import { numSetting, textSetting } from '@/lib/orderExec/settings';
+import { boolSetting, numSetting, textSetting } from '@/lib/orderExec/settings';
 import { recipientList } from '@/lib/scheduler/delivery';
 import { waLink } from '@/lib/planning/receiptPlan';
 import {
@@ -53,7 +53,8 @@ import { sectionMachineMap } from './sectionMachines';
 //   (a) remnant fill of planned bars + free store offcuts for open pieces of orders with manufacturing clearance;
 //   (b) drawing-tolerance fill (approved drawing only, mark_drawing_tolerances);
 //   every proposal = an approval request for Puja (CUTTING_REVIEW per card, offcuts = STOCK_ALLOCATION per order);
-//   never applied by the job. The review is saved in cutting_reviews; the summary goes on WhatsApp only when the job's
+//   never applied by the job – except the drawing-tolerance fill, applied at once since rule 290 (Puja 21-12-2026,
+//   exec_settings CUTTING_REVIEW_TOL_AUTO). The review is saved in cutting_reviews; the summary goes on WhatsApp only when the job's
 //   auto-send is ON (scheduled_jobs.auto_send, default OFF = "would send" logged), never to the sending number itself,
 //   and it is on Home › Needs you today.
 
@@ -61,6 +62,8 @@ const sql = Prisma.sql;
 type Db = Tx | typeof prisma;
 export const CUTTING_REVIEW_JOB = 'cutting-review-6am';
 const SCHED = { id: 0, username: 'scheduler', name: 'Scheduler (6 am cutting review)', role: 'User' } as AuthUser;
+/** Applies the rule-following drawing-tolerance fill (rule 290) and the remnant fill (rule 291); Admin role only for the Approve path, named in every log. */
+const TOL_AUTO = { id: 0, username: 'scheduler', name: 'Auto – 6 am review (within approved drawing tolerance, rule 290)', role: 'Admin' } as AuthUser;
 const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -72,6 +75,10 @@ const REVIEW_HREF = '/factory/production-plan?tab=review';
 export interface ReviewConfig extends ReviewSettings {
   holidays: string;
   waFrom: string;
+  /** Rule 290: drawing-tolerance fill applied at once (no approval wait). */
+  tolAuto: boolean;
+  /** Rule 291: remnant fill (extra pieces) applied at once too. */
+  remnantAuto: boolean;
 }
 
 /** Kerf / end allowance / offcut keep limit from Planning Settings; review limits from exec_settings. */
@@ -85,6 +92,8 @@ export async function reviewSettings(): Promise<ReviewConfig> {
     stepMm: Math.max(1, Math.floor(numSetting(ex, 'CUTTING_REVIEW_STEP_MM')) || 1),
     holidays: textSetting(ex, 'CUTTING_REVIEW_HOLIDAYS'),
     waFrom: textSetting(ex, 'CUTTING_REVIEW_WA_FROM'),
+    tolAuto: boolSetting(ex, 'CUTTING_REVIEW_TOL_AUTO'),
+    remnantAuto: boolSetting(ex, 'CUTTING_REVIEW_REMNANT_AUTO'),
   };
 }
 
@@ -397,14 +406,26 @@ export async function runCuttingReview(opts: { date?: unknown; dryRun?: boolean;
   for (const l of lines) if (l.bomLineId) markInfo.set(String(l.bomLineId), { orderId: l.orderId, poNumber: l.poNumber, markNo: l.markNo });
   const addedSet = new Set(addedKeys.map(String));
   for (const n of pool) if (addedSet.has(String(n.bomPieceId)) && !markInfo.has(String(n.bomPieceId))) markInfo.set(String(n.bomPieceId), { orderId: n.orderId, poNumber: n.poNumber, markNo: n.markNo });
-  const tolRows = await markTolerances([...markInfo.values()].map((m) => ({ orderId: m.orderId, markNo: m.markNo })));
   const refsByOrder = new Map<number, Awaited<ReturnType<typeof approvedRefs>>>();
   for (const oid of [...new Set([...markInfo.values()].map((m) => m.orderId))]) {
     const nos = [...markInfo.entries()].filter(([, m]) => m.orderId === oid).map(([k]) => drgOf.get(k) ?? null);
     refsByOrder.set(oid, await approvedRefs(nos, oid).catch(() => new Map()));
   }
+  // Rule 291 (Puja 21-12-2026 "update kro sbko"): marks on today's cards without a tolerance row get it read from their
+  // own approved sheet first (cached per file hash; a row an Admin entered is never touched).
+  const skippedEarly: string[] = [];
+  if (!dryRun) {
+    const items = [...markInfo.entries()].flatMap(([k, m]) => {
+      const drg = drgOf.get(k) ?? null;
+      const ref = drg ? (refsByOrder.get(m.orderId)?.get(drawingKey(drg)) ?? null) : null;
+      return ref ? [{ orderId: m.orderId, poNumber: m.poNumber, markNo: m.markNo, lengthMm: null, drawingNo: ref.drawingNo, revision: ref.revision, fileId: ref.fileId }] : [];
+    });
+    const cap = await import('./toleranceCapture').then((x) => x.captureTolerances(items)).catch((e: Error) => ({ notes: [`tolerance read failed: ${e.message}`] }));
+    if (cap.notes.length) skippedEarly.push(...cap.notes.slice(0, 5));
+  }
+  const tolRows = await markTolerances([...markInfo.values()].map((m) => ({ orderId: m.orderId, markNo: m.markNo })));
   const flags = new Map<string, { orderId: number; poNumber: string; markNo: string; flag: string }>();
-  const totals: ReviewTotals = { date, cards: cards.length, bars: 0, beingCut, remnant: { cards: 0, bars: 0, pieces: 0, kg: 0 }, tolerance: { cards: 0, marks: 0, kg: 0 }, offcut: { orders: 0, pieces: 0, kg: 0 }, missingTolerance: 0, requests: 0, skipped: [] };
+  const totals: ReviewTotals = { date, cards: cards.length, bars: 0, beingCut, remnant: { cards: 0, bars: 0, pieces: 0, kg: 0 }, tolerance: { cards: 0, marks: 0, kg: 0 }, offcut: { orders: 0, pieces: 0, kg: 0 }, missingTolerance: 0, requests: 0, skipped: [...skippedEarly] };
   const proposals: { w: Work; kind: 'REMNANT_FILL' | 'TOLERANCE_FILL'; payload: Record<string, unknown>; reason: string }[] = [];
 
   for (const w of work) {
@@ -504,6 +525,21 @@ export async function runCuttingReview(opts: { date?: unknown; dryRun?: boolean;
       const r = await createApprovalRequest({ type: 'CUTTING_REVIEW', orderId: null, reason: p.reason, payload: { ...p.payload, reviewId } }, user);
       p.w.row.requests.push({ kind: p.kind, id: r.id });
       totals.requests++;
+      // Rule 290 (Puja 21-12-2026 "automat kro, cutting plan to daily ja rha hai"): the drawing-tolerance fill is
+      // rule-following (within the mark's APPROVED drawing plus tolerance, never shortened, flagged marks untouched) –
+      // applied at once through the normal Approve path (same re-checks on the current card), so the 08:00 cutting
+      // plan carries the adjusted lengths. Remnant fill (extra pieces) still waits for Puja. Off = exec_settings
+      // CUTTING_REVIEW_TOL_AUTO false.
+      if ((p.kind === 'TOLERANCE_FILL' && s.tolAuto) || (p.kind === 'REMNANT_FILL' && s.remnantAuto)) {
+        try {
+          const { decideApprovalRequest } = await import('@/modules/approvalRequests/server');
+          await decideApprovalRequest(r.id, true, p.kind === 'TOLERANCE_FILL' ? 'Auto – within the approved drawing tolerance (rule 290)' : 'Auto – remnant fill, no approval needed (rule 291)', TOL_AUTO);
+          if (p.kind === 'TOLERANCE_FILL') totals.tolerance.applied = (totals.tolerance.applied ?? 0) + 1;
+          else totals.remnant.applied = (totals.remnant.applied ?? 0) + 1;
+        } catch (e) {
+          totals.skipped.push(`${p.w.c.card_no} ${p.kind === 'TOLERANCE_FILL' ? 'tolerance' : 'remnant'} fill #${r.id} not applied automatically – waits for Puja: ${(e as Error).message.slice(0, 160)}`);
+        }
+      }
     } catch (e) {
       const msg = (e as Error).message.slice(0, 200);
       p.w.row.requests.push({ kind: p.kind, id: null, error: msg });
