@@ -20,3 +20,14 @@ export async function cpl81Report(): Promise<string[]> {
   out.push(`register lines by PO: ${reg.map((r) => `"${r.po}" ${r.n}`).join('; ') || 'none'}`);
   return out;
 }
+
+/** The planning register tabs (link sheet) rows of CPL0000081, field by field. */
+export async function cpl81LinkRows(): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ t: string; v: string }[]>(sql`
+    SELECT source_tab AS t, vals::text AS v FROM lg_row
+    WHERE source_file LIKE 'S4%' AND vals::text LIKE '%CPL0000081%' ORDER BY source_tab, source_row LIMIT 40`);
+  const tabs = await prisma.$queryRaw<{ t: string; n: number }[]>(sql`SELECT source_tab AS t, count(*)::int AS n FROM lg_row WHERE source_file LIKE 'S4%' GROUP BY 1`);
+  const out = [`S4 tabs: ${tabs.map((x) => `${x.t} (${x.n})`).join(', ')}`];
+  for (const r of rows) out.push(`${r.t}: ${r.v.replace(/\s+/g, ' ').slice(0, 330)}`);
+  return out;
+}

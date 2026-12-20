@@ -407,6 +407,7 @@ export async function runOnceFixes() {
   await once('once_20261220_lanarsy_072_mail', 'Search info@ mailbox for Lanarsy PO 72 (2025-26/072) and keep the PO copies in S3', async () => (await import('./lanarsy072')).lanarsy072(), { refId: null });
   await once('once_20261220_lanarsy_072_mail2', 'Search info@ mailbox for Lanarsy PO 72 (2025-26/072) and keep the PO copies in S3', async () => (await import('./lanarsy072')).lanarsy072(), { refId: null });
   await once('once_20261220_cpl81_report', 'Report: every legacy place of planning CPL0000081 (117 / 118 / 123)', async () => (await import('./cpl81Report')).cpl81Report(), { refId: null });
+  await once('once_20261220_cpl81_link_rows', 'Report: planning register (link sheet) rows of CPL0000081', async () => (await import('./cpl81Report')).cpl81LinkRows(), { refId: null });
 }
 
 const orderOk = async () => {
