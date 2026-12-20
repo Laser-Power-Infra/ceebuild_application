@@ -148,6 +148,8 @@ export interface CardView {
   barsUsed: number;
   scrapMm: number;
   scrapPct: number;
+  /** Material / location / received from of the card's bars (Puja 21-12-2026); null = card made before. */
+  material: { material: string; location: string; receivedFrom: string } | null;
   pieces: number;
   status: string;
   /** Admin override to release without an approved drawing (who, when, reason). */

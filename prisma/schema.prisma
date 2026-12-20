@@ -3034,6 +3034,10 @@ model PlanCard {
   validatedById         Int?          @map("validated_by_id")
   validatedAt           DateTime?     @map("validated_at") @db.Timestamptz(6)
   validationNote        String?       @map("validation_note")
+  // Material / location / received from of the card's bars (Puja 21-12-2026, src/lib/planning/materialSource.ts).
+  materialSource        String?       @map("material_source")
+  materialLocation      String?       @map("material_location")
+  materialFrom          String?       @map("material_from")
 
   lines PlanCardLine[]
   ops   CardOperation[]

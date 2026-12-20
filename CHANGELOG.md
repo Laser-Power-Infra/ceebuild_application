@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Common cutting cards for received material + Material column (rule 287)
+- Plan from received material: cards are now common per section + bar length (like the Daily Plan) – all orders on one card, each cut tagged PO + mark; lot shares / priority still decided order by order. Plan line item = the WO nos. on the card.
+- Every new card stores Material / Location / Received from (migration 20261229000000_card_material_source; `src/lib/planning/materialSource.ts`, `cardMaterial` in dailyPlan); shown under the card head on Daily Plan and on the printed card; open cards back-filled once (once_20261221_card_material_backfill). Lot location is not captured at inward yet, so received bars show "RM yard (inward) – location not recorded".
+- Test: Factory › Plan from received material → Generate cards: one card per section + bar; card head shows the Material line.
+
 ## 2026-12-21 – Stock auto-assign + reassign of uncut surplus bars, daily (rule 286, Puja)
 - What: new scheduler job stock-auto-assign (05:45 Mon–Sat, before the 6 am cutting review): (1) free store stock auto-assigned to the open order with the lowest scrap (same rule as "Auto-assign free stock"); (2) uncut bars assigned to an order that no longer needs them (BOM / plan changed, order not live, over-covered) move to the open order with the least scrap, up to stock_assign_auto_max_scrap_pct. Never moves a bar its order still needs, a held row or a row picked for a cutting job. No approval; edit_logs; production plans refreshed (applyStockAssign). Migration 20261228230000_stock_auto_assign (job row).
 - Screens: Admin › Scheduler (stock-auto-assign, Run now); Factory › Stock shows the new assignments.

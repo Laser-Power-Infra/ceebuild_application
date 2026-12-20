@@ -477,6 +477,19 @@ export async function runOnceFixes() {
     await prisma.$executeRaw`INSERT INTO exec_settings (key, value, label, grp, pending_input) VALUES ('WA_ROUTE_CUT_REGISTER', ${val}, 'Cut pieces register (weekly, factory group): people tagged to validate – Name:mobile | Name:mobile', 'WhatsApp', FALSE) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
     return [`WA_ROUTE_CUT_REGISTER: ${old[0]?.value ?? '(none)'} → ${val}`];
   }, { refId: null });
+
+  // Puja 21-12-2026: material / location / received-from column on cards – filled on the cards still open.
+  await once('once_20261221_card_material_backfill', 'Production cards: material / location / received from filled on open cards', async () => {
+    const { cardMaterial } = await import('@/modules/production/server/dailyPlan');
+    const cards = await prisma.planCard.findMany({ where: { status: { not: 'CLOSED' }, materialSource: null }, select: { id: true, cardNo: true, sectionKey: true, barLengthMm: true, planLine: { select: { source: true } } } });
+    const out: string[] = [];
+    for (const c of cards) {
+      const m = await cardMaterial(prisma, c.sectionKey, c.barLengthMm, c.planLine.source);
+      await prisma.planCard.update({ where: { id: c.id }, data: { materialSource: m.material, materialLocation: m.location, materialFrom: m.receivedFrom } });
+      out.push(`${c.cardNo}: ${m.material} | ${m.location} | ${m.receivedFrom}`.slice(0, 200));
+    }
+    return out.length ? out : ['no open card'];
+  }, { refId: null });
 }
 
 const orderOk = async () => {

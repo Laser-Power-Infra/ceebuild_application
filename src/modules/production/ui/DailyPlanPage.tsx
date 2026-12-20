@@ -462,6 +462,11 @@ export function DailyPlanPage({
                     <b className="text-base">{c.cardNo}</b>
                     <span>{c.sectionLabel} · bar {c.barLengthMm} mm · {c.barsUsed} bar(s) · {c.pieces} pcs · scrap {c.scrapPct}% ({c.scrapMm} mm/bar)</span>
                     <span className="text-xs text-slate-500">{c.status}</span>
+                    {c.material && (
+                      <span className="w-full text-xs text-slate-700">
+                        <b>Material:</b> {c.material.material} · <b>Location:</b> {c.material.location} · <b>Received from:</b> {c.material.receivedFrom}
+                      </span>
+                    )}
                     {/* Puja 10-12-2026: BOM of every order on the card (status + link). */}
                     <BomChips orders={c.lines.map((l) => ({ orderId: l.orderId }))} />
                     {c.validated ? (

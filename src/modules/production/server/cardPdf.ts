@@ -128,6 +128,13 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   }
   text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
   y -= 18;
+  if (c.material) {
+    for (const row of wrapRows(safe(`Material: ${c.material.material} | Location: ${c.material.location} | Received from: ${c.material.receivedFrom}`), font, 9, 782).slice(0, 2)) {
+      text(row, 30, 9);
+      y -= 12;
+    }
+    y -= 4;
+  }
   text('Cutting pattern - bar by bar: cut length x pcs per bar [WO mark] > next step after cutting', 30, 10, bold);
   // Bar by bar, one row per distinct cut with its order tag (WO no. + mark) and the next step (holes with dia) from the
   // mark's route (Puja 10-12-2026), so pieces of different orders / marks are not mixed up.

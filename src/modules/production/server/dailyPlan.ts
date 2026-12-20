@@ -574,16 +574,36 @@ export async function lineRoute(ctx: RouteCtx, d: Demand, dem: Demand[]) {
 }
 
 /**
+ * Material column of a card (Puja 21-12-2026): store rows (old stock / offcut with location) and usable received lots
+ * (supplier, receipt, heat) of the card's section + bar length, as the plan line's source says.
+ */
+export async function cardMaterial(db: Db, sectionKey: string, barLengthMm: number, source: string | null) {
+  const { materialInfo } = await import('@/lib/planning/materialSource');
+  const nearMm = 2 * (await getPlanSettings()).tolPlusMm;
+  const [store, lots] = await Promise.all([
+    db.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, sectionKey }, select: { kind: true, lengthMm: true, qty: true, location: true, reservedIndentNo: true } }),
+    db.rmReceiptLot.findMany({ where: { sectionKey, decision: { in: [...USABLE_DECISIONS] } }, select: { measuredLengthMm: true, nos: true, heatNo: true, receipt: { select: { supplier: true, receiptNo: true, receiptDate: true } } } }),
+  ]);
+  return materialInfo(
+    barLengthMm,
+    source,
+    store,
+    lots.map((l) => ({ supplier: l.receipt.supplier, receiptNo: l.receipt.receiptNo, receiptDate: day(l.receipt.receiptDate), heatNo: l.heatNo, nos: l.nos, lengthMm: l.measuredLengthMm })),
+    nearMm,
+  );
+}
+
+/**
  * One production card for a plan line: pattern, card lines (route, drawing, priority) and machine operations.
  * `avail` = the demand lines planned (pieces in cut.alloc), `dem` = the section's demand (outside-job marks),
  * `tagOf` = a note per line key shown first on the card line (e.g. "Offcut use – <PO> <mark> (no indent yet)").
  */
-export async function writeCard(ctx: CardCtx, pl: { id: number; sectionKey: string; sectionLabel: string | null; barLengthMm: number }, avail: Demand[], dem: Demand[], cut: CutPlanOut, tagOf: Map<string, string> = new Map()) {
+export async function writeCard(ctx: CardCtx, pl: { id: number; sectionKey: string; sectionLabel: string | null; barLengthMm: number; source?: string | null }, avail: Demand[], dem: Demand[], cut: CutPlanOut, tagOf: Map<string, string> = new Map()) {
   const tx = ctx.tx;
   const label = pl.sectionLabel ?? pl.sectionKey;
   const scrapMm = cut.barsUsed ? Math.round(cut.patterns.reduce((a, p) => a + p.scrapMm * p.bars, 0) / cut.barsUsed) : 0;
   const card = await tx.planCard.create({
-    data: { cardNo: cardNo(ctx.date, ++ctx.n), planId: ctx.plan.id, planLineId: pl.id, cardDate: ctx.plan.planDate, sectionKey: pl.sectionKey, sectionLabel: label, barLengthMm: pl.barLengthMm, cuttingPattern: cut.patterns as unknown as Prisma.InputJsonValue, barsUsed: cut.barsUsed, scrapMm, scrapPct: cut.scrapPct, pieces: cut.pieces },
+    data: { cardNo: cardNo(ctx.date, ++ctx.n), planId: ctx.plan.id, planLineId: pl.id, cardDate: ctx.plan.planDate, sectionKey: pl.sectionKey, sectionLabel: label, barLengthMm: pl.barLengthMm, cuttingPattern: cut.patterns as unknown as Prisma.InputJsonValue, barsUsed: cut.barsUsed, scrapMm, scrapPct: cut.scrapPct, pieces: cut.pieces, ...(await cardMaterial(tx, pl.sectionKey, pl.barLengthMm, pl.source ?? null).then((m) => ({ materialSource: m.material, materialLocation: m.location, materialFrom: m.receivedFrom })).catch(() => ({}))) },
   });
   ctx.cardIds.push(card.id);
   const opTotals = new Map<Operation, { pcs: number; kg: number | null }>();
@@ -645,7 +665,7 @@ export async function writeCard(ctx: CardCtx, pl: { id: number; sectionKey: stri
 }
 
 export async function generateCards(planId: number, user: AuthUser, opts: { generateDrawings?: boolean } = {}) {
-  // A plan made from received material is regenerated with its own rules (order-wise cards, lot shares).
+  // A plan made from received material is regenerated with its own rules (common section-wise cards, lot shares).
   const head = await prisma.dailyPlan.findUnique({ where: { id: planId }, select: { note: true } });
   const marker = parseReceiptMarker(head?.note);
   if (marker) {
@@ -882,6 +902,7 @@ function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Re
     barsUsed: c.barsUsed,
     scrapMm: c.scrapMm,
     scrapPct: c.scrapPct.toNumber(),
+    material: c.materialSource || c.materialLocation || c.materialFrom ? { material: c.materialSource ?? '–', location: c.materialLocation ?? '–', receivedFrom: c.materialFrom ?? '–' } : null,
     pieces: c.pieces,
     status: c.status,
     drawingOverride: c.drawingOverrideAt ? { by: c.drawingOverrideBy, at: c.drawingOverrideAt.toISOString(), reason: c.drawingOverrideReason } : null,

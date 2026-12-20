@@ -21,7 +21,7 @@ import type { ApprovalNeed, LotDecisionRow, ReceiptLotRow, ReceiptPlanGroup, Rec
 //
 //  Receipts of a vendor in a date range -> their lots (OK lots first, then short / over lots decided Use / Debit note;
 //  lots waiting for a decision and rejected lots are never planned) -> lot shares per order (lotShares; null = Free)
-//  -> ONE combined plan, order-wise, in order priority, against each order's BOM with the measured bar lengths:
+//  -> ONE combined plan in order priority (cards common per section + bar length, Puja 21-12-2026), against each order's BOM with the measured bar lengths:
 //    1. each receipt order cuts its own share of bars;
 //    2. Free bars and bars an order did not need go to the receipt orders by priority;
 //    3. remnants of planned bars take pieces of orders with manufacturing clearance (MC) received and no indent / RM
@@ -67,12 +67,37 @@ interface Group {
   tags: Map<string, string>;
 }
 
+/**
+ * Common cards (Puja 21-12-2026: "wo bhi isi m aega" – received-material plans make section-wise cards like the Daily
+ * Plan): the order shares are still planned order by order (lot shares, priority), then every group of the same section
+ * + bar length becomes ONE card; each cut keeps its PO + mark tag. Owner = the highest-priority order on the card.
+ */
+function commonGroups(gs: Group[], rank: (id: number) => number): (Group & { owners: number[] })[] {
+  const m = new Map<string, Group & { owners: number[] }>();
+  for (const g of [...gs].sort((a, b) => rank(a.ownerId) - rank(b.ownerId) || a.ownerId - b.ownerId)) {
+    const k = `${g.sectionKey}|${g.barLengthMm}`;
+    const c = m.get(k);
+    if (!c) {
+      m.set(k, { ...g, alloc: new Map(g.alloc), lines: new Map(g.lines), tags: new Map(g.tags), patterns: [...g.patterns], owners: [g.ownerId] });
+      continue;
+    }
+    c.patterns.push(...g.patterns);
+    c.barsUsed += g.barsUsed;
+    if (!c.owners.includes(g.ownerId)) c.owners.push(g.ownerId);
+    for (const [key, n] of g.alloc) c.alloc.set(key, (c.alloc.get(key) ?? 0) + n);
+    for (const [key, d] of g.lines) c.lines.set(key, d);
+    for (const [key, t] of g.tags) c.tags.set(key, t);
+  }
+  return [...m.values()].sort((a, b) => a.sectionKey.localeCompare(b.sectionKey) || b.barLengthMm - a.barLengthMm);
+}
+
 interface Computed {
   preview: ReceiptPlanPreview;
   groups: Group[];
   prio: Map<number, OrderPriority>;
   labels: Map<string, { label: string; kgPerM: number | null }>;
   bomStatus: Map<number, string>;
+  rank: (id: number) => number;
 }
 
 /** Approved PLAN_EXTRA_ORDERS pieces (bom piece id -> pcs) of this plan date + filter. */
@@ -232,7 +257,7 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
       spare += cut.barsIdle;
       record(id, g, cut, true);
     }
-    // 2. Free / unused bars: receipt orders by priority, one order after the other (order-wise cards).
+    // 2. Free / unused bars: receipt orders by priority, one order after the other (shares; cards are common per section + bar).
     for (const id of [...new Set(secRec.map((d) => d.orderId))].sort((a, b) => rank(a) - rank(b) || a - b)) {
       if (spare <= 0) break;
       const lines = remaining(secRec.filter((d) => d.orderId === id));
@@ -351,7 +376,7 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
   for (const id of receiptOrders) if (!bomStatus.has(id)) warnings.push(`${worksOrderNo(id)}: no BOM – nothing can be planned.`);
 
   const po = new Map(ordersMeta.map((x) => [x.id, x.poNumber]));
-  const viewGroups: ReceiptPlanGroup[] = groups.map((g) => {
+  const viewGroups: ReceiptPlanGroup[] = commonGroups(groups, rank).map((g) => {
     const lines = [...g.alloc.entries()].map(([k, n]) => {
       const d = g.lines.get(k)!;
       return { orderId: d.orderId, poNumber: d.poNumber, markNo: d.markNo, lengthMm: d.lengthMm, pcs: n, kg: kgOf(d, n), tag: g.tags.get(k) ?? null };
@@ -359,9 +384,9 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
     const used = g.patterns.reduce((a, x) => a + x.bars, 0);
     const scrap = used ? r2(g.patterns.reduce((a, x) => a + x.scrapPct * x.bars, 0) / used) : 0;
     return {
-      key: `${g.ownerId}|${g.sectionKey}|${g.barLengthMm}`,
+      key: `${g.sectionKey}|${g.barLengthMm}`,
       orderId: g.ownerId,
-      poNumber: po.get(g.ownerId) ?? `#${g.ownerId}`,
+      poNumber: g.owners.map((id) => po.get(id) ?? `#${id}`).join(' + '),
       sectionKey: g.sectionKey,
       sectionLabel: lbl(g.sectionKey),
       barLengthMm: g.barLengthMm,
@@ -371,7 +396,7 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
       scrapPct: scrap,
       patterns: g.patterns.map((x) => ({ cuts: x.cuts, bars: x.bars, scrapPct: x.scrapPct })),
       lines,
-      provisional: (bomStatus.get(g.ownerId) ?? 'DRAFT') !== 'CORRECT',
+      provisional: g.owners.some((id) => (bomStatus.get(id) ?? 'DRAFT') !== 'CORRECT'),
     };
   });
 
@@ -402,6 +427,7 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
     prio,
     labels,
     bomStatus,
+    rank,
   };
 }
 
@@ -420,7 +446,7 @@ async function findReceiptPlan(planDate: string, p: ReceiptPlanParams) {
 
 /**
  * Generate cards (next working day): one draft plan per filter + date (re-used when it exists), one plan line + card
- * per order + section + bar length. Only orders with a validated BOM get cards; Provisional orders keep their bars.
+ * per section + bar length (common card, Puja 21-12-2026). Only orders with a validated BOM get cards; Provisional orders keep their bars.
  */
 export async function generateReceiptPlan(i: ReceiptPlanParams & { planId?: number | null }, user: AuthUser, opts: { generateDrawings?: boolean; extra?: { bomPieceId: number; pcs: number }[] } = {}) {
   const p = parseParams(i);
@@ -429,7 +455,7 @@ export async function generateReceiptPlan(i: ReceiptPlanParams & { planId?: numb
   const planDate = existing ? day(existing.planDate) : nextWorkingDay(istToday());
   if (!existing) existing = await findReceiptPlan(planDate, p);
   const c = await compute(p, { forCards: true, excludePlanId: existing?.id ?? null, planDate, extra: opts.extra });
-  const cardGroups = c.groups.filter((g) => c.bomStatus.get(g.ownerId) === 'CORRECT');
+  const cardGroups = commonGroups(c.groups.filter((g) => c.bomStatus.get(g.ownerId) === 'CORRECT'), c.rank);
   const provisional = c.preview.orders.filter((o) => o.provisional && o.role === 'RECEIPT' && o.pieces > 0).map((o) => worksOrderNo(o.orderId));
   const note = `From received material: ${c.preview.vendorName ?? 'all vendors'}, receipts ${p.from.split('-').reverse().join('-')} to ${p.to.split('-').reverse().join('-')} ${receiptMarker(p)}`;
   const res = await prisma.$transaction(
@@ -452,8 +478,8 @@ export async function generateReceiptPlan(i: ReceiptPlanParams & { planId?: numb
       for (const g of cardGroups) {
         const lab = c.labels.get(g.sectionKey);
         const lines = [...g.lines.values()];
-        // Plan line item = the owner's works order no. (factory plan, rule 241).
-        const owner = worksOrderNo(g.ownerId);
+        // Plan line item = the works order nos. on the common card (factory plan, rule 241).
+        const owner = g.owners.map((id) => worksOrderNo(id)).join(' + ').slice(0, 200);
         const pl = await tx.dailyPlanLine.create({
           data: {
             planId: plan.id,
@@ -466,7 +492,7 @@ export async function generateReceiptPlan(i: ReceiptPlanParams & { planId?: numb
             qtyKg: lab?.kgPerM ? r3(g.barsUsed * (g.barLengthMm / 1000) * lab.kgPerM) : null,
             kgPerM: lab?.kgPerM ?? null,
             source: `reserved new bar (received ${p.from} to ${p.to})`,
-            remarks: `Order-wise card – received material${g.tags.size ? ` · ${g.tags.size} offcut line(s)` : ''}`,
+            remarks: `Common card (section-wise) – received material, ${g.owners.length} order(s)${g.tags.size ? ` · ${g.tags.size} offcut line(s)` : ''}`,
           },
         });
         const used = g.patterns.reduce((a, x) => a + x.bars, 0);
