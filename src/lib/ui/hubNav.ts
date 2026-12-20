@@ -175,6 +175,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     L('Drawing & QAP approvals', '/planning/approvals', ['Drawing & QAP Approvals', 'Drawings & QAP']),
     // Puja 10-12-2026: daily follow-up mails to the client – approved drawings not available / drawings to confirm.
     L('Drawing follow-ups', '/orders/drawing-followups', ['Approved drawing follow-ups', 'Drawing reminders', 'Drawings to confirm']),
+    // Puja 21-12-2026: client points pending reply, reminded in the client's WhatsApp group every 3 h till answered.
+    L('Client query follow-ups', '/orders/client-followups', ['Client follow-ups', 'Client reminders', 'WhatsApp follow-ups', 'Pending client replies', 'LCC follow-up']),
     L('Order Rebuild', '/orders/rebuild', ['Re-BOM', 'Rebuild order', 'Fix order data', 'Recreate drawings']),
     // Rule 232 (Puja 11-12-2026): mail threads not clearly one order's – Confirm / Choose order / Not an order mail.
     L('Mails to confirm', '/orders/mails-to-confirm', ['Order mails to confirm', 'Mail threads to confirm', 'Unlinked order mails', 'Mail → order']),

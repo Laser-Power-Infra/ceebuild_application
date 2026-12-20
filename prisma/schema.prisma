@@ -10019,3 +10019,31 @@ model PartDrawingCheck {
   @@index([drawingFileId], map: "part_drawing_checks_file")
   @@map("part_drawing_checks")
 }
+
+/// Client query follow-ups (Puja 21-12-2026): pending points re-sent to the client's WhatsApp group every interval_hours
+/// (staff hours) until every point is answered. items = [{ key, text, askedOn, askedTo, answeredOn?, answer? }].
+model ClientQueryFollowup {
+  id             Int       @id @default(autoincrement())
+  orderId        Int?      @map("order_id")
+  title          String
+  groupName      String    @map("group_name")
+  mentionNumbers String?   @map("mention_numbers")
+  greeting       String?
+  closingNote    String?   @map("closing_note")
+  items          Json      @default("[]")
+  intervalHours  Int       @default(3) @map("interval_hours")
+  // OPEN | HELD | ANSWERED | CLOSED
+  status         String    @default("OPEN")
+  holdReason     String?   @map("hold_reason")
+  closedReason   String?   @map("closed_reason")
+  lastSentAt     DateTime? @map("last_sent_at") @db.Timestamptz(6)
+  sendCount      Int       @default(0) @map("send_count")
+  lastResult     String?   @map("last_result")
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status], map: "client_query_followups_status")
+  @@index([orderId], map: "client_query_followups_order")
+  @@map("client_query_followups")
+}

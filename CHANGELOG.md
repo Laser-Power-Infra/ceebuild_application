@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Client query follow-ups on WhatsApp, every 3 h (rule 289, Puja)
+- New: Orders › Client query follow-ups. A follow-up = client points awaiting reply + the client's WhatsApp group; the app number (AI Team) re-posts the pending points (numbered reminder, days waiting, tags) every interval (default 3 h) via job client-query-followup (hourly, 9–19 Mon–Sat, holidays off) until every point is marked answered. Hold / Close / Re-open / Add point / Tags / Interval; Send now (Admin).
+- Migration 20261231000000_client_query_followups: table, job row (auto-send ON), first row = LCC Chelligada PO 42008150 points (a)–(d), last sent 21-12 00:06.
+- Test: tests/clientFollowup.test.ts; Orders › Client query follow-ups › Next message shows the text; Admin › Scheduler › client-query-followup › Run now.
+
 ## 2026-12-21 – Part drawing double check (Gemini + Claude)
 - New: part drawings uploaded with validateAs=double (and features in the meta) are checked against the approved sheet by Gemini and Claude independently; rules compare holes / slots / bend sizes. PASS = validated "Auto – double check", else pending for Puja with the differences. Table part_drawing_checks (migration 20261230000000).
 - Screens: drawing validation rows show the auto result / differences in remarks.
