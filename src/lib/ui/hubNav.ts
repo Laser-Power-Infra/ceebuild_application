@@ -176,7 +176,6 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     // Puja 10-12-2026: daily follow-up mails to the client – approved drawings not available / drawings to confirm.
     L('Drawing follow-ups', '/orders/drawing-followups', ['Approved drawing follow-ups', 'Drawing reminders', 'Drawings to confirm']),
     L('Order Rebuild', '/orders/rebuild', ['Re-BOM', 'Rebuild order', 'Fix order data', 'Recreate drawings']),
-    L('Order Rebuild', '/orders/rebuild', ['Re-BOM', 'Rebuild order', 'Fix order data', 'Recreate drawings']),
     // Rule 232 (Puja 11-12-2026): mail threads not clearly one order's – Confirm / Choose order / Not an order mail.
     L('Mails to confirm', '/orders/mails-to-confirm', ['Order mails to confirm', 'Mail threads to confirm', 'Unlinked order mails', 'Mail → order']),
     L('Pending orders', '/home/pending-orders', ['Pending Orders', 'Order status']),
@@ -277,7 +276,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     // Puja 07-12-2026 ("practically Satya should get what Puja got on the factory page"): the Factory login sees these
     // records too (Admin / Management only from 06-12 to 07-12-2026). Store settings stay Admin only.
     G('Factory records', [
-      L('Indent lines to approve', '/planning/indent/approve', ['Approve indent lines', 'Indent lines', 'Approve']),
+      // Puja 20-12-2026 ("kuch cheezein multiple jagah h jo user ko confuse kr rha h"): only for a login without Purchase.
+      L('Indent lines to approve', '/planning/indent/approve', ['Approve indent lines', 'Indent lines', 'Approve'], { unless: 'purchase' }),
       L('Who entered what', '/receive?home=audit', []),
       L('Attendance & overtime', '/attendance', ['Attendance', 'Overtime']),
       L('Tally book stock', '/factory/stores?tab=tally', []),
@@ -287,7 +287,6 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Common spares (from purchases)', '/factory/stores?tab=spares', []),
       L('Semi-finished / finished (stores)', '/factory/stores?tab=wip', []),
       L('Complaints register', '/factory/stores?tab=complaints', []),
-      L('Stores settings & WhatsApp outbox', '/factory/stores?tab=settings', [], { adminOnly: true }),
     ]),
     WORKFLOW_ELSE,
   ],
@@ -299,7 +298,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Lot sampling / stage inspection', '/factory/qc', ['QC (order-wise)', 'Stage inspection', 'First piece', 'Sample check', 'Lot sampling']),
       L('Chemical tests', '/inspection?view=chem'),
       L('Mechanical tests', '/inspection?view=mech'),
-      L('Mill TCs (RM inward)', '/quality/tc', ['Mill TCs']),
+      L('Mill TCs (RM inward)', '/quality/tc', ['Mill TCs'], { unless: 'purchase' }),
       L('Lot test manual', '/factory/lot-test-manual', ['Lot Test Manual']),
       L('QA check lines', '/production/qa-checks', ['QA Check Lines']),
     ]),
@@ -485,6 +484,8 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
   const shown = (k: NavLeaf | NavNode) => {
     const l = k as NavLeaf;
     if (l.adminOnly && !opts.adminOnly) return false;
+    // Puja 20-12-2026: an item listed under another head too is shown only to a login without that head.
+    if (l.unless && screens.includes(l.unless)) return false;
     if (l.ifData && opts.empty?.includes(l.ifData)) return false;
     if (l.whenEmpty && !opts.empty?.includes(l.whenEmpty)) return false;
     // Exact roles (Management review list): not implied for Admin / Management, hidden for callers without roles.

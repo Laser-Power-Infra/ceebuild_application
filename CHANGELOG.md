@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Menu: one place per page (20-12-2026, Puja – "kuch cheezein multiple jagah h jo user ko confuse kr rha h")
+- Order Rebuild listed once; Indent lines to approve and Mill TCs show under Factory records / QC only for a login without Purchase; Stores settings only under Admin › Settings. `unless` now works on sub-items too.
+
 ## 2026-12-20 – Dispatch documents with logo + dispatch intimation (rule 276, Puja 19/20-12-2026)
 - What: challan link now prints challan + packing list (party DI line items) + guarantee certificate, Ceebuild logo, consignee "A/c of", billing / delivery / contacts / project from the DI, transporter / LR / driver on the dispatch. New DI "Intimation" page (/api/dispatch/intimation?di=) with mail subject + text (final / part with balance) and "Mark sent" record (dispatch_intimations). Data: DI HV26Y-020 addresses; dispatches UK 07CD 2237 (CBFO178) and JH 02BP 9555 (CBFO179, Raj Carrier, LR 23343) entered mark-wise; DI line nos. on HP11C4511 lines.
 - Screens: Dispatch & billing (challan link, DI table → Intimation). Migration 20261226120000_dispatch_docs_upcl_vehicles.
