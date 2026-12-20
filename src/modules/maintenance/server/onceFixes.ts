@@ -321,6 +321,8 @@ export async function runOnceFixes() {
     out.push(`run: ${JSON.stringify(res).slice(0, 1500)}`);
     return out;
   }, { refId: 5 });
+  // Puja 20-12-2026: planning nos. 104 / 105 were against Sasaram (UA26Y-00011).
+  await once('once_20261220_sasaram_planning_104_105', 'Planning nos. 104 and 105 → Sasaram PO UA26Y-00011 (legacy planning lines, register lots, legacy dispatch lines), then backward mapping again', async () => (await import('./sasaramPlanning')).sasaramPlanning(), { refId: null });
 }
 
 const orderOk = async () => {

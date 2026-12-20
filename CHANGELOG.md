@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Planning nos. 104 / 105 → Sasaram UA26Y-00011 (20-12-2026, Puja)
+- once_20261220_sasaram_planning_104_105: legacy planning lines + register lots of planning 104 / 105 linked to the Sasaram order, their legacy dispatch lines without PO take UA26Y-00011, backward mapping re-run; old values in edit_logs.
+- Test: /admin/audit?q=once_20261220_sasaram_planning_104_105.
+
 ### Satya out of the process – Tanmay (factory) / Arpan (office & client) (20-12-2026, Puja)
 - Factory-level tasks, validations, stock / QC / calibration actions, job-card mail and plan notes go to Tanmay; QAP, drawings to client and inspection calls go to Arpan (src/lib/people/owners.ts). Screen labels updated; menu "Satya's app" = "Factory app".
 - Tanmay needs an active Production login with drawing-editor rights for validations.
