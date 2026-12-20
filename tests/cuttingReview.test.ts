@@ -206,6 +206,14 @@ test('summary text: counts, kg saved, approvals waiting', () => {
   assert.match(t, /Approvals waiting for Puja: 10 – https:\/\/x\/review/);
 });
 
+test('summary text: tolerance fill applied automatically (rule 294)', () => {
+  const t = reviewSummaryText(
+    { date: '2026-12-21', cards: 4, bars: 60, beingCut: 0, remnant: { cards: 0, bars: 0, pieces: 0, kg: 0 }, tolerance: { cards: 3, marks: 5, kg: 9.4, applied: 3 }, offcut: { orders: 0, pieces: 0, kg: 0 }, missingTolerance: 0, requests: 3, skipped: [] },
+    'https://x/review',
+  );
+  assert.match(t, /9\.4 kg billable gained \(applied automatically on 3 card\(s\)\)/);
+});
+
 test('approval request: CUTTING_REVIEW needs a card and its pieces / marks; no order needed', () => {
   assert.equal(payloadProblem('CUTTING_REVIEW', { kind: 'REMNANT_FILL', cardId: 5, changes: [{}] }, null), null);
   assert.match(payloadProblem('CUTTING_REVIEW', { kind: 'REMNANT_FILL', cardId: 5, changes: [] }, null)!, /No piece/);

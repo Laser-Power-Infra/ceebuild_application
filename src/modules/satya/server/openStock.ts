@@ -47,7 +47,7 @@ async function loadSources(): Promise<(StockSource & { label: string })[]> {
   const { earmarkOrders, earmarkSetting } = await import('@/modules/production/server/openNeed');
   const [setting, eOrders] = await Promise.all([earmarkSetting().catch(() => []), earmarkOrders().catch(() => [])]);
   const onlyFor = (note: string | null) => stockEarmark({ note }, setting, eOrders)?.orderIds ?? null;
-  // Bare-size cut-piece keys ("50X6", "100X50X6") matched as their section (Puja 20-12-2026, rule 292).
+  // Bare-size cut-piece keys ("50X6", "100X50X6") matched as their section (Puja 20-12-2026, rule 294).
   const masterKeys = new Set((await prisma.sectionMaster.findMany({ select: { sectionKey: true } })).map((m) => m.sectionKey));
   const out: (StockSource & { label: string })[] = [];
   for (const s of store) {
@@ -178,6 +178,12 @@ export async function raiseAllocationRequest(orderId: number, mine: (Allocation 
     await prisma.approvalRequest.updateMany({ where: { id: req.id, status: 'PENDING' }, data: { result: `Auto approve failed: ${(e as Error).message}`.slice(0, 1000) } });
   }
   if (!autoApproved) autoPartDrawingsOnEvent({ kind: 'STOCK_ALLOCATED', orderId, status: 'PENDING' }); // backlog 1.9 (approved = fired by applyAllocation)
+  // Rule 295 (Puja 21-12-2026): offcuts allocated -> personal WhatsApp to Pandeyji (cut to length; holes = part drawing
+  // via Tanmay), one at a time – the next after a reply. Never fails the allocation.
+  if (autoApproved) {
+    const labels = new Map(mine.map((a) => [`${a.sourceKind}|${a.sourceId}`, a.sourceLabel]));
+    await import('./offcutCutWa').then((m) => m.queueOffcutCutMessages(orderId, rows, labels, user.name)).catch((e: Error) => console.error('[offcut cut WhatsApp]', e.message));
+  }
   return { requestId: req.id, lines: rows.length, pcs, kg, autoApproved };
 }
 
@@ -287,7 +293,7 @@ export async function fromStockForOrder(db: Tx | typeof prisma, orderId: number)
 /** Stock take: add unassigned cut pieces (physical verification pending until checked). */
 export async function addCutPiece(input: Record<string, unknown>, user: AuthUser) {
   const typedKey = String(input.sectionKey ?? '').trim().toUpperCase().replace(/\s+/g, '');
-  // Rule 292: a bare size ("50X6") is stored on its master section (FLAT50X6), never as typed.
+  // Rule 294: a bare size ("50X6") is stored on its master section (FLAT50X6), never as typed.
   const sectionKey = typedKey ? canonicalStockKey(typedKey, new Set((await prisma.sectionMaster.findMany({ select: { sectionKey: true } })).map((r) => r.sectionKey.toUpperCase()))) : '';
   const lengthMm = Number(input.lengthMm);
   const pcs = Number(input.pcs);

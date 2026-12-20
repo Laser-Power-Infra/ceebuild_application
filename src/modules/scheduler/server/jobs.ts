@@ -87,6 +87,7 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // bars an order no longer needs move to the open order with the least scrap (never a bar still needed or on a job).
   'stock-auto-assign': async () => (await import('@/modules/satya/server/stockReassign')).runStockAutoAssignJob(BY),
   'cutting-review-6am': async () => (await import('@/modules/production/server/cuttingReview')).runCuttingReviewJob(),
+  'tolerance-capture': async () => (await import('@/modules/production/server/toleranceCapture')).runToleranceCaptureJob(),
   // Puja 07-12-2026: approved sheets inside the PO documents -> BOM drawing nos. (file name rule, then one cached AI
   // title-block reading per file, capped by exec_settings APPROVED_DWG_AI_MAX; AI links in Puja's AI review).
   'approved-drawing-link': async () => (await import('@/modules/drawingmap/server/titleLink')).runApprovedDrawingLink(),

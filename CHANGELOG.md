@@ -2,6 +2,18 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – 6 am review without approvals, offcut cut WhatsApp to Pandeyji, tolerances for every mark (rule 295, Puja 21-12-2026)
+- Remnant fill applied automatically (CUTTING_REVIEW_REMNANT_AUTO, default true), like the tolerance fill (rule 294).
+- Offcut allocations (auto since 20-12) queue a personal WhatsApp to Pandeyji per offcut (OFFCUT_CUT, status WAITING_PREV); `releaseOffcutQueue` lets the oldest go when the previous one to that number is replied / done (before every flush and after every reply). Holes / slots on the mark = "part drawing from Tanmay, match" + drawing link.
+- Drawing tolerance read from the mark's own approved sheet (`captureTolerances`, AI once per file hash, purpose drawing_tolerance_read, max TOL_CAPTURE_MAX_READS per run): daily job tolerance-capture 05:30 and inside the 6 am review for the day's cards. MANUAL rows never changed.
+- Test: `npm test` (tests/toleranceRead.test.ts). Admin › WhatsApp shows OFFCUT_CUT rows (one sent, rest waiting). Scheduler › tolerance-capture report.
+
+## 2026-12-21 – Cutting lengths adjusted to the material received, automatically (rule 294, Puja 21-12-2026)
+- Why: To-buy bar lengths stay as indented; the lengths are to be adjusted to what actually arrives for minimal wastage, without waiting for an approval, since the cutting plan goes every day.
+- What: the 6 am cutting review's drawing-tolerance fill (rule 220) is applied at once via `decideApprovalRequest` (Admin-role system user "Auto – 6 am review …"), same re-checks as Approve; remnant fill / offcuts still wait for Puja; a failed re-check leaves the request for Puja. Setting exec_settings CUTTING_REVIEW_TOL_AUTO (default true, migration 20261231010000). Summary line shows "applied automatically on N card(s)".
+- Screens: Production plan & machines › 6 am cutting review (requests show as Approved – Auto), card lines "Drawing tolerance fill: nominal → cut …", 08:00 stage plans / cutting plan.
+- Test: `npm test` (tests/cuttingReview.test.ts). Marks without a tolerance from their approved drawing stay nominal ("tolerance not in drawing").
+
 ## 2026-12-21 – Double check: second Claude model when Gemini is down
 - Gemini over its spend cap / down: reader A is a separate Claude read with another model (CLAUDE_CHECK_MODEL_A, default claude-sonnet-5-5), so the double check still has two independent readings.
 
@@ -33,6 +45,9 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Every new card stores Material / Location / Received from (migration 20261229000000_card_material_source; `src/lib/planning/materialSource.ts`, `cardMaterial` in dailyPlan); shown under the card head on Daily Plan and on the printed card; open cards back-filled once (once_20261221_card_material_backfill). Lot location is not captured at inward yet, so received bars show "RM yard (inward) – location not recorded".
 - Lot location (Puja 21-12-2026): Factory › RM inward and the order RM Receipt tab have a "Location (yard / rack)" box per lot (migration 20261229010000_rm_lot_location); new cards show it, else "RM yard (inward) – location not recorded".
 - Test: Factory › Plan from received material → Generate cards: one card per section + bar; card head shows the Material line.
+
+## 2026-12-21 – Stock auto-assign + reassign of uncut surplus bars, daily (rule 288, Puja)
+- What: new scheduler job stock-auto-assign (05:45 Mon–Sat, before the 6 am cutting review): (1) free store stock auto-assigned to the open order with the lowest scrap (same rule as "Auto-assign free stock"); (2) uncut bars assigned to an order that no longer needs them (BOM / plan changed, order not live, over-covered) move to the open order with the least scrap, up to stock_assign_auto_max_scrap_pct. Never moves a bar its order still needs, a held row or a row picked for a cutting job. No approval; edit_logs; production plans refreshed (applyStockAssign). Migration 20261228230000_stock_auto_assign (job row).
 
 ## 2026-12-21 – Stock auto-assign + reassign of uncut bars where scrap drops, daily (rule 286, Puja)
 - What: new scheduler job stock-auto-assign (05:45 Mon–Sat, before the 6 am cutting review): (1) free store stock auto-assigned to the open order with the lowest scrap; (2) an uncut bar assigned to an order moves to the open order that cuts it with less scrap – always when its order no longer needs it (BOM / plan changed, order not live, over-covered), and also when its order still needs it but would waste more on it (that order's plan is refreshed, its need goes back to plan / indent). Both only at or below exec_settings STOCK_REASSIGN_MAX_SCRAP_PCT (2 %). Never changes a held row or a bar on the day's cutting card (job planned for today or earlier and open, or a card started). No approval; edit_logs; plans refreshed. Migration 20261228230000_stock_auto_assign (setting + job row).

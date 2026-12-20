@@ -44,6 +44,10 @@ export const EXEC_DEFAULTS: SettingsMap = {
   CUTTING_REVIEW_STEP_MM: '1',
   CUTTING_REVIEW_HOLIDAYS: '',
   CUTTING_REVIEW_WA_FROM: '9674755238',
+  CUTTING_REVIEW_TOL_AUTO: 'true',
+  CUTTING_REVIEW_REMNANT_AUTO: 'true',
+  TOL_CAPTURE_MAX_READS: '40',
+  WA_ROUTE_OFFCUT_CUT: 'Pandeyji:6394349347',
   // Rolling, delivery & unloading plan (Puja 08-12-2026): default transit when the supplier has none, dispatch after rolling, red after.
   ROLL_TRANSIT_DAYS: '2',
   ROLL_DISPATCH_DAYS: '1',
@@ -96,7 +100,7 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // Puja 20-12-2026: WhatsApp outbox items go one by one, tagged, to the person's group (names as on WhatsApp).
   WA_GROUP_FACTORY: 'CEEBUILD FACTORY',
   WA_GROUP_OFFICE: 'CEEBUILD ORDERS',
-  WA_PERSONAL_KINDS: 'VENDOR_NOTICE,SYNC_FAILED,AI_GUARD,SCHEDULED_JOB',
+  WA_PERSONAL_KINDS: 'VENDOR_NOTICE,SYNC_FAILED,AI_GUARD,SCHEDULED_JOB,OFFCUT_CUT',
   WA_BOSS_NUMBERS: '',
   // 22:12: any time until closed / replied; staff hours only if switched on. Reminder of open items every N hours.
   WA_STAFF_HOURS_ONLY: 'false',
