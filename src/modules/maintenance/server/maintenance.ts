@@ -29,6 +29,7 @@ import { ZINC_LEGACY_FILES, runZincLegacy } from './jobZincLegacy';
 import { CONTRACTOR_BILL_FILES, runContractorBills } from './jobContractorBills';
 import { CONTRACTOR_MASTER_FILES, runContractorMaster } from './jobContractorMaster';
 import { GATE_INWARD_FILES, runGateInward } from './jobGateInward';
+import { LEGACY_DAILY_OPS_FILES, runLegacyDailyOps } from './jobLegacyDailyOps';
 import { runRmFix } from './jobRmFix';
 import { runAilRemap } from './jobAilRemap';
 import { runBomBackfill } from './jobBomBackfill';
@@ -104,7 +105,8 @@ export const JOBS = {
   JW_LEGACY: { label: 'Job-work Bill Check legacy records – AD Report gate sheet (OUT / IN-OUT) and server 242 job-work challans (xlsx / csv, either or both), then re-run the legacy match', files: Object.values(JW_LEGACY_FILES), optional: true, run: runJwLegacyLoad, tag: 'jw-legacy', backup: ['jw_legacy_moves', 'fix_records'] },
   KANTA_LEGACY: { label: 'Kanta slips of old movements: actual weight per challan / galvaniser bill for the Job-work Bill Check', files: Object.values(KANTA_LEGACY_FILES), run: runKantaLegacy, tag: 'kanta-legacy', backup: ['kanta_legacy_lines'] },
   ZINC_LEGACY: { label: 'Old zinc register: zinc sent, used and due per galvaniser, mapped to the old challans (zinc account on Galvanising)', files: Object.values(ZINC_LEGACY_FILES), run: runZincLegacy, tag: 'zinc-legacy', backup: ['zinc_legacy_lines'] },
-  GATE_INWARD: { label: 'Gate inward register – AD Report Ceebuild IN-OUT tab (CSV / xlsx): arrivals with party, goods, qty, weight slip, for the contractor bill stock check (never stock)', files: Object.values(GATE_INWARD_FILES), run: runGateInward, tag: 'gate-inward', backup: ['gate_inward_lines'] },
+  LEGACY_DAILY_OPS: { label: 'Legacy daily operations 2025 – "Ceebuild – All Sheets" tab DAILY OPERATION ENTRY AGAINST PLANING (CSV): date-wise cutting … sale pcs + GI challans per planning line (history only)', files: Object.values(LEGACY_DAILY_OPS_FILES), run: runLegacyDailyOps, tag: 'legacy-daily-ops', backup: ['lg_daily_operation'] },
+  GATE_INWARD: { label: 'Gate register – AD Report Ceebuild IN-OUT and OUT tabs (CSV / xlsx): arrivals with party, goods, qty, weight slip, for the contractor bill stock check (never stock)', files: Object.values(GATE_INWARD_FILES), run: runGateInward, tag: 'gate-inward', backup: ['gate_inward_lines'] },
   CONTRACTOR_MASTER: { label: 'Contractor master + rate chart (Maa Bhagabati, Shree Krishna – JSON of the 05-12-2026 mail): LOAD rates into the vendor rate contracts, HOLD rates wait; box: effective_from=YYYY-MM-DD', files: Object.values(CONTRACTOR_MASTER_FILES), run: runContractorMaster, tag: 'contractor-master', input: 'effective_from=2026-04-01 – date the chart rates apply from (the chart has none, OI-09)', backup: ['vendor_rate_contracts', 'contractor_workers', 'party_master', 'party_aliases'] },
   CONTRACTOR_BILLS: { label: 'Contractor bills (Maa Bhagabati TM nos.) + mark-wise statements: every line mapped to its order, bill kanta vs our GI-out kanta (Accounts › Contractor bills)', files: Object.values(CONTRACTOR_BILL_FILES), run: runContractorBills, tag: 'contractor-bills', backup: ['contractor_bill_docs', 'contractor_bill_marks'] },
   TALLY_HISTORY: { label: 'Tally sales ↔ orders: unlink wrong links, create supply-history orders per Tally order ref (Puja sheet 06-12-2026), re-run auto-link', files: [] as string[], run: runTallyHistory, tag: 'tally-history', backup: ['tl_order_links', 'order_ref_aliases'] },
@@ -693,6 +695,10 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'KANTA_LEGACY') {
         const kl = await c.query('DELETE FROM kanta_legacy_lines WHERE created_by_name = $1', [r.run_user]);
         done.push(`${kl.rowCount} kanta slip lines deleted`);
+      }
+      if (r.job === 'LEGACY_DAILY_OPS') {
+        const d = await c.query('DELETE FROM lg_daily_operation WHERE created_by_name = $1', [r.run_user]);
+        done.push(`${d.rowCount} legacy daily operation rows deleted`);
       }
       if (r.job === 'GATE_INWARD') {
         const g = await c.query('DELETE FROM gate_inward_lines WHERE created_by_name = $1', [r.run_user]);

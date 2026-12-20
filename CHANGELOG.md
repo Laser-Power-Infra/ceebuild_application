@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Legacy daily operations 2025
+- New Maintenance job LEGACY_DAILY_OPS: upload "Daily operation entry.csv" (tab ORDER TO EXEC – DAILY OPERATION ENTRY AGAINST PLANING of "Ceebuild – All Sheets"). Loads date-wise pcs per process (cutting … sale) and GI out / in challans into lg_daily_operation, linked to the S4 planning line + legacy order (one fit only). Migration 20261228250000_lg_daily_operation (additive). Undo per run.
+- Test: dry run → report Summary (linked / not linked, pcs by process), then apply.
+
 ## 2026-12-21 – Gate OUT register (AD Report OUT tab)
 - GATE_INWARD maintenance job also takes "AD Report Ceebuild OUT.csv" (old OUT tab, 1,595 challans): rows go to gate_inward_lines with direction OUT, our challan no., kind GALV_OUT / JOB_OUT / SALE / OTHER (party master type). Additive migration 20261228240000_gate_outward.
 - Contractor bill trail now also uses these outgoing challans (GI out to galvaniser, sale) as gate records; RM inward check reads only IN rows.
