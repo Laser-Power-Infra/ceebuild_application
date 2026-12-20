@@ -97,6 +97,12 @@ export const EXEC_DEFAULTS: SettingsMap = {
   WA_GROUP_OFFICE: 'CEEBUILD ORDERS',
   WA_PERSONAL_KINDS: 'VENDOR_NOTICE,SYNC_FAILED,AI_GUARD,SCHEDULED_JOB',
   WA_BOSS_NUMBERS: '',
+  // 22:12: any time until closed / replied; staff hours only if switched on. Reminder of open items every N hours.
+  WA_STAFF_HOURS_ONLY: 'false',
+  WA_REMIND_HOURS: '24',
+  // Doer via coordinator, tagged together: "Name:mobile | Name:mobile".
+  WA_ROUTE_STOCK_CHECK: 'Abhijit: | Pandeyji:',
+  WA_ROUTE_PART_DRAWING: 'Souren: | Tanmoy:9163231208',
 };
 
 export function numSetting(s: SettingsMap, key: string): number {

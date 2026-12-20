@@ -36,9 +36,10 @@ export type Decision = { send: OutRow[]; to: string; text: string } | { hold: Ou
 export function planFlush(
   rows: OutRow[],
   earlier: Map<string, string[]>,
-  o: { now: Date; holidays: string; fromNumbers: string[]; bossNumbers: string[]; maxItems?: number },
+  o: { now: Date; holidays: string; fromNumbers: string[]; bossNumbers: string[]; maxItems?: number; anyTime?: boolean },
 ): Decision[] {
-  const staffOk = inStaffHours(o.now, o.holidays);
+  // Puja 20-12-2026 (22:12): "any time until it is closed / reply received" – staff hours apply only when switched on.
+  const staffOk = o.anyTime ? true : inStaffHours(o.now, o.holidays);
   const from = new Set(o.fromNumbers.map(digits).filter(Boolean));
   const boss = new Set(o.bossNumbers.map(digits).filter(Boolean));
   const groups = new Map<string, OutRow[]>();
@@ -79,15 +80,47 @@ export function combinedText(rows: OutRow[], earlier: string[], maxItems = 25): 
 }
 
 /** One group message per item: "#id · @9198…(Name)", the item, then the person's other open items. */
-export function itemText(r: { id: number; body: string; toNumber: string | null; toName: string | null }, pending: { id: number; body: string }[], tag: boolean): string {
+export interface RoutePerson { name: string; mobile: string }
+
+/** "Abhijit:98xxxxxxxx | Pandeyji:97xxxxxxxx" -> doer + via (Puja 20-12-2026: stock check by Abhijit via Pandeyji). */
+export function parseRoute(v: string | null | undefined): RoutePerson[] {
+  return String(v ?? '')
+    .split('|')
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((x) => {
+      const [name, mob] = x.split(':');
+      return { name: (name ?? '').trim(), mobile: digits(mob) };
+    })
+    .filter((p) => p.name);
+}
+
+const at = (mobile: string) => (mobile.length === 10 ? `91${mobile}` : mobile);
+
+export function itemText(
+  r: { id: number; body: string; toNumber: string | null; toName: string | null },
+  pending: { id: number; body: string }[],
+  tag: boolean,
+  o: { route?: RoutePerson[]; reminder?: boolean } = {},
+): string {
   const n = String(r.toNumber ?? '').replace(/\D/g, '');
-  const who = tag && n ? `@${n.length === 10 ? `91${n}` : n}${r.toName ? ` (${r.toName})` : ''}` : (r.toName ?? '');
+  const tagOf = (p: RoutePerson) => (tag && p.mobile.length >= 10 ? `@${at(p.mobile)} (${p.name})` : p.name);
+  const who = o.route?.length
+    ? o.route.map(tagOf).join(' via ')
+    : tag && n
+      ? `@${n.length === 10 ? `91${n}` : n}${r.toName ? ` (${r.toName})` : ''}`
+      : (r.toName ?? '');
   const others = pending.filter((p) => p.id !== r.id);
-  const head = `#${r.id}${who ? ` · ${who}` : ''}`;
+  const head = `${o.reminder ? 'Reminder – still open: ' : ''}#${r.id}${who ? ` · ${who}` : ''}`;
   const tail = others.length
     ? ['', `Pending with you (${others.length}):`, ...others.slice(0, 15).map((p) => `#${p.id} ${p.body.split('\n')[0].slice(0, 90)}`), ...(others.length > 15 ? [`… and ${others.length - 15} more`] : [])]
     : [];
-  return [head, r.body.trim(), ...tail].join('\n');
+  return [head, r.body.trim(), ...tail, '', `Reply to this message or with #${r.id} when done.`].join('\n');
+}
+
+/** A WhatsApp reply closes the item it quotes, or the "#id" it names. */
+export function replyTargets(text: string): number[] {
+  return [...String(text ?? '').matchAll(/#(\d{1,9})\b/g)].map((m) => Number(m[1]));
 }
 
 /** Which group an item goes to (factory work → factory group, the rest → office group); null = personal message. */

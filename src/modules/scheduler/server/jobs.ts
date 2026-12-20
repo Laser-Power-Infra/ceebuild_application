@@ -43,8 +43,10 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const yard = await import('@/modules/satya/server/yardApprovals');
     const yardCheck = await yard.raiseYardChecks().catch((e: Error) => [e.message]);
     await yard.queueFactoryApprovalNotice((await import('@/lib/factory/taskSources')).FACTORY_TASK_SOURCES).catch((e: Error) => console.error('[factory approvals]', e.message));
-    const r = await (await import('@/modules/stores/server/common')).flushOutbox(20);
-    return { yardCheck, sent: r.filter((x) => x.ok).length, results: r };
+    const st = await import('@/modules/stores/server/common');
+    const partTasks = await st.queuePartDrawingTasks().catch((e: Error) => e.message);
+    const r = await st.flushOutbox(200);
+    return { yardCheck, partTasks, sent: r.filter((x) => x.ok).length, results: r };
   },
   'calibration-due': async () => (await import('@/modules/factory/server/lab')).calibrationDueAlerts(),
   'leakage-checks': async () => ({ checks: await (await import('@/modules/controls/server/leakage')).runLeakageChecks(BY) }),

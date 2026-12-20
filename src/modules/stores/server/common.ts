@@ -127,6 +127,7 @@ export async function queueWa(db: Db, m: { kind: string; to: string | null; toNa
  */
 export async function flushOutbox(limit = 200, key?: string | null) {
   const { planFlush, digits } = await import('@/lib/wa/outboxRules');
+  await closeAndRemind().catch((e: Error) => console.error('[wa-outbox close/remind]', e.message));
   const rows = await prisma.waOutbox.findMany({ where: { status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS'] }, kind: { not: 'SCRAP_VOICE' } }, orderBy: { id: 'asc' }, take: limit });
   if (!rows.length) return [];
   const [exec, satya] = await Promise.all([
@@ -151,9 +152,12 @@ export async function flushOutbox(limit = 200, key?: string | null) {
   const plan = planFlush(
     rows.map((r) => ({ id: r.id, kind: r.kind, toNumber: r.toNumber, toName: r.toName, body: r.body, urgent: r.status === 'QUEUED_URGENT' })),
     new Map(),
-    { now: new Date(), holidays: ex.CUTTING_REVIEW_HOLIDAYS ?? '', fromNumbers, bossNumbers },
+    { now: new Date(), holidays: ex.CUTTING_REVIEW_HOLIDAYS ?? '', fromNumbers, bossNumbers, anyTime: String(ex.WA_STAFF_HOURS_ONLY ?? 'false') !== 'true' },
   );
-  const { itemText, groupFor } = await import('@/lib/wa/outboxRules');
+  const { itemText, groupFor, parseRoute } = await import('@/lib/wa/outboxRules');
+  // Puja 20-12-2026: who does the work, via whom – tagged together in the group.
+  const routeOf = (kind: string) => parseRoute(kind === 'STOCK_CHECK' ? ex.WA_ROUTE_STOCK_CHECK : kind === 'PART_DRAWING_VALIDATION' || kind === 'FACTORY_APPROVAL' ? ex.WA_ROUTE_PART_DRAWING : '');
+  const sentBeforeIds = new Set(rows.filter((r) => r.sentAt).map((r) => r.id));
   const { sendWhatsAppMention } = await import('@/lib/whatsapp');
   const groups = { factory: ex.WA_GROUP_FACTORY ?? 'CEEBUILD FACTORY', office: ex.WA_GROUP_OFFICE ?? 'CEEBUILD ORDERS' };
   const personalKinds = String(ex.WA_PERSONAL_KINDS ?? 'VENDOR_NOTICE,SYNC_FAILED,AI_GUARD,SCHEDULED_JOB').split(/[\s,;]+/).filter(Boolean);
@@ -177,11 +181,14 @@ export async function flushOutbox(limit = 200, key?: string | null) {
     // Puja 20-12-2026: a separate, numbered message for every item – in the person's group with the person tagged
     // (Puja and personal kinds: to the person's own number), with the person's pending items under it.
     for (const r of d.send) {
-      const gName = boss.has(d.to) ? null : groupFor(r.kind, groups, personalKinds);
+      const route = routeOf(r.kind);
+      const gName = boss.has(d.to) && !route.length ? null : groupFor(r.kind, groups, personalKinds);
       const gid = gName ? await jid(gName) : null;
-      const text = itemText(r, pendingOf.get(d.to) ?? [], !!gid);
+      const text = itemText(r, pendingOf.get(d.to) ?? [], !!gid, { route, reminder: sentBeforeIds.has(r.id) });
+      const routeTags = route.map((p) => p.mobile).filter((m) => m.length >= 10);
+      const tags = routeTags.length ? routeTags : [d.to];
       try {
-        const res = gid ? await sendWhatsAppMention(gid, text, [d.to], key) : (await sendWhatsApp([d.to], text, key))[0];
+        const res = gid ? await sendWhatsAppMention(gid, text, tags, key) : (await sendWhatsApp(tags, text, key))[0];
         await prisma.waOutbox.update({ where: { id: r.id }, data: res?.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: gid ? `in group ${gName}` : gName ? `group ${gName} not found – sent personally` : null } : { status: 'FAILED', error: res?.error ?? 'not sent' } });
         out.push({ id: r.id, ok: !!res?.ok, error: res?.error });
       } catch (e) {
@@ -191,6 +198,66 @@ export async function flushOutbox(limit = 200, key?: string | null) {
     }
   }
   return out;
+}
+
+/**
+ * Puja 20-12-2026 ("any time until it is closed / reply received"): an item is closed when its approval is decided, its
+ * task is closed, it is marked Done or a reply comes (REPLIED, /api/n8n/wa-reply). An item sent and still open after
+ * exec_settings WA_REMIND_HOURS (24; 0 = off) is queued again and goes as "Reminder – still open: #id".
+ */
+async function closeAndRemind() {
+  const open = await prisma.waOutbox.findMany({ where: { status: { in: ['SENT', 'QUEUED', 'QUEUED_URGENT', 'HELD_HOURS'] }, refTable: { in: ['approval_requests', 'admin_tasks'] }, refId: { not: null } }, select: { id: true, refTable: true, refId: true } });
+  const ids = (t: string) => open.filter((r) => r.refTable === t).map((r) => r.refId!) as number[];
+  const [appr, tasks] = await Promise.all([
+    ids('approval_requests').length ? prisma.approvalRequest.findMany({ where: { id: { in: ids('approval_requests') }, status: { not: 'PENDING' } }, select: { id: true } }) : [],
+    ids('admin_tasks').length ? prisma.adminTask.findMany({ where: { id: { in: ids('admin_tasks') }, status: { not: 'OPEN' } }, select: { id: true } }) : [],
+  ]);
+  const closedAppr = new Set(appr.map((x) => x.id));
+  const closedTask = new Set(tasks.map((x) => x.id));
+  const done = open.filter((r) => (r.refTable === 'approval_requests' ? closedAppr : closedTask).has(r.refId!)).map((r) => r.id);
+  if (done.length) await prisma.waOutbox.updateMany({ where: { id: { in: done } }, data: { status: 'DONE', error: 'Closed – approval decided / task closed' } });
+  const ex = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
+  const hours = Number(ex.WA_REMIND_HOURS ?? 24);
+  if (hours > 0) await prisma.waOutbox.updateMany({ where: { status: 'SENT', sentAt: { lt: new Date(Date.now() - hours * 3600_000) }, kind: { notIn: ['SCRAP_VOICE', 'SCHEDULED_JOB', 'SYNC_FAILED', 'AI_GUARD'] } }, data: { status: 'QUEUED', error: 'reminder – still open' } });
+}
+
+/** One WhatsApp per open "Validate part drawings" task (Puja 20-12-2026: Souren via Tanmoy); closes with the task. */
+export async function queuePartDrawingTasks() {
+  const tasks = await prisma.adminTask.findMany({ where: { status: 'OPEN', title: { startsWith: 'Validate part drawings' } }, select: { id: true, title: true, details: true } });
+  if (!tasks.length) return 0;
+  const have = new Set((await prisma.waOutbox.findMany({ where: { refTable: 'admin_tasks', refId: { in: tasks.map((t) => t.id) } }, select: { refId: true } })).map((r) => r.refId));
+  const ex = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
+  const { parseRoute } = await import('@/lib/wa/outboxRules');
+  const route = parseRoute(ex.WA_ROUTE_PART_DRAWING);
+  const to = route.find((p) => p.mobile.length >= 10)?.mobile ?? null;
+  let n = 0;
+  for (const t of tasks) {
+    if (have.has(t.id)) continue;
+    const { waQueue } = await import('@/lib/wa/outbox');
+    const base = (process.env.APP_BASE_URL || '').replace(/\/+$/, '');
+    const body = `${t.title}${base ? `\nOpen: ${base}/factory/section-release?step=validate` : ''}`;
+    if (to) await waQueue([to], body, { kind: 'PART_DRAWING_VALIDATION', toName: route.map((p) => p.name).join(' via '), refTable: 'admin_tasks', refId: t.id, by: 'system' });
+    else await prisma.waOutbox.create({ data: { kind: 'PART_DRAWING_VALIDATION', toNumber: null, toName: 'Souren via Tanmoy', body, refTable: 'admin_tasks', refId: t.id, status: 'NO_NUMBER', error: 'exec_settings WA_ROUTE_PART_DRAWING has no mobile', createdByName: 'system' } });
+    n++;
+  }
+  return n;
+}
+
+/** A WhatsApp reply closes the item (Puja 20-12-2026): quoted message id, else "#id" in the text from the same number. */
+export async function recordWaReply(from: string, text: string, quotedId: string | null) {
+  const { replyTargets, digits } = await import('@/lib/wa/outboxRules');
+  const ids = new Set<number>();
+  if (quotedId) (await prisma.waOutbox.findMany({ where: { providerId: quotedId }, select: { id: true } })).forEach((r) => ids.add(r.id));
+  const named = replyTargets(text);
+  if (named.length) {
+    const rows = await prisma.waOutbox.findMany({ where: { id: { in: named } }, select: { id: true, toNumber: true, toName: true, body: true } });
+    const f = digits(from);
+    // Any of the tagged people may answer (doer or via) – a number on the route or the row's own number.
+    rows.filter((r) => digits(r.toNumber) === f || /via/.test(r.toName ?? '')).forEach((r) => ids.add(r.id));
+  }
+  if (!ids.size) return { closed: 0 };
+  const res = await prisma.waOutbox.updateMany({ where: { id: { in: [...ids] }, status: { notIn: ['DONE', 'CANCELLED'] } }, data: { status: 'REPLIED', error: `Reply from ${from}: ${text}`.slice(0, 500) } });
+  return { closed: res.count };
 }
 
 export async function listOutbox(kind?: string, statuses?: string[]) {

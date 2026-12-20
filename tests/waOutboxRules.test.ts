@@ -36,8 +36,17 @@ import { groupFor, itemText } from '@/lib/wa/outboxRules';
 
 test('one numbered message per item, tagged, with the person\'s pending items', () => {
   const t = itemText({ id: 12, body: 'Validate part drawings of WO-160', toNumber: '9163231208', toName: 'Tanmoy' }, [{ id: 9, body: 'Stock check WO-157\nmore' }, { id: 12, body: 'x' }], true);
-  assert.equal(t, '#12 · @919163231208 (Tanmoy)\nValidate part drawings of WO-160\n\nPending with you (1):\n#9 Stock check WO-157');
+  assert.equal(t, '#12 · @919163231208 (Tanmoy)\nValidate part drawings of WO-160\n\nPending with you (1):\n#9 Stock check WO-157\n\nReply to this message or with #12 when done.');
   assert.equal(groupFor('MACHINE_ISSUE', { factory: 'CEEBUILD FACTORY', office: 'CEEBUILD ORDERS' }, []), 'CEEBUILD FACTORY');
   assert.equal(groupFor('APPROVAL_LINK', { factory: 'CEEBUILD FACTORY', office: 'CEEBUILD ORDERS' }, []), 'CEEBUILD ORDERS');
   assert.equal(groupFor('VENDOR_NOTICE', { factory: 'F', office: 'O' }, ['VENDOR_NOTICE']), null);
+});
+
+import { parseRoute, replyTargets } from '@/lib/wa/outboxRules';
+test('doer via coordinator tagged together; reminder; reply closes by #no', () => {
+  const route = parseRoute('Abhijit:98300 11111 | Pandeyji:97480 22222');
+  const t = itemText({ id: 7, body: 'Stock check WO-157', toNumber: null, toName: null }, [], true, { route, reminder: true });
+  assert.match(t, /^Reminder – still open: #7 · @919830011111 \(Abhijit\) via @919748022222 \(Pandeyji\)/);
+  assert.deepEqual(parseRoute('Souren: | Tanmoy:9163231208').map((p) => p.mobile), ['', '9163231208']);
+  assert.deepEqual(replyTargets('done #7 and #12'), [7, 12]);
 });

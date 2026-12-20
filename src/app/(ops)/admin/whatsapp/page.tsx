@@ -12,7 +12,7 @@ const TABS: { key: string; label: string; statuses: string[] }[] = [
   { key: 'pending', label: 'Pending', statuses: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS', 'HELD_AUTO_SEND_OFF', 'NO_NUMBER'] },
   { key: 'sent', label: 'Sent – not done', statuses: ['SENT'] },
   { key: 'problem', label: 'Failed / blocked', statuses: ['FAILED', 'BLOCKED'] },
-  { key: 'done', label: 'Done / cancelled', statuses: ['DONE', 'CANCELLED'] },
+  { key: 'done', label: 'Closed (done / replied)', statuses: ['DONE', 'REPLIED', 'CANCELLED'] },
 ];
 const LABEL: Record<string, string> = {
   QUEUED: 'Queued',
@@ -24,6 +24,7 @@ const LABEL: Record<string, string> = {
   FAILED: 'Failed',
   BLOCKED: 'Blocked',
   DONE: 'Done',
+  REPLIED: 'Replied – closed',
   CANCELLED: 'Cancelled',
 };
 const ist = (d: Date | null) => (d ? new Date(d.getTime() + 5.5 * 3600_000).toISOString().slice(0, 16).replace('T', ' ') : '–');
@@ -45,8 +46,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
       <p className="small">
         All WhatsApp triggers of the app (approvals, factory checks, stock checks, vendor notices, calibration, machine issues, scheduled reports, n8n alerts) come here.
         Each item goes as its own numbered message (#id) in the person&apos;s WhatsApp group with the person tagged (factory work → WA_GROUP_FACTORY, the rest →
-        WA_GROUP_OFFICE), with that person&apos;s pending items listed under it; Puja and vendors get it on their own number. Staff only Mon–Sat 9 am – 7 pm
-        (not holidays); Puja and urgent alerts any time. Never to the sending number. Done closes an item so it leaves the pending list. {evolutionConfigured() ? '' : <b style={{ color: 'var(--bad)' }}>WhatsApp key (EVOLUTION_API_KEY) is not on the server – messages go out when n8n flushes the outbox with its key.</b>}
+        WA_GROUP_OFFICE), with that person&apos;s pending items listed under it; Puja and vendors get it on their own number. Sent any time; an item stays open until it is
+        closed (approval decided, task closed, Done here) or a reply comes (reply to the message or with its #no.), and is reminded every WA_REMIND_HOURS
+        hours. Never to the sending number. Routes (doer via coordinator, tagged together): WA_ROUTE_STOCK_CHECK, WA_ROUTE_PART_DRAWING. {evolutionConfigured() ? '' : <b style={{ color: 'var(--bad)' }}>WhatsApp key (EVOLUTION_API_KEY) is not on the server – messages go out when n8n flushes the outbox with its key.</b>}
       </p>
       <div className="flex flex-wrap items-center gap-2" style={{ margin: '8px 0' }}>
         {TABS.map((t) => (
