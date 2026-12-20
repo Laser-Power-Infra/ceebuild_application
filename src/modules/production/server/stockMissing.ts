@@ -14,7 +14,7 @@ import { barsForOrder, nestPieces, offerLengths, planTabOf, proposedVendor, sect
 const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 const up = (s: string) => s.toUpperCase();
 
-export interface SmLot { sectionKey: string; section: string; orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; openPieces: number; openKg: number | null; reason: 'HAS_BARS' | 'NO_STOCK' | 'ALL_ON_PLANS'; bars: { lengthMm: number; available: number; source: string }[]; pieces: { lengthMm: number; open: number }[] }
+export interface SmLot { sectionKey: string; section: string; orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; openPieces: number; openKg: number | null; reason: 'HAS_BARS' | 'NO_STOCK' | 'ALL_ON_PLANS'; bars: { lengthMm: number; available: number; source: string; reservedBy?: { orderId: number; nos: number }[] }[]; pieces: { lengthMm: number; open: number }[] }
 
 async function overrides(): Promise<Map<string, string>> {
   try {
@@ -102,7 +102,7 @@ export async function stockMissingRows(lots: SmLot[]): Promise<{ rows: SmRow[]; 
     const k = up(r.sectionKey);
     if (!left.has(k)) left.set(k, r.bars.map((b) => ({ ...b })));
     const pool = left.get(k)!;
-    const offered = barsForOrder(pool, r.indentedLengths);
+    const offered = barsForOrder(pool, r.indentedLengths, r.orderId);
     const n = offered.length ? nestPieces(r.pieces ?? [], offered, ps.kerfMm, ps.minOffcutMm) : null;
     const elsewhere = r.status === 'NOT_INDENTED' ? ('MISSING' as const) : ('AWAITING' as const);
     if (!n || n.pcs <= 0) {

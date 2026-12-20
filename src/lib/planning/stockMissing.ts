@@ -8,9 +8,24 @@ export type PlanTab = 'PLAN' | 'AWAITING' | 'MISSING';
 /** Plan now when a bar is available; else Missing when not indented; else Ordered – awaiting. */
 export const planTabOf = (x: { barsAvailable: number; status: SmStatus }): PlanTab => (x.barsAvailable > 0 ? 'PLAN' : x.status === 'NOT_INDENTED' ? 'MISSING' : 'AWAITING');
 
-/** Bars offered for an order line: those whose length was indented for the order; all available bars when the order has no indent for the section. */
-export function barsForOrder(bars: { lengthMm: number; available: number; source: string }[], indentedLengths: number[]): { lengthMm: number; available: number; source: string }[] {
-  const av = bars.filter((b) => b.available > 0);
+type OfferBar = { lengthMm: number; available: number; source: string; reservedBy?: { orderId: number; nos: number }[] };
+
+/** Order id of a store reservation "IND-<order>-…", else null. */
+export function reservedOrderOf(reservedIndentNo: string | null | undefined): number | null {
+  const m = /^IND-(\d+)-/i.exec(String(reservedIndentNo ?? '').trim());
+  return m ? Number(m[1]) : null;
+}
+
+/** Bars offered for an order line: those whose length was indented for the order; all available bars when the order has
+ *  no indent for the section. Puja 20-12-2026 (rule 291): bars reserved for ANOTHER order are never offered – with an
+ *  orderId, a length's available count is reduced by the bars reserved for other orders (own reserved bars stay). */
+export function barsForOrder<T extends OfferBar>(bars: T[], indentedLengths: number[], orderId?: number | null): T[] {
+  const own = (b: T): T => {
+    if (orderId == null || !b.reservedBy?.length) return b;
+    const others = b.reservedBy.filter((r) => r.orderId !== orderId).reduce((t, r) => t + r.nos, 0);
+    return { ...b, available: Math.max(0, b.available - others) };
+  };
+  const av = bars.map(own).filter((b) => b.available > 0);
   return indentedLengths.length ? av.filter((b) => indentedLengths.includes(b.lengthMm)) : av;
 }
 
@@ -91,7 +106,7 @@ export interface SmRow {
   /** Daily Plan tab: bars to plan from now / indented or ordered, awaiting / no bar and no indent. */
   tab: PlanTab;
   /** Bars of the section available now (store / accepted lots less open plans). */
-  bars: { lengthMm: number; available: number; source: string }[];
+  bars: { lengthMm: number; available: number; source: string; reservedBy?: { orderId: number; nos: number }[] }[];
   /** Bar lengths indented for this order + section. */
   indentedLengths: number[];
   /** Open piece lengths of this order + section. */

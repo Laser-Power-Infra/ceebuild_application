@@ -244,7 +244,7 @@ export function DailyPlanPage({
   // "+ Add to today's plan" from a Plan now row: section, bar length (order's indented lengths) and bars pre-filled.
   const addFromRow = (r: SmRow) => {
     const sec = opts?.sections.find((x) => x.sectionKey === r.sectionKey);
-    const pf = planPrefill(r, barsForOrder(r.bars, r.indentedLengths), sec?.kgPerM ?? null);
+    const pf = planPrefill(r, barsForOrder(r.bars, r.indentedLengths, r.orderId), sec?.kgPerM ?? null);
     const line: Line = { item: worksOrderNo(r.orderId), sectionKey: r.sectionKey, barLengthMm: pf ? String(pf.barLengthMm) : '', qtyBars: pf ? String(pf.bars) : '', remarks: '', orderId: r.orderId };
     setLines((ls) => [...ls.filter((l) => l.sectionKey), line]);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -310,7 +310,7 @@ export function DailyPlanPage({
                       </select>
                       {(() => {
                         const row = l.orderId ? allLots.find((r) => r.orderId === l.orderId && r.sectionKey === l.sectionKey) : null;
-                        const offered = row ? barsForOrder(row.bars, row.indentedLengths) : (s?.bars ?? []).filter((x) => x.available > 0);
+                        const offered = row ? barsForOrder(row.bars, row.indentedLengths, row.orderId) : (s?.bars ?? []).filter((x) => x.available > 0);
                         if (s && !offered.length)
                           return (
                             <span className="flex h-10 items-center text-xs font-semibold text-rose-700">

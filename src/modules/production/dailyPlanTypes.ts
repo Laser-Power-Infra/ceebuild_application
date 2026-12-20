@@ -13,6 +13,8 @@ export interface BarStock {
   available: number;
   /** reserved new bar / old stock / offcut */
   source: string;
+  /** Store bars of this length reserved against an order's indent (IND-<order>-…) – only that order may plan them (Puja 20-12-2026). */
+  reservedBy?: { orderId: number; nos: number }[];
 }
 
 export interface PlanSection {
