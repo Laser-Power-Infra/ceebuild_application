@@ -316,7 +316,7 @@ export async function runOnceFixes() {
     return [`orders: ${orders.length}`, `validated on Puja's behalf: ${v}`, `held (rule check failed): ${h}`, ...out];
   }, { by: BY_PUJA, refId: null });
   // Puja 19-12-2026 ("jo aa chuka hai uske hisaab se code m data update kro provider k naam se"): Satya's WhatsApp data of 18-12.
-  const { SATYA_1812, ssis121Lengths, lanarsyCutCount, lanarsyDoubleBooking, lanarsy1737On1812 } = await import('./satyaData1812');
+  const { SATYA_1812, ssis121Lengths, lanarsyCutCount, lanarsyDoubleBooking, lanarsy1737On1812, oldCardReport } = await import('./satyaData1812');
   await once('once_20261219_ssis121_lengths', 'Shiw Shakti GRN RCV-261210-SSIS121: bar lengths as measured by Satya (18-12-2026)', () => ssis121Lengths(), { by: SATYA_1812, refId: 5 });
   // Puja 19-12-2026 "tum code m fix kro": the double booking goes first, then the count compares with the corrected book.
   await once('once_20261219_lanarsy_double', 'Lanarsy L50x50x6: old-stock cutting of 01-12 entered twice (1940 x 36, 1737 x 69) – second booking removed as per Satya\'s count', () => lanarsyDoubleBooking(), { by: SATYA_1812, refId: 2 });
@@ -325,6 +325,12 @@ export async function runOnceFixes() {
     const out = await lanarsy1737On1812();
     await prisma.adminTask.create({ data: { title: 'Lanarsy 1737 mm – 18-12-2026 cutting rows (check)', details: out.join(' | ').slice(0, 4000), status: 'OPEN', source: 'ONCE_FIX', refTable: 'orders', refId: 2, createdByName: 'system (Claude for Puja)', assignedToName: 'Puja Agarwal' } }).catch(() => null);
     return out;
+  }, { by: SATYA_1812, refId: 2 });
+  // Read-only (Puja 20-12-2026 "phle dekhna hoga"): card PC-261202-001 and Lanarsy orders, one audit row per line.
+  await once('once_20261220_old_card_report', 'Card PC-261202-001 + Lanarsy orders – report (read only)', async () => {
+    const out = await oldCardReport();
+    for (const [i, l] of out.entries()) await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: i + 1, fieldName: `old_card_report ${String(i + 1).padStart(3, '0')}`, oldValue: null, newValue: l.slice(0, 4000), ...auditUser(SATYA_1812) } }).catch(() => null);
+    return [`${out.length} lines – see audit rows "old_card_report"`];
   }, { by: SATYA_1812, refId: 2 });
   await once('once_20261219_lanarsy_cut_count', 'Lanarsy L50x50x6 cut pieces: Satya\'s count of 18-12-2026 (2296 x 36, 1940 x 36, 1737 x 69)', async () => {
     const out = await lanarsyCutCount();

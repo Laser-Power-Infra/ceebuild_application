@@ -181,3 +181,19 @@ export async function lanarsy1737On1812(): Promise<string[]> {
   }
   return out;
 }
+
+/** Read-only (Puja 20-12-2026 "phle dekhna hoga"): card PC-261202-001 – plan, lines, entries; Lanarsy orders and status. One audit row per line. */
+export async function oldCardReport(): Promise<string[]> {
+  const out: string[] = [];
+  const card = await prisma.planCard.findUnique({ where: { cardNo: 'PC-261202-001' }, include: { lines: true, plan: { select: { id: true, planNo: true, status: true, createdAt: true } } } }).catch((e) => { out.push(`card read failed: ${String(e).slice(0, 200)}`); return null; });
+  if (card) {
+    out.push(`CARD ${card.cardNo} date ${card.cardDate.toISOString().slice(0, 10)} status ${card.status} section ${card.sectionKey} bar ${card.barLengthMm} mm × ${card.barsUsed} bars, ${card.pieces} pcs, created ${card.createdAt.toISOString()}, validated ${card.validatedBy ?? '–'} · plan ${JSON.stringify(card.plan)}`);
+    out.push(`PATTERN ${JSON.stringify(card.cuttingPattern).slice(0, 900)}`);
+    for (const l of card.lines) out.push(`LINE ${l.id} order ${l.orderId} ${l.poNumber} mark ${l.markNo} cut ${l.cutLengthMm} planned ${l.plannedPcs} closed ${l.closedAt ? l.closedAt.toISOString().slice(0, 10) : '–'}`);
+    const es = await prisma.cardEntry.findMany({ where: { cardId: card.id }, orderBy: { id: 'asc' } });
+    for (const e of es) out.push(`ENTRY ${e.id} line ${e.cardLineId} ${e.operation} ${e.qtyMade} pcs date ${e.entryDate?.toISOString().slice(0, 10) ?? '–'} by ${e.enteredBy} at ${e.enteredAt.toISOString()} src ${e.materialSource ?? '–'} pe ${e.productionEntriesId ?? '–'} ${e.remark ?? ''}`.slice(0, 400));
+  }
+  const orders = await prisma.$queryRawUnsafe<{ id: number; po: string; status: string | null; cancel: string | null; created: string }[]>(`SELECT id, po_number AS po, coalesce(job_status, '') || ' / ' || coalesce(drawing_status, '') AS status, cancel_status AS cancel, created_at::date::text AS created FROM orders WHERE upper(coalesce(client, '') || ' ' || coalesce(po_number, '') || ' ' || coalesce(end_client, '')) LIKE '%LANARSY%' OR id = 2 ORDER BY id`).catch((e) => [{ id: 0, po: String(e).slice(0, 200), status: null, cancel: null, created: '' }]);
+  for (const o of orders) out.push(`ORDER ${o.id} ${o.po} status ${o.status ?? '–'} cancel ${o.cancel ?? '–'} created ${o.created}`);
+  return out;
+}
