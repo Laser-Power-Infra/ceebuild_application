@@ -2,12 +2,16 @@ import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
 import { prisma } from '@/lib/prisma';
 import { uploadDrawingFile } from '@/modules/drawingmap/server/files';
+import { runPartDoubleCheck } from '@/modules/drawingValidation/server/doubleCheck';
+import type { PartFeatures } from '@/lib/drawingValidation/doubleCheck';
 
 /**
  * Bulk part-drawing upload (Puja 20-12-2026 "complete set ka issue resolve kro"): Admin only. FormData: orderId,
  * validateAs ("puja" = validate each mark in Puja's name, no Satya), remark, and per file `file` + `meta` (JSON:
  * { drawingNo, basisDrawingNo, revision, marks }). Each file goes through the normal production-drawing upload (S3,
  * supersede older revision, edit_logs); the validation row of each mark is then set VALIDATED with the remark.
+ * validateAs "double" (Puja 21-12-2026): no hand validation – each file whose meta carries `features` is double
+ * checked (Gemini + Claude read the approved sheet, rules compare); PASS = validated "Auto – double check", else pending.
  */
 export const maxDuration = 300;
 
@@ -19,9 +23,10 @@ export async function POST(req: Request) {
   const orderId = Number(form.get('orderId'));
   if (!Number.isInteger(orderId) || orderId <= 0) return NextResponse.json({ error: 'orderId missing' }, { status: 400 });
   const files = form.getAll('file').filter((f): f is File => f instanceof File);
-  const metas = form.getAll('meta').map((m) => JSON.parse(String(m)) as { drawingNo: string; basisDrawingNo?: string; revision?: string; marks: string });
+  const metas = form.getAll('meta').map((m) => JSON.parse(String(m)) as { drawingNo: string; basisDrawingNo?: string; revision?: string; marks: string; features?: PartFeatures });
   if (!files.length || files.length !== metas.length) return NextResponse.json({ error: 'file / meta count differ' }, { status: 400 });
   const validate = String(form.get('validateAs') ?? '') === 'puja';
+  const double = String(form.get('validateAs') ?? '') === 'double';
   const remark = String(form.get('remark') ?? '').slice(0, 300) || 'Validated by Puja – part drawing from the SBPDCL approved drawing';
   const who = 'Puja Agarwal (Admin) – part drawing from the SBPDCL approved drawing, no Satya validation';
   const out: string[] = [];
@@ -45,7 +50,12 @@ export async function POST(req: Request) {
           await prisma.editLog.create({ data: { tableName: 'drawing_validations', recordId: v.id, fieldName: 'status', oldValue: has?.status ?? 'NONE', newValue: `VALIDATED – ${who}`, userId: auth.id, userName: auth.name } });
         }
       }
-      out.push(`${m.marks}: ${row ? `${row.drawingNo} r${row.revision}` : 'stored'}${validate ? ' · validated' : ''}`);
+      let dc = '';
+      if (double && row && m.features && m.basisDrawingNo) {
+        const r = await runPartDoubleCheck({ orderId, drawingFileId: row.id, basisDrawingNo: m.basisDrawingNo, marks: m.marks.split(/[,;]/).map((x) => x.trim()).filter(Boolean), features: m.features, userName: auth.name, userId: auth.id });
+        dc = ` · ${r.result}: ${r.summary}${r.diffs.length ? ' – ' + r.diffs.map((d) => `${d.what} ours ${d.ours} / ${d.reader} ${d.found}`).join('; ') : ''}`;
+      }
+      out.push(`${m.marks}: ${row ? `${row.drawingNo} r${row.revision}` : 'stored'}${validate ? ' · validated' : ''}${dc}`);
     } catch (e) {
       out.push(`${m.marks}: ERROR ${e instanceof Error ? e.message : String(e)}`);
     }

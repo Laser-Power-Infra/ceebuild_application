@@ -9995,3 +9995,27 @@ model DispatchIntimation {
   @@index([diId])
   @@map("dispatch_intimations")
 }
+
+/// Part drawing double check (Puja 21-12-2026): Gemini + Claude each read the approved sheet; rules compare with our drawing.
+model PartDrawingCheck {
+  id             Int      @id @default(autoincrement())
+  orderId        Int      @map("order_id")
+  drawingFileId  Int      @map("drawing_file_id")
+  approvedFileId Int?     @map("approved_file_id")
+  markNo         String   @map("mark_no")
+  features       Json
+  readingA       Json?    @map("reading_a")
+  modelA         String?  @map("model_a")
+  readingB       Json?    @map("reading_b")
+  modelB         String?  @map("model_b")
+  // PASS | FAIL | NO_READ
+  result         String
+  diffs          Json?
+  summary        String?
+  createdByName  String?  @map("created_by_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([orderId, markNo], map: "part_drawing_checks_order_mark")
+  @@index([drawingFileId], map: "part_drawing_checks_file")
+  @@map("part_drawing_checks")
+}
