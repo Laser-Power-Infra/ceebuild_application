@@ -3,7 +3,7 @@
 // (15 marks) or carried holes taken from the old 354DM belting angle (HT-028/907, HT-029/909, HT-029/910 – wrong
 // positions). The values below were read from the SBPDCL APPROVED drawings (EPC-PD-2023-HT-010/011/013/014/015 and
 // HT-025/026/027/028/029, Rev 00, stamped "APPROVED", Chief Engineer P&E) and checked by hand against each sheet:
-//   2344 bracing angle (item 12, ERE R08)  Ø18x25 slot × 3 at 29 / 1172 / 2315, gauge 28, end corner cut BC 14x28 both ends (Detail 'A', read 19-12-2026)
+//   2344 bracing angle (item 12, ERE R08)  Ø18x25 slot × 3 at 29 / 1172 / 2315, gauge 28, end corner cut BC 16x28 both ends (Detail 'A', read 19-12 / corrected 20-12-2026)
 //   2296 bracing angle(-A) (ERE 907)       Ø18 × 3 at 25 / 1148 / 2271, gauge 28, end cuts BC 14x27 + BC 17x33
 //   2234 bracing angle-B (ERE 908)         Ø18 × 3 at 25 / 1114 / 2209, gauge 28, end cuts BC 14x27 + BC 17x33
 //   1940 belting angle-B (ERE 909)         Ø18x36 slot at 55 / 385 / 535 / 1405 / 1555 / 1885, Ø10 at 860 / 1080
@@ -31,7 +31,7 @@ export interface ApprovedPattern {
 }
 
 export const L50_PATTERNS: Record<Kind, ApprovedPattern> = {
-  B2344: { lengthMm: 2344, member: 'BRACING ANGLE, end corner cut as per Detail A', slots: { diaMm: 18, lengthMm: 25, positions: [29, 1172, 2315] }, holes: [], gaugeMm: 28, endCuts: [{ atMm: 0, sizeMm: 14, lengthMm: 28, note: 'end corner cut BC 14x28 on the slotted leg toe (Detail A: toe to gauge line 28, ~14 along the length; same as bracing 2296 / 2234)' }, { atMm: 2344, sizeMm: 14, lengthMm: 28, note: 'end corner cut BC 14x28 on the slotted leg toe (Detail A; slots symmetric 29 / 2315, so both ends)' }], doubt: null },
+  B2344: { lengthMm: 2344, member: 'BRACING ANGLE, end corner cut as per Detail A', slots: { diaMm: 18, lengthMm: 25, positions: [29, 1172, 2315] }, holes: [], gaugeMm: 28, endCuts: [{ atMm: 0, sizeMm: 16, lengthMm: 28, note: 'end corner cut BC 16x28 on the slotted leg toe (Detail A at 600 dpi: 16 along the length, 28 toe to gauge line, 30 deg; slot 29 from the end = 13 + 16)' }, { atMm: 2344, sizeMm: 16, lengthMm: 28, note: 'end corner cut BC 16x28 on the slotted leg toe (Detail A; both ends dimensioned 13 / 29 on the elevation)' }], doubt: null },
   B2296: { lengthMm: 2296, member: 'BRACING ANGLE-A', slots: null, holes: [{ diaMm: 18, positions: [25, 1148, 2271] }], gaugeMm: 28, endCuts: [{ atMm: 0, sizeMm: 14, lengthMm: 27, note: 'end cut BC 14x27' }, { atMm: 2296, sizeMm: 17, lengthMm: 33, note: 'end cut BC 17x33' }], doubt: null },
   B2234: { lengthMm: 2234, member: 'BRACING ANGLE-B', slots: null, holes: [{ diaMm: 18, positions: [25, 1114, 2209] }], gaugeMm: 28, endCuts: [{ atMm: 0, sizeMm: 14, lengthMm: 27, note: 'end cut BC 14x27' }, { atMm: 2234, sizeMm: 17, lengthMm: 33, note: 'end cut BC 17x33' }], doubt: 'approved chain 25+1089+1092+25 = 2231 – centre hole to confirm on the first-off piece' },
   L1940: { lengthMm: 1940, member: 'BELTING ANGLE-B', slots: { diaMm: 18, lengthMm: 36, positions: [55, 385, 535, 1405, 1555, 1885] }, holes: [{ diaMm: 10, positions: [860, 1080] }], gaugeMm: 28, endCuts: [], doubt: 'approved label "Ø18x36 SLOT, 4 NOS" but 6 slots drawn – to confirm' },

@@ -203,6 +203,23 @@ export async function runOnceFixes() {
     }
     return out;
   }, { by: BY_PUJA, refId: 2 });
+  // 20-12-2026: Detail A re-read at 600 dpi – the cut is 16 (not 14) along the length x 28; sheets re-made again.
+  await once('once_20261220_lanarsy_2344_endcut_16x28', 'Lanarsy PO …/112: 2344 bracing angle part drawings – Detail A end corner cut corrected to BC 16x28 both ends, validated by Puja', async () => {
+    const { runLanarsyL50Holes1812 } = await import('./jobLanarsyL50Holes1812');
+    const { LANARSY_L50_FROM } = await import('@/lib/drawingmap/lanarsyL50Holes');
+    const rep = await runLanarsyL50Holes1812({ apply: true, user: { id: 0, name: BY_PUJA.name }, files: {}, input: { kinds: 'B2344' } });
+    const out = [...(rep.Summary ?? []).map((r) => `${r.Item}: ${r.Value}`), ...(rep.Marks ?? []).map((r) => `${r.Mark}: ${r.Result}${r.Reason ? ` (${r.Reason})` : ''}`), ...(rep.Errors ?? []).map((r) => `error ${r.PO}: ${r.Error}`)];
+    const who = 'Puja Agarwal (Admin) – end cut as per SBPDCL approved drawing Detail A, no Satya validation (20-12-2026)';
+    const files = await prisma.$queryRaw<{ id: number }[]>`SELECT id FROM drawing_files WHERE status = 'CURRENT' AND meta->'holesFrom'->>'from' = ${LANARSY_L50_FROM}`;
+    const rows = files.length ? await prisma.drawingValidation.findMany({ where: { unitKind: 'PART', deletedAt: null, status: 'PENDING', drawingRef: { in: files.map((f) => `DF:${f.id}`) } }, select: { id: true, markNo: true, drawingNo: true, revision: true } }) : [];
+    const now = new Date();
+    for (const r of rows) {
+      await prisma.drawingValidation.update({ where: { id: r.id }, data: { status: 'VALIDATED', validatedById: null, validatedByName: who, validatedAt: now, remarks: 'Validated by Puja – 2344 bracing: holes / slots + Detail A end corner cut BC 16x28 both ends (re-read at 600 dpi, Puja 20-12-2026)', updatedAt: now } });
+      await prisma.editLog.create({ data: { tableName: 'drawing_validations', recordId: r.id, fieldName: 'status', oldValue: 'PENDING', newValue: `VALIDATED – ${who}`, userId: null, userName: BY_PUJA.name } });
+      out.push(`${r.markNo} ${r.drawingNo} r${r.revision}: validated`);
+    }
+    return out;
+  }, { by: BY_PUJA, refId: 2 });
   // Puja 18-12-2026 ("Satya ko hata do, sab ko mere behalf par validate kar do, ek bar check karke"): every live order's
   // pending part drawings checked once by the rules (autoValidateForPuja) – pass = validated in Puja's name; Satya's open
   // "Validate part drawings" tasks move to Puja with what is still held and why.

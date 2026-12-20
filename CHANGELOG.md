@@ -4290,3 +4290,4 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 
 ## 20-12-2026 – Drawing set view link without login (Puja)
 - `/api/orders/<id>/drawing-set?link=1` (signed in) gives a no-login link `/drawing-set/<token>` to that order's drawing set PDF, valid 7 days (HMAC with AUTH_SECRET, no table); `/drawing-set/` added to publicPaths.
+- 20-12-2026: Lanarsy 2344 bracing end cut corrected to BC 16x28 (Detail A re-read at 600 dpi: 13 + 16 = slot 29 from the end); once fix `once_20261220_lanarsy_2344_endcut_16x28` re-makes and validates the 5 sheets. Notch check of all Lanarsy approved sheets: cuts drawn only on bracing angles (2344, 2296, 2234); channels / flats have none.
