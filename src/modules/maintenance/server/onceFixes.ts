@@ -410,6 +410,7 @@ export async function runOnceFixes() {
   await once('once_20261220_lanarsy_072_mail2', 'Search info@ mailbox for Lanarsy PO 72 (2025-26/072) and keep the PO copies in S3', async () => (await import('./lanarsy072')).lanarsy072(), { refId: null });
   await once('once_20261220_cpl81_report', 'Report: every legacy place of planning CPL0000081 (117 / 118 / 123)', async () => (await import('./cpl81Report')).cpl81Report(), { refId: null });
   await once('once_20261220_cpl81_link_rows', 'Report: planning register (link sheet) rows of CPL0000081', async () => (await import('./cpl81Report')).cpl81LinkRows(), { refId: null });
+  await once('once_20261220_kgn_purchase', 'Report: KGN Trading – Tally sales vs outside purchases (stay set / earthing) vs app order', async () => (await import('./kgnPurchase')).kgnPurchase(), { refId: null });
   // Puja 20-12-2026 ("app me update kr dia kro", no maintenance job): KESCo sample pieces cut on the old BOM → Type B marks;
   // LCC 4P-45 booking with no cutting entry taken off (only when exactly that is found).
   await once('once_20261220_kesco_sample_lcc_4p45', 'KESCo N926Y-00023: sample 1-FCH-2 (2000) / 1-FCH-3 (900) on card PC-261205-002 → 3-FCH-2 / 3-FCH-3 (Type B, no trim); LCC 42008150 4P-45 made = 6', async () => {
