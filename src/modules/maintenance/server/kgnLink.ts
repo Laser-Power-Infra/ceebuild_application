@@ -1,0 +1,65 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { poNoKeySql } from '@/lib/orders/poNumber';
+
+// Puja 20-12-2026: "ise KGN ke order se jodo, ab jo balance bachega wo ghar pe bana hoga, isme specially V-cross arm humne
+// bahar se liye the". KGN order 123/PR/NBPDCL/2025:
+//  1. the outside purchases (S.K. Industries pre-fabricated steel / earthing / danger boards / stay sets, Professional India
+//     clamps, UIC coil earthing, M.N. Hardware pipe earthing; May–June 2026) are linked to the order (tl_order_links);
+//  2. the legacy KGN order "117, 118/123/PR/NBPDCL/2025" (planning CPL0000081) is linked to the order, and the one planning
+//     line moved to Sasaram earlier today (with its movement lines) comes back;
+//  3. balance = KGN sales − bought out = made at Ceebuild (reported).
+
+const sql = Prisma.sql;
+const BY = 'Puja Agarwal 20-12-2026 – KGN bought out (entered by system)';
+
+export async function kgnLink(): Promise<string[]> {
+  const out: string[] = [];
+  const o = (await prisma.$queryRaw<{ id: number; po: string }[]>(sql`SELECT id, po_number AS po FROM orders WHERE ${Prisma.raw(poNoKeySql('po_number'))} = '123PRNBPDCL2025' ORDER BY id LIMIT 1`))[0];
+  if (!o) return ['order 123/PR/NBPDCL/2025 not found'];
+  // 1. purchases
+  const p = await prisma.$queryRaw<{ id: bigint; dt: Date; party: string; item: string; qty: number | null; uom: string | null; amt: number | null }[]>(sql`
+    SELECT id, voucher_date AS dt, party_name AS party, item_name AS item, qty::float AS qty, uom, amount::float AS amt FROM tl_purchase
+    WHERE voucher_date BETWEEN '2026-05-20' AND '2026-06-30' AND (
+      (party_name ~* 'S\\.?\\s*K\\.?\\s*INDUSTR' AND item_name ~* 'FABRICAT|EARTH|DANGER|STAY')
+      OR (party_name ~* 'PROFESSIONAL INDIA' AND item_name ~* 'CLAMP')
+      OR (party_name ~* 'UIC UDYOG' AND item_name ~* 'COIL EARTH')
+      OR (party_name ~* 'M\\.?\\s*N\\.?\\s*HARDWARE' AND item_name ~* 'PIPE EARTH'))`);
+  let n = 0;
+  for (const r of p) {
+    const other = await prisma.$queryRaw<{ order_id: number }[]>(sql`SELECT order_id FROM tl_order_links WHERE tl_table = 'tl_purchase' AND tl_row_id = ${r.id} AND order_id <> ${o.id}`);
+    if (other.length) { out.push(`${r.party} ${r.item}: already on order #${other.map((x) => x.order_id).join(',')} – not changed`); continue; }
+    n += await prisma.$executeRaw(sql`INSERT INTO tl_order_links (tl_table, tl_row_id, order_id, share, linked_by_name) VALUES ('tl_purchase', ${r.id}, ${o.id}, 1, ${BY}) ON CONFLICT (tl_table, tl_row_id, order_id) DO NOTHING`);
+  }
+  if (n) await prisma.editLog.create({ data: { tableName: 'tl_order_links', recordId: o.id, fieldName: 'bought-out purchases → order', oldValue: null, newValue: `${n} Tally purchase line(s) → ${o.po}: ${p.map((r) => `${r.party} ${r.item} ${r.qty ?? ''} ${r.uom ?? ''}`).join('; ')}`.slice(0, 4000), userId: null, userName: BY } });
+  out.push(`bought out linked to ${o.po}: ${n} new (${p.length} lines) – ${p.map((r) => `${r.dt.toISOString().slice(0, 10)} ${r.party.slice(0, 18)} ${r.item.slice(0, 30)} ${r.qty ?? ''} ${r.uom ?? ''} Rs ${Math.round(r.amt ?? 0)}`).join('; ')}`.slice(0, 1200));
+  // 2. legacy order + the line moved to Sasaram
+  const lg = (await prisma.$queryRaw<{ id: number; order_id: number | null }[]>(sql`SELECT id, order_id FROM lg_order WHERE po_no LIKE '%117%118%NBPDCL%' ORDER BY id LIMIT 1`))[0];
+  if (lg) {
+    if (!lg.order_id) {
+      await prisma.$executeRaw(sql`UPDATE lg_order SET order_id = ${o.id}, link_status = 'LINKED_APP_ORDER', updated_at = now() WHERE id = ${lg.id}`);
+      await prisma.editLog.create({ data: { tableName: 'lg_order', recordId: lg.id, fieldName: 'order_id', oldValue: null, newValue: `${o.id} (${o.po}) – all KGN sales are on this PO in Tally (Puja 20-12-2026)`, userId: null, userName: BY } });
+    }
+    const moved = await prisma.$queryRaw<{ row: bigint }[]>(sql`
+      SELECT pl.lg_row_id AS row FROM lg_planning_line pl JOIN lg_planning p ON p.id = pl.planning_id
+      WHERE p.planning_no LIKE '%0000081' AND pl.lg_order_id <> ${lg.id}`);
+    if (moved.length) {
+      const ids = moved.map((m) => m.row);
+      const a = await prisma.$executeRaw(sql`UPDATE lg_planning_line SET lg_order_id = ${lg.id}, updated_at = now() WHERE lg_row_id IN (${Prisma.join(ids)})`);
+      const b = await prisma.$executeRaw(sql`UPDATE lg_movement_link SET lg_order_id = ${lg.id}, updated_at = now() WHERE planning_lg_row_id IN (${Prisma.join(ids)})`);
+      await prisma.editLog.create({ data: { tableName: 'lg_planning_line', recordId: lg.id, fieldName: 'lg_order_id (back to KGN)', oldValue: 'Sasaram (matched by BOM earlier today)', newValue: `${a} planning, ${b} movement line(s) back to the KGN legacy order (Puja 20-12-2026)`, userId: null, userName: BY } });
+      out.push(`back from Sasaram to KGN: planning ${a}, movement ${b}`);
+    }
+    out.push(`legacy KGN order #${lg.id} → ${o.po}`);
+  }
+  // 3. balance = sales − bought out (by item kind)
+  const sales = await prisma.$queryRaw<{ item: string; uom: string | null; qty: number }[]>(sql`
+    SELECT item_name AS item, max(uom) AS uom, sum(qty)::float AS qty FROM tl_sales WHERE ${Prisma.raw(poNoKeySql('order_ref'))} = '123PRNBPDCL2025' GROUP BY 1`);
+  out.push(`KGN sales: ${sales.map((s) => `${s.item} ${s.qty} ${s.uom ?? ''}`).join('; ')}`);
+  const kg = (re: RegExp) => p.filter((r) => re.test(r.item) && /KG|MT|TON|MTR/i.test(r.uom ?? '')).reduce((t, r) => t + ((r.uom ?? '').match(/KG/i) ? (r.qty ?? 0) : (r.qty ?? 0) * 1000), 0);
+  const fabKg = sales.filter((s) => /FABRICAT/i.test(s.item) && /KG/i.test(s.uom ?? '')).reduce((t, s) => t + s.qty, 0);
+  const boughtKg = kg(/FABRICAT|CLAMP/i);
+  out.push(`structure: sold ${Math.round(fabKg)} kg, bought out ${Math.round(boughtKg)} kg (pre-fabricated steel taken as MT, clamps kg) → made at Ceebuild ≈ ${Math.round(fabKg - boughtKg)} kg`);
+  return out;
+}

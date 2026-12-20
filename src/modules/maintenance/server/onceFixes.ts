@@ -415,6 +415,8 @@ export async function runOnceFixes() {
   await once('once_20261220_kgn_fab_purchase', 'Report: fabricated / structural material bought from outside, Jan–Aug 2026 (KGN check)', async () => (await import('./kgnPurchase')).kgnFabPurchase(), { refId: null });
   await once('once_20261220_purchases_around_2605', 'Report: all Tally purchases 15-05..10-06-2026 (KGN check)', async () => (await import('./kgnPurchase')).purchasesAround2605(), { refId: null });
   await once('once_20261220_clamp_recheck', 'Report: Professional India clamp bill vs S.K. Industries (Tally purchase / job work)', async () => (await import('./kgnPurchase')).clampRecheck(), { refId: null });
+  // Puja 20-12-2026: "ise KGN ke order se jodo … balance ghar pe bana hoga, V-cross arm bahar se liye the".
+  await once('once_20261220_kgn_link', 'KGN 123/PR/NBPDCL/2025: bought-out purchases + legacy planning CPL0000081 linked; balance made at Ceebuild reported', async () => (await import('./kgnLink')).kgnLink(), { refId: null });
   // Puja 20-12-2026 ("app me update kr dia kro", no maintenance job): KESCo sample pieces cut on the old BOM → Type B marks;
   // LCC 4P-45 booking with no cutting entry taken off (only when exactly that is found).
   await once('once_20261220_kesco_sample_lcc_4p45', 'KESCo N926Y-00023: sample 1-FCH-2 (2000) / 1-FCH-3 (900) on card PC-261205-002 → 3-FCH-2 / 3-FCH-3 (Type B, no trim); LCC 42008150 4P-45 made = 6', async () => {

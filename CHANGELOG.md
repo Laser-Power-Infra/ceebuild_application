@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 20-12-2026 – KGN 123/PR/NBPDCL/2025: bought out + legacy planning
+- `once_20261220_kgn_link` (Puja): S.K. Industries (pre-fabricated steel incl. V-cross arms, earthing, danger boards, stay sets), Professional India clamps, UIC coil earthing and M.N. Hardware pipe earthing purchases (May–June 2026) linked to the KGN order (tl_order_links); legacy "117, 118/123/PR/NBPDCL/2025" (CPL0000081) linked to the order and its line moved back from Sasaram; balance sold − bought = made at Ceebuild (report).
+
 ## 2026-12-20 – Lanarsy part drawings batch 5/6 + 928 R3
 - 928 fish plate R3: 50x8 x 300 as per the Lanarsy BOM (holes from the approved drawing).
 - New validated part drawings (order 2): R05 / 906 guarding cross arms, EB-008 eye bolt, R19 H-arm back clamp, R16, R17, R06, R03 pole top bracket + 75 piece, R04-50 welded plate, 917, 903 tapping cross arm, R02, 918A (23 sheets, bulk route, validateAs=puja).
