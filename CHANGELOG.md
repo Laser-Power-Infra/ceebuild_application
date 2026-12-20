@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Stock auto-assign result to Puja on WhatsApp (rule 286, in rule 168)
+- The daily stock-auto-assign job queues one WhatsApp to Puja (satya_settings PUJA_NOTICE_MOBILE) through the app outbox (kind STOCK_AUTO_ASSIGN) listing every bar assigned / moved, only when something changed.
+- Test: Admin › Scheduler › stock-auto-assign › Run now → WhatsApp outbox has the STOCK_AUTO_ASSIGN row.
 ## 2026-12-21 – Bulk part-sheet upload can store an approved sheet
 - /api/admin/part-sheets: meta.kind "APPROVED" stores the client's approved drawing (e.g. PIL PSC-001 page 4) so the double check can read it.
 

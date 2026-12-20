@@ -85,5 +85,23 @@ export async function runStockAutoAssignJob(by: string): Promise<string> {
   const moved = await reassignSurplusStock(admin, { dry: false, maxScrapPct });
   const freeDone = free.filter((r) => r.bars > 0 && r.orderId && !/^Not assigned/.test(r.note));
   const movedDone = moved.filter((r) => r.toOrder && !/^Not moved/.test(r.note));
-  return `Free stock assigned: ${freeDone.reduce((t, r) => t + r.bars, 0)} bar(s) on ${freeDone.length} row(s). Uncut bars reassigned: ${movedDone.reduce((t, r) => t + r.bars, 0)} bar(s) on ${movedDone.length} row(s)${movedDone.length ? ` (${movedDone.map((r) => `${r.section} ${r.lengthMm} × ${r.bars} ${r.fromOrder} → ${r.toOrder}`).join('; ')})` : ''}.`;
+  const summary = `Free stock assigned: ${freeDone.reduce((t, r) => t + r.bars, 0)} bar(s) on ${freeDone.length} row(s). Uncut bars reassigned: ${movedDone.reduce((t, r) => t + r.bars, 0)} bar(s) on ${movedDone.length} row(s)${movedDone.length ? ` (${movedDone.map((r) => `${r.section} ${r.lengthMm} × ${r.bars} ${r.fromOrder} → ${r.toOrder}`).join('; ')})` : ''}.`;
+  // Puja 21-12-2026 ("wo bhi app m inbuilt kro"): the result goes to Puja on WhatsApp through the app outbox, only when a
+  // bar was assigned or moved (outbox rules pick the sending number; Puja's number any time).
+  if (freeDone.length || movedDone.length) {
+    try {
+      const { getSatyaSettings } = await import('@/modules/satya/server/settings');
+      const to = (await getSatyaSettings().catch(() => null))?.pujaMobile?.trim() || null;
+      const lines = [
+        ...freeDone.map((r) => `• Free ${r.section} ${r.lengthMm} × ${r.bars} → ${r.orderId ? worksOrderNo(r.orderId) : '–'} (${r.scrapPct ?? '–'} % scrap)`),
+        ...movedDone.map((r) => `• Moved ${r.section} ${r.lengthMm} × ${r.bars}: ${r.fromOrder} → ${r.toOrder} (${r.scrapPct ?? '–'} % scrap)`),
+      ];
+      const body = `Stock auto-assign (rule 286), ${new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)}:\n${lines.slice(0, 30).join('\n')}${lines.length > 30 ? `\n… +${lines.length - 30} more (Factory › Stock)` : ''}`;
+      const { queueWa } = await import('@/modules/stores/server/common');
+      await queueWa(prisma, { kind: 'STOCK_AUTO_ASSIGN', to, toName: 'Puja', body, refTable: 'scheduled_jobs', refId: 0, autoSend: true, byName: by });
+    } catch (e) {
+      console.error('[stock-auto-assign wa]', e instanceof Error ? e.message : e);
+    }
+  }
+  return summary;
 }
