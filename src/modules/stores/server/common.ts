@@ -119,25 +119,83 @@ export async function queueWa(db: Db, m: { kind: string; to: string | null; toNa
 }
 
 /**
- * Send QUEUED outbox messages through the existing WhatsApp helper (Evolution API). Only QUEUED rows –
- * HELD_AUTO_SEND_OFF rows are never sent. In development the flags stay OFF, so nothing goes out.
+ * Send the queued WhatsApp messages of every trigger (Puja 20-12-2026, one outbox for the whole app): by the outbox rules
+ * (src/lib/wa/outboxRules.ts) – staff hours (Mon–Sat 9–7, not holidays; Puja's number and urgent alerts any time),
+ * never to the sending number, ONE combined message per person with the earlier items not yet done. HELD_AUTO_SEND_OFF
+ * rows are never sent. Scrap voice notes keep their own job. All rows of one message get the same provider id.
  */
-export async function flushOutbox(limit = 20, key?: string | null) {
-  const rows = await prisma.waOutbox.findMany({ where: { status: 'QUEUED', kind: { notIn: staffHours(new Date()) ? ['SCRAP_VOICE'] : ['SCRAP_VOICE', 'STOCK_CHECK', 'FACTORY_APPROVAL'] } }, orderBy: { id: 'asc' }, take: limit });
+export async function flushOutbox(limit = 200, key?: string | null) {
+  const { planFlush, digits } = await import('@/lib/wa/outboxRules');
+  const rows = await prisma.waOutbox.findMany({ where: { status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS'] }, kind: { not: 'SCRAP_VOICE' } }, orderBy: { id: 'asc' }, take: limit });
+  if (!rows.length) return [];
+  const [exec, satya] = await Promise.all([
+    import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}) as Record<string, string>),
+    import('@/modules/satya/server/settings').then((m) => m.getSatyaSettings()).catch(() => null),
+  ]);
+  const ex = exec as Record<string, string>;
+  const fromNumbers = [ex.CUTTING_REVIEW_WA_FROM, process.env.WA_FROM_NUMBER].filter((x): x is string => !!x);
+  const bossNumbers = [satya?.pujaMobile ?? undefined, ex.WA_BOSS_NUMBERS].filter((x): x is string => !!x).flatMap((x) => x.split(/[\s,;]+/));
+  const numbers = [...new Set(rows.map((r) => r.toNumber ?? '').filter(Boolean))];
+  const since = new Date(Date.now() - 7 * 86400_000);
+  const sentBefore = await prisma.waOutbox.findMany({ where: { status: 'SENT', toNumber: { in: numbers }, sentAt: { gte: since }, kind: { not: 'SCRAP_VOICE' } }, select: { toNumber: true, body: true, refTable: true, refId: true }, orderBy: { id: 'asc' } });
+  // An approval already decided is not "still pending".
+  const apprIds = sentBefore.filter((r) => r.refTable === 'approval_requests' && r.refId).map((r) => r.refId!) as number[];
+  const decided = new Set(apprIds.length ? (await prisma.approvalRequest.findMany({ where: { id: { in: apprIds }, status: { not: 'PENDING' } }, select: { id: true } }).catch(() => [])).map((x) => x.id) : []);
+  const earlier = new Map<string, string[]>();
+  for (const r of sentBefore) {
+    if (r.refTable === 'approval_requests' && r.refId && decided.has(r.refId)) continue;
+    if (/^Ceebuild app – \d+ new item/.test(r.body)) continue;
+    const k = digits(r.toNumber);
+    const list = earlier.get(k) ?? [];
+    if (!list.includes(r.body)) list.push(r.body);
+    earlier.set(k, list);
+  }
+  const plan = planFlush(
+    rows.map((r) => ({ id: r.id, kind: r.kind, toNumber: r.toNumber, toName: r.toName, body: r.body, urgent: r.status === 'QUEUED_URGENT' })),
+    earlier,
+    { now: new Date(), holidays: ex.CUTTING_REVIEW_HOLIDAYS ?? '', fromNumbers, bossNumbers },
+  );
   const out: { id: number; ok: boolean; error?: string }[] = [];
-  for (const r of rows) {
+  for (const d of plan) {
+    if ('hold' in d) {
+      await prisma.waOutbox.updateMany({ where: { id: { in: d.hold.map((r) => r.id) }, status: { not: 'QUEUED_URGENT' } }, data: { status: 'HELD_HOURS', error: d.why } });
+      continue;
+    }
+    if ('block' in d) {
+      await prisma.waOutbox.updateMany({ where: { id: { in: d.block.map((r) => r.id) } }, data: { status: 'BLOCKED', error: d.why } });
+      d.block.forEach((r) => out.push({ id: r.id, ok: false, error: d.why }));
+      continue;
+    }
+    const ids = d.send.map((r) => r.id);
     try {
-      const [res] = await sendWhatsApp([r.toNumber ?? ''], r.body, key);
-      await prisma.waOutbox.update({ where: { id: r.id }, data: res?.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null } : { status: 'FAILED', error: res?.error ?? 'not sent' } });
-      out.push({ id: r.id, ok: !!res?.ok, error: res?.error });
+      const [res] = await sendWhatsApp([d.to], d.text, key);
+      await prisma.waOutbox.updateMany({ where: { id: { in: ids } }, data: res?.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: ids.length > 1 ? `sent together (${ids.length} items)` : null } : { status: 'FAILED', error: res?.error ?? 'not sent' } });
+      ids.forEach((id) => out.push({ id, ok: !!res?.ok, error: res?.error }));
     } catch (e) {
-      await prisma.waOutbox.update({ where: { id: r.id }, data: { status: 'FAILED', error: (e as Error).message.slice(0, 500) } });
-      out.push({ id: r.id, ok: false, error: (e as Error).message });
+      await prisma.waOutbox.updateMany({ where: { id: { in: ids } }, data: { status: 'FAILED', error: (e as Error).message.slice(0, 500) } });
+      ids.forEach((id) => out.push({ id, ok: false, error: (e as Error).message }));
     }
   }
   return out;
 }
 
-export async function listOutbox(kind?: string) {
-  return prisma.waOutbox.findMany({ where: kind ? { kind } : {}, orderBy: { id: 'desc' }, take: 100 });
+export async function listOutbox(kind?: string, statuses?: string[]) {
+  return prisma.waOutbox.findMany({ where: { ...(kind ? { kind } : {}), ...(statuses?.length ? { status: { in: statuses } } : {}) }, orderBy: { id: 'desc' }, take: 300 });
+}
+
+/** Admin › WhatsApp (Puja 20-12-2026): mark an outbox row done / release a held one / cancel – logged in edit_logs. */
+export async function outboxAction(id: number, action: 'DONE' | 'RELEASE' | 'CANCEL' | 'RETRY', byName: string) {
+  const row = await prisma.waOutbox.findUnique({ where: { id } });
+  if (!row) throw new Error('Message not found.');
+  const next = action === 'DONE' ? 'DONE' : action === 'CANCEL' ? 'CANCELLED' : 'QUEUED';
+  if (action === 'DONE' && row.status !== 'SENT') throw new Error('Only a sent message can be marked done.');
+  if ((action === 'RELEASE' || action === 'RETRY') && !['HELD_AUTO_SEND_OFF', 'HELD_HOURS', 'FAILED', 'BLOCKED'].includes(row.status)) throw new Error('Only held / failed messages can be sent again.');
+  await prisma.waOutbox.update({ where: { id }, data: { status: next, error: action === 'DONE' ? row.error : null } });
+  await prisma.editLog.create({ data: { tableName: 'wa_outbox', recordId: id, fieldName: 'status', oldValue: row.status, newValue: next, userName: byName } });
+  return `Message #${id}: ${row.status} → ${next}.`;
+}
+
+export async function outboxSummary() {
+  const g = await prisma.waOutbox.groupBy({ by: ['status'], _count: { _all: true } });
+  return Object.fromEntries(g.map((x) => [x.status, x._count._all])) as Record<string, number>;
 }

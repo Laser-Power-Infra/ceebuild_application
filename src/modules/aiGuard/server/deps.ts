@@ -67,8 +67,8 @@ export async function sendGuardAlert(eventKey: string, kind: string, message: st
   else if (!to) status = 'NO_NUMBER';
   else {
     try {
-      const { sendWhatsApp } = await import('@/lib/whatsapp');
-      const [r] = await sendWhatsApp([to], message);
+      const { waQueue } = await import('@/lib/wa/outbox');
+      const [r] = await waQueue([to], message, { kind: 'AI_GUARD', urgent: true });
       if (!r?.ok) {
         status = 'FAILED';
         error = r?.error ?? 'not sent';

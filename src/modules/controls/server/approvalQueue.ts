@@ -17,7 +17,7 @@ import {
   type MatrixRow,
   type PoLike,
 } from '@/lib/controls/approvals';
-import { sendWhatsApp } from '@/lib/whatsapp';
+import { waQueue } from '@/lib/wa/outbox';
 import { decideApprovalRequest } from '@/modules/approvalRequests/server';
 import { decideBomCheck } from '@/modules/bomCheck/server/query';
 import { reviewManualPrices } from '@/modules/costing/server/manualReview';
@@ -539,7 +539,7 @@ export async function sendApprovalLink(key: string, actor: AuthUser): Promise<st
   if (!phone) {
     result = `No WhatsApp number for ${approver ?? 'the approver'} – add it in Admin › Approval powers (approver / backup phone) or the employee master. Link to share by hand: ${link}`;
   } else {
-    const res = await sendWhatsApp([phone], text).catch((e: Error) => [{ ok: false, error: e.message }]);
+    const res = await waQueue([phone], text, { kind: 'APPROVAL_LINK', toName: approver ?? null }).catch((e: Error) => [{ ok: false, error: e.message }]);
     sent = res.every((x) => x.ok);
     const err = (res.find((x) => !x.ok) as { error?: string } | undefined)?.error;
     result = sent ? `Sent on WhatsApp to ${approver ?? ''} (${phone}).` : `WhatsApp send FAILED${err ? ` (${err})` : ''}. Link to share by hand: ${link}`;
@@ -577,7 +577,7 @@ export async function runEscalations(opts: { dryRun?: boolean } = {}) {
     if (settings.escalationWhatsappOn) {
       if (!route.phone) whatsapp = 'NO PHONE in the approval matrix';
       else {
-        const res = await sendWhatsApp([route.phone], linkMessage(i, link)).catch((e: Error) => [{ ok: false, error: e.message }]);
+        const res = await waQueue([route.phone], linkMessage(i, link), { kind: 'APPROVAL_ESCALATION' }).catch((e: Error) => [{ ok: false, error: e.message }]);
         whatsapp = res.every((x) => x.ok) ? 'SENT' : 'FAILED';
       }
     }

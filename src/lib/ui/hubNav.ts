@@ -388,6 +388,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Stores settings & WhatsApp outbox', '/factory/stores?tab=settings'),
       L('Freight master review', '/admin/freight-review', ['Freight review']),
       L('Scheduler (server jobs)', '/admin/scheduler', ['Scheduler']),
+      // Puja 20-12-2026: one outbox for every WhatsApp trigger of the app.
+      L('WhatsApp outbox', '/admin/whatsapp', ['WhatsApp', 'WhatsApp triggers', 'Messages sent']),
       L('Integrations', '/admin/integrations'),
       L('Admin settings', '/admin/settings'),
       L('Terms & conditions', '/?tab=terms', ['Terms & Conditions'], { adminOnly: true }),

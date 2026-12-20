@@ -14,7 +14,7 @@ import {
   TIMELINE_KINDS,
   type ChangeSet,
 } from '@/lib/controls/audit';
-import { sendWhatsApp } from '@/lib/whatsapp';
+import { waQueue } from '@/lib/wa/outbox';
 import { loadControlSettings } from './settings';
 
 const sql = Prisma.sql;
@@ -304,7 +304,7 @@ export async function recordSyncAlert(input: { system?: unknown; status?: unknow
   let whatsappStatus = 'OFF (sync_alert_whatsapp_on)';
   const phones = (s.syncAlertPhones ?? '').split(/[,;\s]+/).filter(Boolean);
   if (status === 'FAILED' && s.syncAlertWhatsappOn && phones.length) {
-    const res = await sendWhatsApp(phones, `Ceebuild app: ${system} sync FAILED.\n${message ?? ''}`).catch((e: Error) => [{ ok: false, error: e.message }]);
+    const res = await waQueue(phones, `Ceebuild app: ${system} sync FAILED.\n${message ?? ''}`, { kind: 'SYNC_FAILED', urgent: true }).catch((e: Error) => [{ ok: false, error: e.message }]);
     whatsappStatus = res.every((x) => x.ok) ? 'SENT' : `FAILED: ${res.map((x) => ('error' in x ? x.error : '')).join('; ').slice(0, 300)}`;
   } else if (status === 'FAILED' && s.syncAlertWhatsappOn) whatsappStatus = 'NO PHONES';
   const r = await prisma.syncAlert.create({ data: { system, status, message, detail, whatsappStatus } });

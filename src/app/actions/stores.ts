@@ -950,3 +950,8 @@ export async function addCashVoucherForm(fd: FormData) {
 export async function voidCashVoucherForm(fd: FormData) {
   await run(fd, ADMIN, async (u, i) => (await import('@/modules/factory/server/cashVoucher')).voidCashVoucher(id(i.id), String(i.reason ?? ''), u));
 }
+
+/** Admin › WhatsApp outbox row actions (Puja 20-12-2026). */
+export async function outboxActionForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => (await import('@/modules/stores/server/common')).outboxAction(id(i.id), String(i.action) as 'DONE' | 'RELEASE' | 'CANCEL' | 'RETRY', u.name ?? u.username));
+}

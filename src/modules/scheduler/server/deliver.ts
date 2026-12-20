@@ -1,7 +1,7 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { callN8n } from '@/lib/n8n';
-import { sendWhatsApp } from '@/lib/whatsapp';
+import { waQueue } from '@/lib/wa/outbox';
 import { mailGuard } from '@/modules/bomCheck/server/mail';
 import { MAIL_FROM } from '@/modules/inspection/server/calls';
 import { executeDelivery, isDeliverable, planDelivery, recipientList, type DeliverySenders } from '@/lib/scheduler/delivery';
@@ -38,7 +38,7 @@ export const appSenders: DeliverySenders = {
   },
   async whatsapp(to, text) {
     if (testRun()) return { ok: false, error: 'test run – WhatsApp blocked' };
-    const r = await sendWhatsApp(to, text);
+    const r = await waQueue(to, text, { kind: 'SCHEDULED_JOB' });
     const bad = r.filter((x) => !x.ok);
     return bad.length ? { ok: false, error: bad.map((b) => `${b.to}: ${b.error}`).join('; ') } : { ok: true };
   },

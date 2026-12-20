@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { requestSummary } from '@/lib/approvalRequests';
-import { sendWhatsApp } from '@/lib/whatsapp';
+import { waQueue } from '@/lib/wa/outbox';
 import { istClock } from '@/lib/factory/hourly';
 import { bulkDuplicateNos, bulkRowProblem, calibratedOn, calibrationChanged, calibrationTrigger, nextDueDate, parseSpecFields, validateCertificate } from '@/lib/factory/instruments';
 import { d10, isoDate, logEdit, obj, optInt, str } from '@/modules/registers/server/parse';
@@ -303,7 +303,7 @@ export async function calibrationDueAlerts() {
   let sent = false;
   if (canSend) {
     try {
-      sent = (await sendWhatsApp(s.calibrationRecipients, message)).some((x) => x.ok);
+      sent = (await waQueue(s.calibrationRecipients, message, { kind: 'CALIBRATION_DUE' })).some((x) => x.ok);
     } catch {
       sent = false;
     }

@@ -5,7 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { archiveFile } from '@/lib/s3';
 import { piTransition, reminderDue, reminderText, type PiAction } from '@/lib/controls/pendingInputs';
-import { sendWhatsApp } from '@/lib/whatsapp';
+import { waQueue } from '@/lib/wa/outbox';
 import { loadControlSettings } from './settings';
 import { applyLinkedSetting } from './linkedSetting';
 import { parseSettingKey, settingKeyLabel } from '@/lib/controls/linkedSetting';
@@ -144,7 +144,7 @@ export async function sendPendingInputReminders(by = 'n8n (automatic)') {
     if (s.pendingInputWhatsappOn) {
       if (phone.length < 10) status = 'NO MOBILE for the owner';
       else {
-        const res = await sendWhatsApp([phone], text).catch((e: Error) => [{ ok: false, error: e.message }]);
+        const res = await waQueue([phone], text, { kind: 'PENDING_INPUT' }).catch((e: Error) => [{ ok: false, error: e.message }]);
         status = res.every((x) => x.ok) ? 'SENT' : 'FAILED';
       }
     }

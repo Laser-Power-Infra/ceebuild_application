@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
-import { sendWhatsApp } from '@/lib/whatsapp';
+import { waQueue } from '@/lib/wa/outbox';
 import {
   alertNeeded,
   buildHourlyCheck,
@@ -232,7 +232,7 @@ export async function runHourlyCheck(opts: { now?: Date; slot?: number | null; d
     let sent = false;
     if (canSend) {
       try {
-        const r = await sendWhatsApp(p.to, p.text);
+        const r = await waQueue(p.to, p.text, { kind: 'MACHINE_ISSUE', urgent: true });
         results = r;
         sent = r.some((x) => x.ok);
       } catch (e) {

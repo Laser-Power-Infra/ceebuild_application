@@ -1,6 +1,6 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
-import { sendWhatsApp } from '@/lib/whatsapp';
+import { waQueue } from '@/lib/wa/outbox';
 import { inspectionNotice, isLccOrder, noticeText } from '@/lib/satya/inspection';
 import { markBuckets } from '@/lib/satya/stock';
 import { orderQaFlags } from '@/modules/qa/server/service';
@@ -52,7 +52,7 @@ export async function runInspectionTriggers(by: string | null = null): Promise<{
         status = 'WOULD_SEND';
         reason = `${d.recipient}'s mobile not set (pending input) – logged only`;
       } else {
-        const r = await sendWhatsApp([mobile], text).catch((e: Error) => [{ ok: false, error: e.message }]);
+        const r = await waQueue([mobile], text, { kind: 'FACTORY_TRIGGER', toName: d.recipient }).catch((e: Error) => [{ ok: false, error: e.message }]);
         if (!r.every((x) => x.ok)) {
           status = 'FAILED';
           reason = r.map((x) => ('error' in x ? x.error : '')).join('; ').slice(0, 500);

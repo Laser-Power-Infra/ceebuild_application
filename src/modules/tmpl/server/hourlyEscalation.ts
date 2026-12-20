@@ -1,7 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { sendWhatsApp } from '@/lib/whatsapp';
+import { waQueue } from '@/lib/wa/outbox';
 import { istClock, shiftSlots } from '@/lib/factory/hourly';
 import { escalationText, hourlyEscalations } from '@/lib/tmpl/rules';
 import { getFactorySettings, shiftConfigOf } from '@/modules/factory/server/settings';
@@ -13,7 +13,7 @@ import { getTmplSettings } from './settings';
  * slot and level (hourly_alert_log levels NO_ENTRY_SATYA / NO_ENTRY_PUJA). Minutes and numbers from
  * tmpl_settings; sent only when Factory Settings "hourly auto-send" is ON (else logged "would send").
  */
-export async function runHourlyEscalation(opts: { now?: Date; dryRun?: boolean; send?: typeof sendWhatsApp } = {}) {
+export async function runHourlyEscalation(opts: { now?: Date; dryRun?: boolean; send?: (to: string[], text: string) => Promise<{ ok: boolean; error?: string }[]> } = {}) {
   const [fs, ts] = await Promise.all([getFactorySettings(), getTmplSettings()]);
   const cfg = shiftConfigOf(fs);
   const now = istClock(opts.now ?? new Date());
@@ -26,7 +26,7 @@ export async function runHourlyEscalation(opts: { now?: Date; dryRun?: boolean; 
   const list = hourlyEscalations({ nowMinutes: now.hour * 60 + now.minute, slots: shiftSlots(cfg), machines, entered: entries, satyaMin: ts.hourlySatyaMin, pujaMin: ts.hourlyPujaMin });
   const out: { hourSlot: number; level: string; missing: string[]; sent: boolean; wouldSend: boolean; duplicate: boolean }[] = [];
   if (opts.dryRun) return { checked: true, date: now.date, alerts: list.map((e) => ({ ...e, sent: false, wouldSend: true, duplicate: false })) };
-  const send = opts.send ?? sendWhatsApp;
+  const send = opts.send ?? ((to: string[], text: string) => waQueue(to, text, { kind: 'HOURLY_ESCALATION', urgent: true }));
   for (const e of list) {
     const level = e.level === 'PUJA' ? 'NO_ENTRY_PUJA' : 'NO_ENTRY_SATYA';
     const exists = await prisma.hourlyAlertLog.findUnique({ where: { entryDate_hourSlot_level: { entryDate: day, hourSlot: e.hourSlot, level } } });

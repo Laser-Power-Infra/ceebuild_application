@@ -9,7 +9,8 @@ import { pickRate } from '@/lib/costing/calc';
 import { allRates } from '@/modules/costing/server/master';
 import { putObject, s3Configured } from '@/lib/s3';
 import { sendWaTemplate, waBusinessConfigured } from '@/lib/whatsappBusiness';
-import { evolutionConfigured, sendWhatsApp } from '@/lib/whatsapp';
+import { evolutionConfigured } from '@/lib/whatsapp';
+import { waQueue } from '@/lib/wa/outbox';
 import { reminderDue, runReceiptChecks, worstDecision, type CheckItem, type LotIn, type PoLineIn } from '@/lib/vendor/checks';
 import { leaksIn, renderDebitNoteEmail, renderFlagEmail, renderNoticeEmail, renderWhatsApp, type NoticeFacts } from '@/lib/vendor/messages';
 import { renderDebitNotePdf } from '@/lib/vendor/debitNotePdf';
@@ -226,7 +227,7 @@ async function sendWa(to: string | null, template: string, lang: string, params:
     return { status: r.notConfigured ? 'PENDING_NOT_CONFIGURED' : 'FAILED', error: r.notConfigured ? 'pending – WhatsApp not configured' : r.error };
   }
   if (evolutionConfigured()) {
-    const [r] = await sendWhatsApp([to], preview).catch((e: Error) => [{ to, ok: false, error: e.message, id: undefined }]);
+    const [r] = await waQueue([to], preview, { kind: 'VENDOR_NOTICE' }).catch((e: Error) => [{ to, ok: false, error: e.message, id: undefined }]);
     return r?.ok ? { status: 'SENT', providerId: r.id ?? null } : { status: 'FAILED', error: r?.error ?? 'WhatsApp (Evolution) failed' };
   }
   return { status: 'PENDING_NOT_CONFIGURED', error: 'pending – WhatsApp not configured (WhatsApp Business or EVOLUTION_API_KEY)' };
