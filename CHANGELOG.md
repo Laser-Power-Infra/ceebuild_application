@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-20 – Dispatch documents as PDF (rule 276, Puja 20-12-2026 "fix krdo")
+- What: challan + packing list + guarantee certificate rendered as one A4 PDF with the logo (pdf-lib); the auto intimation attaches the PDF (no HTML); PDF link on the Intimation page and /api/dispatch/challan?id=&format=pdf.
+- Test: `npm test` (dispatchIntimation – 3-page PDF).
+
 ## 2026-12-20 – Dispatch intimation auto-send (rule 276, Puja 20-12-2026)
 - What: job `dispatch-intimation` (every 30 min) mails each DI with a new dispatch (from DISPATCH_INTIMATION_FROM) to the DI's To / Cc from Puja's Laser mailbox via n8n ceebuild-send-mail-laser, documents attached (HTML: challan + packing list + guarantee certificate with logo); "Final" when the DI is complete. DISPATCH_INTIMATION_AUTO_SEND on; off / no recipient = draft. KM↔MTR / MT↔KG conversion against the DI unit. Intimation page: recipients form. HV26Y-020: recipients set from Saurav's DI mail; today's hand-sent final intimation recorded SENT.
 - Screens: Dispatch & billing → DI → Intimation. Migration 20261226140000_dispatch_intimation_auto.

@@ -39,3 +39,13 @@ test('KM dispatched against an MTR DI line is converted', async () => {
   ]);
   assert.equal(m.final, true);
 });
+
+test('dispatch documents PDF: 3 pages (challan, packing list, guarantee)', async () => {
+  const { renderDispatchDocsPdf } = await import('../src/lib/dispatch/dispatchDocsPdf');
+  const { PDFDocument } = await import('pdf-lib');
+  const { readFileSync } = await import('node:fs');
+  const d = { company: 'CEEBUILD COMPANY PRIVATE LIMITED', companyAddress: 'Dhulagarh', companyEmail: 'info@ceebuildcompany.com', challanNo: 'CBFO179', date: '19-12-2026', buyer: 'Laser Power & Infra Limited', diConsignee: 'UPCL Rishikesh – A/c of Laser Power & Infra Limited', buyerGstin: null, poNumber: 'NC26Y-00008', poDate: '16-05-2026', project: null, deliveryAddress: 'Laal Paani', diNo: 'HV26Y-020', vehicleNo: 'JH 02BP 9555', lrNo: '23343', transporter: 'Raj Carrier Pvt. Ltd.', invoiceNo: null, ewayBillNo: null, kantaNetKg: null, pieces: null, wtKg: null, remarks: null,
+    diLines: [{ lineNo: 1, description: 'GI PIPE 150MM DIA CLASS-B', uom: 'MTR', qty: 1302 }], lines: [{ item: 'GI pipe', markNo: 'GI-PIPE-150', partNo: null, section: 'GI PIPE 150 NB', lengthMm: 3000, pieces: 194, unitWtKg: 56.7, wtKg: 10999.8, clientQty: 582, clientUom: 'MTR', inspQty: 582, diLineNo: 1 }] } as DeliveryChallanData;
+  const bytes = await renderDispatchDocsPdf(d, new Uint8Array(readFileSync('public/ceebuild-logo.png')));
+  assert.equal((await PDFDocument.load(bytes)).getPageCount(), 3);
+});

@@ -15,6 +15,16 @@ export async function GET(req: Request) {
   const id = Number(sp.get('id'));
   if (!Number.isSafeInteger(id) || id <= 0) return NextResponse.json({ error: 'Dispatch id missing.' }, { status: 400 });
   try {
+    if (sp.get('format') === 'pdf') {
+      // Same documents as one A4 PDF (Puja 20-12-2026) – the file the dispatch intimation attaches.
+      const { readFile } = await import('node:fs/promises');
+      const path = await import('node:path');
+      const { renderDispatchDocsPdf } = await import('@/lib/dispatch/dispatchDocsPdf');
+      const data = await deliveryChallanData(id);
+      const logo = await readFile(path.join(process.cwd(), 'public', 'ceebuild-logo.png')).catch(() => null);
+      const bytes = await renderDispatchDocsPdf(data, logo ? new Uint8Array(logo) : null);
+      return new Response(Buffer.from(bytes), { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="Dispatch_documents_${String(data.challanNo).replace(/[^A-Za-z0-9-]+/g, '_')}.pdf"`, 'Cache-Control': 'private, no-store' } });
+    }
     const html = deliveryChallanHtml(await deliveryChallanData(id), { autoPrint: sp.get('print') === '1', withDocs: sp.get('only') !== 'challan' });
     return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' } });
   } catch (e) {

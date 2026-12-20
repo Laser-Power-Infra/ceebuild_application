@@ -9,7 +9,7 @@ import { boolSetting } from '@/lib/orderExec/settings';
  * `dispatch-intimation` (every 30 min): a DI with a dispatch (dated on / after exec_settings DISPATCH_INTIMATION_FROM)
  * that no SENT intimation covers gets one mail – "Final" once every DI line is dispatched, else part with the balance –
  * from Puja's Laser mailbox through n8n ceebuild-send-mail-laser, with the documents of the new dispatches (challan +
- * packing list + guarantee certificate, logo inside) as attachments. Recipients: the DI's intimation To / Cc, else the
+ * packing list + guarantee certificate, logo inside) as one PDF per dispatch. Recipients: the DI's intimation To / Cc, else the
  * people on the order's mail thread that names the DI, else exec_settings DISPATCH_INTIMATION_TO. Auto-send off or no
  * recipient = one DRAFT row per DI (refreshed), shown on the DI's Intimation page. Never from tests.
  */
@@ -25,8 +25,8 @@ export async function runDispatchIntimations(by = 'Scheduler (automatic)') {
     select: { id: true, diNo: true, orderId: true, intimationTo: true, intimationCc: true, intimations: { select: { id: true, status: true, dispatchIds: true } }, dispatches: { select: { id: true, challanNo: true } } },
   });
   const { diIntimationData, deliveryChallanData } = await import('./dispatchLines');
-  const { deliveryChallanHtml } = await import('@/lib/dispatch/challanHtml');
-  const logo = await readFile(path.join(process.cwd(), 'public', 'ceebuild-logo.png')).then((b) => `data:image/png;base64,${b.toString('base64')}`).catch(() => null);
+  const { renderDispatchDocsPdf } = await import('@/lib/dispatch/dispatchDocsPdf');
+  const logo = await readFile(path.join(process.cwd(), 'public', 'ceebuild-logo.png')).catch(() => null);
   const testRun = !!(process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === 'test');
   for (const di of dis) {
     const covered = new Set(di.intimations.filter((i) => i.status === 'SENT').flatMap((i) => i.dispatchIds));
@@ -58,8 +58,8 @@ export async function runDispatchIntimations(by = 'Scheduler (automatic)') {
     try {
       const attachments: { fileName: string; mimeType: string; base64: string }[] = [];
       for (const d of fresh) {
-        const html = deliveryChallanHtml({ ...(await deliveryChallanData(d.id)), logoUrl: logo }, { withDocs: true });
-        attachments.push({ fileName: `Dispatch_documents_${String(d.challanNo ?? d.id).replace(/[^A-Za-z0-9-]+/g, '_')}.html`, mimeType: 'text/html', base64: Buffer.from(html).toString('base64') });
+        const bytes = await renderDispatchDocsPdf(await deliveryChallanData(d.id), logo ? new Uint8Array(logo) : null);
+        attachments.push({ fileName: `Dispatch_documents_${String(d.challanNo ?? d.id).replace(/[^A-Za-z0-9-]+/g, '_')}.pdf`, mimeType: 'application/pdf', base64: Buffer.from(bytes).toString('base64') });
       }
       const body = `${m.body}\n\nWarm regards,\nPuja Agarwal\nfor Ceebuild Company Private Limited`;
       const { callN8n, n8nConfigured } = await import('@/lib/n8n');
