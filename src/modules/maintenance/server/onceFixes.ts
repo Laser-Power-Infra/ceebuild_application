@@ -331,6 +331,8 @@ export async function runOnceFixes() {
   await once('once_20261220_sasaram_bills_117', 'Job-work bills of planning 104 / 105 → Sasaram UA26Y-00011 (rule, one-to-one); planning 117 reported', async () => (await import('./sasaramBills')).sasaramBills(BY_PUJA), { refId: null });
   await once('once_20261220_sasaram_planning_list', 'Report: every planning no. on Sasaram UA26Y-00011 (nothing changed)', async () => (await import('./sasaramPlanningList')).sasaramPlanningList(), { refId: null });
   await once('once_20261220_sasaram_planning_list2', 'Report: every planning no. on Sasaram UA26Y-00011 incl. legacy orders of the same PO no. (nothing changed)', async () => (await import('./sasaramPlanningList')).sasaramPlanningList(), { refId: null });
+  // Puja 20-12-2026 "usi k sath map krna": legacy order #80 "UA26Y-00011" (planning CPL0000104 / 105) was on no app order.
+  await once('once_20261220_sasaram_lg_order_link', 'Legacy order with PO no. UA26Y-00011 → Sasaram order; bills + backward mapping re-run', async () => (await import('./sasaramPlanningList')).linkSasaramLegacyOrder(BY_PUJA), { refId: null });
 }
 
 const orderOk = async () => {

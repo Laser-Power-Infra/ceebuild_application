@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 20-12-2026 – Sasaram legacy order linked
+- `once_20261220_sasaram_lg_order_link`: the legacy order written "UA26Y-00011" (planning CPL0000104 / 105, ~54 t of movement) had no app order; it is linked to Sasaram (order #162, edit_logs), then the 104 / 105 bill rule and the backward mapping re-run. Report jobs `once_20261220_sasaram_planning_list(2)`.
+
 ### Factory owner = Tanmoy's real login (20-12-2026, trial check)
 - Owner lookup matches name or username, Tanmay / Tanmoy (login "TANMOY DAS", username tanmay); job-card mail recipient too (needs a Factory role on the login).
 

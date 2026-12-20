@@ -35,3 +35,23 @@ export async function sasaramPlanningList(): Promise<string[]> {
   out.push(`dispatch by planning: ${disp.map((d) => `${d.k || '(none)'} ${d.n} lines`).join(', ') || 'none'}`);
   return out;
 }
+
+/** Puja 20-12-2026 "usi k sath map krna": the legacy order written with the same PO no. (UA26Y-00011) but on no app order is linked to Sasaram. */
+export async function linkSasaramLegacyOrder(by: import('@/lib/auth/server').AuthUser): Promise<string[]> {
+  const out: string[] = [];
+  const order = (await prisma.$queryRaw<{ id: number; po: string }[]>(sql`
+    SELECT id, po_number AS po FROM orders WHERE regexp_replace(upper(po_number), '[^A-Z0-9]', '', 'g') LIKE '%UA26Y00011%' ORDER BY id LIMIT 1`))[0];
+  if (!order) return ['Sasaram order not found'];
+  const lgs = await prisma.$queryRaw<{ id: number; po_no: string }[]>(sql`
+    SELECT id, po_no FROM lg_order WHERE order_id IS NULL AND regexp_replace(upper(coalesce(po_no, '')), '[^A-Z0-9]', '', 'g') = 'UA26Y00011'`);
+  for (const l of lgs) {
+    await prisma.$executeRaw(sql`UPDATE lg_order SET order_id = ${order.id} WHERE id = ${l.id} AND order_id IS NULL`);
+    await prisma.editLog.create({ data: { tableName: 'lg_order', recordId: l.id, fieldName: 'order_id', oldValue: null, newValue: `${order.id} (${order.po}) – same PO no. "${l.po_no}" (Puja 20-12-2026 "usi k sath map krna")`, userId: null, userName: by.name } });
+  }
+  out.push(`legacy orders linked to ${order.po}: ${lgs.map((l) => `#${l.id} "${l.po_no}"`).join(', ') || 'none'}`);
+  const { sasaramBills } = await import('./sasaramBills');
+  out.push(...(await sasaramBills(by)).filter((x) => x.startsWith('bills')));
+  const { backwardMapping } = await import('./backwardMapping');
+  out.push(...(await backwardMapping().catch((e: Error) => [`backward mapping: ${e.message}`])).slice(-6));
+  return out;
+}
