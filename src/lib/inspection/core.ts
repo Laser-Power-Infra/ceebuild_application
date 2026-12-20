@@ -13,8 +13,9 @@ export type CallStatus = (typeof CALL_STATUSES)[number];
 export const CALL_STATUS_LABEL: Record<CallStatus, string> = {
   DRAFT: 'Draft',
   APPROVED: 'Approved',
-  SENT: 'Sent',
-  SCHEDULED: 'Scheduled',
+  // Puja 20-12-2026: "call jo raised h wo pending inspection h".
+  SENT: 'Raised – pending inspection',
+  SCHEDULED: 'Scheduled – pending inspection',
   INSPECTED: 'Inspected',
   ACCEPTED: 'Accepted',
   REWORK: 'Rework',
