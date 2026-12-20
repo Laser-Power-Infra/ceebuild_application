@@ -168,3 +168,48 @@ export async function kgnLeftoverLanarsy(): Promise<string[]> {
   }
   return out;
 }
+
+/**
+ * Puja 21-12-2026 "krdo": the CPL0000081 (KGN) pieces made + galvanised but not dispatched (the 31-05 bill CB/40 went
+ * from old stock) are put in store stock as galvanised ready pieces (old mark kept, physical count pending, location
+ * "verify at count"), and every live order's BOM is searched for the same section + length (±2 mm). Nothing allocated.
+ */
+export async function kgnLeftoverToStock(): Promise<string[]> {
+  const out: string[] = [];
+  const TAG = 'KGN-CPL0000081';
+  const o = (await prisma.$queryRaw<{ id: number }[]>(sql`SELECT id FROM orders WHERE ${Prisma.raw(poNoKeySql('po_number'))} = '123PRNBPDCL2025' LIMIT 1`))[0];
+  const rows = await prisma.$queryRaw<{ mark: string; sec: string; len: number; galv: number; sold: number }[]>(sql`
+    WITH m AS (
+      SELECT coalesce(pl.mark_no, r.vals->>5) AS mark, m.move_type AS t, m.pcs
+      FROM lg_movement_link m LEFT JOIN lg_planning_line pl ON pl.lg_row_id = m.planning_lg_row_id LEFT JOIN lg_row r ON r.id = m.lg_row_id
+      WHERE split_part(m.planning_key, '@', 1) LIKE '%0000081')
+    SELECT p.mark, p.sec, p.len,
+      coalesce((SELECT sum(m.pcs) FROM m WHERE m.mark = p.mark AND m.t ~* 'GAL IN'), 0)::float AS galv,
+      coalesce((SELECT sum(m.pcs) FROM m WHERE m.mark = p.mark AND m.t ~* 'SALE'), 0)::float AS sold
+    FROM (SELECT pl.mark_no AS mark, max(pl.section_key) AS sec, max(pl.length_mm)::float AS len
+          FROM lg_planning_line pl JOIN lg_planning lp ON lp.id = pl.planning_id WHERE lp.planning_no LIKE '%0000081' AND pl.mark_no IS NOT NULL GROUP BY 1) p`);
+  const left = rows.filter((r) => r.galv - r.sold > 0 && r.sec && r.len);
+  let added = 0;
+  for (const r of left) {
+    const pcs = Math.round(r.galv - r.sold);
+    const lenMm = Math.round(r.len);
+    const dup = await prisma.$queryRaw<{ id: number }[]>(sql`SELECT id FROM cut_piece_stock WHERE note LIKE ${'%' + TAG + '%'} AND mark_no = ${r.mark} LIMIT 1`);
+    if (dup.length) continue;
+    const sm = (await prisma.$queryRaw<{ label: string | null; grade: string | null }[]>(sql`SELECT label, grade FROM section_master WHERE section_key = ${r.sec} LIMIT 1`).catch(() => []))[0];
+    const note = `[GALVANISED] READY – UNASSIGNED | old mark ${r.mark} | ${TAG}: made + galvanised for KGN 123/PR/NBPDCL/2025, not dispatched (bill CB/40 went from old stock) – Puja 21-12-2026 | length ${r.len} mm | physical count pending`;
+    const c = await prisma.cutPieceStock.create({ data: { sectionKey: r.sec, sectionLabel: sm?.label ?? r.sec, grade: sm?.grade ?? null, lengthMm: lenMm, pcs, markNo: r.mark, fromOrderId: o?.id ?? null, physicalVerificationPending: true, location: 'verify at count', note, createdByName: 'Puja Agarwal 21-12-2026 (entered by system)' } });
+    await prisma.editLog.create({ data: { tableName: 'cut_piece_stock', recordId: c.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ mark: r.mark, section: r.sec, lengthMm: lenMm, pcs, note }), userId: null, userName: 'Puja Agarwal 21-12-2026 (entered by system)' } });
+    added++;
+    out.push(`stock row #${c.id}: ${r.mark} ${r.sec} × ${lenMm} mm – ${pcs} pcs`);
+  }
+  out.unshift(`galvanised CPL0000081 pieces put in store: ${added} line(s)`);
+  for (const r of left) {
+    const hits = await prisma.$queryRaw<{ po: string; mark: string | null; len: number | null; qty: number | null }[]>(sql`
+      SELECT o.po_number AS po, b.mark_no AS mark, b.length_mm::float AS len, b.total_qty::float AS qty FROM bom_pieces b JOIN orders o ON o.id = b.order_id
+      WHERE o.cancel_status IS NULL AND o.id <> ${o?.id ?? 0}
+        AND regexp_replace(upper(coalesce(b.section_key, b.section, '')), '[^A-Z0-9]', '', 'g') = regexp_replace(upper(${r.sec}), '[^A-Z0-9]', '', 'g')
+        AND abs(b.length_mm::float - ${Number(r.len)}::float) <= 2 LIMIT 8`);
+    out.push(`${r.mark} ${r.sec} ${r.len}mm → live orders: ${hits.length ? hits.map((h) => `${h.po} ${h.mark} ${h.len}mm qty ${h.qty}`).join('; ') : 'none'}`);
+  }
+  return out;
+}

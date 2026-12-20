@@ -468,6 +468,8 @@ export async function runOnceFixes() {
   await once('once_20261221_kgn_bill_items', 'Report: every line of the KGN bills (Tally sales, delivery notes, e-way) + legacy rows around 30/31-05', async () => (await import('./kgnLink')).kgnBillItems(), { refId: null });
   await once('once_20261221_kgn_leftover_lanarsy', 'Report: CPL0000081 material made but not sent to KGN, and same section + length in Lanarsy BOMs', async () => (await import('./kgnLink')).kgnLeftoverLanarsy(), { refId: null });
   await once('once_20261221_kgn_leftover_lanarsy2', 'Report: CPL0000081 material made but not sent to KGN, and same section + length in Lanarsy BOMs', async () => (await import('./kgnLink')).kgnLeftoverLanarsy(), { refId: null });
+  // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
+  await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 20-12-2026 ("app me update kr dia kro", no maintenance job): KESCo sample pieces cut on the old BOM → Type B marks;
   // LCC 4P-45 booking with no cutting entry taken off (only when exactly that is found).
   await once('once_20261220_kesco_sample_lcc_4p45', 'KESCo N926Y-00023: sample 1-FCH-2 (2000) / 1-FCH-3 (900) on card PC-261205-002 → 3-FCH-2 / 3-FCH-3 (Type B, no trim); LCC 42008150 4P-45 made = 6', async () => {

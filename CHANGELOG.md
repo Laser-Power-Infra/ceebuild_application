@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 21-12-2026 – KGN CPL0000081 leftover galvanised pieces to store
+- `once_20261221_kgn_leftover_stock` (Puja "krdo"): marks of planning CPL0000081 galvanised but not dispatched (33 V, DP-V, 651DM, 3K2, 3K7, 654DM, 3K3, 3K4, eye rod) are cut-piece stock rows tagged [GALVANISED] READY – UNASSIGNED, old mark kept, physical count pending (edit_logs); same section + length in live orders reported. Nothing allocated.
+
 ## 2026-12-21 – Part drawing double check: Fable tie-break
 - When the two readers differ or one cannot read, Claude Fable (CLAUDE_TIEBREAK_MODEL, default claude-fable-5-2) reads the approved sheet; its reading matching our drawing = Validated – auto (Fable tie-break), else pending Puja with Fable's differences. Columns reading_c / model_c (migration 20261230010000).
 - Test: tests/partDoubleCheck.test.ts (tie-break).
