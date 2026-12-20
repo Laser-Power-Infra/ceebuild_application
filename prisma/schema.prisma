@@ -690,13 +690,18 @@ model DispatchInstruction {
   // Consignee and "dispatch to" address as printed on the DI (Puja 18-12-2026) – the challan prints these.
   consignee     String?
   deliveryTo    String?  @map("delivery_to")
+  // From the client's consignee / delivery / billing sheet (Puja 19-12-2026) – printed on challan, invoice, intimation.
+  billingAddress String? @map("billing_address")
+  contactPersons String? @map("contact_persons")
+  projectName    String? @map("project_name")
   createdById   Int?     @map("created_by_id")
   createdByName String?  @map("created_by_name")
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
-  dispatches Dispatch[]
-  lines      DispatchInstructionLine[]
+  dispatches  Dispatch[]
+  lines       DispatchInstructionLine[]
+  intimations DispatchIntimation[]
 
   @@unique([orderId, diNo])
   @@map("dispatch_instructions")
@@ -711,6 +716,8 @@ model Dispatch {
   invoiceNo     String?              @map("invoice_no")
   ewayBillNo    String?              @map("eway_bill_no")
   lrNo          String?              @map("lr_no")
+  transporter   String?
+  driverMobile  String?              @map("driver_mobile")
   vehicleNo     String?              @map("vehicle_no")
   // Delivery challan no. made by the app on save (DC/<FY>/<nnnn>, Puja 18-12-2026).
   challanNo     String?              @map("challan_no")
@@ -764,6 +771,8 @@ model DispatchLine {
   // Qty cleared in the client's inspection (DA / MICC) for the item, client unit + reference (Puja 18-12-2026).
   inspQty    Decimal? @map("insp_qty") @db.Decimal(16, 3)
   inspRef    String?  @map("insp_ref")
+  // DI line this mark belongs to – the packing list follows the party's line items (Puja 19-12-2026).
+  diLineNo   Int?     @map("di_line_no")
 
   @@index([dispatchId])
   @@map("dispatch_lines")
@@ -9955,4 +9964,24 @@ model OfficeExpense {
 
   @@index([createdAt], map: "office_expenses_created_idx")
   @@map("office_expenses")
+}
+
+// Dispatch intimation to the client (Puja 20-12-2026): part / final, the dispatches it covers, where it went.
+model DispatchIntimation {
+  id          Int                 @id @default(autoincrement())
+  diId        Int                 @map("di_id")
+  di          DispatchInstruction @relation(fields: [diId], references: [id], onDelete: Cascade)
+  kind        String              @default("PART")
+  dispatchIds Int[]               @default([]) @map("dispatch_ids")
+  subject     String?
+  body        String?
+  sentTo      String?             @map("sent_to")
+  mailThread  String?             @map("mail_thread")
+  status      String              @default("DRAFT")
+  sentAt      DateTime?           @map("sent_at")
+  createdBy   String?             @map("created_by")
+  createdAt   DateTime            @default(now()) @map("created_at")
+
+  @@index([diId])
+  @@map("dispatch_intimations")
 }

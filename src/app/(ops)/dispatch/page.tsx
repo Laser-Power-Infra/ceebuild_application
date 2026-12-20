@@ -40,7 +40,7 @@ export default async function Page() {
             const c = collState(inv);
             return [
               shortDate(s(d.dispatchDate)),
-              <a key="ch" className="mono" href={`/api/dispatch/challan?id=${d.id}`} target="_blank" rel="noopener">{s(d.challanNo) ?? 'Make challan'}</a>,
+              <a key="ch" className="mono" href={`/api/dispatch/challan?id=${d.id}`} target="_blank" rel="noopener" title="Challan + packing list + guarantee certificate">{s(d.challanNo) ?? 'Make challan'}</a>,
               <span key="o"><Lnk href={`/orders/${d.orderId}?tab=dispatch`}>{s(d.poNumber) ?? `#${d.orderId}`}</Lnk> <BomChip orderId={d.orderId} /></span>,
               s(d.diNo) ?? '–',
               <span key="v" className="small">{[s(d.vehicleNo), s(d.lrNo)].filter(Boolean).join(' · ') || '–'}</span>,
@@ -57,8 +57,8 @@ export default async function Page() {
       <div className="grid two" style={{ marginTop: 14 }}>
         <Card title="Dispatch instructions (DI)">
           <Tbl
-            head={['DI', 'Date', 'Order', 'DI wt', 'Dispatched']}
-            rows={dis.slice(0, 20).map((d) => [<span key="d" className="mono">{s(d.diNo)}</span>, shortDate(s(d.diDate)), <span key="o"><Lnk href={`/orders/${d.orderId}?tab=di`}>{s(d.poNumber)}</Lnk> <BomChip orderId={d.orderId} /></span>, mt(n(d.wtKg)), mt(n(d.dispatchedKg))])}
+            head={['DI', 'Date', 'Order', 'DI wt', 'Dispatched', 'Intimation']}
+            rows={dis.slice(0, 20).map((d) => [<span key="d" className="mono">{s(d.diNo)}</span>, shortDate(s(d.diDate)), <span key="o"><Lnk href={`/orders/${d.orderId}?tab=di`}>{s(d.poNumber)}</Lnk> <BomChip orderId={d.orderId} /></span>, mt(n(d.wtKg)), mt(n(d.dispatchedKg)), <a key="im" href={`/api/dispatch/intimation?di=${d.id}`} target="_blank" rel="noopener">Intimation</a>])}
             empty="No DI received yet."
           />
         </Card>

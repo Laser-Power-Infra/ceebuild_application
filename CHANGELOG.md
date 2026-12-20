@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-20 – Dispatch documents with logo + dispatch intimation (rule 276, Puja 19/20-12-2026)
+- What: challan link now prints challan + packing list (party DI line items) + guarantee certificate, Ceebuild logo, consignee "A/c of", billing / delivery / contacts / project from the DI, transporter / LR / driver on the dispatch. New DI "Intimation" page (/api/dispatch/intimation?di=) with mail subject + text (final / part with balance) and "Mark sent" record (dispatch_intimations). Data: DI HV26Y-020 addresses; dispatches UK 07CD 2237 (CBFO178) and JH 02BP 9555 (CBFO179, Raj Carrier, LR 23343) entered mark-wise; DI line nos. on HP11C4511 lines.
+- Screens: Dispatch & billing (challan link, DI table → Intimation). Migration 20261226120000_dispatch_docs_upcl_vehicles.
+- Test: `npm test` (dispatchIntimation); open the challan of CBFO179 and the intimation of DI HV26Y-020.
+
 ## 2026-12-19 – Inspection backfill: "ready" option for an order made before the app, inspection still to come
 - Why: PO UA26Y-00011 (order 162, CEE-000522) was made and galvanised before the app; only the order is in the app, so no inspection call (and later no DI) can be made against it. The existing backfill records an ACCEPTED call, which is wrong before the inspection.
 - What: Maintenance job INSPECTION_BACKFILL_1112 takes `"ready": true` with `"date"` = ready-by date and no `"call"`: RM in → route stages → stage inspection of those pieces (on Puja's statement of 16-12-2026) → galvanising OUT / IN. No call, no Inspection register row. Same tag prefix and guards as rule 227; Undo also removes the run's stage inspection rows. Rule 275.
