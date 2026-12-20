@@ -286,7 +286,9 @@ export async function fromStockForOrder(db: Tx | typeof prisma, orderId: number)
 
 /** Stock take: add unassigned cut pieces (physical verification pending until checked). */
 export async function addCutPiece(input: Record<string, unknown>, user: AuthUser) {
-  const sectionKey = String(input.sectionKey ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  const typedKey = String(input.sectionKey ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  // Rule 290: a bare size ("50X6") is stored on its master section (FLAT50X6), never as typed.
+  const sectionKey = typedKey ? canonicalStockKey(typedKey, new Set((await prisma.sectionMaster.findMany({ select: { sectionKey: true } })).map((r) => r.sectionKey.toUpperCase()))) : '';
   const lengthMm = Number(input.lengthMm);
   const pcs = Number(input.pcs);
   if (!sectionKey) throw new UserError('Section is required.');

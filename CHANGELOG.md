@@ -10,7 +10,8 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Reader A uses Gemini by key or through n8n (was key only, so it never read); the result names both models.
 ## 2026-12-21 – Bare-size cut pieces matched to open orders (rule 290)
 - What: Start from stock / open-stock match reads cut-piece keys like "50X6" as FLAT50X6 (and "100X50X6" as ISMC100X50, "50X50X6" as ISA50X50X6) when the master has that key.
-- Screens: Factory › Start from stock.
+- Stored rows: Maintenance job CUT_PIECE_KEYS_2112 moves cut-piece rows from the bare size to the master key + label (dry run, Undo); stock-take Add cut piece saves the master key.
+- Screens: Factory › Start from stock, Factory › Stock, Admin › Maintenance.
 - Test: tests/cutPieceKey.test.ts; KESCo N926Y-00023 Flat 50x6 1940 / 1000 now find the free 2000 / 1050 pieces.
 
 ## 2026-12-21 – Part drawing double check (Gemini + Claude)
