@@ -316,7 +316,7 @@ export async function runOnceFixes() {
     return [`orders: ${orders.length}`, `validated on Puja's behalf: ${v}`, `held (rule check failed): ${h}`, ...out];
   }, { by: BY_PUJA, refId: null });
   // Puja 19-12-2026 ("jo aa chuka hai uske hisaab se code m data update kro provider k naam se"): Satya's WhatsApp data of 18-12.
-  const { SATYA_1812, ssis121Lengths, lanarsyCutCount, lanarsyDoubleBooking, lanarsy1737On1812, oldCardReport, cards1812Report, closeOrMergeOldCard, closeDeadOrderCardLines, validateCheckedCards, mergeDoublePlanned, fixMergeDoublePlanned } = await import('./satyaData1812');
+  const { SATYA_1812, ssis121Lengths, lanarsyCutCount, lanarsyDoubleBooking, lanarsy1737On1812, oldCardReport, cards1812Report, closeOrMergeOldCard, closeDeadOrderCardLines, validateCheckedCards, mergeDoublePlanned, fixMergeDoublePlanned, labLocateInstruments } = await import('./satyaData1812');
   await once('once_20261219_ssis121_lengths', 'Shiw Shakti GRN RCV-261210-SSIS121: bar lengths as measured by Satya (18-12-2026)', () => ssis121Lengths(), { by: SATYA_1812, refId: 5 });
   // Puja 19-12-2026 "tum code m fix kro": the double booking goes first, then the count compares with the corrected book.
   await once('once_20261219_lanarsy_double', 'Lanarsy L50x50x6: old-stock cutting of 01-12 entered twice (1940 x 36, 1737 x 69) – second booking removed as per Satya\'s count', () => lanarsyDoubleBooking(), { by: SATYA_1812, refId: 2 });
@@ -344,6 +344,7 @@ export async function runOnceFixes() {
   await once('once_20261220_merge_double_planned', 'Double-planned marks merged to one balance line (Puja 20-12-2026)', () => mergeDoublePlanned({ ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (entered by system)' } as AuthUser), { by: { ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (entered by system)' } as AuthUser, refId: null });
   await once('once_20261220_merge_double_planned_fix', 'Merge corrected: plan never raised above planned qty (20-12-2026)', () => fixMergeDoublePlanned({ ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (entered by system)' } as AuthUser), { by: { ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (entered by system)' } as AuthUser, refId: null });
   await once('once_20261220_validate_checked_cards_2', 'Cards re-checked after merge + approved substitutions (20-12-2026)', () => validateCheckedCards({ ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (system check)' } as AuthUser), { by: { ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (system check)' } as AuthUser, refId: null });
+  await once('once_20261220_lab_locate', 'Lab instruments to locate in the factory (Puja 20-12-2026)', () => labLocateInstruments(), { by: { ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (entered by system)' } as AuthUser, refId: null });
   await once('once_20261219_lanarsy_cut_count', 'Lanarsy L50x50x6 cut pieces: Satya\'s count of 18-12-2026 (2296 x 36, 1940 x 36, 1737 x 69)', async () => {
     const out = await lanarsyCutCount();
     const gaps = out.filter((l) => /less|short|Head Office/.test(l));

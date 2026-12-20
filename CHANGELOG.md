@@ -47,6 +47,9 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 20-12-2026 – Sasaram legacy order linked
 - `once_20261220_sasaram_lg_order_link`: the legacy order written "UA26Y-00011" (planning CPL0000104 / 105, ~54 t of movement) had no app order; it is linked to Sasaram (order #162, edit_logs), then the 104 / 105 bill rule and the backward mapping re-run. Report jobs `once_20261220_sasaram_planning_list(2)`.
 
+### 20-12-2026 – Lab: instruments to locate
+- Try square, bevel protractor, radius gauge, fillet gauge, pin gauge set, thread ring gauges, adhesion kit: "To check – locate" with Puja's remark (likely in the factory); vernier 300 mm / tape 10 m noted. Quality › Lab.
+
 ### 20-12-2026 – Card check honours approved section substitutions; cards re-checked after the merge
 - A BOM section cut from another section with an approved `section_substitutions` row (e.g. LCC 4P-42 Flat 90x10 ripped from 100x10, LS-20 40x6 from 100x6 – Puja 09-12-2026) is a note, not a fail. Not-validated cards re-checked (report "card check MM-DD HH:MM nnn").
 

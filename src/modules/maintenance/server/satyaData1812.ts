@@ -413,3 +413,19 @@ export async function fixMergeDoublePlanned(by: AuthUser): Promise<string[]> {
   for (const [i, t] of out.entries()) await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: `merge fix 20-12 ${String(i).padStart(3, '0')}`, oldValue: null, newValue: t.slice(0, 4000), ...auditUser(by) } }).catch(() => null);
   return out;
 }
+
+/** Puja 20-12-2026: instruments "honge zaroor" – locate in the factory and enter them (need rows marked TO_CHECK + remark). */
+export async function labLocateInstruments(): Promise<string[]> {
+  const { Prisma } = await import('@prisma/client');
+  const note = 'Puja 20-12-2026: shayad factory mein hai – dhoondh kar make / serial / range / calibration ke saath enter karein (Satya / Pandeyji).';
+  const notAvail = ['%try square%', '%bevel protractor%', '%radius%', '%fillet%', '%plug / pin gauge%', '%thread ring%', '%adhesion%'];
+  const spec = ['%vernier%', '%measuring tape%'];
+  const out: string[] = [];
+  const a = await prisma.$executeRaw(Prisma.sql`UPDATE lab_instrument_needs SET availability = 'TO_CHECK', remarks = left(concat_ws(' | ', remarks, ${note}), 500), updated_by_name = 'Puja Agarwal instruction 20-12-2026 (entered by system)', updated_at = now()
+    WHERE active AND availability = 'NOT_AVAILABLE' AND label ILIKE ANY (${notAvail}::text[])`);
+  const b = await prisma.$executeRaw(Prisma.sql`UPDATE lab_instrument_needs SET remarks = left(concat_ws(' | ', remarks, ${'Puja 20-12-2026: 300 mm vernier / 10 m tape shayad factory mein hai – dhoondh kar enter karein.'}), 500), updated_by_name = 'Puja Agarwal instruction 20-12-2026 (entered by system)', updated_at = now()
+    WHERE active AND label ILIKE ANY (${spec}::text[])`);
+  out.push(`${a} need rows set "To check – locate", ${b} vernier / tape rows noted`);
+  await prisma.editLog.create({ data: { tableName: 'lab_instrument_needs', recordId: 0, fieldName: 'remarks', oldValue: null, newValue: out[0], userName: 'Puja Agarwal instruction 20-12-2026 (entered by system)' } }).catch(() => null);
+  return out;
+}
