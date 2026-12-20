@@ -504,6 +504,16 @@ export async function runOnceFixes() {
     }
     return out.length ? out : ['no open card'];
   }, { refId: null });
+  // Puja 21-12-2026 ("ind m hold ni h check krlo taki purchase ho jae" / "code se kro"): KESCo N926Y-00023 (order 26)
+  // hold of 28-11-2026 (drawing re-approval / MC) released so IND-26-2 goes to purchase; the indent job continues.
+  await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
+    const o = await prisma.order.findUnique({ where: { id: 26 }, select: { poNumber: true, onHold: true, holdReason: true } });
+    if (!o || o.poNumber !== 'N926Y-00023') return [`skipped: order 26 is ${o?.poNumber ?? 'missing'}`];
+    if (!o.onHold) return ['already not on hold'];
+    const { setHold } = await import('@/modules/poIntake/server/job');
+    const r = await setHold(26, false, '', { id: 0, username: 'system', name: 'Puja Agarwal instruction 21-12-2026 (entered by system)', role: 'Admin' } as AuthUser);
+    return [`hold released (was: ${(o.holdReason ?? '').slice(0, 120)})`, `indent job: ${JSON.stringify(r).slice(0, 300)}`];
+  }, { by: { id: 0, username: 'system', name: 'Puja Agarwal instruction 21-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: 26 });
 }
 
 const orderOk = async () => {

@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – KESCo N926Y-00023 hold released (once-fix, Puja)
+- once_20261221_kesco_hold_release: order 26's BOM/drawing hold of 28-11-2026 released on Puja's instruction (setHold, edit_logs) so IND-26-2 goes to purchase; the indent job continues.
+- Test: Orders › N926Y-00023 › PO tab shows no hold; RM indent lines no longer "Hold".
+
 ## 2026-12-21 – Double check: clamp foot not compared
 - Bent clamps are judged on rise, top and hole c/c only; readers added the two foot dimensions differently and failed good drawings.
 
