@@ -215,7 +215,7 @@ export interface AutoAssignRow {
  * stays free. Run by Admin (Puja = the approver), so it applies directly through applyStockAssign (edit_logs, plan
  * refresh). Dry run = the same list without saving.
  */
-export async function autoAssignFreeStock(admin: AuthUser, opts: { dry: boolean }): Promise<AutoAssignRow[]> {
+export async function autoAssignFreeStock(admin: AuthUser, opts: { dry: boolean; maxScrapPct?: number }): Promise<AutoAssignRow[]> {
   const held = new Set(await heldStockIds());
   const rows = await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: null, notToCut: null }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
   // Pieces already given in this run per order + section (the open need does not see this run's assignments yet).
@@ -238,6 +238,7 @@ export async function autoAssignFreeStock(admin: AuthUser, opts: { dry: boolean 
     let left = s.qty;
     for (const c of candidates) {
       if (left <= 0) break;
+      if (opts.maxScrapPct !== undefined && c.scrapPct > opts.maxScrapPct) continue; // rule 286: daily job cap
       const k = `${c.orderId}|${s.sectionKey}`;
       const open = c.openPcs - (taken.get(k) ?? 0);
       if (open <= 0) continue;

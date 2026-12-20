@@ -4,6 +4,7 @@ export type SettingsMap = Record<string, string>;
 
 /** Defaults used only when the migration has not run yet (same values as the seed). */
 export const EXEC_DEFAULTS: SettingsMap = {
+  STOCK_REASSIGN_MAX_SCRAP_PCT: '2', // rule 286 (Puja 21-12-2026): daily stock auto-assign / reassign only at or below this scrap %
   DELAYED_DAYS: '15',
   LD_DEFAULT_RATE_PCT_WEEK: '0.5',
   LD_DEFAULT_MAX_PCT: '10',
