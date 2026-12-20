@@ -67,37 +67,11 @@ export async function runContractorBills(ctx: JobCtx): Promise<JobReport> {
     return !why;
   });
 
-  // Candidates: BOM pieces + planning register lines with the same mark (live, closed and supply-history orders).
-  const keys = [...new Set(lines.map((l) => markKey(l.mark)))];
-  const norm = (col: Prisma.Sql) =>
-    sql`regexp_replace(regexp_replace(upper(regexp_replace(replace(replace(${col}, '_', '-'), '–', '-'), '\\s', '', 'g')), '\\.+$', ''), '(^|[^0-9])0+([0-9])', '\\1\\2', 'g')`;
-  const bom = await prisma.$queryRaw<{ order_id: number; label: string; mark: string; sk: string | null; len: number | null; src: string; d1: string | null; d2: string | null }[]>(sql`
-    SELECT bp.order_id, o.po_number AS label, bp.mark_no AS mark, bp.section_key AS sk, bp.length_mm::float AS len, 'BOM' AS src, NULL::text AS d1, NULL::text AS d2
-      FROM bom_pieces bp JOIN orders o ON o.id = bp.order_id
-     WHERE bp.mark_no IS NOT NULL AND NOT bp.scope_removed AND coalesce(o.cancel_status, '') NOT IN ('CANCELLED', 'SUPERSEDED')
-       AND ${norm(sql`bp.mark_no`)} = ANY(${keys})
-    UNION ALL
-    SELECT rl.order_id, o.po_number, rl.mark_no, rl.section_key, coalesce(rl.cutting_length_mm, rl.length_mm)::float, 'REGISTER',
-           to_char(rl.job_allocated_date, 'YYYY-MM-DD'), to_char(rl.job_actual_return_date, 'YYYY-MM-DD')
-      FROM register_lines rl JOIN orders o ON o.id = rl.order_id
-     WHERE rl.duplicate_of_id IS NULL AND rl.mark_no IS NOT NULL AND coalesce(o.cancel_status, '') NOT IN ('CANCELLED', 'SUPERSEDED')
-       AND ${norm(sql`rl.mark_no`)} = ANY(${keys})`);
-  const orderIds = [...new Set(bom.map((b) => b.order_id))];
-  const cuts = orderIds.length
-    ? await prisma.$queryRaw<{ order_id: number; sk: string | null; len: number; d: string }[]>(sql`
-        SELECT order_id, section_key AS sk, length_mm::float AS len, to_char(entry_date, 'YYYY-MM-DD') AS d
-          FROM daily_production_entries WHERE order_id = ANY(${orderIds}) AND operation ILIKE '%cut%'`)
-    : [];
-  const cands: CbCandidate[] = bom.map((b) => ({
-    orderId: b.order_id, label: b.label, mark: b.mark, sectionKey: b.sk, lengthMm: b.len,
-    cutDates: [
-      ...[b.d1, b.d2].filter((d): d is string => !!d),
-      ...cuts.filter((c) => c.order_id === b.order_id && (!b.sk || !c.sk || c.sk === b.sk) && (b.len == null || Math.abs(c.len - b.len) <= lenTol)).map((c) => c.d),
-    ],
-  }));
+  const { mappingInputs } = await import('@/modules/accounts/server/contractorBillMarks');
+  const inp = await mappingInputs(lines.map((l) => l.mark));
   const mapped = lines.map((l, i) => {
-    const cl: CbLine = { lineNo: i + 1, date: l.date, mark: l.mark, size: l.size, lengthMm: l.lengthMm };
-    return { ...l, res: mapLine(cl, cands, { lenTolMm: lenTol, cutDays }) };
+    const cl: CbLine = { lineNo: i + 1, date: l.date, mark: l.mark, size: l.size, lengthMm: l.lengthMm, nos: l.nos };
+    return { ...l, res: mapLine(cl, inp.cands, { lenTolMm: inp.lenTol, cutDays: inp.cutDays, giDays: inp.giDays }, inp.gi) };
   });
 
   // Stock with us before the line date + rate as per the drawing work (same functions as the screen).

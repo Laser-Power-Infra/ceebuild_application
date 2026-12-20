@@ -37,3 +37,9 @@ test('gate sheet dates and kg', () => {
   assert.equal(gateKg('MTS', 2.5), 2500);
   assert.equal(gateKg('NOS', 10), null);
 });
+
+test('weight <-> set units convert by the recorded kg per set (backward calculation)', () => {
+  assert.equal(rateInUnit(25500, 'SET', 'KG', 300), 85);
+  assert.equal(rateInUnit(85, 'KG', 'SET', 300), 25500);
+  assert.equal(rateInUnit(25500, 'SET', 'KG', null), null);
+});

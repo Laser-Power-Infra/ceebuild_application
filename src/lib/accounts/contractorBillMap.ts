@@ -6,7 +6,7 @@
 //     CONTRACTOR_BILL_CUT_DAYS before the line date; exactly one = AUTO ("cut on <date>"), else FIX with all candidates;
 //  4. none = NOT_IN_BOM (e.g. outsourced earth rods – checked by hand, never guessed).
 
-export interface CbLine { lineNo: number; date: string | null; mark: string; size: string | null; lengthMm: number | null }
+export interface CbLine { lineNo: number; date: string | null; mark: string; size: string | null; lengthMm: number | null; nos?: number | null }
 export interface CbCandidate {
   orderId: number;
   label: string;
@@ -17,6 +17,8 @@ export interface CbCandidate {
   cutDates: string[];
 }
 export type CbState = 'AUTO' | 'FIX' | 'NOT_IN_BOM';
+/** A GI-out of a mark on an order (app galvanising OUT challan line, or legacy GAL OUT movement of a planning line). */
+export interface CbGiOut { orderId: number; label: string; mark: string; date: string; pcs: number | null; source: string }
 export interface CbResult { state: CbState; orderId: number | null; rule: string; candidates: { orderId: number; label: string; cut: string | null }[] }
 
 /** "8 ABCL-1" / "8abcl 1" -> "8ABCL-1"; "G-1 KIT-3" -> "G-1KIT-3". */
@@ -37,8 +39,21 @@ export function sizeFits(size: string | null, sectionKey: string | null): boolea
 
 const days = (a: string, b: string) => (Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
 
-export function mapLine(line: CbLine, all: CbCandidate[], opt: { lenTolMm: number; cutDays: number }): CbResult {
+export function mapLine(line: CbLine, all: CbCandidate[], opt: { lenTolMm: number; cutDays: number; giDays?: number }, giOut: CbGiOut[] = []): CbResult {
   const mk = markKey(line.mark);
+  // 0. The statement is a GI-out statement: the same mark sent to GI on our records within giDays of the line date.
+  if (line.date && giOut.length) {
+    const near = giOut.filter((g) => markKey(g.mark) === mk && Math.abs(days(line.date!, g.date)) <= (opt.giDays ?? 3));
+    const ords = [...new Map(near.map((g) => [g.orderId, g])).values()];
+    const pick = ords.length === 1 ? ords[0] : (() => {
+      const samePcs = ords.filter((g) => near.some((n) => n.orderId === g.orderId && n.pcs != null && line.nos != null && n.pcs === line.nos));
+      return samePcs.length === 1 ? samePcs[0] : null;
+    })();
+    if (pick) {
+      const g = near.filter((n) => n.orderId === pick.orderId).sort((a, b) => Math.abs(days(line.date!, a.date)) - Math.abs(days(line.date!, b.date)))[0];
+      return { state: 'AUTO', orderId: pick.orderId, rule: `Auto – mark sent to GI on ${g.date}${g.pcs != null ? ` (${g.pcs} pcs)` : ''} on this order (${g.source})`, candidates: ords.map((o) => ({ orderId: o.orderId, label: o.label, cut: null })) };
+    }
+  }
   const byMark = all.filter((c) => markKey(c.mark) === mk && sizeFits(line.size, c.sectionKey));
   const lenOk = (c: CbCandidate) => line.lengthMm == null || c.lengthMm == null || Math.abs(c.lengthMm - line.lengthMm) <= opt.lenTolMm;
   const fit = byMark.filter(lenOk);

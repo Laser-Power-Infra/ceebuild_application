@@ -68,6 +68,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       <div className="flex flex-wrap gap-2">
         {STATES.map((x) => <Kpi key={x} label={LABEL[x]} value={`${cnt(x)} · ${kg(kgOf(x))} kg`} tone={(x === 'FIX' || x === 'DIRECT_CUT') && cnt(x) ? 'amber' : (x === 'NOT_IN_BOM' || x === 'NO_STOCK' || x === 'RATE_ABOVE') && cnt(x) ? 'red' : undefined} href={`${BACK}?s=${x}${bill ? `&bill=${encodeURIComponent(bill)}` : ''}#lines`} />)}
         <Kpi label="Excess over contract rate" value={`₹ ${rs(excess)}`} tone={excess ? 'red' : undefined} href={`${BACK}?s=RATE_ABOVE${bill ? `&bill=${encodeURIComponent(bill)}` : ''}#lines`} />
+        <AForm op="cbmark.remap" back={back} canEdit={edit}><Submit>Re-map orders</Submit></AForm>
         <AForm op="cbmark.recheck" back={back} canEdit={edit}><Submit>Re-check stock + rates</Submit></AForm>
       </div>
 

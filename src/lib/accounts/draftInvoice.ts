@@ -33,26 +33,39 @@ export function matchPoLine(desc: string, po: PoLineIn[]): PoLineIn | null {
   return best;
 }
 
-/** Rate in the DI unit, or null when the units do not convert. */
-export function rateInUnit(rate: number | null, poUnit: string | null, diUnit: string | null): number | null {
+const PIECE = new Set(['SET', 'NOS']);
+const toKg = (u: string | null) => (u === 'KG' ? 1 : u === 'MT' ? 1000 : null);
+
+/**
+ * Rate in the DI unit, or null when the units do not convert. Weight <-> piece units convert by backward calculation
+ * (Puja 20-12-2026: "backward cal karke mapping, sabhi units recorded hain"): kgPerUnit = the order's recorded weight per
+ * set / no. (BOM: qty per set x unit weight).
+ */
+export function rateInUnit(rate: number | null, poUnit: string | null, diUnit: string | null, kgPerUnit: number | null = null): number | null {
   if (rate == null) return null;
   const p = unitKey(poUnit);
   const d = unitKey(diUnit);
   if (p === d) return rate;
-  if (p === 'MT' && d === 'KG') return rate / 1000;
-  if (p === 'KG' && d === 'MT') return rate * 1000;
+  const pk = toKg(p);
+  const dk = toKg(d);
+  if (pk && dk) return (rate / pk) * dk;
+  if (kgPerUnit && kgPerUnit > 0) {
+    if (p && PIECE.has(p) && dk) return (rate / kgPerUnit) * dk; // PO per set, DI in kg / MT
+    if (pk && d && PIECE.has(d)) return (rate / pk) * kgPerUnit; // PO per kg / MT, DI in sets / nos
+  }
   return null;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export function buildDraftInvoice(di: DiLineIn[], po: PoLineIn[], o: { gstPct: number; sellerGstin: string | null; buyerGstin: string | null }): DraftInvoice {
+export function buildDraftInvoice(di: DiLineIn[], po: PoLineIn[], o: { gstPct: number; sellerGstin: string | null; buyerGstin: string | null; kgPerUnit?: number | null }): DraftInvoice {
   const intraState = !!o.sellerGstin && !!o.buyerGstin && o.sellerGstin.slice(0, 2) === o.buyerGstin.slice(0, 2);
   const lines: DraftLine[] = di.map((l) => {
     const p = matchPoLine(l.description, po);
-    const rate = p ? rateInUnit(p.unitRate, p.unit, l.uom) : null;
+    const rate = p ? rateInUnit(p.unitRate, p.unit, l.uom, o.kgPerUnit ?? null) : null;
+    const viaKg = !!p && rate != null && unitKey(p.unit) !== unitKey(l.uom) && !(toKg(unitKey(p.unit)) && toKg(unitKey(l.uom)));
     const note = !p ? 'PO line not matched – rate to fill' : p.unitRate == null ? 'No rate on the PO line – rate to fill' : rate == null ? `PO unit ${p.unit ?? '–'} ≠ DI unit ${l.uom ?? '–'} – rate to fill` : null;
-    return { description: l.description, hsn: p?.hsn ?? null, qty: l.qty, unit: l.uom, rate: rate == null ? null : r2(rate * 1e4) / 1e4, amount: rate == null ? null : r2(rate * l.qty), note, poLine: p?.description ?? null };
+    return { description: l.description, hsn: p?.hsn ?? null, qty: l.qty, unit: l.uom, rate: rate == null ? null : r2(rate * 1e4) / 1e4, amount: rate == null ? null : r2(rate * l.qty), note: note ?? (viaKg ? `Rate converted ${p!.unit} -> ${l.uom} at ${o.kgPerUnit} kg per unit (BOM weight)` : null), poLine: p?.description ?? null };
   });
   const taxable = r2(lines.reduce((a, l) => a + (l.amount ?? 0), 0));
   const gst = r2((taxable * o.gstPct) / 100);

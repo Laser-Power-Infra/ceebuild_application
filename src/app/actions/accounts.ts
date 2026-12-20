@@ -23,7 +23,7 @@ import { uploadPartyStatement } from '@/modules/accounts/server/accountChecks';
 import { markGap, unmarkGap } from '@/modules/accounts/server/gapRegister';
 import { decidePartyMap, runPartyAutoLinkForm } from '@/modules/accounts/server/partyMap';
 import { createOrderFromTally, fifoAction, linkBestAction, markNoOrderAction, runSalesOrderAutoLink, splitAction } from '@/modules/finance/server/salesOrderMap';
-import { decideContractorBillMark, recheckContractorBillsAction } from '@/modules/accounts/server/contractorBillMarks';
+import { decideContractorBillMark, recheckContractorBillsAction, remapContractorBillsAction } from '@/modules/accounts/server/contractorBillMarks';
 import { decideContractorBill, importStatement as importStatStatement, saveContractorBill, saveTdsSection } from '@/modules/accounts/server/statChecks';
 
 // Accounts area (02-12-2026): every form posts here with a hidden `op` and `back` (the page to return to).
@@ -125,6 +125,7 @@ const OPS: Record<string, Op> = {
   'cbill.save': { cap: 'accounts.edit', run: saveContractorBill },
   'cbmark.decide': { cap: 'accounts.edit', run: decideContractorBillMark },
   'cbmark.recheck': { cap: 'accounts.edit', run: recheckContractorBillsAction },
+  'cbmark.remap': { cap: 'accounts.edit', run: remapContractorBillsAction },
   'cbill.decide': { cap: 'accounts.approve', run: decideContractorBill }, // Puja approves; PF / ESI gate in decideContractorBill
   'settings.save': {
     cap: 'accounts.approve',

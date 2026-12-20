@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { putObject, s3Configured, cleanFileName } from '@/lib/s3';
 import { ceebuildLogoPng } from '@/lib/ceebuildLogo';
 import { rupeesInWords } from '@/lib/accounts/lcbg';
-import { buildDraftInvoice, type DraftInvoice } from '@/lib/accounts/draftInvoice';
+import { buildDraftInvoice, unitKey as unitKeyOf, type DraftInvoice } from '@/lib/accounts/draftInvoice';
 import { company } from './lcbg';
 
 // New DI -> Accounts WhatsApp group (Puja 20-12-2026): a draft tax invoice (PDF, file store) and one outbox message to
@@ -151,7 +151,21 @@ export async function queueDiBilling(diId: number, byName: string): Promise<stri
     const gst = await prisma.accSetting.findUnique({ where: { key: 'DRAFT_INVOICE_GST_PCT' } }).catch(() => null);
     const co = await company();
     const diLines = di.lines.length ? di.lines.map((l) => ({ description: l.description, uom: l.uom, qty: l.qty.toNumber() })) : di.wtKg ? [{ description: `As per DI ${di.diNo}`, uom: 'KG', qty: di.wtKg.toNumber() }] : [];
-    const inv = buildDraftInvoice(diLines, po.map((p) => ({ description: p.description, hsn: p.hsn, unit: p.unit, unitRate: p.unitRate?.toNumber() ?? null })), { gstPct: gst?.numValue?.toNumber() ?? 18, sellerGstin: co.gstin, buyerGstin: di.order.customerGstin });
+    // Backward calculation: recorded BOM weight per set / no. (latest BOM, qty per set x unit weight) when the order has
+    // one piece-unit PO line; else total BOM kg / PO qty.
+    let kgPerUnit: number | null = null;
+    const pieceLines = po.filter((p) => ['SET', 'NOS'].includes(unitKeyOf(p.unit) ?? ''));
+    if (pieceLines.length === 1) {
+      const up = await prisma.bomPiece.findFirst({ where: { orderId: di.orderId }, orderBy: { uploadId: 'desc' }, select: { uploadId: true } });
+      if (up) {
+        const ps = await prisma.bomPiece.findMany({ where: { orderId: di.orderId, uploadId: up.uploadId, scopeRemoved: false }, select: { qtyPerSet: true, unitWtKg: true, totalWtKg: true } });
+        const perSet = ps.reduce((a, x) => a + (x.qtyPerSet?.toNumber() ?? 0) * (x.unitWtKg?.toNumber() ?? 0), 0);
+        const total = ps.reduce((a, x) => a + (x.totalWtKg?.toNumber() ?? 0), 0);
+        const q = pieceLines[0].qty?.toNumber() ?? 0;
+        kgPerUnit = perSet > 0 ? Math.round(perSet * 1000) / 1000 : total > 0 && q > 0 ? Math.round((total / q) * 1000) / 1000 : null;
+      }
+    }
+    const inv = buildDraftInvoice(diLines, po.map((p) => ({ description: p.description, hsn: p.hsn, unit: p.unit, unitRate: p.unitRate?.toNumber() ?? null })), { gstPct: gst?.numValue?.toNumber() ?? 18, sellerGstin: co.gstin, buyerGstin: di.order.customerGstin, kgPerUnit });
     let key: string | null = null;
     const fileName = cleanFileName(`Draft Tax Invoice ${di.order.poNumber} DI ${di.diNo}.pdf`);
     if (s3Configured) {

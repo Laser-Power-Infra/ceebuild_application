@@ -25,6 +25,14 @@ describe('contractor bill line -> order', () => {
     assert.equal(b.state, 'FIX');
     assert.equal(b.candidates.length, 2);
   });
+  it('GI-out record of the mark near the line date decides the order', () => {
+    const line = { lineNo: 1, date: '2026-10-27', mark: 'SC-1', size: '50X6', lengthMm: 446, nos: 500 };
+    const cs = [c(1, 'SC-1', 'FL50X6', 446), c(2, 'SC-1', 'FL50X6', 446)];
+    const gi = [{ orderId: 2, label: 'PO-2', mark: 'SC-1', date: '2026-10-26', pcs: 500, source: 'legacy GI-out register' }, { orderId: 1, label: 'PO-1', mark: 'SC-1', date: '2026-08-01', pcs: 100, source: 'app GI challan' }];
+    const r = mapLine(line, cs, { ...opt, giDays: 3 }, gi);
+    assert.equal(r.state, 'AUTO');
+    assert.equal(r.orderId, 2);
+  });
   it('a mark in no BOM is never guessed', () => {
     const r = mapLine({ lineNo: 1, date: '2026-09-04', mark: 'EW-ROD-20X2500', size: 'Ø20MM', lengthMm: 2500 }, [c(1, '72-02', 'FL50X8', 357)], opt);
     assert.equal(r.state, 'NOT_IN_BOM'); assert.equal(r.orderId, null);

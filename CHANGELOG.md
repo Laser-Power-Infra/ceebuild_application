@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-20 (late) – Contractor bills: GI-out mapping, recorded-stage routes, annealing returns; draft invoice unit conversion
+- Lines re-mapped by GI-out records (app GI challans + legacy GAL OUT) within CONTRACTOR_BILL_GI_DAYS; Re-map button; once-fix re-maps after deploy and reports where the RT-005 / RT-006 rates came from (Admin tasks).
+- Rate check uses recorded stages (register process done, legacy production) when no route; Sudarshan (annealing) arrivals are our steel back (GATE_JOB_RETURN_PARTIES).
+- Draft tax invoice converts set / no. <-> kg at the BOM weight per set. Test: `npm test` (contractorBillMap, draftInvoice).
+
 ## 2026-12-20 – Lanarsy R17 / 917 / 906 part drawings R2 (Puja validated)
 - 906: 3 slots 966 | 139 | 139 | 966 + Ø18 at 30 / 80 from each end (web only). R17: 30 | 242 | 30, top 166. 917: blank 550 per BOM, rise 30, top 284, holes 330 c/c (feet 103).
 - Test: Order 2 › Drawing mapping – these marks open R2.
