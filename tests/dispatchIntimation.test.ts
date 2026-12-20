@@ -28,3 +28,14 @@ test('packing list follows the party line items, no "bought-out"', () => {
   assert.deepEqual(rows.map((r) => [r.no, r.description, r.qty]), [[3, 'MS EARTHING ROD (20X2500MM)', 1500], [6, 'STAY SET (1.8 M X 16 MM)', 8]]);
   assert.doesNotMatch(packingListPage(d).toLowerCase(), /bought/);
 });
+
+test('KM dispatched against an MTR DI line is converted', async () => {
+  const { toUom } = await import('../src/lib/dispatch/challanHtml');
+  assert.equal(toUom(0.72, 'KM', 'MTR'), 720);
+  assert.equal(toUom(582, 'MTR', 'KM'), 0.582);
+  const m = dispatchIntimation({ ...di, lines: [{ lineNo: 1, description: 'GI PIPE 150MM DIA CLASS-B', uom: 'MTR', qty: 1302 }] }, [
+    { ...v(0, 0), lines: [{ diLineNo: 1, item: 'GI pipe', clientQty: 0.72, clientUom: 'KM', pieces: 240 }] },
+    { ...v(0, 0), lines: [{ diLineNo: 1, item: 'GI pipe', clientQty: 582, clientUom: 'MTR', pieces: 194 }] },
+  ]);
+  assert.equal(m.final, true);
+});

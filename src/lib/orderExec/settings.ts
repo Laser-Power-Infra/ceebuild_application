@@ -18,6 +18,10 @@ export const EXEC_DEFAULTS: SettingsMap = {
   OWN_VEHICLE_MAX_TRIPS: '2',
   QUOTE_TOLERANCE_PCT: '5',
   TRACKING_MAIL_AUTO_SEND: 'false',
+  // Dispatch intimation to the client (Puja 20-12-2026, src/modules/dispatch/server/intimationQueue.ts).
+  DISPATCH_INTIMATION_AUTO_SEND: 'false',
+  DISPATCH_INTIMATION_FROM: '2026-12-20',
+  DISPATCH_INTIMATION_TO: '',
   DRIVE_FOLDERS_ENABLED: 'false',
   AD_DRIVE_UPLOAD_ENABLED: 'false',
   AD_LINK_MAIL_AUTO_SEND: 'false',

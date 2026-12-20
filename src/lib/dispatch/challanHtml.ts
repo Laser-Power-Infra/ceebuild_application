@@ -103,6 +103,18 @@ ${opts.withDocs ? packingListPage(d) + guaranteePage(d) : ''}
 ${opts.autoPrint ? '<script>window.onload=function(){window.print()}</script>' : ''}</body></html>`;
 }
 
+/** Qty in one unit → the DI line's unit (KM ↔ MTR, MT ↔ KG); other pairs unchanged. */
+export function toUom(qty: number, from: string | null | undefined, to: string | null | undefined): number {
+  const f = String(from ?? '').toUpperCase().replace(/[^A-Z]/g, ''), t = String(to ?? '').toUpperCase().replace(/[^A-Z]/g, '');
+  const m = (u: string) => (u === 'KM' ? 1000 : u === 'MTR' || u === 'M' || u === 'MTRS' ? 1 : null);
+  const k = (u: string) => (u === 'MT' ? 1000 : u === 'KG' || u === 'KGS' ? 1 : null);
+  if (f && t && f !== t) {
+    if (m(f) && m(t)) return (qty * m(f)!) / m(t)!;
+    if (k(f) && k(t)) return (qty * k(f)!) / k(t)!;
+  }
+  return qty;
+}
+
 const qtyTxt = (v: number, uom: string | null) => `${v.toLocaleString('en-IN', { maximumFractionDigits: 3 })}${uom ? ` ${uom}` : ''}`;
 
 /** Party line items of this dispatch: DI line → qty (client unit), pcs, kg. Lines without a DI line no. are grouped by item. */
@@ -113,7 +125,7 @@ export function partyLines(d: DeliveryChallanData) {
     const dl = l.diLineNo != null ? di.get(l.diLineNo) : undefined;
     const key = dl ? `di:${dl.lineNo}` : `item:${l.item ?? l.markNo}`;
     const r = rows.get(key) ?? { no: dl?.lineNo ?? null, description: dl?.description ?? l.item ?? l.markNo, uom: dl?.uom ?? l.clientUom ?? null, qty: 0, pcs: 0, kg: 0 };
-    r.qty += l.clientQty ?? 0;
+    r.qty += toUom(l.clientQty ?? 0, l.clientUom, r.uom);
     r.pcs += l.pieces;
     r.kg += l.wtKg ?? 0;
     rows.set(key, r);
@@ -150,7 +162,8 @@ export function guaranteePage(d: DeliveryChallanData, opts: { period?: string } 
 /** Dispatch intimation mail for a DI (Puja 20-12-2026): every dispatch against it, "final" when the DI qty is covered. */
 export function dispatchIntimation(di: { diNo: string; clientDiNo: string | null; poNumber: string; poDate: string | null; projectName: string | null; consignee: string | null; deliveryTo: string | null; inspRef: string | null; lines: { lineNo: number; description: string; uom: string | null; qty: number }[] }, dispatches: { date: string; vehicleNo: string | null; challanNo: string | null; transporter: string | null; lrNo: string | null; driverMobile: string | null; wtKg: number | null; lines: { diLineNo: number | null; item: string | null; clientQty: number | null; clientUom: string | null; pieces: number }[] }[]) {
   const sent = new Map<number, number>();
-  for (const d of dispatches) for (const l of d.lines) if (l.diLineNo != null) sent.set(l.diLineNo, (sent.get(l.diLineNo) ?? 0) + (l.clientQty ?? 0));
+  const uomOf = new Map(di.lines.map((l) => [l.lineNo, l.uom]));
+  for (const d of dispatches) for (const l of d.lines) if (l.diLineNo != null) sent.set(l.diLineNo, (sent.get(l.diLineNo) ?? 0) + toUom(l.clientQty ?? 0, l.clientUom, uomOf.get(l.diLineNo)));
   const pending = di.lines.filter((l) => (sent.get(l.lineNo) ?? 0) < l.qty * 0.99);
   const final = di.lines.length > 0 && pending.length === 0;
   const name = (n: number | null, item: string | null) => di.lines.find((l) => l.lineNo === n)?.description ?? item ?? '';
@@ -164,7 +177,7 @@ export function dispatchIntimation(di: { diNo: string; clientDiNo: string | null
     ...vehicles.flatMap((v) => [v, '']),
     ...(final ? [] : ['Balance against the DI: ' + pending.map((l) => `${l.description} ${qtyTxt(Math.round((l.qty - (sent.get(l.lineNo) ?? 0)) * 1000) / 1000, l.uom)}`).join(', ') + '.', '']),
     ...(di.consignee ? [`Consignee: ${di.consignee}${di.deliveryTo ? `; delivery at ${di.deliveryTo}` : ''}.`, ''] : []),
-    'Delivery challans, packing lists and guarantee certificates are attached. Consignee copy of the LR goes with the material.',
+    'Delivery challan, packing list and guarantee certificate go with each vehicle, along with the consignee copy of the LR.',
     '',
     'Kindly arrange receipt at site.',
   ].join('\n');

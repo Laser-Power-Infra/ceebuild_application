@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-20 – Dispatch intimation auto-send (rule 276, Puja 20-12-2026)
+- What: job `dispatch-intimation` (every 30 min) mails each DI with a new dispatch (from DISPATCH_INTIMATION_FROM) to the DI's To / Cc from Puja's Laser mailbox via n8n ceebuild-send-mail-laser, documents attached (HTML: challan + packing list + guarantee certificate with logo); "Final" when the DI is complete. DISPATCH_INTIMATION_AUTO_SEND on; off / no recipient = draft. KM↔MTR / MT↔KG conversion against the DI unit. Intimation page: recipients form. HV26Y-020: recipients set from Saurav's DI mail; today's hand-sent final intimation recorded SENT.
+- Screens: Dispatch & billing → DI → Intimation. Migration 20261226140000_dispatch_intimation_auto.
+- Test: `npm test` (dispatchIntimation).
+
 ## 20-12-2026 – Rule 280: legacy orders linked to app orders by PO no.
 - `linkLegacyOrdersByPo` (src/modules/legacy/server/lgOrderLink.ts): legacy orders on no app order whose PO no. / spelling equals exactly one app order's PO no. are linked (edit_logs); daily in jw-bill-legacy, once in `once_20261220_lg_orders_by_po` (then backward mapping). Two app orders = reported only. Test: /admin/audit?q=once_20261220_lg_orders_by_po.
 

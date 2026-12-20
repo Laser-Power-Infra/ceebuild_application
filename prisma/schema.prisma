@@ -694,6 +694,9 @@ model DispatchInstruction {
   billingAddress String? @map("billing_address")
   contactPersons String? @map("contact_persons")
   projectName    String? @map("project_name")
+  // Dispatch intimation recipients (Puja 20-12-2026) – the people on the client's DI mail.
+  intimationTo   String? @map("intimation_to")
+  intimationCc   String? @map("intimation_cc")
   createdById   Int?     @map("created_by_id")
   createdByName String?  @map("created_by_name")
   createdAt     DateTime @default(now()) @map("created_at")

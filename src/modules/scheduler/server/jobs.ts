@@ -80,6 +80,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'approved-drawing-link': async () => (await import('@/modules/drawingmap/server/titleLink')).runApprovedDrawingLink(),
   // Puja 10-12-2026: follow-up mails to the client – approved drawings not available / files to confirm; rows due daily at
   // DRAWING_FOLLOWUP_SEND_TIME (10:00 IST), queued for n8n only with DRAWING_FOLLOWUP_AUTO_SEND on + text approved.
+  // Puja 20-12-2026: dispatch intimation to the client – every new dispatch against a DI, "Final" once the DI is done.
+  'dispatch-intimation': async () => (await import('@/modules/dispatch/server/intimationQueue')).runDispatchIntimations(BY),
   'drawing-followups': async () => (await import('@/modules/drawingmap/server/drawingFollowups')).runDrawingFollowups(BY),
   // Backlog 1.9 (Puja 08/09-12-2026): daily safety net of the automatic part drawings – every order with RM ordered /
   // received / allocated / in stock, same run as the triggers (PART_DRAWINGS_1012 rules, standard holes off, no AI).
