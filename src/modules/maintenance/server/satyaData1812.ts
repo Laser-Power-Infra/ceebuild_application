@@ -429,3 +429,37 @@ export async function labLocateInstruments(): Promise<string[]> {
   await prisma.editLog.create({ data: { tableName: 'lab_instrument_needs', recordId: 0, fieldName: 'remarks', oldValue: null, newValue: out[0], userName: 'Puja Agarwal instruction 20-12-2026 (entered by system)' } }).catch(() => null);
   return out;
 }
+
+/**
+ * Puja 20-12-2026 ("abhi kro"): UPCL joint inspection 02-12-2026 (Er. Dinesh Chauhan, letter 1486/SE(I&QA)/UPCL dt
+ * 21-11-2026; Arpan's WhatsApp "Inspection Report – CEEBUILD – Lot1", 18-12) – all offered qty accepted; DA No. 1583 dt
+ * 08-12-2026. Order NC26Y-00008. A sent / scheduled call of the order gets INSPECTED → result (all accepted) → MICC
+ * through the app's own functions; with no such call, one inspection register row (never a duplicate).
+ */
+export async function upclLot1Inspection(by: AuthUser): Promise<string[]> {
+  const out: string[] = [];
+  const REMARK = 'UPCL joint inspection 02-12-2026 by Er. Dinesh Chauhan (AE I&QA), letter 1486/SE(I&QA)/UPCL dt 21-11-2026 – all offered qty accepted: GI pipe 150 mm 1.302 km, GI pipe 100 mm 1.795 km, channel 125x65x6 1336 kg, GI strip 35x6 595.003 kg, GI strip 25x6 1125 m, earthing rod 1500 nos, 33 kV danger board 2, 11 kV danger board 4, 33 kV stay set 6, 11 kV stay set 8, stay clamp 14. DA No. 1583 dt 08-12-2026. Report: Arpan WhatsApp 18-12-2026 "Inspection Report - CEEBUILD - Lot1.pdf" (upload the copy on the order).';
+  const order = await prisma.order.findFirst({ where: { poNumber: 'NC26Y-00008' }, select: { id: true } });
+  if (!order) return ['order NC26Y-00008 not found – nothing recorded'];
+  const calls = await prisma.inspectionCall.findMany({ where: { orderId: order.id, status: { not: 'CANCELLED' } }, include: { lines: true }, orderBy: { id: 'asc' } });
+  out.push(`calls of NC26Y-00008: ${calls.map((c) => `${c.callNo ?? `#${c.id}`} ${c.status} ${c.callDate?.toISOString().slice(0, 10) ?? ''}`).join(', ') || 'none'}`);
+  const calls2 = calls.filter((c) => ['SENT', 'SCHEDULED', 'INSPECTED'].includes(c.status));
+  if (calls2.length === 1) {
+    const c = calls2[0];
+    const calls_ = await import('@/modules/inspection/server/calls');
+    if (c.status === 'SENT') await calls_.moveCall(c.id, 'SCHEDULED', { scheduledDate: '2026-12-02', inspector: 'Er. Dinesh Chauhan, AE (I&QA), UPCL' }, by);
+    const fresh = await prisma.inspectionCall.findUnique({ where: { id: c.id }, select: { status: true } });
+    if (fresh?.status === 'SCHEDULED') await calls_.moveCall(c.id, 'INSPECTED', { inspectedDate: '2026-12-02' }, by);
+    await calls_.recordResult(c.id, { inspectedDate: '2026-12-02', remarks: REMARK, lines: c.lines.map((l) => ({ id: l.id, acceptedQty: l.inspQty, reworkQty: 0 })) }, by);
+    await calls_.recordMicc(c.id, { miccNo: 'DA No. 1583', miccDate: '2026-12-08' }, by);
+    out.push(`call ${c.callNo ?? c.id}: inspected 02-12, all ${c.lines.reduce((a, l) => a + l.inspQty, 0)} pcs accepted, MICC = DA No. 1583 dt 08-12-2026`);
+    return out;
+  }
+  if (calls2.length > 1) { out.push('more than one open call – not recorded, choose on the Client inspection page'); return out; }
+  const dup = await prisma.inspection.findFirst({ where: { orderId: order.id, OR: [{ mcNo: { contains: '1583' } }, { inspectionNo: { contains: '1583' } }, { inspectionDate: new Date('2026-12-02T00:00:00Z') }] }, select: { id: true, inspectionNo: true } });
+  if (dup) { out.push(`already in the inspection register: #${dup.id} ${dup.inspectionNo} – not duplicated`); return out; }
+  const row = await prisma.inspection.create({ data: { orderId: order.id, inspectionNo: 'UPCL JIR 02-12-2026 (Lot 1)', mcNo: 'DA No. 1583 dt 08-12-2026', inspectionDate: new Date('2026-12-02T00:00:00Z'), remarks: REMARK.slice(0, 1000), createdByName: by.name } });
+  await prisma.editLog.create({ data: { tableName: 'inspections', recordId: row.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: REMARK.slice(0, 4000), ...auditUser(by) } });
+  out.push(`inspection register row #${row.id} added (no open call on the order)`);
+  return out;
+}

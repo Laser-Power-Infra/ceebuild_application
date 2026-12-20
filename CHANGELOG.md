@@ -47,6 +47,9 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 20-12-2026 – Sasaram legacy order linked
 - `once_20261220_sasaram_lg_order_link`: the legacy order written "UA26Y-00011" (planning CPL0000104 / 105, ~54 t of movement) had no app order; it is linked to Sasaram (order #162, edit_logs), then the 104 / 105 bill rule and the backward mapping re-run. Report jobs `once_20261220_sasaram_planning_list(2)`.
 
+### 20-12-2026 – UPCL Lot 1 inspection recorded (NC26Y-00008)
+- Joint inspection 02-12-2026 (all offered qty accepted) + DA No. 1583 dt 08-12-2026 recorded through the inspection call (result + MICC) or, with no open call, one inspection register row. Report: Who entered what › once_20261220_upcl_lot1_inspection.
+
 ### 20-12-2026 – Lab: instruments to locate
 - Try square, bevel protractor, radius gauge, fillet gauge, pin gauge set, thread ring gauges, adhesion kit: "To check – locate" with Puja's remark (likely in the factory); vernier 300 mm / tape 10 m noted. Quality › Lab.
 
