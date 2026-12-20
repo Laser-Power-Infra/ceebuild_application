@@ -32,7 +32,7 @@ const SYSTEM = 'You read client-approved steel structure drawings for a fabricat
 
 async function readA(file: { mimeType: string; data: Buffer; name: string }, prompt: string): Promise<{ r: SheetReading | null; model: string | null }> {
   try {
-    const out = await geminiJson<SheetReading>({ files: [file], prompt, schema: READING_SCHEMA, provider: 'direct', model: getGeminiModel(), purpose: 'part_double_check', maxOutputTokens: 4096, timeoutMs: 120_000 });
+    const out = await geminiJson<SheetReading>({ files: [file], prompt, schema: READING_SCHEMA, model: getGeminiModel(), purpose: 'part_double_check', maxOutputTokens: 4096, timeoutMs: 120_000 });
     // geminiJson falls back to Claude when Gemini is down: then it is not an independent reading.
     if (/claude/i.test(out.model)) return { r: null, model: `${out.model} (Gemini unavailable)` };
     return { r: out.data, model: out.model };
@@ -116,5 +116,5 @@ export async function runPartDoubleCheck(opts: { orderId: number; drawingFileId:
       : await prisma.drawingValidation.create({ data: { orderId: opts.orderId, unitKind: 'PART', markNo: mark, drawingRef: ref, drawingNo: file?.drawingNo ?? null, revision: file?.revision ?? null, approvedDrawingNo: opts.basisDrawingNo, createdByName: opts.userName, ...data } });
     await prisma.editLog.create({ data: { tableName: 'drawing_validations', recordId: v.id, fieldName: 'status', oldValue: has?.status ?? 'NONE', newValue: `${data.status} – ${pass ? DOUBLE_CHECK_BY : res.summary}`.slice(0, 500), userId: opts.userId, userName: opts.userName } });
   }
-  return { ...res, checkId: row.id };
+  return { ...res, summary: `${res.summary} [A: ${a.model ?? 'no reading'} · B: ${b.model ?? 'no reading'}]`, checkId: row.id };
 }

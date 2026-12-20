@@ -53,7 +53,7 @@ export async function POST(req: Request) {
       let dc = '';
       if (double && row && m.features && m.basisDrawingNo) {
         const r = await runPartDoubleCheck({ orderId, drawingFileId: row.id, basisDrawingNo: m.basisDrawingNo, marks: m.marks.split(/[,;]/).map((x) => x.trim()).filter(Boolean), features: m.features, userName: auth.name, userId: auth.id });
-        dc = ` · ${r.result}: ${r.summary}${r.diffs.length ? ' – ' + r.diffs.map((d) => `${d.what} ours ${d.ours} / ${d.reader} ${d.found}`).join('; ') : ''}`;
+        dc = ` · ${r.result} (check #${r.checkId}): ${r.summary}${r.diffs.length ? ' – ' + r.diffs.map((d) => `${d.what} ours ${d.ours} / ${d.reader} ${d.found}`).join('; ') : ''}`;
       }
       out.push(`${m.marks}: ${row ? `${row.drawingNo} r${row.revision}` : 'stored'}${validate ? ' · validated' : ''}${dc}`);
     } catch (e) {

@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Double check: Gemini through n8n too
+- Reader A uses Gemini by key or through n8n (was key only, so it never read); the result names both models.
+
 ## 2026-12-21 – Part drawing double check (Gemini + Claude)
 - New: part drawings uploaded with validateAs=double (and features in the meta) are checked against the approved sheet by Gemini and Claude independently; rules compare holes / slots / bend sizes. PASS = validated "Auto – double check", else pending for Puja with the differences. Table part_drawing_checks (migration 20261230000000).
 - Screens: drawing validation rows show the auto result / differences in remarks.
