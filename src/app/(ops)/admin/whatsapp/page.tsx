@@ -134,6 +134,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
                   <td className="p-1.5">
                     {[
                       r.status === 'SENT' && ['DONE', 'Done'],
+                      ['SENT', 'DONE', 'REPLIED'].includes(r.status) && ['RESEND', 'Resend corrected'],
                       ['HELD_AUTO_SEND_OFF', 'HELD_HOURS', 'FAILED', 'BLOCKED'].includes(r.status) && ['RETRY', r.status === 'HELD_AUTO_SEND_OFF' ? 'Release' : 'Send again'],
                       !['DONE', 'CANCELLED', 'SENT'].includes(r.status) && ['CANCEL', 'Cancel'],
                     ]

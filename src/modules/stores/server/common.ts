@@ -147,7 +147,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
   for (const r of open) {
     if (r.refTable === 'approval_requests' && r.refId && decided.has(r.refId)) continue;
     const k = digits(r.toNumber);
-    pendingOf.set(k, [...(pendingOf.get(k) ?? []), { id: r.id, body: r.body }]);
+    pendingOf.set(k, [...(pendingOf.get(k) ?? []), { id: r.id, body: r.body.replace(/^Satya,\s*app mein/i, 'App mein') }]);
   }
   // Group messages without a person (e.g. DI -> Accounts group before the accountant's mobile is set): straight to the
   // group within staff hours, attachment as a document.
@@ -331,9 +331,19 @@ export async function listOutbox(kind?: string, statuses?: string[], q?: string)
 }
 
 /** Admin › WhatsApp (Puja 20-12-2026): mark an outbox row done / release a held one / cancel – logged in edit_logs. */
-export async function outboxAction(id: number, action: 'DONE' | 'RELEASE' | 'CANCEL' | 'RETRY', byName: string) {
+export async function outboxAction(id: number, action: 'DONE' | 'RELEASE' | 'CANCEL' | 'RETRY' | 'RESEND', byName: string) {
   const row = await prisma.waOutbox.findUnique({ where: { id } });
   if (!row) throw new Error('Message not found.');
+  if (action === 'RESEND') {
+    // Puja 20-12-2026: a message sent with a wrong tag / old owner's name is sent again corrected (the old one is
+    // deleted in WhatsApp by hand); "Satya, " at the start of an old text is dropped.
+    if (!['SENT', 'DONE', 'REPLIED'].includes(row.status)) throw new Error('Only a sent message can be sent again corrected.');
+    const body = row.body.replace(/^Satya,\s*app mein/i, 'App mein');
+    await prisma.waOutbox.update({ where: { id }, data: { status: 'QUEUED', body, sentAt: null, error: 'resend corrected' } });
+    await prisma.editLog.create({ data: { tableName: 'wa_outbox', recordId: id, fieldName: 'status', oldValue: row.status, newValue: 'QUEUED (resend corrected)', userName: byName } });
+    await (await import('@/lib/wa/events')).waEvent([id], 'RESEND', { detail: 'sent again corrected', by: byName });
+    return `Message #${id} will be sent again corrected.`;
+  }
   const next = action === 'DONE' ? 'DONE' : action === 'CANCEL' ? 'CANCELLED' : 'QUEUED';
   if (action === 'DONE' && row.status !== 'SENT') throw new Error('Only a sent message can be marked done.');
   if ((action === 'RELEASE' || action === 'RETRY') && !['HELD_AUTO_SEND_OFF', 'HELD_HOURS', 'FAILED', 'BLOCKED'].includes(row.status)) throw new Error('Only held / failed messages can be sent again.');
