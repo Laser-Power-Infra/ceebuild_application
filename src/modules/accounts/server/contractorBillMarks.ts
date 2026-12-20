@@ -94,7 +94,7 @@ export async function computeContractorChecks(lines: CheckInput[]): Promise<{ st
   if (await reg('gate_inward_lines')) {
     for (const r of await prisma.$queryRaw<{ d: string; s: string; kg: number | null; kind: string; ref: string }[]>(sql`
       SELECT to_char(received_date, 'YYYY-MM-DD') AS d, size_key AS s, kg::float AS kg, kind, coalesce(party, '') || coalesce(' / ' || weight_slip, '') || coalesce(' · ' || left(description, 60), '') AS ref
-        FROM gate_inward_lines WHERE size_key IS NOT NULL AND received_date IS NOT NULL AND kind IN ('RM', 'OUTSOURCED')`)) {
+        FROM gate_inward_lines WHERE direction = 'IN' AND size_key IS NOT NULL AND received_date IS NOT NULL AND kind IN ('RM', 'OUTSOURCED')`)) {
       // Annealing / galvanising job workers return OUR steel (Puja 20-12-2026: "Sudarshan annealing karta hai"):
       // acc_settings GATE_JOB_RETURN_PARTIES or "anneal" in the goods = our material back, never outsourced.
       const back = jobReturn.some((p) => r.ref.toUpperCase().includes(p)) || /ANNEAL|ANIL/i.test(r.ref);
@@ -275,6 +275,11 @@ export async function trailGates(): Promise<Gate[]> {
   for (const r of await prisma.$queryRaw<{ d: string; doc: string | null; party: string | null; kg: number | null; slip: string | null }[]>(sql`
     SELECT to_char(received_date, 'YYYY-MM-DD') AS d, coalesce(grn_no, invoice_no) AS doc, party, kg::float AS kg, weight_slip AS slip FROM gate_inward_lines WHERE kind = 'GALV_IN' AND received_date IS NOT NULL`).catch(() => []))
     out.push({ flow: 'GALV_IN', date: r.d, docNo: r.doc, party: r.party, kg: r.kg, ref: `gate in ${r.doc ?? ''}${r.slip ? ` / slip ${r.slip}` : ''}` });
+  // Outgoing register (AD Report OUT tab): GI out to galvanisers and sales, by our challan no.
+  for (const r of await prisma.$queryRaw<{ d: string; ch: string | null; party: string | null; kg: number | null; kind: string }[]>(sql`
+    SELECT to_char(received_date, 'YYYY-MM-DD') AS d, challan_no AS ch, party, kg::float AS kg, kind FROM gate_inward_lines
+     WHERE direction = 'OUT' AND kind IN ('GALV_OUT', 'SALE') AND received_date IS NOT NULL`).catch(() => []))
+    out.push({ flow: r.kind === 'GALV_OUT' ? 'GALV_OUT' : 'SALE', date: r.d, docNo: r.ch, party: r.party, kg: r.kg, ref: `gate out ${r.ch ?? ''}` });
   return out;
 }
 

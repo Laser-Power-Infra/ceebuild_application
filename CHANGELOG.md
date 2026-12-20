@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Gate OUT register (AD Report OUT tab)
+- GATE_INWARD maintenance job also takes "AD Report Ceebuild OUT.csv" (old OUT tab, 1,595 challans): rows go to gate_inward_lines with direction OUT, our challan no., kind GALV_OUT / JOB_OUT / SALE / OTHER (party master type). Additive migration 20261228240000_gate_outward.
+- Contractor bill trail now also uses these outgoing challans (GI out to galvaniser, sale) as gate records; RM inward check reads only IN rows.
+- Test: Admin › Maintenance › GATE_INWARD, upload the OUT csv, dry run → report "OUT rows read / new", then apply; Accounts › Contractor bills › Re-check.
+
 ## 2026-12-21 – KESCo N926Y-00023 hold released (once-fix, Puja)
 - once_20261221_kesco_hold_release: order 26's BOM/drawing hold of 28-11-2026 released on Puja's instruction (setHold, edit_logs) so IND-26-2 goes to purchase; the indent job continues.
 - Test: Orders › N926Y-00023 › PO tab shows no hold; RM indent lines no longer "Hold".
