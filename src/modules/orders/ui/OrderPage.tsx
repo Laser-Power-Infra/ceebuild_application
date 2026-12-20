@@ -18,6 +18,7 @@ import { useAppDispatch, useAppSelector } from '@/lib/store';
 import { deleteOrderAction, getOrderAction, orderSectionCountsAction, uploadPoCopyAction } from '@/app/actions/orders';
 import { BomTab } from '@/modules/bom/ui/BomTab';
 import { BomRegisterPanel } from '@/modules/bomRegister/ui/BomRegisterPanel';
+import { OrderMarksPanel } from '@/modules/orders/ui/OrderMarksPanel';
 import { BomRegisterDrawings } from '@/modules/bomRegister/ui/BomRegisterDrawings';
 import { DrawingCapturePanel } from '@/modules/drawingCapture/ui/DrawingCapturePanel';
 import { QapTab } from '@/modules/qap/ui/QapTab';
@@ -421,6 +422,7 @@ export function OrderPage({ initial, role, factory = false, poAwaited }: { initi
           onOpen={(k) => tabs.some((t) => t.key === k) && goTo(k as OrderTab)}
         />
       )}
+      {group === 'overview' && <OrderMarksPanel orderId={order.id} onOpenBom={tabs.some((t) => t.key === 'bom') ? () => goTo('bom' as OrderTab) : undefined} />}
 
       <div role="tabpanel">
         {tab === 'summary' && <OrderSummaryTab order={order} role={role} onChanged={reloadOrder} />}

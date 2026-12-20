@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Order page: order quantity & marks (20-12-2026, Puja)
+- Order › Overview shows a new panel: PO lines (item, unit, qty, rate) and every BOM mark with section, length, qty, kg, made, galvanised, stage OK, dispatched, balance; totals row.
+- Test: open any order (e.g. #162) › Overview.
+
 ### Ready stock without approval, card holds to Arpan, Sasaram ready stock (20-12-2026, Puja, rule 278)
 - Start from stock / stock allocations: approved at once by the rule; no WhatsApp stock check.
 - Home › Needs you: production card holds (drawing missing) owned by Arpan.
