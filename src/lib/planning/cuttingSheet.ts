@@ -28,7 +28,10 @@ export function barTypeOf(source: string | null | undefined): SheetBar['barType'
 
 /** "2 × (1737+1737+1737+740)" style text of the card's cutting pattern. */
 export function patternText(pattern: SheetCardIn['pattern']): string {
-  return pattern.filter((p) => p.bars > 0 && p.cuts.length).map((p) => `${p.bars} × (${p.cuts.join('+')})`).join(' · ') || '–';
+  // Same cuts on several pattern rows are one row on the sheet (bars added), largest first.
+  const by = new Map<string, number>();
+  for (const p of pattern) if (p.bars > 0 && p.cuts.length) by.set(p.cuts.join('+'), (by.get(p.cuts.join('+')) ?? 0) + p.bars);
+  return [...by.entries()].sort((a, b) => b[1] - a[1]).map(([cuts, bars]) => `${bars} × (${cuts})`).join(' · ') || '–';
 }
 
 /** Bars still to cut: planned bars × share of pieces not cut yet (whole bars, never below 0). */

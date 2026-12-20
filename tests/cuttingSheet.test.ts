@@ -28,6 +28,7 @@ test('fully cut lines and cards drop out', () => {
 
 test('helpers', () => {
   assert.equal(patternText([{ bars: 2, cuts: [1737, 740] }, { bars: 0, cuts: [1] }]), '2 × (1737+740)');
+  assert.equal(patternText([{ bars: 6, cuts: [2344, 2344] }, { bars: 3, cuts: [1737, 1737] }, { bars: 32, cuts: [2344, 2344] }]), '38 × (2344+2344) · 3 × (1737+1737)');
   assert.equal(barsLeft(0, 10, 5), 0);
   assert.equal(barsLeft(58, 208, 1), 1);
   assert.equal(barTypeOf('old stock / reserved bar'), 'Offcut / old stock');
