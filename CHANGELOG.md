@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-20 – Lanarsy R17 / 917 / 906 part drawings R2 (Puja validated)
+- 906: 3 slots 966 | 139 | 139 | 966 + Ø18 at 30 / 80 from each end (web only). R17: 30 | 242 | 30, top 166. 917: blank 550 per BOM, rise 30, top 284, holes 330 c/c (feet 103).
+- Test: Order 2 › Drawing mapping – these marks open R2.
 ## 20-12-2026 – KGN 123/PR/NBPDCL/2025: bought out + legacy planning
 - `once_20261220_kgn_link` (Puja): S.K. Industries (pre-fabricated steel incl. V-cross arms, earthing, danger boards, stay sets), Professional India clamps, UIC coil earthing and M.N. Hardware pipe earthing purchases (May–June 2026) linked to the KGN order (tl_order_links); legacy "117, 118/123/PR/NBPDCL/2025" (CPL0000081) linked to the order and its line moved back from Sasaram; balance sold − bought = made at Ceebuild (report).
 ## 2026-12-20 – Cut pieces register (rule 283, Puja 20-12-2026)
