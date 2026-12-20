@@ -63,3 +63,25 @@ export async function kgnLink(): Promise<string[]> {
   out.push(`structure: sold ${Math.round(fabKg)} kg, bought out ${Math.round(boughtKg)} kg (pre-fabricated steel taken as MT, clamps kg) → made at Ceebuild ≈ ${Math.round(fabKg - boughtKg)} kg`);
   return out;
 }
+
+/** Puja 20-12-2026 "recheck kro" – what Ceebuild made for KGN from its own records (planning, movement, dispatch) vs Tally. */
+export async function kgnRecheck(): Promise<string[]> {
+  const out: string[] = [];
+  const pl = await prisma.$queryRaw<{ mark: string | null; sec: string | null; len: number | null; pcs: number | null; kg: number | null }[]>(sql`
+    SELECT pl.mark_no AS mark, pl.section_key AS sec, pl.length_mm::float AS len, pl.req_pcs::float AS pcs, pl.req_kg_std::float AS kg
+    FROM lg_planning_line pl JOIN lg_planning p ON p.id = pl.planning_id WHERE p.planning_no LIKE '%0000081' ORDER BY 1`);
+  const tot = pl.reduce((t, r) => t + (r.kg ?? 0), 0);
+  out.push(`planning CPL0000081: ${pl.length} lines, ${Math.round(tot)} kg (std) – ${pl.map((r) => `${r.mark ?? '–'} ${r.sec} ${r.len}mm ×${r.pcs} = ${Math.round(r.kg ?? 0)}kg`).join('; ')}`.slice(0, 1400));
+  const mv = await prisma.$queryRaw<{ t: string | null; dir: string | null; n: number; kg: number | null; d1: Date | null; d2: Date | null; party: string | null }[]>(sql`
+    SELECT move_type AS t, direction AS dir, count(*)::int AS n, sum(coalesce(kg_legacy, kg_std))::float AS kg, min(move_date) AS d1, max(move_date) AS d2, left(string_agg(DISTINCT party_raw, ', '), 60) AS party
+    FROM lg_movement_link WHERE split_part(planning_key, '@', 1) LIKE '%0000081' GROUP BY 1, 2 ORDER BY 1, 2`);
+  out.push(`movement: ${mv.map((m) => `${m.t ?? ''} ${m.dir} ${m.n} lines ${Math.round(m.kg ?? 0)} kg ${m.d1?.toISOString().slice(0, 10)}..${m.d2?.toISOString().slice(0, 10)} (${m.party ?? ''})`).join('; ')}`);
+  const dsp = await prisma.$queryRaw<{ n: number; kg: number | null; d1: Date | null; d2: Date | null }[]>(sql`
+    SELECT count(*)::int AS n, sum(coalesce(kg_legacy, kg_std))::float AS kg, min(dispatch_date) AS d1, max(dispatch_date) AS d2 FROM lg_dispatch WHERE split_part(planning_key, '@', 1) LIKE '%0000081'`);
+  out.push(`legacy dispatch: ${dsp[0]?.n ?? 0} lines ${Math.round(dsp[0]?.kg ?? 0)} kg ${dsp[0]?.d1?.toISOString().slice(0, 10) ?? ''}..${dsp[0]?.d2?.toISOString().slice(0, 10) ?? ''}`);
+  const inv = await prisma.$queryRaw<{ v: string | null; d: Date; item: string; qty: number | null; uom: string | null; val: number | null }[]>(sql`
+    SELECT voucher_no AS v, voucher_date AS d, item_name AS item, sum(qty)::float AS qty, max(uom) AS uom, sum(taxable_value)::float AS val
+    FROM tl_sales WHERE ${Prisma.raw(poNoKeySql('order_ref'))} = '123PRNBPDCL2025' GROUP BY 1, 2, 3 ORDER BY 2`);
+  out.push(`Tally invoices: ${inv.map((i) => `${i.d.toISOString().slice(0, 10)} ${i.v} ${i.item.replace('GALVANIZED FABRICATED STRUCTURAL MATERIALS', 'GFS')} ${i.qty} ${i.uom ?? ''} Rs ${Math.round(i.val ?? 0)}`).join('; ')}`);
+  return out;
+}
