@@ -102,7 +102,7 @@ export const EXEC_DEFAULTS: SettingsMap = {
   WA_REMIND_HOURS: '24',
   // Doer via coordinator, tagged together: "Name:mobile | Name:mobile".
   WA_ROUTE_STOCK_CHECK: 'Abhijit: | Pandeyji:',
-  WA_ROUTE_PART_DRAWING: 'Souren: | Tanmoy:9163231208',
+  WA_ROUTE_PART_DRAWING: 'Souren: | Tanmoy:',
 };
 
 export function numSetting(s: SettingsMap, key: string): number {

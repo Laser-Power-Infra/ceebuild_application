@@ -38,5 +38,5 @@ export function matchYardPieces(rows: HeldRow[], open: OpenPiece[]): { lines: Ya
 export function factoryApprovalText(items: string[], link: string): string {
   const shown = items.slice(0, 12).map((t, i) => `${i + 1}. ${t}`);
   const more = items.length > 12 ? [`+ ${items.length - 12} more in the app`] : [];
-  return [`Satya, app mein aapke approval ke liye ${items.length} naya kaam hai:`, ...shown, ...more, `Please yahan dekh kar approve kijiye: ${link}`].join('\n');
+  return [`App mein aapke approval ke liye ${items.length} naya kaam hai:`, ...shown, ...more, `Please yahan dekh kar approve kijiye: ${link}`].join('\n');
 }
