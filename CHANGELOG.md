@@ -4287,3 +4287,6 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - Lanarsy 2344 bracing angle (R08 / R09-2344, HT-010/011/013/014/015): Detail 'A' end corner cut BC 14x28 added at both ends (once fix `once_20261219_lanarsy_2344_endcut`: new revisions, validated in Puja's name). Job LANARSY_L50_HOLES_1812 takes `kinds=B2344|…`.
 - New: order → Drawings & mapping → "Drawing set (PDF)" (`/api/orders/<id>/drawing-set`): master list of all marks (full mark no., approved drawing, section, length, qty/set, sets, total qty, kg, part drawing rev, validated), then per approved drawing its client copy followed by the latest part drawings; missing items listed at the end.
 - Test: open Lanarsy order 2 → Drawings & mapping → Drawing set (PDF).
+
+## 20-12-2026 – Drawing set view link without login (Puja)
+- `/api/orders/<id>/drawing-set?link=1` (signed in) gives a no-login link `/drawing-set/<token>` to that order's drawing set PDF, valid 7 days (HMAC with AUTH_SECRET, no table); `/drawing-set/` added to publicPaths.

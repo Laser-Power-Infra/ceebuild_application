@@ -10,6 +10,7 @@ const PREFIX = [
   '/api/vendor-ack/',
   '/approve/', // Puja's approval link (token)
   '/client-report/', // one client's report (token)
+  '/drawing-set/', // one order's drawing set PDF (signed, expiring token)
 ];
 
 export function isPublicPath(pathname: string): boolean {
