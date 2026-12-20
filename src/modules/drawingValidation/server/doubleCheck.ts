@@ -13,7 +13,7 @@ import { compareReadings, readingPrompt, READING_SCHEMA, type CheckResult, type 
 // leaves it pending for Puja with the differences. Every run is a part_drawing_checks row; validation changes go to
 // edit_logs.
 
-export const DOUBLE_CHECK_BY = 'Auto – double check (Gemini + Claude vs the approved drawing)';
+export const DOUBLE_CHECK_BY = 'Auto – double check (two AI readers vs the approved drawing)';
 
 async function approvedFile(orderId: number, drawingNo: string) {
   return prisma.drawingFile.findFirst({

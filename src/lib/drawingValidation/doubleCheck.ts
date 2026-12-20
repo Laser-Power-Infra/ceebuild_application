@@ -126,5 +126,5 @@ export function compareReadings(f: PartFeatures, a: SheetReading | null, b: Shee
   const diffs = [...checkOne(f, a, 'A', tolMm), ...checkOne(f, b, 'B', tolMm)];
   if (!a.found || !b.found) return { result: 'NO_READ', diffs, summary: 'Pending – item not found on the approved sheet by a reader' };
   if (diffs.length) return { result: 'FAIL', diffs, summary: `Pending – ${diffs.length} difference(s) vs the approved drawing` };
-  return { result: 'PASS', diffs, summary: 'Validated – auto (double check: Gemini + Claude agree with the approved drawing)' };
+  return { result: 'PASS', diffs, summary: 'Validated – auto (double check: both readers agree with the approved drawing)' };
 }
