@@ -329,6 +329,7 @@ export async function runOnceFixes() {
   await once('once_20261220_sasaram_planning_digits', 'Planning nos. ending in 104 / 105 (any prefix) → Sasaram UA26Y-00011 where on no order; others reported', async () => (await import('./sasaramPlanningDigits')).sasaramPlanningDigits(), { refId: null });
   // Puja 20-12-2026: "usi k sath map krna" (bills of planning 104 / 105) + "117 bhi shyd wahi tha" (117 reported only).
   await once('once_20261220_sasaram_bills_117', 'Job-work bills of planning 104 / 105 → Sasaram UA26Y-00011 (rule, one-to-one); planning 117 reported', async () => (await import('./sasaramBills')).sasaramBills(BY_PUJA), { refId: null });
+  await once('once_20261220_sasaram_planning_list', 'Report: every planning no. on Sasaram UA26Y-00011 (nothing changed)', async () => (await import('./sasaramPlanningList')).sasaramPlanningList(), { refId: null });
 }
 
 const orderOk = async () => {

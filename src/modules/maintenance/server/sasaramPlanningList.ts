@@ -1,0 +1,34 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+
+// Puja 20-12-2026: "dekho zara Sasaram se aur kaunsa planning match hua?" – report only, nothing changed.
+const sql = Prisma.sql;
+const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : '–');
+
+export async function sasaramPlanningList(): Promise<string[]> {
+  const out: string[] = [];
+  const order = (await prisma.$queryRaw<{ id: number; po: string }[]>(sql`
+    SELECT id, po_number AS po FROM orders WHERE regexp_replace(upper(po_number), '[^A-Z0-9]', '', 'g') LIKE '%UA26Y00011%' ORDER BY id LIMIT 1`))[0];
+  if (!order) return ['Sasaram order not found'];
+  const lgIds = (await prisma.$queryRaw<{ id: number }[]>(sql`SELECT id FROM lg_order WHERE order_id = ${order.id}`)).map((x) => x.id);
+  out.push(`order ${order.po} (#${order.id}); legacy orders: ${lgIds.join(', ') || 'none'}`);
+  if (!lgIds.length) return out;
+  const plan = await prisma.$queryRaw<{ no: string; lines: number; via: string }[]>(sql`
+    SELECT p.planning_no AS no, count(DISTINCT pl.lg_row_id)::int AS lines,
+      CASE WHEN bool_or(po.lg_order_id IS NOT NULL) THEN 'planning-PO' ELSE 'line' END AS via
+    FROM lg_planning p LEFT JOIN lg_planning_line pl ON pl.planning_id = p.id AND pl.lg_order_id IN (${Prisma.join(lgIds)})
+    LEFT JOIN lg_planning_orders po ON po.planning_id = p.id AND po.lg_order_id IN (${Prisma.join(lgIds)})
+    WHERE pl.lg_row_id IS NOT NULL OR po.lg_order_id IS NOT NULL GROUP BY 1 ORDER BY 1`);
+  out.push(`planning nos on Sasaram (${plan.length}): ${plan.map((p) => `${p.no} (${p.lines} lines)`).join(', ') || 'none'}`);
+  const mv = await prisma.$queryRaw<{ k: string; n: number; kg: number | null; d1: Date | null; d2: Date | null }[]>(sql`
+    SELECT split_part(planning_key, '@', 1) AS k, count(*)::int AS n, sum(coalesce(kg_legacy, kg_std))::float AS kg, min(move_date) AS d1, max(move_date) AS d2
+    FROM lg_movement_link WHERE lg_order_id IN (${Prisma.join(lgIds)}) GROUP BY 1 ORDER BY 1`);
+  out.push(`movement by planning (${mv.length}): ${mv.map((m) => `${m.k || '(none)'} ${m.n} lines ${Math.round((m.kg ?? 0) / 100) / 10} t ${day(m.d1)}..${day(m.d2)}`).join('; ')}`.slice(0, 1500));
+  const lots = await prisma.$queryRaw<{ no: string }[]>(sql`SELECT DISTINCT planning_no AS no FROM register_planning_lots WHERE order_id = ${order.id} ORDER BY 1`);
+  out.push(`register lots: ${lots.map((l) => l.no).join(', ') || 'none'}`);
+  const disp = await prisma.$queryRaw<{ k: string; n: number }[]>(sql`
+    SELECT split_part(planning_key, '@', 1) AS k, count(*)::int AS n FROM lg_dispatch WHERE lg_order_id IN (${Prisma.join(lgIds)}) GROUP BY 1 ORDER BY 1`).catch(() => []);
+  out.push(`dispatch by planning: ${disp.map((d) => `${d.k || '(none)'} ${d.n} lines`).join(', ') || 'none'}`);
+  return out;
+}
