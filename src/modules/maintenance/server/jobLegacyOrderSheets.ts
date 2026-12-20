@@ -102,6 +102,6 @@ export async function runLegacyOrderSheets(ctx: JobCtx): Promise<JobReport> {
       { item: 'Order history 2004–2016 – rows new', value: histNew },
     ],
     Booking: booking,
-    History: history,
+    'Old orders 2004-2016': history,
   };
 }
