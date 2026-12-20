@@ -428,7 +428,7 @@ export async function runOnceFixes() {
     const r = await remapContractorBills('system: once-fix 20-12-2026');
     return [`${r.changed} of ${r.lines} rule-mapped lines changed`];
   }, { refId: null });
-  await once('once_20261220_rt006_origin', 'Report: where the Maa Bhagabati V-bracket rates (RT-005 / RT-006) in the vendor rate contracts came from', async () => {
+  await once('once_20261220_rt006_origin_v2', 'Report: where the Maa Bhagabati V-bracket rates (RT-005 / RT-006) in the vendor rate contracts came from', async () => {
     const rows = await prisma.$queryRaw<{ id: number; item: string; rate: number; ef: string; vt: string | null; by: string | null; at: string; rem: string | null }[]>`
       SELECT v.id, v.item, v.rate::float AS rate, to_char(v.effective_from, 'YYYY-MM-DD') AS ef, to_char(v.valid_to, 'YYYY-MM-DD') AS vt, v.created_by_name AS by,
              to_char(v.created_at, 'YYYY-MM-DD HH24:MI') AS at, left(v.remarks, 160) AS rem
@@ -436,7 +436,7 @@ export async function runOnceFixes() {
     const out = rows.map((r) => `#${r.id} ${r.item.slice(0, 50)} Rs ${r.rate} from ${r.ef}${r.vt ? ` to ${r.vt}` : ''} – made by ${r.by ?? '?'} on ${r.at}; ${r.rem ?? ''}`);
     const logs = await prisma.$queryRaw<{ rid: number; f: string; o: string | null; n: string | null; u: string | null; at: string }[]>`
       SELECT record_id AS rid, field_name AS f, left(old_value, 80) AS o, left(new_value, 200) AS n, user_name AS u, to_char(created_at, 'YYYY-MM-DD HH24:MI') AS at
-        FROM edit_logs WHERE table_name = 'vendor_rate_contracts' AND record_id = ANY(${rows.map((r) => r.id)}) ORDER BY id`;
+        FROM "edit-logs" WHERE table_name = 'vendor_rate_contracts' AND record_id = ANY(${rows.map((r) => r.id)}) ORDER BY id`;
     return [...out, ...logs.map((l) => `log #${l.rid} ${l.f} by ${l.u ?? '?'} ${l.at}: ${l.o ?? ''} -> ${l.n ?? ''}`)];
   }, { refId: null });
   await once('once_20261220_kgn_recheck', 'Report: KGN – Ceebuild planning / movement / dispatch vs Tally invoices', async () => (await import('./kgnLink')).kgnRecheck(), { refId: null });
