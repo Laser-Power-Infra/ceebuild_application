@@ -1,6 +1,7 @@
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { loadContractorBills } from '@/modules/accounts/server/contractorBillMarks';
+import { orderSummary, STAGE_LABEL, type Stage } from '@/lib/accounts/contractorTrail';
 import { AForm, AccountsHeader, Badge, Hidden, Kpi, Section, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
 export const metadata = { title: 'Contractor bills → orders · Accounts' };
@@ -72,8 +73,32 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <AForm op="cbmark.recheck" back={back} canEdit={edit}><Submit>Re-check stock + rates</Submit></AForm>
       </div>
 
+      <Section title="Order-wise: how many times each stage was booked (contractor bill lines vs GI out / in, re-GI, segregation, sale with gate / kanta records)">
+        <Tbl head={['Order', 'Bill lines', 'Billed kg', 'GI out', 'GI in', 'Re-GI out', 'Re-GI in', 'Segregation', 'Sale', 'No gate record', 'Check']} empty="No mapped lines">
+          {orderSummary(inBill.map((m) => ({ orderId: m.orderId, kg: m.kg, trail: m.trail ?? [] }))).map((o) => {
+            const po = inBill.find((m) => m.orderId === o.orderId)?.po ?? String(o.orderId);
+            const c = (k: Stage) => o.counts[k] ?? 0;
+            return (
+              <tr key={o.orderId}>
+                <Td><a className="text-blue-700 underline" href={`/orders/${o.orderId}`}>{po}</a></Td>
+                <Td r>{o.billed}</Td>
+                <Td r>{kg(o.billedKg)}</Td>
+                <Td r>{c('GI_OUT')}</Td>
+                <Td r>{c('GI_IN')}</Td>
+                <Td r cls={c('REGI_OUT') ? 'text-amber-700 font-semibold' : ''}>{c('REGI_OUT')}</Td>
+                <Td r>{c('REGI_IN')}</Td>
+                <Td r>{c('SEGREGATION')}</Td>
+                <Td r>{c('SALE')}</Td>
+                <Td r cls={o.noGate ? 'text-amber-700' : ''}>{o.noGate}</Td>
+                <Td cls="whitespace-normal text-xs text-rose-700">{o.flags.join(' · ')}</Td>
+              </tr>
+            );
+          })}
+        </Tbl>
+      </Section>
+
       <Section id="lines" title={`${LABEL[s]}${bill ? ` · bill ${bill}` : ''} · ${rows.length} lines · ${kg(rows.reduce((a, m) => a + (m.kg ?? 0), 0))} kg (list = tile ✓)`}>
-        <Tbl head={['Bill', 'Date', 'Mark', 'Section', 'Length', 'Nos', 'kg', 'Rate', '₹', 'Order', 'Rule / candidates', 'Steel with us?', 'Rate vs drawing', '']} empty="No lines">
+        <Tbl head={['Bill', 'Date', 'Mark', 'Section', 'Length', 'Nos', 'kg', 'Rate', '₹', 'Order', 'Rule / candidates', 'Trail (stage · gate)', 'Steel with us?', 'Rate vs drawing', '']} empty="No lines">
           {rows.map((m) => (
             <tr key={m.id}>
               <Td>{m.billNo}</Td>
@@ -89,6 +114,15 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               <Td cls="whitespace-normal text-xs">
                 {m.rule}
                 {m.candidates.length > 1 && <div className="text-slate-500">{m.candidates.map((c) => `${c.label}${c.cut ? ` (cut ${dmy(c.cut)})` : ''}`).join(' | ')}</div>}
+              </Td>
+              <Td cls="whitespace-normal text-xs">
+                {(m.trail ?? []).length
+                  ? (m.trail ?? []).map((t, i) => (
+                      <div key={i} className={t.gate ? 'text-slate-600' : 'text-amber-700'}>
+                        {STAGE_LABEL[t.stage]} {dmy(t.date)}{t.pcs != null ? ` · ${t.pcs} pcs` : ''}{t.challan ? ` · ${t.challan}` : ''} → {t.gate ?? 'no gate / kanta record'}
+                      </div>
+                    ))
+                  : '–'}
               </Td>
               <Td cls="whitespace-normal text-xs">
                 <span className={m.stockState === 'NO_RM' || m.stockState === 'SHORT' || m.stockState === 'OUTSOURCED' ? 'font-semibold text-rose-700' : m.stockState === 'DIRECT_CUT' ? 'font-semibold text-amber-700' : 'text-slate-600'}>{m.stockNote ?? '–'}</span>

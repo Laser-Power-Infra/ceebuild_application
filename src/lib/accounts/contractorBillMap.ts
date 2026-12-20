@@ -39,7 +39,7 @@ export function sizeFits(size: string | null, sectionKey: string | null): boolea
 
 const days = (a: string, b: string) => (Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
 
-export function mapLine(line: CbLine, all: CbCandidate[], opt: { lenTolMm: number; cutDays: number; giDays?: number }, giOut: CbGiOut[] = []): CbResult {
+export function mapLine(line: CbLine, all: CbCandidate[], opt: { lenTolMm: number; cutDays: number; giDays?: number; laterDays?: number }, giOut: CbGiOut[] = [], later: CbGiOut[] = []): CbResult {
   const mk = markKey(line.mark);
   // 0. The statement is a GI-out statement: the same mark sent to GI on our records within giDays of the line date.
   if (line.date && giOut.length) {
@@ -52,6 +52,15 @@ export function mapLine(line: CbLine, all: CbCandidate[], opt: { lenTolMm: numbe
     if (pick) {
       const g = near.filter((n) => n.orderId === pick.orderId).sort((a, b) => Math.abs(days(line.date!, a.date)) - Math.abs(days(line.date!, b.date)))[0];
       return { state: 'AUTO', orderId: pick.orderId, rule: `Auto – mark sent to GI on ${g.date}${g.pcs != null ? ` (${g.pcs} pcs)` : ''} on this order (${g.source})`, candidates: ords.map((o) => ({ orderId: o.orderId, label: o.label, cut: null })) };
+    }
+  }
+  // 0b. No GI-out on our records: a later stage of the mark (GI in, segregation, sale) on exactly one order.
+  if (line.date && later.length) {
+    const near = later.filter((g) => markKey(g.mark) === mk && days(g.date, line.date!) >= 0 && days(g.date, line.date!) <= (opt.laterDays ?? 60));
+    const ords = [...new Map(near.map((g) => [g.orderId, g])).values()];
+    if (ords.length === 1) {
+      const g = near.sort((a, b) => a.date.localeCompare(b.date))[0];
+      return { state: 'AUTO', orderId: g.orderId, rule: `Auto – mark ${g.source} on ${g.date} on this order only`, candidates: [{ orderId: g.orderId, label: g.label, cut: null }] };
     }
   }
   const byMark = all.filter((c) => markKey(c.mark) === mk && sizeFits(line.size, c.sectionKey));

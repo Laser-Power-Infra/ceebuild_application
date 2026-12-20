@@ -454,6 +454,11 @@ export async function runOnceFixes() {
     const n = await recheckContractorBills().catch(() => 0);
     return [`${rows.length} rate line(s) reopened`, `contractor bill checks re-run on ${n} lines`];
   }, { refId: null, by: BY_SYS_CB });
+  await once('once_20261221_cb_trail', 'Contractor bills: re-mapped with later stages (GI in, segregation, sale) and trail with gate / kanta records', async () => {
+    const { remapContractorBills } = await import('@/modules/accounts/server/contractorBillMarks');
+    const r = await remapContractorBills('system: contractor bill trail 21-12-2026');
+    return [`${r.changed} of ${r.lines} rule-mapped lines changed; trail and checks re-run`];
+  }, { refId: null, by: BY_SYS_CB });
   await once('once_20261220_kgn_recheck', 'Report: KGN – Ceebuild planning / movement / dispatch vs Tally invoices', async () => (await import('./kgnLink')).kgnRecheck(), { refId: null });
   await once('once_20261220_kgn_trace', 'Report: KGN – source of the 4,760 kg (bill CB/40) and where the rest of the galvanised CPL0000081 material went', async () => (await import('./kgnLink')).kgnTrace(), { refId: null });
   await once('once_20261221_kgn_bill_items', 'Report: every line of the KGN bills (Tally sales, delivery notes, e-way) + legacy rows around 30/31-05', async () => (await import('./kgnLink')).kgnBillItems(), { refId: null });

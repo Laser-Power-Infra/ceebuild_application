@@ -12,7 +12,7 @@ import { rateCheck, stockChecks, type CheckLine, type ContractLine, type Inward,
 const sql = Prisma.sql;
 
 export interface CbDoc { id: number; contractor: string; billNo: string; billDate: string; from: string | null; to: string | null; kantaKg: number | null; statementKg: number | null; total: number | null; paid: number | null; paidOn: string | null; hasStatement: boolean; notes: string | null; ourKanta: number | null; lines: number; auto: number; fix: number; notInBom: number }
-export interface CbMark { id: number; billNo: string; date: string | null; mark: string; type: string | null; size: string | null; lengthMm: number | null; nos: number | null; kg: number | null; rate: number | null; amount: number | null; state: string; orderId: number | null; po: string | null; rule: string | null; candidates: { orderId: number; label: string; cut: string | null }[]; by: string | null; stockState: string | null; stockNote: string | null; rateState: string | null; rateExpected: number | null; rateExcess: number | null; rateNote: string | null }
+export interface CbMark { id: number; billNo: string; date: string | null; mark: string; type: string | null; size: string | null; lengthMm: number | null; nos: number | null; kg: number | null; rate: number | null; amount: number | null; state: string; orderId: number | null; po: string | null; rule: string | null; candidates: { orderId: number; label: string; cut: string | null }[]; by: string | null; stockState: string | null; stockNote: string | null; rateState: string | null; rateExpected: number | null; rateExcess: number | null; rateNote: string | null; trail: import('@/lib/accounts/contractorTrail').TrailStep[] }
 
 export async function loadContractorBills(): Promise<{ ready: boolean; docs: CbDoc[]; marks: CbMark[] }> {
   const t = await prisma.$queryRaw<{ t: string | null }[]>(sql`SELECT to_regclass('contractor_bill_marks')::text AS t`);
@@ -29,7 +29,7 @@ export async function loadContractorBills(): Promise<{ ready: boolean; docs: CbD
   const marks = await prisma.$queryRaw<CbMark[]>(sql`
     SELECT m.id, d.bill_no AS "billNo", to_char(m.line_date, 'YYYY-MM-DD') AS date, m.mark, m.section_type AS type, m.size, m.length_mm::float AS "lengthMm", m.nos::float AS nos, m.kg::float AS kg,
            m.rate::float AS rate, m.amount::float AS amount, m.map_state AS state, m.order_id AS "orderId", o.po_number AS po, m.map_rule AS rule, m.candidates, m.mapped_by_name AS by,
-           m.stock_state AS "stockState", m.stock_note AS "stockNote", m.rate_state AS "rateState", m.rate_expected::float AS "rateExpected", m.rate_excess::float AS "rateExcess", m.rate_note AS "rateNote"
+           m.stock_state AS "stockState", m.stock_note AS "stockNote", m.rate_state AS "rateState", m.rate_expected::float AS "rateExpected", m.rate_excess::float AS "rateExcess", m.rate_note AS "rateNote", m.trail
       FROM contractor_bill_marks m JOIN contractor_bill_docs d ON d.id = m.bill_doc_id LEFT JOIN orders o ON o.id = m.order_id
      ORDER BY d.bill_date, m.line_no`);
   return { ready: true, docs, marks };
@@ -174,7 +174,12 @@ export async function recheckContractorBills(): Promise<number> {
            m.rate::float AS rate, m.amount::float AS amount, m.order_id AS "orderId"
       FROM contractor_bill_marks m JOIN contractor_bill_docs d ON d.id = m.bill_doc_id`);
   const { stock, rate } = await computeContractorChecks(rows);
+  // Trail of each mapped line: stages of the mark on its order with their gate / kanta records.
+  const inp = await mappingInputs(rows.map((r) => r.mark));
+  const gates = await trailGates();
+  const trailOf = new Map(rows.filter((r) => r.orderId).map((r) => [r.id, trailFor({ date: r.date, mark: r.mark }, r.orderId!, inp.moves, gates, { afterDays: inp.laterDays, gateDays: 1 })]));
   for (const r of rows) {
+    await prisma.$executeRaw(sql`UPDATE contractor_bill_marks SET trail = ${JSON.stringify(trailOf.get(r.id) ?? [])}::jsonb WHERE id = ${r.id}`);
     const s = stock.get(r.id);
     const t = rate.get(r.id);
     await prisma.$executeRaw(sql`UPDATE contractor_bill_marks SET stock_state = ${s?.state ?? null}, stock_note = ${s?.note ?? null}, rate_state = ${t?.state ?? null},
@@ -189,6 +194,7 @@ export async function recheckContractorBillsAction(_f: Form, _u: AuthUser): Prom
 
 // ---- Mapping inputs + re-map (Puja 20-12-2026 "map kro"): BOM / register marks, cutting dates and GI-out records.
 import { mapLine, markKey, type CbCandidate, type CbGiOut, type CbLine } from '@/lib/accounts/contractorBillMap';
+import { STAGE_LABEL, trailFor, type Gate, type Move, type Stage } from '@/lib/accounts/contractorTrail';
 
 export async function mappingInputs(markNames: string[]) {
   const { pickRate } = await import('@/lib/costing/calc');
@@ -236,7 +242,40 @@ export async function mappingInputs(markNames: string[]) {
       JOIN lg_order lo ON lo.id = coalesce(m.lg_order_id, pl.lg_order_id) JOIN orders o ON o.id = lo.order_id
      WHERE m.move_type = 'GAL OUT' AND m.move_date IS NOT NULL AND pl.mark_no IS NOT NULL AND ${live} AND ${norm(sql`pl.mark_no`)} = ANY(${keys})`).catch(() => []))
     gi.push({ orderId: r.order_id, label: r.label, mark: r.mark, date: r.d, pcs: r.pcs, source: 'legacy GI-out register' });
-  return { cands, gi, lenTol, cutDays, giDays };
+  // Every stage of these marks (legacy movements + app GI challans + app dispatch lines) – trail and later-stage mapping.
+  const STAGE: Record<string, Stage> = { 'GAL OUT': 'GI_OUT', 'GAL IN': 'GI_IN', 'RE-GI OUT': 'REGI_OUT', 'RE-GI IN': 'REGI_IN', SEGREGATION: 'SEGREGATION', SALE: 'SALE' };
+  const moves: Move[] = [];
+  for (const r of await prisma.$queryRaw<{ oid: number; mark: string; t: string; d: string; ch: string | null; party: string | null; pcs: number | null; kg: number | null }[]>(sql`
+    SELECT lo.order_id AS oid, pl.mark_no AS mark, m.move_type AS t, to_char(m.move_date, 'YYYY-MM-DD') AS d, m.challan_no AS ch, m.party_raw AS party, m.pcs::float AS pcs, coalesce(m.kg_legacy, m.kg_std)::float AS kg
+      FROM lg_movement_link m JOIN lg_planning_line pl ON pl.lg_row_id = m.planning_lg_row_id
+      JOIN lg_order lo ON lo.id = coalesce(m.lg_order_id, pl.lg_order_id)
+     WHERE lo.order_id IS NOT NULL AND m.move_date IS NOT NULL AND pl.mark_no IS NOT NULL AND m.move_type = ANY(${Object.keys(STAGE)}) AND ${norm(sql`pl.mark_no`)} = ANY(${keys})`).catch(() => []))
+    moves.push({ stage: STAGE[r.t], orderId: r.oid, mark: r.mark, date: r.d, challan: r.ch, party: r.party, pcs: r.pcs, kg: r.kg, source: `legacy ${r.t.toLowerCase()}` });
+  for (const r of await prisma.$queryRaw<{ oid: number; mark: string; dir: string; d: string; ch: string; party: string | null; pcs: number | null }[]>(sql`
+    SELECT c.order_id AS oid, l.mark_no AS mark, c.direction AS dir, to_char(c.challan_date, 'YYYY-MM-DD') AS d, c.challan_no AS ch, c.job_worker AS party, l.pieces::float AS pcs
+      FROM galv_challan_lines l JOIN galv_challans c ON c.id = l.challan_id WHERE ${norm(sql`l.mark_no`)} = ANY(${keys})`).catch(() => []))
+    moves.push({ stage: r.dir === 'OUT' ? 'GI_OUT' : 'GI_IN', orderId: r.oid, mark: r.mark, date: r.d, challan: r.ch, party: r.party, pcs: r.pcs, kg: null, source: 'app GI challan' });
+  for (const r of await prisma.$queryRaw<{ oid: number; mark: string; d: string; ch: string | null; pcs: number | null; kg: number | null }[]>(sql`
+    SELECT d.order_id AS oid, l.mark_no AS mark, to_char(d.dispatch_date, 'YYYY-MM-DD') AS d, d.challan_no AS ch, l.pieces::float AS pcs, l.wt_kg::float AS kg
+      FROM dispatch_lines l JOIN dispatches d ON d.id = l.dispatch_id WHERE ${norm(sql`l.mark_no`)} = ANY(${keys})`).catch(() => []))
+    moves.push({ stage: 'SALE', orderId: r.oid, mark: r.mark, date: r.d, challan: r.ch, party: null, pcs: r.pcs, kg: r.kg, source: 'app dispatch' });
+  const labelOf = new Map<number, string>();
+  if (moves.length) for (const o of await prisma.order.findMany({ where: { id: { in: [...new Set(moves.map((m) => m.orderId))] } }, select: { id: true, poNumber: true } })) labelOf.set(o.id, o.poNumber);
+  const later: CbGiOut[] = moves.filter((m) => m.stage === 'GI_IN' || m.stage === 'SEGREGATION' || m.stage === 'SALE').map((m) => ({ orderId: m.orderId, label: labelOf.get(m.orderId) ?? String(m.orderId), mark: m.mark, date: m.date, pcs: m.pcs, source: `${STAGE_LABEL[m.stage].toLowerCase()} (${m.source})` }));
+  const laterDays = await setNum('CONTRACTOR_BILL_TRAIL_DAYS', 60);
+  return { cands, gi, lenTol, cutDays, giDays, moves, later, laterDays };
+}
+
+/** Gate / kanta records for the trail: kanta slips (GI out / in, dispatch) + gate arrivals from galvanisers. */
+export async function trailGates(): Promise<Gate[]> {
+  const out: Gate[] = [];
+  for (const r of await prisma.$queryRaw<{ flow: string; d: string; doc: string; party: string; kg: number; slip: string }[]>(sql`
+    SELECT flow, to_char(doc_date, 'YYYY-MM-DD') AS d, doc_no AS doc, party_raw AS party, kg::float AS kg, slip_no AS slip FROM kanta_legacy_lines WHERE flow IN ('GALV_OUT', 'GALV_IN', 'SALE')`).catch(() => []))
+    out.push({ flow: r.flow as Gate['flow'], date: r.d, docNo: r.doc, party: r.party, kg: r.kg, ref: `kanta slip ${r.slip} / ${r.doc}` });
+  for (const r of await prisma.$queryRaw<{ d: string; doc: string | null; party: string | null; kg: number | null; slip: string | null }[]>(sql`
+    SELECT to_char(received_date, 'YYYY-MM-DD') AS d, coalesce(grn_no, invoice_no) AS doc, party, kg::float AS kg, weight_slip AS slip FROM gate_inward_lines WHERE kind = 'GALV_IN' AND received_date IS NOT NULL`).catch(() => []))
+    out.push({ flow: 'GALV_IN', date: r.d, docNo: r.doc, party: r.party, kg: r.kg, ref: `gate in ${r.doc ?? ''}${r.slip ? ` / slip ${r.slip}` : ''}` });
+  return out;
 }
 
 /** Re-maps every rule-mapped line (AUTO / FIX / NOT_IN_BOM); lines fixed by hand (MANUAL / NO_ORDER) stay. Logged. */
@@ -249,7 +288,7 @@ export async function remapContractorBills(byName: string): Promise<{ lines: num
   let changed = 0;
   for (const r of rows) {
     const cl: CbLine = { lineNo: r.id, date: r.date, mark: r.mark, size: r.size, lengthMm: r.len, nos: r.nos };
-    const res = mapLine(cl, inp.cands, { lenTolMm: inp.lenTol, cutDays: inp.cutDays, giDays: inp.giDays }, inp.gi);
+    const res = mapLine(cl, inp.cands, { lenTolMm: inp.lenTol, cutDays: inp.cutDays, giDays: inp.giDays, laterDays: inp.laterDays }, inp.gi, inp.later);
     if (res.state === r.state && res.orderId === r.order_id) continue;
     changed += 1;
     await prisma.$executeRaw(sql`UPDATE contractor_bill_marks SET map_state = ${res.state}, order_id = ${res.orderId}, map_rule = ${res.rule}, candidates = ${JSON.stringify(res.candidates)}::jsonb,

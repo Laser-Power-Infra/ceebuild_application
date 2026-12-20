@@ -71,7 +71,7 @@ export async function runContractorBills(ctx: JobCtx): Promise<JobReport> {
   const inp = await mappingInputs(lines.map((l) => l.mark));
   const mapped = lines.map((l, i) => {
     const cl: CbLine = { lineNo: i + 1, date: l.date, mark: l.mark, size: l.size, lengthMm: l.lengthMm, nos: l.nos };
-    return { ...l, res: mapLine(cl, inp.cands, { lenTolMm: inp.lenTol, cutDays: inp.cutDays, giDays: inp.giDays }, inp.gi) };
+    return { ...l, res: mapLine(cl, inp.cands, { lenTolMm: inp.lenTol, cutDays: inp.cutDays, giDays: inp.giDays, laterDays: inp.laterDays }, inp.gi, inp.later) };
   });
 
   // Stock with us before the line date + rate as per the drawing work (same functions as the screen).
