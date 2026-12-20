@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Bare-size cut pieces matched to open orders (rule 290)
+- What: Start from stock / open-stock match reads cut-piece keys like "50X6" as FLAT50X6 (and "100X50X6" as ISMC100X50, "50X50X6" as ISA50X50X6) when the master has that key.
+- Screens: Factory › Start from stock.
+- Test: tests/cutPieceKey.test.ts; KESCo N926Y-00023 Flat 50x6 1940 / 1000 now find the free 2000 / 1050 pieces.
+
 ## 2026-12-21 – Part drawing double check (Gemini + Claude)
 - New: part drawings uploaded with validateAs=double (and features in the meta) are checked against the approved sheet by Gemini and Claude independently; rules compare holes / slots / bend sizes. PASS = validated "Auto – double check", else pending for Puja with the differences. Table part_drawing_checks (migration 20261230000000).
 - Screens: drawing validation rows show the auto result / differences in remarks.

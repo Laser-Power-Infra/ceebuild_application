@@ -27,6 +27,8 @@ import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDra
 
 type Tx = Prisma.TransactionClient;
 const up = (s: string | null | undefined) => (s ?? '').trim().toUpperCase();
+import { canonicalStockKey } from '@/lib/stores/cutPieceKey';
+
 const HELD = ['PENDING'];
 
 /** Free uncut bars, usable offcuts and unassigned cut pieces, less what pending allocations hold. */
@@ -45,6 +47,8 @@ async function loadSources(): Promise<(StockSource & { label: string })[]> {
   const { earmarkOrders, earmarkSetting } = await import('@/modules/production/server/openNeed');
   const [setting, eOrders] = await Promise.all([earmarkSetting().catch(() => []), earmarkOrders().catch(() => [])]);
   const onlyFor = (note: string | null) => stockEarmark({ note }, setting, eOrders)?.orderIds ?? null;
+  // Bare-size cut-piece keys ("50X6", "100X50X6") matched as their section (Puja 20-12-2026, rule 290).
+  const masterKeys = new Set((await prisma.sectionMaster.findMany({ select: { sectionKey: true } })).map((m) => m.sectionKey));
   const out: (StockSource & { label: string })[] = [];
   for (const s of store) {
     // Usable offcuts only (plan settings minimum offcut length).
@@ -59,7 +63,7 @@ async function loadSources(): Promise<(StockSource & { label: string })[]> {
     const use = cutPieceUse(c.note);
     if (nos <= 0 || c.lengthMm <= 0 || use === 'HOLD' || isRecheckHeld(c.note, c.physicalVerificationPending)) continue; // on the recheck list: held until counted
     // [KEEP FOR …] (GALV sheet rows for UPCL NC26Y-00008 / NC26Y-00016, Puja 11-12-2026): never matched to another order.
-    out.push({ kind: 'CUT_PIECE', id: c.id, sectionKey: c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, nos, partCode: c.partCode, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, markNo: c.markNo, use, keepFor: keepForOf(c.note), onlyOrderIds: onlyFor(c.note), label: `${use === 'SAME_MARK' ? 'Finished part' : 'Cut piece'} #${c.id} ${c.sectionLabel ?? c.sectionKey} ${c.lengthMm} mm${c.markNo ? ` ${c.markNo}` : ''}${c.partCode ? ` ${c.partCode}` : ''}` });
+    out.push({ kind: 'CUT_PIECE', id: c.id, sectionKey: canonicalStockKey(c.sectionKey, masterKeys), grade: c.grade, lengthMm: c.lengthMm, nos, partCode: c.partCode, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, markNo: c.markNo, use, keepFor: keepForOf(c.note), onlyOrderIds: onlyFor(c.note), label: `${use === 'SAME_MARK' ? 'Finished part' : 'Cut piece'} #${c.id} ${c.sectionLabel ?? c.sectionKey} ${c.lengthMm} mm${c.markNo ? ` ${c.markNo}` : ''}${c.partCode ? ` ${c.partCode}` : ''}` });
   }
   return out;
 }
