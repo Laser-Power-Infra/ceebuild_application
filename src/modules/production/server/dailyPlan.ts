@@ -224,6 +224,8 @@ async function heldIds(): Promise<number[]> {
   return heldStockIds();
 }
 
+import { reservedOrderOf } from '@/lib/planning/stockMissing';
+
 export async function barStock(db: Db, keys: string[], excludePlanId: number | null = null): Promise<Map<string, BarStock[]>> {
   // Puja 07-12-2026: RM lots waiting for delete approval are on hold – never planned (store rows: heldIds()).
   const delLots = await (await import('@/modules/stores/server/entryDelete')).pendingDeleteIds(prisma, 'RM_LOT');
@@ -255,7 +257,17 @@ export async function barStock(db: Db, keys: string[], excludePlanId: number | n
   };
   const { indentLabeller } = await import('@/modules/orders/server/indentLabel');
   const lbl = await indentLabeller();
-  for (const s of stock) add(s.sectionKey, s.lengthMm, s.qty, s.kind === 'OFFCUT' ? 'offcut' : s.reservedIndentNo ? `old stock (reserved ${lbl(s.reservedIndentNo)})` : 'old stock');
+  for (const s of stock) {
+    add(s.sectionKey, s.lengthMm, s.qty, s.kind === 'OFFCUT' ? 'offcut' : s.reservedIndentNo ? `old stock (reserved ${lbl(s.reservedIndentNo)})` : 'old stock');
+    // Puja 20-12-2026: bars reserved for one order are never offered to another order's plan.
+    const ro = reservedOrderOf(s.reservedIndentNo);
+    if (ro !== null && s.kind !== 'OFFCUT') {
+      const b = out.get(s.sectionKey)!.find((x) => x.lengthMm === s.lengthMm)!;
+      const r = (b.reservedBy ??= []).find((x) => x.orderId === ro);
+      if (r) r.nos += s.qty;
+      else b.reservedBy.push({ orderId: ro, nos: s.qty });
+    }
+  }
   // Received bars less those already cut on closed plans (never below 0 per section + length).
   const lotBars = new Map<string, number>();
   // Rule 227: bars used up by an inspection backfill (cut for pieces inspected before) are not stock.
@@ -349,9 +361,9 @@ export async function planOptions(): Promise<PlanOptions> {
   const lots: SmLot[] = [];
   for (const sec of sections) {
     const by = new Map<number, SmLot>();
-    const bars = sec.bars.filter((b) => b.available > 0).map((b) => ({ lengthMm: b.lengthMm, available: b.available, source: b.source }));
+    const bars = sec.bars.filter((b) => b.available > 0).map((b) => ({ lengthMm: b.lengthMm, available: b.available, source: b.source, reservedBy: b.reservedBy }));
     for (const l of lines.filter((x) => x.sectionKey === sec.sectionKey)) {
-      const e = by.get(l.orderId) ?? { sectionKey: sec.sectionKey, section: sec.label, orderId: l.orderId, poNumber: l.poNumber, client: null, deliveryDue: l.deliveryDue, openPieces: 0, openKg: 0, reason: missKey.get(sec.sectionKey) ?? 'HAS_BARS', bars, pieces: [] };
+      const e = by.get(l.orderId) ?? { sectionKey: sec.sectionKey, section: sec.label, orderId: l.orderId, poNumber: l.poNumber, client: null, deliveryDue: l.deliveryDue, openPieces: 0, openKg: 0, reason: missKey.get(sec.sectionKey) ?? 'HAS_BARS', bars, pieces: [] as { lengthMm: number; open: number }[] };
       e.openPieces += l.open;
       const pc = e.pieces.find((x) => x.lengthMm === l.lengthMm);
       if (pc) pc.open += l.open;
