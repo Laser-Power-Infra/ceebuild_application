@@ -2,7 +2,7 @@ import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { sendWhatsApp } from '@/lib/whatsapp';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
-import { cuttingSheet } from '@/modules/production/server/cuttingSheet';
+import { cuttingSheet, deadOrderIds } from '@/modules/production/server/cuttingSheet';
 import { cuttingPlanMessages, hourlyQuestion, stagePlanMessages, type StagePlan } from '@/lib/factory/stagePlanText';
 
 // Daily stage plans (08:00) and the hourly cutting question (09–19), Mon–Sat, Puja 20-12-2026. Sent through the office
@@ -63,7 +63,9 @@ export async function stagePlans(): Promise<StagePlan[]> {
   const { entryLines } = await import('@/modules/production/server/dailyPlan');
   const out: StagePlan[] = [];
   for (const [stage, ops] of STAGES) {
-    const ls = await entryLines({ operations: ops });
+    const all = await entryLines({ operations: ops });
+    const dead = await deadOrderIds([...new Set(all.map((l) => l.orderId).filter((x): x is number => typeof x === 'number'))]);
+    const ls = all.filter((l) => !(typeof l.orderId === 'number' && dead.has(l.orderId)));
     out.push({ stage, lines: ls.map((l) => ({ order: worksOrderNo(l.orderId), markNo: l.markNo, cutLengthMm: l.cutLengthMm, section: l.sectionLabel, ready: l.ready, balance: l.balance, cardNo: l.cardNo })) });
   }
   return out;

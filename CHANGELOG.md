@@ -17,6 +17,11 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 20-12-2026 – Sasaram legacy order linked
 - `once_20261220_sasaram_lg_order_link`: the legacy order written "UA26Y-00011" (planning CPL0000104 / 105, ~54 t of movement) had no app order; it is linked to Sasaram (order #162, edit_logs), then the 104 / 105 bill rule and the backward mapping re-run. Report jobs `once_20261220_sasaram_planning_list(2)`.
 
+### 20-12-2026 – Cutting sheet portrait; closed orders out of plans; daily plans to both groups (Puja 20-12-2026)
+- /cutting-sheet prints A4 portrait. Same cutting patterns are always merged into one row (bars added) – sheet and WhatsApp.
+- Lines of cancelled / superseded / short-closed / closed / supply-history orders are left out of the cutting sheet and the stage plans; once-fix closes such open card lines on every card (e.g. MUJ AH26Y-00002, short-closed 05-12). edit_logs per line.
+- stage-plans-whatsapp now goes to group:CEEBUILD ORDERS and group:CEEBUILD FACTORY (migration 20261228110000).
+
 ### 20-12-2026 – Daily stage plans + hourly cutting question on WhatsApp (Puja 20-12-2026)
 - Scheduled job `stage-plans-whatsapp` (08:00 Mon–Sat, auto-send ON, to `group:CEEBUILD ORDERS`): today's cutting plan from the one-sheet plan (section → bar → card, pattern, bars left, mark balances) + the active plan of every other stage (pieces ready); every message says "This plan is only valid for today"; long plans split into numbered messages.
 - Scheduled job `hourly-cut-question` (every hour 09–19 Mon–Sat, auto-send ON, to `group:CEEBUILD FACTORY`): asks how many bars of which length were cut in the last hour and pieces at the other stages.

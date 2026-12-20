@@ -15,10 +15,10 @@ export default async function Page() {
   const now = new Date(Date.now() + 330 * 60_000);
   const stamp = `${now.toISOString().slice(8, 10)}-${now.toISOString().slice(5, 7)}-${now.toISOString().slice(0, 4)} ${now.toISOString().slice(11, 16)}`;
   return (
-    <main className="mx-auto max-w-[1400px] bg-white p-3 text-[10px] text-black print:p-0">
-      <style>{`@page { size: A4 landscape; margin: 7mm } @media print { .no-print { display: none } } .sec { break-inside: avoid-page }`}</style>
+    <main className="mx-auto max-w-[820px] bg-white p-3 text-[9px] text-black print:p-0">
+      <style>{`@page { size: A4 portrait; margin: 7mm } @media print { .no-print { display: none } } .sec { break-inside: avoid-page }`}</style>
       <div className="no-print mb-2 flex justify-end gap-2">
-        <span className="self-center text-[11px] text-slate-500">Print → Save as PDF (A4 landscape)</span>
+        <span className="self-center text-[11px] text-slate-500">Print → Save as PDF (A4 portrait)</span>
         <PrintButton />
       </div>
       <div className="flex items-center justify-between gap-4 border-b-2 border-black pb-1">

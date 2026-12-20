@@ -249,3 +249,21 @@ export async function closeOrMergeOldCard(by: AuthUser): Promise<string[]> {
   return out;
 }
 const OLD_CARD_NO = 'PC-261202-001';
+
+/** Puja 20-12-2026 rule: open card lines of a cancelled / superseded / short-closed / closed order are closed (all cards). */
+export async function closeDeadOrderCardLines(by: AuthUser): Promise<string[]> {
+  const { DEAD_ORDER_STATUSES } = await import('@/modules/production/server/cuttingSheet');
+  const lines = await prisma.planCardLine.findMany({ where: { status: 'OPEN', card: { status: { not: 'CLOSED' } } }, select: { id: true, cardNo: true, orderId: true, poNumber: true, markNo: true, cutLengthMm: true, plannedPcs: true } });
+  const dead = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set(lines.map((l) => l.orderId))] }, cancelStatus: { in: DEAD_ORDER_STATUSES } }, select: { id: true, cancelStatus: true } })).map((o) => [o.id, o.cancelStatus]));
+  const out: string[] = [];
+  const now = new Date();
+  for (const l of lines.filter((x) => dead.has(x.orderId))) {
+    await prisma.planCardLine.update({ where: { id: l.id }, data: { status: 'CLOSED', closedAt: now } });
+    await prisma.editLog.create({ data: { tableName: 'production_card_line', recordId: l.id, fieldName: 'status', oldValue: 'OPEN', newValue: `CLOSED – order ${l.poNumber} ${dead.get(l.orderId)} (Puja 20-12-2026 rule)`, ...auditUser(by) } });
+    out.push(`${l.cardNo} line ${l.id}: ${l.poNumber} ${l.markNo} ${l.cutLengthMm}×${l.plannedPcs} – ${dead.get(l.orderId)}`);
+  }
+  // A card left with no open line is closed too.
+  const cardIds = [...new Set((await prisma.planCardLine.findMany({ where: { id: { in: lines.filter((x) => dead.has(x.orderId)).map((x) => x.id) } }, select: { cardId: true } })).map((r) => r.cardId))];
+  for (const id of cardIds) if (!(await prisma.planCardLine.count({ where: { cardId: id, status: 'OPEN' } }))) await prisma.planCard.update({ where: { id }, data: { status: 'CLOSED', closedAt: now } });
+  return out.length ? out : ['no open line of a closed order'];
+}
