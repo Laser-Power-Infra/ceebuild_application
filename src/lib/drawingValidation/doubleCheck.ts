@@ -67,7 +67,7 @@ export function readingPrompt(f: PartFeatures): string {
 export interface CheckDiff {
   what: string;
   ours: string;
-  reader: 'A' | 'B';
+  reader: 'A' | 'B' | 'C';
   found: string;
 }
 export interface CheckResult {
@@ -127,4 +127,18 @@ export function compareReadings(f: PartFeatures, a: SheetReading | null, b: Shee
   if (!a.found || !b.found) return { result: 'NO_READ', diffs, summary: 'Pending – item not found on the approved sheet by a reader' };
   if (diffs.length) return { result: 'FAIL', diffs, summary: `Pending – ${diffs.length} difference(s) vs the approved drawing` };
   return { result: 'PASS', diffs, summary: 'Validated – auto (double check: both readers agree with the approved drawing)' };
+}
+
+/**
+ * Tie-break (Puja 21-12-2026 "is scenario m fable se krwao"): when the two readers differ or one could not read,
+ * a third, stronger reader (Claude Fable) reads the same sheet. Its reading alone is compared with our drawing:
+ * match = PASS ("Fable tie-break"), else the mark stays pending for Puja with Fable's differences.
+ */
+export function tieBreak(f: PartFeatures, first: CheckResult, c: SheetReading | null, tolMm: number): CheckResult {
+  if (first.result === 'PASS') return first;
+  if (!c) return { ...first, summary: `${first.summary}; Fable tie-break could not read the sheet` };
+  const r = compareReadings(f, c, c, tolMm);
+  const diffs = r.diffs.filter((d) => d.reader === 'A').map((d) => ({ ...d, reader: 'C' as const }));
+  if (r.result === 'PASS') return { result: 'PASS', diffs: first.diffs, summary: 'Validated – auto (Fable tie-break: the A / B readers differed, Fable agrees with our drawing)' };
+  return { result: r.result === 'NO_READ' ? 'NO_READ' : 'FAIL', diffs: [...first.diffs, ...diffs], summary: `Pending – Fable tie-break also differs (${diffs.length} difference(s))` };
 }

@@ -10010,6 +10010,8 @@ model PartDrawingCheck {
   modelA         String?  @map("model_a")
   readingB       Json?    @map("reading_b")
   modelB         String?  @map("model_b")
+  readingC       Json?    @map("reading_c")
+  modelC         String?  @map("model_c")
   // PASS | FAIL | NO_READ
   result         String
   diffs          Json?

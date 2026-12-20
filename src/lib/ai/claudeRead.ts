@@ -24,6 +24,8 @@ const PRICES: Record<string, TokenPrice> = {
   'claude-sonnet-5-5': { inUsdPerM: 2, outUsdPerM: 10 },
   'claude-sonnet-5': { inUsdPerM: 2, outUsdPerM: 10 },
   'claude-haiku-5-5': { inUsdPerM: 0.1, outUsdPerM: 0.5 },
+  // Mythos tier (Puja 21-12-2026: Fable as the part drawing tie-break reader) – priced high on purpose so the run cap holds.
+  'claude-fable-5-2': { inUsdPerM: 15, outUsdPerM: 75 },
 };
 /** Worst price a call can be billed at (a refused request may run on the fallback model). */
 const WORST: TokenPrice = { inUsdPerM: 5, outUsdPerM: 25 };
@@ -100,9 +102,10 @@ export async function claudeJson<T = unknown>(opts: {
     .catch((e: unknown) => {
       throw claudeUserError(e);
     });
-  const maxTokens = maxOutputTokens(counted.input_tokens, opts.budget.spentUsd, opts.budget.capUsd, WORST);
+  const worst = priceOf(model).outUsdPerM > WORST.outUsdPerM ? priceOf(model) : WORST;
+  const maxTokens = maxOutputTokens(counted.input_tokens, opts.budget.spentUsd, opts.budget.capUsd, worst);
   if (maxTokens < MIN_USEFUL_OUTPUT_TOKENS) {
-    const inUsd = (counted.input_tokens * WORST.inUsdPerM) / 1e6;
+    const inUsd = (counted.input_tokens * worst.inUsdPerM) / 1e6;
     throw new UserError(
       `AI reading not started: it would go over the USD ${opts.budget.capUsd.toFixed(2)} per-run limit (this file alone is ~${counted.input_tokens.toLocaleString('en-IN')} tokens ≈ USD ${inUsd.toFixed(2)} to read; already spent this run USD ${opts.budget.spentUsd.toFixed(2)}). Upload only the approved drawing / GTP sheets needed (fewer pages), or ask Admin to raise ai_run_max_usd.`,
     );

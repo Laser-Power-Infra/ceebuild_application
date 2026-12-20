@@ -5,7 +5,7 @@ import { getObject } from '@/lib/s3';
 import { geminiJson, geminiMimeOf, getGeminiModel } from '@/lib/gemini';
 import { pickRate } from '@/lib/costing/calc';
 import { allRates } from '@/modules/costing/server/master';
-import { compareReadings, readingPrompt, READING_SCHEMA, type CheckResult, type PartFeatures, type SheetReading } from '@/lib/drawingValidation/doubleCheck';
+import { compareReadings, tieBreak, readingPrompt, READING_SCHEMA, type CheckResult, type PartFeatures, type SheetReading } from '@/lib/drawingValidation/doubleCheck';
 
 // Part drawing double check (Puja 21-12-2026): reader A = Gemini, reader B = Claude, each on the client's approved
 // sheet only (cached by the AI guard: the same sheet + question is never paid twice). Rules in
@@ -77,6 +77,7 @@ export async function runPartDoubleCheck(opts: { orderId: number; drawingFileId:
   let res: CheckResult;
   let a: { r: SheetReading | null; model: string | null } = { r: null, model: null };
   let b: { r: SheetReading | null; model: string | null } = { r: null, model: null };
+  let c: { r: SheetReading | null; model: string | null } = { r: null, model: null };
   if (!appr) {
     res = { result: 'NO_READ', diffs: [], summary: `Pending – approved drawing ${opts.basisDrawingNo} not uploaded for this order` };
   } else {
@@ -87,7 +88,12 @@ export async function runPartDoubleCheck(opts: { orderId: number; drawingFileId:
       const file = { mimeType, data: Buffer.from(obj.body), name: appr.fileName };
       const prompt = readingPrompt(opts.features);
       [a, b] = await Promise.all([readA(file, prompt), readB(file, prompt, appr.id)]);
-      res = compareReadings(opts.features, a.r, b.r, await tolMm());
+      const tol = await tolMm();
+      res = compareReadings(opts.features, a.r, b.r, tol);
+      if (res.result !== 'PASS') {
+        c = await readClaude(file, prompt, appr.id, process.env.CLAUDE_TIEBREAK_MODEL?.trim() || 'claude-fable-5-2', ' (tie-break)');
+        res = tieBreak(opts.features, res, c.r, tol);
+      }
     }
   }
   const row = await prisma.partDrawingCheck.create({
@@ -101,6 +107,8 @@ export async function runPartDoubleCheck(opts: { orderId: number; drawingFileId:
       modelA: a.model,
       readingB: b.r ? (b.r as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
       modelB: b.model,
+      readingC: c.r ? (c.r as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
+      modelC: c.model,
       result: res.result,
       diffs: res.diffs as unknown as Prisma.InputJsonValue,
       summary: res.summary,
@@ -121,5 +129,5 @@ export async function runPartDoubleCheck(opts: { orderId: number; drawingFileId:
       : await prisma.drawingValidation.create({ data: { orderId: opts.orderId, unitKind: 'PART', markNo: mark, drawingRef: ref, drawingNo: file?.drawingNo ?? null, revision: file?.revision ?? null, approvedDrawingNo: opts.basisDrawingNo, createdByName: opts.userName, ...data } });
     await prisma.editLog.create({ data: { tableName: 'drawing_validations', recordId: v.id, fieldName: 'status', oldValue: has?.status ?? 'NONE', newValue: `${data.status} – ${pass ? DOUBLE_CHECK_BY : res.summary}`.slice(0, 500), userId: opts.userId, userName: opts.userName } });
   }
-  return { ...res, summary: `${res.summary} [A: ${a.model ?? 'no reading'} · B: ${b.model ?? 'no reading'}]`, checkId: row.id };
+  return { ...res, summary: `${res.summary} [A: ${a.model ?? 'no reading'} · B: ${b.model ?? 'no reading'}${c.model ? ` · C: ${c.model}` : ''}]`, checkId: row.id };
 }

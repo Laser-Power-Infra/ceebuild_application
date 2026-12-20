@@ -42,3 +42,15 @@ test('double check: bent clamp sizes within tolerance', () => {
   assert.equal(r.result, 'FAIL');
   assert.deepEqual(r.diffs.map((d) => d.what), ['hole c/c after bending']);
 });
+
+test('tie-break: A / B differ, Fable agrees = PASS; Fable differs = pending', async () => {
+  const { tieBreak } = await import('../src/lib/drawingValidation/doubleCheck');
+  const good = read({ holePositions: [30, 80, 2130, 2180], slotPositions: [966, 1105, 1244] });
+  const bad = read({ holePositions: [30, 80, 2130, 2180], slotPositions: [966, 1244] });
+  const first = compareReadings(arm906, good, bad, 2);
+  assert.equal(tieBreak(arm906, first, good, 2).result, 'PASS');
+  const r = tieBreak(arm906, first, bad, 2);
+  assert.equal(r.result, 'FAIL');
+  assert.ok(r.diffs.some((d) => d.reader === 'C'));
+  assert.equal(tieBreak(arm906, first, null, 2).result, 'FAIL');
+});

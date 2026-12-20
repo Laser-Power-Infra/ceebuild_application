@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Part drawing double check: Fable tie-break
+- When the two readers differ or one cannot read, Claude Fable (CLAUDE_TIEBREAK_MODEL, default claude-fable-5-2) reads the approved sheet; its reading matching our drawing = Validated – auto (Fable tie-break), else pending Puja with Fable's differences. Columns reading_c / model_c (migration 20261230010000).
+- Test: tests/partDoubleCheck.test.ts (tie-break).
+
 ## 2026-12-21 – 6 am review without approvals, offcut cut WhatsApp to Pandeyji, tolerances for every mark (rule 295, Puja 21-12-2026)
 - Remnant fill applied automatically (CUTTING_REVIEW_REMNANT_AUTO, default true), like the tolerance fill (rule 294).
 - Offcut allocations (auto since 20-12) queue a personal WhatsApp to Pandeyji per offcut (OFFCUT_CUT, status WAITING_PREV); `releaseOffcutQueue` lets the oldest go when the previous one to that number is replied / done (before every flush and after every reply). Holes / slots on the mark = "part drawing from Tanmay, match" + drawing link.
