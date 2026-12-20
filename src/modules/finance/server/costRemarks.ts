@@ -1,6 +1,6 @@
 // "Where extra cost came" per order (Puja 20-12-2026: party-wise view with a remark showing the stage where extra cost
 // was incurred). Rules only, from records already in the app – never an estimate:
-//  - Cutting: the order's scrap % of input above the Costing Master SCRAP_NORM_PCT (DEFAULT / CUTTING).
+//  - Cutting: the order's scrap % of input above the cutting plan's process residue (SCRAP_NORM_PCT overrides if set).
 //  - Make: pieces cut above the BOM qty (over-made marks).
 //  - GI: galvanising challans without a weight (zinc / bill cannot be checked).
 //  - Delivery: past the delivery due date with balance to dispatch (LD risk).
@@ -13,7 +13,10 @@ export async function orderCostRemarks(): Promise<Record<number, CostRemark[]>> 
   const add = (id: number, r: CostRemark) => (out[id] ??= []).push(r);
   const q = <T>(s: string) => prisma.$queryRawUnsafe<T[]>(s).catch(() => [] as T[]);
 
-  const [norm] = await q<{ v: number }>(`SELECT value::float AS v FROM cost_rates WHERE kind = 'SCRAP_NORM_PCT' AND upper(subject) IN ('DEFAULT', 'CUTTING') AND withdrawn_at IS NULL AND effective_from <= CURRENT_DATE ORDER BY (upper(subject) = 'CUTTING') DESC, effective_from DESC LIMIT 1`);
+  // Expected cutting scrap = the cutting plan's process residue (Puja 20-12-2026); SCRAP_NORM_PCT overrides only if set.
+  const [master] = await q<{ v: number }>(`SELECT value::float AS v FROM cost_rates WHERE kind = 'SCRAP_NORM_PCT' AND upper(subject) IN ('DEFAULT', 'CUTTING') AND withdrawn_at IS NULL AND effective_from <= CURRENT_DATE ORDER BY (upper(subject) = 'CUTTING') DESC, effective_from DESC LIMIT 1`);
+  const [plan] = await q<{ v: number | null }>(`SELECT (sum(scrap_mm::numeric * bars_used) / nullif(sum(bar_length_mm::numeric * bars_used), 0) * 100)::float AS v FROM production_card WHERE bars_used > 0`);
+  const norm = master ?? (plan?.v != null ? { v: Math.round(plan.v * 100) / 100 } : undefined);
   try {
     const { scrapTotals } = await import('@/modules/production/server/stageScrap');
     const t = await scrapTotals();
@@ -21,7 +24,7 @@ export async function orderCostRemarks(): Promise<Record<number, CostRemark[]>> 
     for (const r of t.byOrder) {
       const id = ids.get(String(r.key ?? '').toUpperCase());
       if (!id || r.pct === null) continue;
-      if (norm && r.pct > norm.v) add(id, { stage: 'Cutting', tone: 'amber', text: `scrap ${r.pct}% vs norm ${norm.v}%` });
+      if (norm && r.pct > norm.v) add(id, { stage: 'Cutting', tone: 'amber', text: `scrap ${r.pct}% vs plan residue ${norm.v}%` });
     }
   } catch {
     /* scrap totals not readable – no cutting remark */
