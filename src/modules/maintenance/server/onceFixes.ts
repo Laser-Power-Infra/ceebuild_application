@@ -323,6 +323,8 @@ export async function runOnceFixes() {
   }, { refId: 5 });
   // Puja 20-12-2026: planning nos. 104 / 105 were against Sasaram (UA26Y-00011).
   await once('once_20261220_sasaram_planning_104_105', 'Planning nos. 104 and 105 → Sasaram PO UA26Y-00011 (legacy planning lines, register lots, legacy dispatch lines), then backward mapping again', async () => (await import('./sasaramPlanning')).sasaramPlanning(), { refId: null });
+  // Second run: the planning nos. are only on the movement / dispatch lines (planning_key 104@ / 105@).
+  await once('once_20261220_sasaram_planning_moves', 'Planning 104 / 105 movement + dispatch lines → Sasaram UA26Y-00011', async () => (await import('./sasaramPlanning')).sasaramPlanning(), { refId: null });
 }
 
 const orderOk = async () => {

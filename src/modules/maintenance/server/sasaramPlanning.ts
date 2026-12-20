@@ -37,6 +37,8 @@ export async function sasaramPlanning(): Promise<string[]> {
     out.push(`legacy order #${lg.id} linked`);
   }
 
+  // The planning nos. are only on the movement / dispatch lines (planning_key "104@…"): add them to the planning list.
+  for (const no of PLANNING) await prisma.$executeRaw(sql`INSERT INTO lg_planning (planning_no) VALUES (${no}) ON CONFLICT (planning_no) DO NOTHING`);
   const plans = await prisma.$queryRaw<{ id: number; no: string }[]>(sql`SELECT id, planning_no AS no FROM lg_planning WHERE btrim(planning_no) = ANY(${PLANNING}::text[])`);
   out.push(`legacy planning nos found: ${plans.map((p) => p.no).join(', ') || 'none'}`);
   for (const p of plans) {
@@ -59,13 +61,21 @@ export async function sasaramPlanning(): Promise<string[]> {
   }
   out.push(`register lots: ${lots.length} (${lots.map((l) => `${l.no}/${l.po}`).join(', ') || 'none'})`);
 
-  // Legacy dispatch lines of these planning lines still waiting for a PO.
+  // Material movement lines (S1) of these planning nos. without an order.
+  const keyRe = `^(${PLANNING.join('|')})@`;
+  const moves = await prisma.$queryRaw<{ n: number; kg: number | null; other: number }[]>(sql`
+    SELECT count(*)::int AS n, sum(coalesce(kg_legacy, kg_std))::float AS kg, count(*) FILTER (WHERE lg_order_id IS NOT NULL AND lg_order_id <> ${lg.id})::int AS other
+    FROM lg_movement_link WHERE planning_key ~ ${keyRe}`);
+  const moved = await prisma.$executeRaw(sql`UPDATE lg_movement_link SET lg_order_id = ${lg.id}, updated_at = now() WHERE planning_key ~ ${keyRe} AND lg_order_id IS NULL`);
+  await log('lg_movement_link', lg.id, 'lg_order_id', null, `${moved} movement line(s) of planning ${PLANNING.join(' / ')} → ${order.po}`);
+  out.push(`movement lines of planning ${PLANNING.join('/')}: ${moves[0]?.n ?? 0} (${Math.round(moves[0]?.kg ?? 0)} kg), ${moved} linked now, ${moves[0]?.other ?? 0} already on another legacy order (left)`);
+  // Legacy dispatch lines of these planning nos. still waiting for a PO.
   const disp = await prisma.$queryRaw<{ id: string }[]>(sql`
-    SELECT d.lg_row_id::text AS id FROM lg_v_dispatch d JOIN lg_planning_line pl ON pl.lg_row_id = d.planning_lg_row_id
-    WHERE pl.planning_id = ANY(${plans.map((p) => p.id)}::int[]) AND d.status = 'PO_TO_BE_UPDATED' AND d.confirmed_po IS NULL`).catch(() => []);
+    SELECT d.lg_row_id::text AS id FROM lg_v_dispatch d JOIN lg_dispatch x ON x.lg_row_id = d.lg_row_id LEFT JOIN lg_planning_line pl ON pl.lg_row_id = x.planning_lg_row_id
+    WHERE (pl.planning_id = ANY(${plans.map((p) => p.id)}::int[]) OR x.planning_key ~ ${keyRe}) AND d.status = 'PO_TO_BE_UPDATED' AND d.confirmed_po IS NULL`).catch(() => []);
   if (disp.length) {
     const { confirmPos } = await import('@/modules/legacy/server/poConfirm');
-    const r = await confirmPos(disp.map((d) => ({ lgRowId: d.id, mode: 'ENTERED', po: order.po })), USER).catch((e: Error) => ({ saved: 0, errors: [e.message] }));
+    const r: { saved: number; errors?: string[] } = await confirmPos(disp.map((d) => ({ lgRowId: d.id, mode: 'ENTERED', po: order.po })), USER).catch((e: Error) => ({ saved: 0, errors: [e.message] }));
     out.push(`legacy dispatch lines: ${r.saved} of ${disp.length} took ${order.po}${r.errors?.length ? ` (${r.errors[0]})` : ''}`);
   } else out.push('legacy dispatch lines waiting for a PO: none');
 
