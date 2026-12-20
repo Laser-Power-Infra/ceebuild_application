@@ -108,7 +108,15 @@ export async function computeContractorChecks(lines: CheckInput[]): Promise<{ st
   const { resolveVendorByName } = await import('@/modules/vendor/server/master');
   const contracts = new Map<string, ContractLine[]>();
   for (const c of [...new Set(lines.map((l) => l.contractor))]) {
-    const pid = await resolveVendorByName(prisma, c).catch(() => null);
+    // Bill name "Maa Bhagabati Enterprise" = master "M/s. Maa Bhagabati Enterprise": exact resolve first, then the same
+    // name without M/s., punctuation and a trailing S on master names / aliases (one party only).
+    const key = (x: string) => x.toUpperCase().replace(/^M\/?S\.?\s*/, '').replace(/[^A-Z0-9]/g, '').replace(/S$/, '');
+    let pid = await resolveVendorByName(prisma, c).catch(() => null);
+    if (!pid) {
+      const all = await prisma.partyMaster.findMany({ select: { id: true, name: true, aliases: { select: { alias: true } } } });
+      const hits = all.filter((p) => [p.name, ...p.aliases.map((a) => a.alias)].some((n) => key(n) === key(c)));
+      if (hits.length === 1) pid = hits[0].id;
+    }
     const rows = pid
       ? await prisma.vendorRateContract.findMany({ where: { partyId: pid, OR: [{ rateBasis: null }, { rateBasis: { in: ['KG', 'KG_ITEM'] } }] } })
       : [];
