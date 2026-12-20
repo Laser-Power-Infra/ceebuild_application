@@ -254,6 +254,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Start from stock', '/factory/from-stock', ['Start from Stock']),
       L('Deleted stock entries', '/factory/stock/deleted', ['Restore stock entry', 'Deleted entries']),
       L('Traceability', '/stores/traceability'),
+      L('Cut pieces register', '/factory/cut-register', ['Cut list', 'Cutting register', 'Mark list', 'Sections cut']),
       L('Stock at job workers', '/factory/job-worker-stock'),
     ], ['Purchase & stock']),
     // Fix 25 (Puja 06-12-2026): Issue / Inward / Physical count are hidden while the stores item master is empty; the

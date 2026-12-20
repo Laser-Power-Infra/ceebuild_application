@@ -4,6 +4,10 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 
 ## 20-12-2026 – KGN 123/PR/NBPDCL/2025: bought out + legacy planning
 - `once_20261220_kgn_link` (Puja): S.K. Industries (pre-fabricated steel incl. V-cross arms, earthing, danger boards, stay sets), Professional India clamps, UIC coil earthing and M.N. Hardware pipe earthing purchases (May–June 2026) linked to the KGN order (tl_order_links); legacy "117, 118/123/PR/NBPDCL/2025" (CPL0000081) linked to the order and its line moved back from Sasaram; balance sold − bought = made at Ceebuild (report).
+## 2026-12-20 – Cut pieces register (rule 283, Puja 20-12-2026)
+- Weekly (Puja 20-12-2026): scheduler job `cut-register-weekly` (Monday 09:30, migration 20261228210000) builds the xlsx (lines + TOTAL row: order pcs / kg, cut, balance, dispatched pcs / kg, average sale per week), opens the task "Validate cut pieces register" and posts it to the factory group (WA_GROUP_FACTORY) from the app's AI-team WhatsApp (Evolution bot, never Puja's number) with Souren and Pandeyji tagged (exec_settings WA_ROUTE_CUT_REGISTER; a name without a mobile is found in the group by its WhatsApp name). Test: Admin › Scheduler › Run now on `cut-register-weekly`, then WhatsApp outbox.
+- What: /factory/cut-register (Factory › Stock) – every order · mark of the live orders' latest BOM with section type, size, cut length, order qty, cut (cutting entries), booked cut (incl. old stock), balance, cards, last entry and a check column; filters + CSV.
+- Test: `npm test` (cutRegister).
 
 ## 2026-12-20 – Lanarsy part drawings batch 5/6 + 928 R3
 - 928 fish plate R3: 50x8 x 300 as per the Lanarsy BOM (holes from the approved drawing).

@@ -1,0 +1,169 @@
+import 'server-only';
+import { prisma } from '@/lib/prisma';
+import { CUT_STAGES } from '@/lib/planning/prodStages';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
+import { rowCheck, sectionSize, sectionType, type CutRegisterRow } from '@/lib/factory/cutRegister';
+
+// Cut pieces register (rule 283, Puja 20-12-2026). Base = the latest BOM of every live order (one row per order · mark ·
+// cut length); cut = cutting entries (production_entry, cropping / shearing) on card lines + mapped manual entries;
+// booked = the order's production_entries of the cutting stages (includes old stock / from-stock bookings).
+
+type Row = Record<string, unknown>;
+const n = (v: unknown) => (v == null || v === '' ? 0 : Number(v) || 0);
+const mk = (v: unknown) => String(v ?? '').trim().toUpperCase().replace(/^EPC-PD-2023-/, '');
+
+export async function cutRegister(): Promise<CutRegisterRow[]> {
+  const q = <T = Row>(sql: string, ...a: unknown[]) => prisma.$queryRawUnsafe<T[]>(sql, ...a);
+  const ops = [...CUT_STAGES];
+  const [pieces, entries, booked, disp] = await Promise.all([
+    q(
+      `WITH lu AS (SELECT DISTINCT ON (order_id) id, order_id FROM bom_uploads ORDER BY order_id, id DESC)
+       SELECT o.id AS order_id, o.po_number, o.client, p.mark_no, p.section, p.section_key, p.length_mm, sum(coalesce(p.total_qty, 0)) AS qty, sum(coalesce(p.total_wt_kg, coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0))) AS kg
+         FROM lu JOIN orders o ON o.id = lu.order_id JOIN bom_pieces p ON p.upload_id = lu.id
+        WHERE coalesce(o.cancel_status, '') = '' AND coalesce(p.mark_no, '') <> ''
+        GROUP BY 1, 2, 3, 4, 5, 6, 7`,
+    ),
+    q(
+      `SELECT coalesce(l.order_id, e.order_id) AS order_id, coalesce(l.mark_no, bp.mark_no, e.manual_mark_no) AS mark_no,
+              coalesce(l.cut_length_mm, bp.length_mm, e.length_mm) AS length_mm, sum(e.qty_made) AS pcs,
+              array_remove(array_agg(DISTINCT e.card_no), NULL) AS cards, max(coalesce(e.entry_date, e.entered_at::date)) AS last_date
+         FROM production_entry e
+         LEFT JOIN production_card_line l ON l.card_line_id = e.card_line_id
+         LEFT JOIN bom_pieces bp ON bp.id = e.mapped_bom_line_id
+        WHERE e.operation = ANY($1::text[]) AND (e.card_line_id IS NOT NULL OR e.map_status = 'MAPPED')
+        GROUP BY 1, 2, 3`,
+      ops,
+    ),
+    q(`SELECT order_id, mark_no, length_mm, sum(pieces) AS pcs, max(entry_date) AS last_date FROM production_entries WHERE operation = ANY($1::text[]) GROUP BY 1, 2, 3`, ops),
+    q(
+      `SELECT pl.order_id, ll.mark_no, ll.length_mm, sum(ll.pieces) AS pcs, sum(coalesce(ll.galv_kg, ll.black_kg, 0)) AS kg, min(d.dispatch_date) AS first_date
+         FROM packing_list_lines ll JOIN packing_lists pl ON pl.id = ll.packing_list_id JOIN dispatches d ON d.id = pl.dispatch_id
+        GROUP BY 1, 2, 3`,
+    ),
+  ]);
+  const key = (o: unknown, m: unknown, l: unknown) => `${n(o)}|${mk(m)}|${n(l)}`;
+  const byMark = (o: unknown, m: unknown) => `${n(o)}|${mk(m)}`;
+  const ent = new Map<string, Row>();
+  const entMark = new Map<string, Row[]>();
+  for (const e of entries) {
+    ent.set(key(e.order_id, e.mark_no, e.length_mm), e);
+    entMark.set(byMark(e.order_id, e.mark_no), [...(entMark.get(byMark(e.order_id, e.mark_no)) ?? []), e]);
+  }
+  const dp = new Map<string, Row[]>();
+  for (const d of disp) dp.set(byMark(d.order_id, d.mark_no), [...(dp.get(byMark(d.order_id, d.mark_no)) ?? []), d]);
+  const bk = new Map<string, Row[]>();
+  for (const b of booked) bk.set(byMark(b.order_id, b.mark_no), [...(bk.get(byMark(b.order_id, b.mark_no)) ?? []), b]);
+  // A mark with one BOM length takes every entry / booking of the mark; with several lengths each takes its own length.
+  const lengthsOf = new Map<string, number>();
+  for (const p of pieces) lengthsOf.set(byMark(p.order_id, p.mark_no), (lengthsOf.get(byMark(p.order_id, p.mark_no)) ?? 0) + 1);
+
+  const out: CutRegisterRow[] = [];
+  for (const p of pieces) {
+    const bm = byMark(p.order_id, p.mark_no);
+    const single = (lengthsOf.get(bm) ?? 0) <= 1;
+    const es = single ? entMark.get(bm) ?? [] : [ent.get(key(p.order_id, p.mark_no, p.length_mm))].filter(Boolean) as Row[];
+    const bs = (bk.get(bm) ?? []).filter((b) => single || n(b.length_mm) === n(p.length_mm) || b.length_mm == null);
+    const cutEntries = es.reduce((s, e) => s + n(e.pcs), 0);
+    const bookedPcs = bs.reduce((s, b) => s + n(b.pcs), 0);
+    const orderQty = Math.round(n(p.qty));
+    const unitWt = orderQty > 0 ? n(p.kg) / orderQty : 0;
+    const ds = (dp.get(bm) ?? []).filter((d) => single || n(d.length_mm) === n(p.length_mm) || d.length_mm == null);
+    const dPcs = ds.reduce((s, d) => s + n(d.pcs), 0);
+    const dKg = ds.reduce((s, d) => s + n(d.kg), 0);
+    const firsts = ds.map((d) => d.first_date).filter(Boolean).map((d) => new Date(d as string).toISOString().slice(0, 10)).sort();
+    const dates = [...es.map((e) => e.last_date), ...bs.map((b) => b.last_date)].filter(Boolean).map((d) => new Date(d as string).toISOString().slice(0, 10)).sort();
+    const row: CutRegisterRow = {
+      orderId: n(p.order_id),
+      worksOrder: worksOrderNo(n(p.order_id)),
+      poNumber: String(p.po_number ?? ''),
+      client: String(p.client ?? ''),
+      mark: String(p.mark_no ?? '').trim(),
+      sectionType: sectionType(p.section_key as string, p.section as string),
+      section: String(p.section ?? p.section_key ?? ''),
+      size: sectionSize(p.section_key as string, p.section as string),
+      lengthMm: p.length_mm == null ? null : n(p.length_mm),
+      orderQty,
+      cutEntries,
+      booked: bookedPcs,
+      balance: Math.max(orderQty - Math.max(cutEntries, bookedPcs), 0),
+      unitWtKg: unitWt,
+      orderKg: n(p.kg),
+      cutKg: Math.max(cutEntries, bookedPcs) * unitWt,
+      dispatchedPcs: dPcs,
+      dispatchedKg: dKg || dPcs * unitWt,
+      firstDispatch: firsts[0] ?? null,
+      cards: [...new Set(es.flatMap((e) => (Array.isArray(e.cards) ? (e.cards as string[]) : [])))].sort(),
+      lastDate: dates.length ? dates[dates.length - 1] : null,
+      check: '',
+    };
+    row.check = rowCheck(row);
+    out.push(row);
+  }
+  return out.sort((a, b) => a.orderId - b.orderId || a.sectionType.localeCompare(b.sectionType) || a.mark.localeCompare(b.mark) || (a.lengthMm ?? 0) - (b.lengthMm ?? 0));
+}
+
+/** Group members whose WhatsApp name contains one of the names (Evolution: group participants × instance contacts). */
+export async function mentionsByName(groupJid: string, names: string[]): Promise<{ name: string; mobile: string }[]> {
+  const key = String(process.env.EVOLUTION_API_KEY ?? '').trim();
+  if (!key || !names.length) return [];
+  const base = (String(process.env.EVOLUTION_URL ?? '').trim() || 'http://192.168.1.190:6026').replace(/\/+$/, '');
+  const inst = String(process.env.EVOLUTION_INSTANCE ?? '').trim() || 'reminder-bot';
+  const h = { apikey: key, 'content-type': 'application/json' };
+  const parts = (await fetch(`${base}/group/participants/${encodeURIComponent(inst)}?groupJid=${encodeURIComponent(groupJid)}`, { headers: h, signal: AbortSignal.timeout(30_000) })
+    .then((r) => r.json())
+    .catch(() => ({}))) as { participants?: { id?: string; name?: string; pushName?: string }[] };
+  const contacts = (await fetch(`${base}/chat/findContacts/${encodeURIComponent(inst)}`, { method: 'POST', headers: h, body: JSON.stringify({ where: {} }), signal: AbortSignal.timeout(30_000) })
+    .then((r) => r.json())
+    .catch(() => [])) as { remoteJid?: string; id?: string; pushName?: string; name?: string }[];
+  const nameOf = new Map<string, string>();
+  for (const c of Array.isArray(contacts) ? contacts : []) nameOf.set(String(c.remoteJid ?? c.id ?? '').split('@')[0], `${c.name ?? ''} ${c.pushName ?? ''}`);
+  const out: { name: string; mobile: string }[] = [];
+  for (const nm of names) {
+    const want = nm.toLowerCase();
+    const hit = (parts.participants ?? []).find((p) => {
+      const num = String(p.id ?? '').split('@')[0];
+      return `${p.name ?? ''} ${p.pushName ?? ''} ${nameOf.get(num) ?? ''}`.toLowerCase().includes(want);
+    });
+    if (hit) out.push({ name: nm, mobile: String(hit.id).split('@')[0] });
+  }
+  return out;
+}
+
+/**
+ * Weekly cut pieces register to the factory group (Puja 20-12-2026: "every week basis ye updated list jaegi", Souren and
+ * Pandeyji tagged to validate): xlsx with totals + average sale per week, one open task "Validate cut pieces register"
+ * (the outbox reminds until it is closed), one outbox row to exec_settings WA_GROUP_FACTORY within staff hours.
+ */
+export async function queueWeeklyCutRegister(byName = 'Scheduler (automatic)') {
+  const XLSX = await import('xlsx');
+  const { REGISTER_HEAD, registerRow, totalsOf, totalsRows } = await import('@/lib/factory/cutRegister');
+  const { putObject } = await import('@/lib/s3');
+  const { execSettings } = await import('@/modules/orderExec/server/common');
+  const ex = (await execSettings().catch(() => ({}))) as Record<string, string>;
+  const all = await cutRegister();
+  const rows = all.filter((r) => r.cutEntries > 0 || r.booked > 0 || r.dispatchedPcs > 0);
+  const t = totalsOf(rows);
+  const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  const ws = XLSX.utils.aoa_to_sheet([REGISTER_HEAD, ...rows.map(registerRow), [], ...totalsRows(t)]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Cut pieces register');
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  const fileName = `Cut_pieces_register_${day}.xlsx`;
+  const key = `reports/cut-register/${fileName}`;
+  await putObject(key, buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  const route = String(ex.WA_ROUTE_CUT_REGISTER ?? 'Souren: | Pandeyji:');
+  const names = route.split('|').map((x) => x.split(':')[0].trim()).filter(Boolean);
+  const task = await prisma.adminTask.create({
+    data: { title: `Validate cut pieces register ${day}`, details: `Count / confirm the lines with a Check note and reply in the factory group. ${rows.length} lines; order ${t.orderPcs} pcs / ${t.orderKg} kg; cut ${t.cutPcs} pcs / ${t.cutKg} kg; dispatched ${t.dispatchedPcs} pcs / ${t.dispatchedKg} kg.`, status: 'OPEN', source: 'CUT_REGISTER', createdByName: byName, assignedToName: names.join(', ') },
+  });
+  const body = [
+    `Cut pieces register – ${day} (weekly). ${names.join(' & ')}: please validate – count / confirm the lines with a "Check" note and reply here.`,
+    `Lines ${rows.length} · Order ${t.orderPcs} pcs / ${t.orderKg} kg · Cut ${t.cutPcs} pcs / ${t.cutKg} kg · Balance ${t.balancePcs} pcs`,
+    `Dispatched ${t.dispatchedPcs} pcs / ${t.dispatchedKg} kg · Average sale per week ${t.avgPcsPerWeek} pcs / ${t.avgKgPerWeek} kg (${t.weeks} wk)`,
+    `Lines to check: ${rows.filter((r) => r.check).length}. App: Factory › Stock › Cut pieces register.`,
+  ].join('\n');
+  const row = await prisma.waOutbox.create({
+    data: { kind: 'FACTORY_CUT_REGISTER', toNumber: null, toName: names.join(' & '), body, lang: 'en', refTable: 'admin_tasks', refId: task.id, status: 'QUEUED', createdByName: byName, groupName: ex.WA_GROUP_FACTORY ?? 'CEEBUILD FACTORY', attachmentKey: key, attachmentName: fileName },
+  });
+  return { lines: rows.length, task: task.id, outbox: row.id, file: fileName, totals: t };
+}

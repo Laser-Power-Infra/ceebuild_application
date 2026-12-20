@@ -167,8 +167,21 @@ export async function flushOutbox(limit = 200, key?: string | null) {
         continue;
       }
       const att = r.attachmentKey ? await import('@/lib/s3').then((m) => m.getObject(r.attachmentKey!)).catch(() => null) : null;
-      const text = `#${r.id}\n${r.body.trim()}`;
-      const res = att ? await sendD(gid, { base64: Buffer.from(att.body).toString('base64'), fileName: r.attachmentName ?? 'document.pdf', mimetype: att.contentType || 'application/pdf' }, text, [], key) : await sendG(gid, text, [], key);
+      // Cut pieces register (Puja 20-12-2026): Souren and Pandeyji tagged – mobiles from WA_ROUTE_CUT_REGISTER, else found in the group by name.
+      let tags: string[] = [];
+      let tagLine = '';
+      if (r.kind === 'FACTORY_CUT_REGISTER') {
+        const { parseRoute } = await import('@/lib/wa/outboxRules');
+        const route = parseRoute(ex.WA_ROUTE_CUT_REGISTER ?? 'Souren: | Pandeyji:');
+        const byMob = route.filter((p) => p.mobile.length >= 10).map((p) => ({ name: p.name, mobile: p.mobile.length === 10 ? `91${p.mobile}` : p.mobile }));
+        const missing = route.filter((p) => p.mobile.length < 10).map((p) => p.name);
+        const found = missing.length ? await import('@/modules/factory/server/cutRegister').then((m) => m.mentionsByName(gid, missing)).catch(() => []) : [];
+        const all = [...byMob, ...found];
+        tags = all.map((p) => p.mobile);
+        tagLine = all.length ? `${all.map((p) => `@${p.mobile} (${p.name})`).join(' ')}\n` : '';
+      }
+      const text = `#${r.id}\n${tagLine}${r.body.trim()}`;
+      const res = att ? await sendD(gid, { base64: Buffer.from(att.body).toString('base64'), fileName: r.attachmentName ?? 'document.pdf', mimetype: att.contentType || 'application/pdf' }, text, tags, key) : await sendG(gid, text, tags, key);
       await prisma.waOutbox.update({ where: { id: r.id }, data: res.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: `in group ${r.groupName}` } : { status: 'FAILED', error: res.error ?? 'not sent' } });
     }
   }
