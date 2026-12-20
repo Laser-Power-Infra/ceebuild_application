@@ -253,7 +253,7 @@ export async function saveInward(input: { vendorId: number; date: string; receip
           vehicleNo: input.vehicleNo ?? null,
           invoiceNo: input.invoiceNo ?? null,
           remarks: input.remarks ?? 'RM inward (stores)',
-          lots: rs.map(({ line, row }) => ({ section: line.sectionKey, orderedLengthMm: line.barLengthMm, measuredLengthMm: row.measuredLengthMm, nos: row.nos, wtKg: row.wtKg ?? null, heatNo: row.heatNo ?? null, indentLineId: line.lineId })),
+          lots: rs.map(({ line, row }) => ({ section: line.sectionKey, orderedLengthMm: line.barLengthMm, measuredLengthMm: row.measuredLengthMm, nos: row.nos, wtKg: row.wtKg ?? null, heatNo: row.heatNo ?? null, location: row.location ?? null, indentLineId: line.lineId })),
         },
         user,
         { partDrawings: false },

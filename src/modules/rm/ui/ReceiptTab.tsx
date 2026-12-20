@@ -46,8 +46,8 @@ import type { MovementView } from '@/modules/factory/server/kantaSlips';
 const today = () => new Date().toISOString().slice(0, 10);
 const LEN_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'red', OVER_TOL: 'amber' };
 
-type LotDraft = { indentLineId: string; section: string; orderedLengthMm: string; measuredLengthMm: string; nos: string; wtKg: string; heatNo: string };
-const emptyLot = (): LotDraft => ({ indentLineId: '', section: '', orderedLengthMm: '', measuredLengthMm: '', nos: '', wtKg: '', heatNo: '' });
+type LotDraft = { indentLineId: string; section: string; orderedLengthMm: string; measuredLengthMm: string; nos: string; wtKg: string; heatNo: string; location: string };
+const emptyLot = (): LotDraft => ({ indentLineId: '', section: '', orderedLengthMm: '', measuredLengthMm: '', nos: '', wtKg: '', heatNo: '', location: '' });
 const RM_TYPES = ['RM_SUPPLIER', 'BOUGHT_OUT'];
 
 function previewStatus(l: LotDraft, tol: number): 'OK' | 'SHORT' | 'OVER_TOL' | null {
@@ -433,7 +433,7 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
             <table className="min-w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-slate-500">
-                  {['PO line', 'Section', 'Ordered (mm)', 'Measured (mm)', 'Nos', 'Weighbridge kg (info)', 'Heat no', 'Length', ''].map((h) => (
+                  {['PO line', 'Section', 'Ordered (mm)', 'Measured (mm)', 'Nos', 'Weighbridge kg (info)', 'Heat no', 'Location', 'Length', ''].map((h) => (
                     <th key={h} className="px-1 pb-1 font-semibold">{h}</th>
                   ))}
                 </tr>
@@ -487,6 +487,9 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
                       </td>
                       <td className="px-1 py-1">
                         <input aria-label={`Lot ${i + 1} heat no`} maxLength={50} className={`${fieldCls} w-24`} value={l.heatNo} onChange={(e) => setLot(i, 'heatNo', e.target.value)} />
+                      </td>
+                      <td className="px-1 py-1">
+                        <input aria-label={`Lot ${i + 1} location`} maxLength={100} placeholder="Yard / rack" className={`${fieldCls} w-28`} value={l.location} onChange={(e) => setLot(i, 'location', e.target.value)} />
                       </td>
                       <td className="px-1 py-1 whitespace-nowrap">{st ? <Badge tone={LEN_TONE[st]}>{LENGTH_STATUS_LABELS[st]}</Badge> : <span className="text-xs text-slate-400">–</span>}</td>
                       <td className="px-1 py-1">

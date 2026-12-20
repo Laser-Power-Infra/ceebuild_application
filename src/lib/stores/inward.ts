@@ -73,6 +73,8 @@ export interface InwardRow {
   nos: number;
   wtKg?: number | null;
   heatNo?: string | null;
+  /** Yard / rack (Puja 21-12-2026). */
+  location?: string | null;
 }
 
 /** Validate typed rows against the open lines; group them by order (one GRN per order in the receipt module). */

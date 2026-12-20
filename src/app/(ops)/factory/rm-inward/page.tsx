@@ -107,7 +107,7 @@ async function Entry({ vendorId, edit, back, manual, officeLogin }: { vendorId: 
           </div>
           {groups.map((g) => (
             <Card key={g.poRef} title={`PO ${g.poRef}`}>
-              <Table head={['Section', 'Length (ordered)', 'Ordered bars', 'Received before', 'Balance', 'Pcs received', 'Length measured (mm)', 'Weight (weighbridge) kg', 'Heat no. (from TC)']}>
+              <Table head={['Section', 'Length (ordered)', 'Ordered bars', 'Received before', 'Balance', 'Pcs received', 'Length measured (mm)', 'Weight (weighbridge) kg', 'Heat no. (from TC)', 'Location (yard / rack)']}>
                 {g.lines.map((l) => (
                   <tr key={l.lineId}>
                     <td className={td}>{l.sectionLabel}<div className="text-xs text-slate-500">{l.indentNo}</div></td>
@@ -119,6 +119,7 @@ async function Entry({ vendorId, edit, back, manual, officeLogin }: { vendorId: 
                     <td className={td}><input name={`len_${l.lineId}`} type="number" min={100} defaultValue={l.barLengthMm} className={`${field} w-24`} /></td>
                     <td className={td}><input name={`kg_${l.lineId}`} type="number" step="0.001" className={`${field} w-24`} /></td>
                     <td className={td}><input name={`heat_${l.lineId}`} className={`${field} w-28`} /></td>
+                    <td className={td}><input name={`loc_${l.lineId}`} maxLength={100} placeholder="e.g. Yard 2 / Rack B" className={`${field} w-32`} /></td>
                   </tr>
                 ))}
               </Table>

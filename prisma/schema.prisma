@@ -967,6 +967,8 @@ model RmReceiptLot {
   nos              Int
   wtKg             Decimal?  @map("wt_kg") @db.Decimal(14, 3)
   heatNo           String?   @map("heat_no")
+  // Yard / rack where the lot is kept (Puja 21-12-2026) – shown on the cutting card Material column.
+  location         String?
   // OK | SHORT (below ordered: reject/debit note) | OVER_TOL (above ordered + tolerance)
   lengthStatus     String    @map("length_status")
   // PENDING (received, pending mapping) | ACCEPTED | ACCEPTED_REPLANNED | REJECTED | DEBIT_NOTE (old).

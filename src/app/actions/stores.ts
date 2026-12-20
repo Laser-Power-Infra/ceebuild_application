@@ -84,7 +84,7 @@ export async function saveInwardForm(fd: FormData) {
       .filter((k) => k.startsWith('nos_'))
       .map((k) => {
         const lineId = Number(k.slice(4));
-        return { lineId, nos: Number(i[k]) || 0, measuredLengthMm: Number(i[`len_${lineId}`]) || 0, wtKg: Number(i[`kg_${lineId}`]) || null, heatNo: String(i[`heat_${lineId}`] ?? '').trim() || null };
+        return { lineId, nos: Number(i[k]) || 0, measuredLengthMm: Number(i[`len_${lineId}`]) || 0, wtKg: Number(i[`kg_${lineId}`]) || null, heatNo: String(i[`heat_${lineId}`] ?? '').trim() || null, location: String(i[`loc_${lineId}`] ?? '').trim() || null };
       })
       .filter((r) => r.nos > 0);
     const done = await saveInward({ vendorId: id(i.vendorId), date: String(i.date ?? ''), receiptNo: String(i.receiptNo ?? ''), vehicleNo: String(i.vehicleNo ?? '') || null, invoiceNo: String(i.invoiceNo ?? '') || null, remarks: String(i.remarks ?? '') || null, rows }, u);

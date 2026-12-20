@@ -582,13 +582,13 @@ export async function cardMaterial(db: Db, sectionKey: string, barLengthMm: numb
   const nearMm = 2 * (await getPlanSettings()).tolPlusMm;
   const [store, lots] = await Promise.all([
     db.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, sectionKey }, select: { kind: true, lengthMm: true, qty: true, location: true, reservedIndentNo: true } }),
-    db.rmReceiptLot.findMany({ where: { sectionKey, decision: { in: [...USABLE_DECISIONS] } }, select: { measuredLengthMm: true, nos: true, heatNo: true, receipt: { select: { supplier: true, receiptNo: true, receiptDate: true } } } }),
+    db.rmReceiptLot.findMany({ where: { sectionKey, decision: { in: [...USABLE_DECISIONS] } }, select: { measuredLengthMm: true, nos: true, heatNo: true, location: true, receipt: { select: { supplier: true, receiptNo: true, receiptDate: true } } } }),
   ]);
   return materialInfo(
     barLengthMm,
     source,
     store,
-    lots.map((l) => ({ supplier: l.receipt.supplier, receiptNo: l.receipt.receiptNo, receiptDate: day(l.receipt.receiptDate), heatNo: l.heatNo, nos: l.nos, lengthMm: l.measuredLengthMm })),
+    lots.map((l) => ({ supplier: l.receipt.supplier, receiptNo: l.receipt.receiptNo, receiptDate: day(l.receipt.receiptDate), heatNo: l.heatNo, nos: l.nos, lengthMm: l.measuredLengthMm, location: l.location })),
     nearMm,
   );
 }

@@ -17,6 +17,8 @@ export interface MatLotRow {
   heatNo: string | null;
   nos: number;
   lengthMm: number;
+  /** Yard / rack typed at inward (null = not recorded). */
+  location?: string | null;
 }
 
 export interface MaterialInfo {
@@ -43,8 +45,8 @@ export function materialInfo(barLengthMm: number, source: string | null, store: 
   if (lt.length) kinds.push('New bar');
   if (st.some((s) => s.kind !== 'OFFCUT')) kinds.push('Old stock');
   if (st.some((s) => s.kind === 'OFFCUT')) kinds.push('Offcut');
-  const locs = [...new Set(st.map((s) => (s.location ?? '').trim() || 'store – location not set'))];
-  if (lt.length) locs.push('RM yard (inward) – location not recorded');
+  const locs = st.map((s) => (s.location ?? '').trim() || 'store – location not set');
+  for (const l of lt) locs.push((l.location ?? '').trim() || 'RM yard (inward) – location not recorded');
   const from = [
     ...lt.slice(0, 3).map((l) => `${l.supplier?.trim() || 'supplier not recorded'} · ${l.receiptNo} ${dmy(l.receiptDate)}${l.heatNo ? ` · heat ${l.heatNo}` : ''} · ${l.nos} bar(s)`),
     ...(lt.length > 3 ? [`+${lt.length - 3} more receipt(s)`] : []),
@@ -52,7 +54,7 @@ export function materialInfo(barLengthMm: number, source: string | null, store: 
   ];
   return {
     material: kinds.join(' + ') || (source ?? '–'),
-    location: locs.join(' · ') || '–',
+    location: [...new Set(locs)].join(' · ') || '–',
     receivedFrom: from.join(' ; ') || '–',
   };
 }

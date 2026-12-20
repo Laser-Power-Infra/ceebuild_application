@@ -25,3 +25,8 @@ test('nothing found shows dashes, never a guess', () => {
   assert.equal(m.location, '–');
   assert.equal(m.receivedFrom, '–');
 });
+
+test('lot location typed at inward is shown', () => {
+  const m = materialInfo(6000, 'reserved new bar', [], [{ supplier: 'Aanchal', receiptNo: 'R1', receiptDate: '2026-12-20', heatNo: null, nos: 10, lengthMm: 6000, location: 'Yard 2 / Rack B' }], 0);
+  assert.equal(m.location, 'Yard 2 / Rack B');
+});

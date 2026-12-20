@@ -326,6 +326,7 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser, opts
           nos,
           wtKg: optKg(l.wtKg, `${label}: wt`),
           heatNo: str(l.heatNo, 50),
+          location: str(l.location, 100),
           lengthStatus: status,
           decision: 'PENDING',
           debitNoteNo: null,
@@ -485,6 +486,7 @@ export async function editReceiptLot(lotId: number, i: Input, user: AuthUser) {
     const nos = int(i.nos, 'Pieces', 1, 1_000_000);
     const wtKg = optKg(i.wtKg, 'Actual weight (kg)');
     const heatNo = str(i.heatNo, 50);
+    const location = i.location === undefined ? lot.location : str(i.location, 100);
     await assertPlausibleWeights([{ label: lot.receipt.receiptNo, sectionKey: lot.sectionKey, lengthMm: measured, nos, wtKg }]);
     // Lot kg = standard kg; the typed figure is the weighbridge kg (kept apart, information only).
     const lw = lotWeights({ typedKg: wtKg, lengthMm: measured, nos, kgPerM: (await kgPerMOf([lot.sectionKey])).get(lot.sectionKey) ?? null });
@@ -492,9 +494,9 @@ export async function editReceiptLot(lotId: number, i: Input, user: AuthUser) {
       await saveWeighedKg(tx, [{ lotId, kg: lw.weighedKg }]);
       await audit(tx, user, 'rm_receipt_lots', lotId, 'weighbridge kg (information)', null, lw.weighedKg);
     }
-    const next ={ measuredLengthMm: measured, nos, wtKg: lw.wtKg, heatNo, lengthStatus: lengthStatusOf(lot.orderedLengthMm, measured, settings.tolPlusMm, await supplyStepMm().catch(() => 0)) };
-    const was: Record<string, unknown> = { measuredLengthMm: lot.measuredLengthMm, nos: lot.nos, wtKg: lot.wtKg === null ? null : Number(lot.wtKg), heatNo: lot.heatNo };
-    const names: Record<string, string> = { measuredLengthMm: 'length received (mm)', nos: 'pieces', wtKg: 'lot kg (standard)', heatNo: 'heat no' };
+    const next ={ measuredLengthMm: measured, nos, wtKg: lw.wtKg, heatNo, location, lengthStatus: lengthStatusOf(lot.orderedLengthMm, measured, settings.tolPlusMm, await supplyStepMm().catch(() => 0)) };
+    const was: Record<string, unknown> = { measuredLengthMm: lot.measuredLengthMm, nos: lot.nos, wtKg: lot.wtKg === null ? null : Number(lot.wtKg), heatNo: lot.heatNo, location: lot.location };
+    const names: Record<string, string> = { measuredLengthMm: 'length received (mm)', nos: 'pieces', wtKg: 'lot kg (standard)', heatNo: 'heat no', location: 'location (yard / rack)' };
     const changed = Object.keys(names).filter((k) => String(was[k] ?? '') !== String((next as Record<string, unknown>)[k] ?? ''));
     if (!changed.length) throw new UserError('Nothing changed.');
     await tx.rmReceiptLot.update({ where: { id: lotId }, data: next });
