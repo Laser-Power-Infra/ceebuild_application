@@ -22,6 +22,10 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 20-12-2026 – Sasaram legacy order linked
 - `once_20261220_sasaram_lg_order_link`: the legacy order written "UA26Y-00011" (planning CPL0000104 / 105, ~54 t of movement) had no app order; it is linked to Sasaram (order #162, edit_logs), then the 104 / 105 bill rule and the backward mapping re-run. Report jobs `once_20261220_sasaram_planning_list(2)`.
 
+### 20-12-2026 – Cards checked and validated for Puja (once-fix)
+- `src/lib/planning/cardCheck.ts`: every not-validated card of a draft plan is checked – live order, BOM line present / not on hold, cut length = BOM (+ tolerance = note), section = BOM, pattern fits the bar (kerf), pattern pieces >= planned, pieces on all open cards <= BOM qty.
+- Cards with no FAIL are validated ("Puja Agarwal instruction 20-12-2026 (system check)"); the others stay pending with the reason. Report: Factory entry › Who entered what, rows "card check 20-12 nnn".
+
 ### 20-12-2026 – Cutting sheet portrait; closed orders out of plans; daily plans to both groups (Puja 20-12-2026)
 - /cutting-sheet prints A4 portrait. Same cutting patterns are always merged into one row (bars added) – sheet and WhatsApp.
 - Lines of cancelled / superseded / short-closed / closed / supply-history orders are left out of the cutting sheet and the stage plans; once-fix closes such open card lines on every card (e.g. MUJ AH26Y-00002, short-closed 05-12). edit_logs per line.

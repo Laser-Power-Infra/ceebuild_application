@@ -267,3 +267,49 @@ export async function closeDeadOrderCardLines(by: AuthUser): Promise<string[]> {
   for (const id of cardIds) if (!(await prisma.planCardLine.count({ where: { cardId: id, status: 'OPEN' } }))) await prisma.planCard.update({ where: { id }, data: { status: 'CLOSED', closedAt: now } });
   return out.length ? out : ['no open line of a closed order'];
 }
+
+/** Puja 20-12-2026: check every not-validated card of a draft plan; validate (system, for Puja) only the cards with no FAIL. */
+export async function validateCheckedCards(by: AuthUser): Promise<string[]> {
+  const { checkCard } = await import('@/lib/planning/cardCheck');
+  const { DEAD_ORDER_STATUSES } = await import('@/modules/production/server/cuttingSheet');
+  const { validateCard } = await import('@/modules/production/server/dailyPlan');
+  const { cardDrawingGaps } = await import('@/modules/drawingmap/server/approvedRefs');
+  const { getPlanSettings } = await import('@/modules/settings/server');
+  const s = await getPlanSettings();
+  const cards = await prisma.planCard.findMany({ where: { status: { not: 'CLOSED' }, validatedAt: null, plan: { status: 'DRAFT' } }, include: { lines: { where: { status: 'OPEN' } } }, orderBy: { cardNo: 'asc' } });
+  const allOpen = await prisma.planCardLine.findMany({ where: { status: 'OPEN', card: { status: { not: 'CLOSED' } } }, select: { orderId: true, markNo: true, cutLengthMm: true, plannedPcs: true } });
+  const sumKey = (o: number, m: string, l: number) => `${o}|${m.toUpperCase()}|${l}`;
+  const planned = new Map<string, number>();
+  for (const l of allOpen) planned.set(sumKey(l.orderId, l.markNo, l.cutLengthMm), (planned.get(sumKey(l.orderId, l.markNo, l.cutLengthMm)) ?? 0) + l.plannedPcs);
+  const lines = cards.flatMap((c) => c.lines);
+  const orders = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set(lines.map((l) => l.orderId))] } }, select: { id: true, cancelStatus: true } })).map((o) => [o.id, o.cancelStatus]));
+  const boms = new Map((await prisma.bomPiece.findMany({ where: { id: { in: lines.map((l) => l.bomLineId).filter((x): x is number => x != null) } }, select: { id: true, lengthMm: true, sectionKey: true, totalQty: true, supplyHold: true, scopeRemoved: true, clientSupply: true } })).map((b) => [b.id, b]));
+  const gaps = await cardDrawingGaps(cards.map((c) => c.id));
+  const out: string[] = [];
+  let ok = 0, bad = 0;
+  for (const c of cards) {
+    const r = checkCard({
+      cardNo: c.cardNo, sectionKey: c.sectionKey, barLengthMm: c.barLengthMm, barsUsed: c.barsUsed,
+      pattern: (Array.isArray(c.cuttingPattern) ? c.cuttingPattern : []).map((p) => { const o = p as { bars?: number; cuts?: number[] }; return { bars: Number(o.bars ?? 0), cuts: (o.cuts ?? []).map(Number) }; }),
+      lines: c.lines.map((l) => {
+        const b = l.bomLineId != null ? boms.get(l.bomLineId) : undefined;
+        const st = orders.get(l.orderId) ?? null;
+        return {
+          id: l.id, orderId: l.orderId, poNumber: l.poNumber, markNo: l.markNo, cutLengthMm: l.cutLengthMm, plannedPcs: l.plannedPcs,
+          orderDead: st && (DEAD_ORDER_STATUSES as readonly string[]).includes(st) ? st : null,
+          bom: b ? { lengthMm: b.lengthMm, sectionKey: b.sectionKey, totalQty: b.totalQty == null ? null : Number(b.totalQty), hold: b.scopeRemoved ? 'removed from scope' : b.clientSupply ? 'client supply' : b.supplyHold ? 'on supply hold' : null } : null,
+          plannedAllOpenCards: planned.get(sumKey(l.orderId, l.markNo, l.cutLengthMm)) ?? 0,
+        };
+      }),
+    }, s.kerfMm, s.tolPlusMm);
+    const g = gaps.get(c.id);
+    const info = [...r.notes, ...(g?.length ? [`approved drawing not available: ${g.slice(0, 3).join(', ')} (release gate, not validation)`] : [])];
+    if (!r.fails.length) {
+      await validateCard(c.id, by, { note: `System check OK (Puja 20-12-2026)${info.length ? ` – ${info.join('; ')}` : ''}` });
+      ok++; out.push(`VALIDATED ${c.cardNo} ${c.sectionKey} ${c.barLengthMm}${info.length ? ` – ${info.join('; ')}` : ''}`);
+    } else { bad++; out.push(`NOT validated ${c.cardNo} ${c.sectionKey} ${c.barLengthMm}: ${r.fails.join('; ')}${info.length ? ` | ${info.join('; ')}` : ''}`); }
+  }
+  const res = [`${ok} validated, ${bad} not validated (of ${cards.length})`, ...out];
+  for (const [i, t] of res.entries()) await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: `card check 20-12 ${String(i).padStart(3, '0')}`, oldValue: null, newValue: t.slice(0, 4000), ...auditUser(by) } }).catch(() => null);
+  return res;
+}
