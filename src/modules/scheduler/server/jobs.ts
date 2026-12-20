@@ -93,10 +93,12 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'jw-bill-legacy': async () => {
     const { N8N_USER } = await import('@/lib/n8n');
     const u = { ...N8N_USER, username: 'scheduler', name: BY };
+    // Rule 280 (Puja 20-12-2026): legacy orders of app orders booked after the legacy load are linked first.
+    const lgOrders = await (await import('@/modules/legacy/server/lgOrderLink')).linkLegacyOrdersByPo(BY).then((r) => ({ linked: r.linked.length, twoOrders: r.twoOrders.length })).catch((e) => ({ error: String(e) }));
     const legacy = await (await import('@/modules/accounts/server/billMatch')).runJwLegacyMatch(u);
     // Puja 06-12-2026: then link the job-work bills to their orders (one order by the rules only).
     const orders = await (await import('@/modules/accounts/server/jwOrders')).runJwOrderAutoLink(u).catch((e) => ({ error: String(e) }));
-    return { legacy, orders };
+    return { lgOrders, legacy, orders };
   },
   // Puja 06-12-2026: every material OUT against a Tally invoice / return; rule matches recorded, the rest on the list.
   'unbilled-dispatch': async () => {

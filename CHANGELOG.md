@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 20-12-2026 – Rule 280: legacy orders linked to app orders by PO no.
+- `linkLegacyOrdersByPo` (src/modules/legacy/server/lgOrderLink.ts): legacy orders on no app order whose PO no. / spelling equals exactly one app order's PO no. are linked (edit_logs); daily in jw-bill-legacy, once in `once_20261220_lg_orders_by_po` (then backward mapping). Two app orders = reported only. Test: /admin/audit?q=once_20261220_lg_orders_by_po.
+
 ## 20-12-2026 – Sasaram legacy order linked
 - `once_20261220_sasaram_lg_order_link`: the legacy order written "UA26Y-00011" (planning CPL0000104 / 105, ~54 t of movement) had no app order; it is linked to Sasaram (order #162, edit_logs), then the 104 / 105 bill rule and the backward mapping re-run. Report jobs `once_20261220_sasaram_planning_list(2)`.
 

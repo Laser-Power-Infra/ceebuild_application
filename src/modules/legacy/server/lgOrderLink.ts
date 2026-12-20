@@ -1,0 +1,36 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { poNoKeySql } from '@/lib/orders/poNumber';
+
+// Rule 280 (Puja 20-12-2026 "planning wise order k against sare matches complete kro warna kaam pending hi dikhega"):
+// the legacy loader linked a legacy order (lg_order) to an app order only if that app order existed on the day of the
+// load. Orders booked later (e.g. Sasaram UA26Y-00011, lg_order #80) kept their planning, movement and dispatch on
+// "no order", so the work showed pending. Daily + once: every lg_order on no app order whose PO no. (or one of its
+// spellings) is EXACTLY one app order's PO no. (poNoKey) is linked; two app orders = reported, never guessed.
+
+const sql = Prisma.sql;
+
+export async function linkLegacyOrdersByPo(byName: string, dry = false): Promise<{ linked: string[]; twoOrders: string[]; noOrder: number }> {
+  const key = Prisma.raw(poNoKeySql('o.po_number'));
+  const k2 = Prisma.raw(poNoKeySql('s.sp'));
+  const rows = await prisma.$queryRaw<{ id: number; po_no: string; ids: number[]; pos: string[] }[]>(sql`
+    WITH sp AS (
+      SELECT l.id, l.po_no, unnest(array_append(coalesce(l.po_spellings, '{}'), l.po_no)) AS sp
+      FROM lg_order l WHERE l.order_id IS NULL AND l.is_po_number
+    ), m AS (
+      SELECT DISTINCT s.id, s.po_no, o.id AS oid, o.po_number FROM sp s JOIN orders o ON ${key} = ${k2}
+      WHERE length(${k2}) >= 6
+    )
+    SELECT id, po_no, array_agg(DISTINCT oid) AS ids, array_agg(DISTINCT po_number) AS pos FROM m GROUP BY 1, 2 ORDER BY 1`);
+  const linked: string[] = [], twoOrders: string[] = [];
+  for (const r of rows) {
+    if (r.ids.length !== 1) { twoOrders.push(`#${r.id} "${r.po_no}" → ${r.pos.join(' / ')}`); continue; }
+    linked.push(`#${r.id} "${r.po_no}" → ${r.pos[0]}`);
+    if (dry) continue;
+    const n = await prisma.$executeRaw(sql`UPDATE lg_order SET order_id = ${r.ids[0]}, link_status = 'LINKED_APP_ORDER', updated_at = now() WHERE id = ${r.id} AND order_id IS NULL`);
+    if (n) await prisma.editLog.create({ data: { tableName: 'lg_order', recordId: r.id, fieldName: 'order_id', oldValue: null, newValue: `${r.ids[0]} (${r.pos[0]}) – same PO no. as the legacy order "${r.po_no}" (rule 280)`, userId: null, userName: byName } });
+  }
+  const left = await prisma.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM lg_order WHERE order_id IS NULL`);
+  return { linked, twoOrders, noOrder: (left[0]?.n ?? 0) };
+}

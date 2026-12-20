@@ -333,6 +333,16 @@ export async function runOnceFixes() {
   await once('once_20261220_sasaram_planning_list2', 'Report: every planning no. on Sasaram UA26Y-00011 incl. legacy orders of the same PO no. (nothing changed)', async () => (await import('./sasaramPlanningList')).sasaramPlanningList(), { refId: null });
   // Puja 20-12-2026 "usi k sath map krna": legacy order #80 "UA26Y-00011" (planning CPL0000104 / 105) was on no app order.
   await once('once_20261220_sasaram_lg_order_link', 'Legacy order with PO no. UA26Y-00011 → Sasaram order; bills + backward mapping re-run', async () => (await import('./sasaramPlanningList')).linkSasaramLegacyOrder(BY_PUJA), { refId: null });
+  // Rule 280 (Puja 20-12-2026 "planning wise order k against sare matches complete kro"): all legacy orders on no app order whose PO no. is one app order.
+  await once('once_20261220_lg_orders_by_po', 'Legacy orders on no app order → the app order with the same PO no. (rule 280); backward mapping re-run', async () => {
+    const r = await (await import('@/modules/legacy/server/lgOrderLink')).linkLegacyOrdersByPo(BY_PUJA.name);
+    const out = [`linked ${r.linked.length}: ${r.linked.join('; ').slice(0, 1500)}`, `two app orders (not linked) ${r.twoOrders.length}: ${r.twoOrders.join('; ').slice(0, 600)}`, `legacy orders still on no app order: ${r.noOrder}`];
+    if (r.linked.length) {
+      const { backwardMapping } = await import('./backwardMapping');
+      out.push(...(await backwardMapping().catch((e: Error) => [`backward mapping: ${e.message}`])).slice(-6));
+    }
+    return out;
+  }, { refId: null });
 }
 
 const orderOk = async () => {
