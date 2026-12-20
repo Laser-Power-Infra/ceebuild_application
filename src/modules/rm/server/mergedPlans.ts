@@ -12,7 +12,7 @@ import { getPlanSettings } from '@/modules/settings/server';
 import { cutSettingsOf } from './common';
 
 // Merged plan of all indents whose PO has not gone (rule 260, Puja 16-12-2026): weekly by the scheduler, any time by the
-// button. The plan changes nothing; a clubbed indent (approveClubbedIndent, Admin) puts it on the issued indents.
+// button. Right after the plan, its clubbed indent is made on the issued indents without approval (rule 285, Puja 21-12-2026).
 
 export interface MergedPlanView { id: number; planNo: string; trigger: string; createdAt: string; by: string | null; beforeKg: number; afterKg: number; beforeBars: number; afterBars: number; sections: MergedSection[]; leftOut: { indentNo: string; why: string }[]; club: MergedSection[] }
 type Db = typeof prisma | Prisma.TransactionClient;
@@ -110,9 +110,16 @@ export async function createMergedPlan(trigger: 'WEEKLY' | 'BUTTON', user: AuthU
     const [r] = await tx.$queryRaw<{ id: number }[]>(Prisma.sql`INSERT INTO rm_merged_plans (plan_no, trigger_kind, indent_ids, before_kg, after_kg, before_bars, after_bars, plan, created_by_name)
       VALUES (${no}, ${trigger}, ${ids}, ${t.beforeKg}, ${t.afterKg}, ${t.beforeBars}, ${t.afterBars}, ${JSON.stringify({ sections, leftOut, club })}::jsonb, ${user.name}) RETURNING id`);
     await tx.editLog.create({ data: { tableName: 'rm_merged_plans', recordId: r.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ planNo: no, trigger, indents: ids.length, ...t }), ...auditUser(user) } });
-    return no;
+    return { no, id: r.id };
   });
-  return `${planNo}: ${ids.length} indents clubbed, ${t.beforeBars} → ${t.afterBars} bars, ${Math.round((t.beforeKg - t.afterKg) * 10) / 10} kg less to buy.`;
+  const msg = `${planNo.no}: ${ids.length} indents in the plan, ${t.beforeBars} → ${t.afterBars} bars, ${Math.round((t.beforeKg - t.afterKg) * 10) / 10} kg less to buy.`;
+  // Clubbed indent made at once, no Admin approval (Puja 21-12-2026 "approval jrurat ni h", rule 285). Undo stays on the page.
+  if (!club.length) return msg;
+  try {
+    return `${msg} ${await approveClubbedIndent(planNo.id, { ...user, name: `${user.name} (auto)` })}`;
+  } catch (e) {
+    return `${msg} Clubbed indent not made: ${e instanceof Error ? e.message : String(e)}`;
+  }
 }
 
 export async function currentMergedPlan(): Promise<MergedPlanView | null> {
@@ -121,12 +128,12 @@ export async function currentMergedPlan(): Promise<MergedPlanView | null> {
   return r ? { id: r.id, planNo: r.plan_no, trigger: r.trigger_kind, createdAt: r.created_at.toISOString(), by: r.created_by_name, beforeKg: r.before_kg, afterKg: r.after_kg, beforeBars: r.before_bars, afterBars: r.after_bars, sections: r.plan.sections, leftOut: r.plan.leftOut, club: r.plan.club ?? [] } : null;
 }
 
-export interface ClubbedView { id: number; clubNo: string; at: string; by: string | null; sections: MergedSection[] }
+export interface ClubbedView { id: number; clubNo: string; at: string; by: string | null; sections: MergedSection[]; planId: number | null }
 
 export async function clubbedIndents(): Promise<ClubbedView[]> {
-  const rows = await prisma.$queryRaw<{ id: number; club_no: string; approved_at: Date; approved_by_name: string | null; sections: MergedSection[] }[]>`
-    SELECT id, club_no, approved_at, approved_by_name, sections FROM rm_clubbed_indents WHERE status = 'APPROVED' ORDER BY id DESC`.catch(() => []);
-  return rows.map((r) => ({ id: r.id, clubNo: r.club_no, at: r.approved_at.toISOString(), by: r.approved_by_name, sections: r.sections }));
+  const rows = await prisma.$queryRaw<{ id: number; club_no: string; approved_at: Date; approved_by_name: string | null; sections: MergedSection[]; merged_plan_id: number | null }[]>`
+    SELECT id, club_no, approved_at, approved_by_name, sections, merged_plan_id FROM rm_clubbed_indents WHERE status = 'APPROVED' ORDER BY id DESC`.catch(() => []);
+  return rows.map((r) => ({ id: r.id, clubNo: r.club_no, at: r.approved_at.toISOString(), by: r.approved_by_name, sections: r.sections, planId: r.merged_plan_id }));
 }
 
 type LineCopy = Record<string, unknown> & { indentId: number; sectionKey: string };
@@ -140,7 +147,7 @@ async function totals(tx: Prisma.TransactionClient, indentId: number) {
 }
 
 /**
- * Approve (Admin): the sections of the plan replace the lines of the issued indents they came from. Each bar is bought on
+ * Make the clubbed indent (automatic after every merged plan, rule 285; the button stays for Admin): the sections of the plan replace the lines of the issued indents they came from. Each bar is bought on
  * one indent, so PO, receipt and stock keep working per indent; a shared bar names the other indent's pieces.
  */
 export async function approveClubbedIndent(planId: number, user: AuthUser): Promise<string> {

@@ -26,12 +26,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         )}
         <span className="text-sm text-slate-600">Made by itself every Monday 7 am. Lengths of all orders are reshuffled; a section that is already ordered or received is never touched.</span>
       </div>
-      {p && (
+      {p && !clubs.some((c) => c.planId === p.id) && (
         <div className="mb-3">
-          <Card title={p.club.length ? `Clubbed indent to approve · ${p.club.length} section(s) · ${kg(p.club.reduce((t, s) => t + s.savedKg, 0))} kg saved` : 'Clubbed indent: nothing to club now'}>
+          <Card title={p.club.length ? `Clubbed indent not made · ${p.club.length} section(s) · ${kg(p.club.reduce((t, s) => t + s.savedKg, 0))} kg saved` : 'Clubbed indent: nothing to club now'}>
             {p.club.length ? (
               <>
-                <p className="mb-2 text-sm">On approval these lines replace the lines of the issued indents below. Every bar is bought on one indent; a shared bar also gives pieces to the other one.</p>
+                <p className="mb-2 text-sm">Clubbed indents are made automatically with every merged plan (no approval). This one was not made – the reason is in the plan message; Make now retries. These lines replace the lines of the issued indents below. Every bar is bought on one indent; a shared bar also gives pieces to the other one.</p>
                 <Tbl
                   head={['Section', 'Indent', 'Bars to buy', 'Gets from another indent']}
                   rows={p.club.flatMap((s) => clubShares(s).map((x) => [s.section, x.indentNo, x.lines.map((l) => `${l.bars} x ${l.barLengthMm}`).join(', ') || 'none', x.fromOthers.map((f) => `${f.pcs} x ${f.markNo} ${f.lengthMm} (${f.homeIndent})`).join(', ') || '–']))}
@@ -41,10 +41,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                   <form action={approveClubbedIndentForm} className="mt-2">
                     <input type="hidden" name="_back" value="/planning/indent/merged" />
                     <input type="hidden" name="planId" value={p.id} />
-                    <button className="rounded bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">Approve – make the clubbed indent</button>
+                    <button className="rounded bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">Make the clubbed indent now</button>
                   </form>
                 ) : (
-                  <p className="mt-2 text-sm">Waiting for Admin approval.</p>
+                  <p className="mt-2 text-sm">Admin can retry with Make now.</p>
                 )}
               </>
             ) : (
@@ -55,7 +55,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       )}
       {clubs.map((c) => (
         <div key={c.id} className="mb-3">
-          <Card title={`${c.clubNo} · approved by ${c.by ?? '–'} · ${new Date(c.at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}`}>
+          <Card title={`${c.clubNo} · made by ${c.by ?? '–'} · ${new Date(c.at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}`}>
             <Tbl head={['Section', 'Bar mm', 'Bars', 'Bought on', 'Cuts on one bar']} rows={c.sections.flatMap((s) => s.bars.map((b) => [s.section, b.barLengthMm, b.count, b.home ?? '–', barText(b)]))} empty="–" />
             {role === 'Admin' && (
               <form action={undoClubbedIndentForm} className="mt-2">

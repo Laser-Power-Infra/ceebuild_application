@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Clubbed indent made automatically, no approval (rule 285, Puja)
+- What: every merged plan (Monday 7 am job merged-indent-plan and the "Create a merged plan now" button) now makes the clubbed indent at once on the issued indents without a PO. No Admin approval; Undo stays until a PO or receipt. If the indents changed during the run, nothing is clubbed and the plan message says why.
+- Screens: Purchase › Indents › Merged plan (button now "Make the clubbed indent now", only shown if the auto step could not run).
+- Test: press "Create a merged plan now" – the message names the CL-… clubbed indent; the card lists it as made by "<user> (auto)".
+
 ## 2026-12-20 (late) – Contractor bills: GI-out mapping, recorded-stage routes, annealing returns; draft invoice unit conversion
 - Lines re-mapped by GI-out records (app GI challans + legacy GAL OUT) within CONTRACTOR_BILL_GI_DAYS; Re-map button; once-fix re-maps after deploy and reports where the RT-005 / RT-006 rates came from (Admin tasks).
 - Rate check uses recorded stages (register process done, legacy production) when no route; Sudarshan (annealing) arrivals are our steel back (GATE_JOB_RETURN_PARTIES).
