@@ -55,3 +55,16 @@ export async function purchasesAround2605(): Promise<string[]> {
   if (buf) out.push(buf);
   return out;
 }
+
+/** Puja 20-12-2026: "isk against bhi SK Indus ki hi bill hoga, recheck kro" – the Professional India clamp bill vs S.K. Industries. */
+export async function clampRecheck(): Promise<string[]> {
+  const rows = await prisma.$queryRaw<Record<string, unknown>[]>(sql`
+    SELECT voucher_date::text AS dt, voucher_no, voucher_type, party_name, party_gstin, supplier_invoice_no, supplier_invoice_date::text AS inv_dt, order_ref, ledger_name, item_name, qty::float, uom, rate::float, amount::float, godown, narration
+    FROM tl_purchase WHERE (party_name ~* 'PROFESSIONAL INDIA|S\\.?\\s*K\\.?\\s*INDUSTR') AND voucher_date BETWEEN '2026-04-01' AND '2026-08-31' ORDER BY voucher_date, voucher_no, line_no`);
+  const out = rows.map((r) => Object.entries(r).filter(([, v]) => v !== null && v !== '').map(([k, v]) => `${k}=${String(v).slice(0, 80)}`).join(' · ').replace(/=/g, ': '));
+  const jw = await prisma.$queryRaw<Record<string, unknown>[]>(sql`SELECT * FROM tl_jobwork WHERE party_name ~* 'PROFESSIONAL INDIA|S\\.?\\s*K\\.?\\s*INDUSTR' LIMIT 10`).catch(() => []);
+  out.push(`job-work rows: ${jw.length}${jw.length ? ' – ' + jw.map((r) => `${r.voucher_date} ${r.party_name} ${r.item_name} ${r.qty} ${r.amount ?? ''} ${r.narration ?? ''}`).join('; ').slice(0, 600) : ''}`);
+  const gstin = await prisma.$queryRaw<{ party: string | null; gstin: string | null }[]>(sql`SELECT DISTINCT party_name AS party, party_gstin AS gstin FROM tl_purchase WHERE party_name ~* 'PROFESSIONAL INDIA|S\\.?\\s*K\\.?\\s*INDUSTR'`);
+  out.unshift(`parties / GSTIN: ${gstin.map((g) => `${g.party} ${g.gstin ?? '–'}`).join('; ')}`);
+  return out;
+}
