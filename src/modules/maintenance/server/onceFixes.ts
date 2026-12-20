@@ -398,6 +398,7 @@ export async function runOnceFixes() {
   await once('once_20261220_kgn_117_118_sasaram2', 'Legacy "117, 118/123/PR/NBPDCL/2025" (CPL0000081): lines matching Sasaram BOM / Sasaram legacy planning lines → UA26Y-00011, rest → 123/PR/NBPDCL/2025', async () => (await import('./kgnSplit')).kgnSplit(BY_PUJA.name), { refId: null });
   // Puja 20-12-2026: Lanarsy PO 72 – find it in the info@ mailbox (read-only), keep the copies; nothing booked.
   await once('once_20261220_lanarsy_072_mail', 'Search info@ mailbox for Lanarsy PO 72 (2025-26/072) and keep the PO copies in S3', async () => (await import('./lanarsy072')).lanarsy072(), { refId: null });
+  await once('once_20261220_lanarsy_072_mail2', 'Search info@ mailbox for Lanarsy PO 72 (2025-26/072) and keep the PO copies in S3', async () => (await import('./lanarsy072')).lanarsy072(), { refId: null });
 }
 
 const orderOk = async () => {

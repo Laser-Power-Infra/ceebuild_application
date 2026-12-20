@@ -6,8 +6,17 @@ import 'server-only';
 
 export async function lanarsy072(): Promise<string[]> {
   const out: string[] = [];
+  // The info@ mails are in the company mail archive (email portal API, the same source n8n reads).
+  const { mailDbConfigured, searchMailThreads } = await import('@/lib/mailDb');
+  if (mailDbConfigured()) {
+    for (const q of ['2025-26/072', 'PO.72', 'PO-72', 'Lanarsy PO 72', 'GI Fabrication-CeeBuild-28.03.26']) {
+      const th = await searchMailThreads(q, 20).catch((e: Error) => { out.push(`archive ${q}: ${e.message}`); return []; });
+      out.push(`archive "${q}": ${th.length}`);
+      for (const t of th.slice(0, 8)) out.push(`THREAD ${t.date ?? ''} | ${(t.sender ?? '').slice(0, 40)} | ${(t.subject ?? '').slice(0, 80)} | files: ${t.files.map((f) => `${f.name} ${f.link ?? ''}`).join(', ').slice(0, 300) || '–'}`);
+    }
+  } else out.push('mail archive not configured');
   const { mailboxConfigured, searchMailbox, downloadAttachment } = await import('@/lib/mailbox');
-  if (!mailboxConfigured()) return ['mailbox not connected'];
+  if (!mailboxConfigured()) { out.push('Gmail API mailbox not connected'); return out; }
   const { archiveFile } = await import('@/lib/s3');
   const qs = ['"2025-26/072"', 'lanarsy "PO.72"', 'lanarsy "PO-72"', 'lanarsy "PO No. 72"', 'lanarsy "purchase order" before:2026/05/01 has:attachment', 'from:lanarsy has:attachment before:2026/05/01'];
   const seen = new Map<string, Awaited<ReturnType<typeof searchMailbox>>[number]>();
