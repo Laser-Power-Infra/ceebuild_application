@@ -14,6 +14,7 @@
 // No AI call on this path. Runs are serialised (one order at a time in the process, an order never twice at once).
 // Pure rules: src/lib/drawingmap/autoPartDrawings.ts + partDrawingsJob.ts. Hooks: ./autoPartDrawingsHook.ts.
 import 'server-only';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/auth/server';
 import { suggestPrefix, AD_INDEX } from '@/lib/assembly/core';
@@ -343,10 +344,10 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
     const owner = await bomOwnerUser();
     const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
     const task = await prisma.adminTask.create({
-      data: { title: ta.title, details, assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? 'Satya', dueDate: new Date(`${today}T00:00:00Z`), source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: orderId, createdByName: AUTO_PD_BY },
+      data: { title: ta.title, details, assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? FACTORY_OWNER_NAME, dueDate: new Date(`${today}T00:00:00Z`), source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: orderId, createdByName: AUTO_PD_BY },
     });
     r.taskId = task.id;
-    await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: task.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: ta.title, assignedTo: owner?.name ?? 'Satya', order: po, marks: toValidate.length, trigger: r.trigger }).slice(0, 4000), userId: null, userName: AUTO_PD_BY } });
+    await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: task.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: ta.title, assignedTo: owner?.name ?? FACTORY_OWNER_NAME, order: po, marks: toValidate.length, trigger: r.trigger }).slice(0, 4000), userId: null, userName: AUTO_PD_BY } });
   } else if (ta.action === 'REFRESH' && open) {
     // The job lines ("Confirm per-mark sheets …", "Confirm copies …") stay on a refreshed task.
     const kept = keptTaskLines((await prisma.adminTask.findUnique({ where: { id: open.id }, select: { details: true } }))?.details);

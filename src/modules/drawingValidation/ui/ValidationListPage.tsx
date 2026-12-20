@@ -107,7 +107,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
           <option value="">All open orders</option>
           {v?.orders.map((o) => <option key={o.id} value={o.id}>{worksOrderNo(o.id)}</option>)}
         </select>
-        {v && !v.canValidate && <span className="text-xs text-slate-500">View only – Satya and Admin validate.</span>}
+        {v && !v.canValidate && <span className="text-xs text-slate-500">View only – Tanmay and Admin validate.</span>}
       </div>
       <FormError error={error} />
       {msg && <p role="status" className="text-xs font-bold text-emerald-700">{msg}</p>}

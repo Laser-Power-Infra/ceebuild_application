@@ -196,7 +196,7 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
             <CheckCircle2 /> Correct BOM
           </Button>
         )}
-        {upload && !locked && !canValidate && <span className="text-xs text-amber-800">Validated (✓ Correct BOM) by Satya / Office / Admin – not by this login</span>}
+        {upload && !locked && !canValidate && <span className="text-xs text-amber-800">Validated (✓ Correct BOM) by Tanmay / Office / Admin – not by this login</span>}
         {canEdit ? (
           <div className="flex gap-2">
             {upload && !locked && canValidate && (

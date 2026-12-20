@@ -98,7 +98,7 @@ export function BomValidationPanel({
           </Button>
         )}
       </div>
-      {!canFix && <p className="mt-1 text-xs text-slate-500">View only: the steps are done by Satya / Office / Admin.</p>}
+      {!canFix && <p className="mt-1 text-xs text-slate-500">View only: the steps are done by Tanmay / Office / Admin.</p>}
       {checks.length > 0 && <OrderChecks checks={checks} />}
 
       <ol className="mt-3 flex flex-col gap-2">

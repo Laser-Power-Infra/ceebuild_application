@@ -1,4 +1,5 @@
 import 'server-only';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -91,8 +92,8 @@ export async function applyReassign(fromOrderId: number, p: Record<string, unkno
     const msg = `Approved: ${pcs} pcs ${c.fm.markNo} (${c.fm.partCode}) ${c.from.poNumber} → ${c.to.poNumber} ${c.tm.markNo}; stages moved: ${moves.map((m) => `${m.op} ${m.n}`).join(', ')}`;
     await tx.execPlanLog.createMany({
       data: [
-        { orderId: fromOrderId, kind: 'REASSIGN', status: 'APPROVED', recipient: 'Satya', message: msg, reason: remark, createdByName: admin.name },
-        { orderId: toOrderId, kind: 'REASSIGN', status: 'APPROVED', recipient: 'Satya', message: msg, reason: remark, createdByName: admin.name },
+        { orderId: fromOrderId, kind: 'REASSIGN', status: 'APPROVED', recipient: FACTORY_OWNER_NAME, message: msg, reason: remark, createdByName: admin.name },
+        { orderId: toOrderId, kind: 'REASSIGN', status: 'APPROVED', recipient: FACTORY_OWNER_NAME, message: msg, reason: remark, createdByName: admin.name },
       ],
     });
   });

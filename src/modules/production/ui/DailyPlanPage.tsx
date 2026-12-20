@@ -200,7 +200,7 @@ export function DailyPlanPage({
     const pending = p.cards.filter((c) => !c.validated).map((c) => c.cardNo);
     let reason: string | undefined;
     if (pending.length) {
-      const v = window.prompt(`Not validated by Satya: ${pending.join(', ')}.\nAdmin override – reason for releasing without his validation (logged):`);
+      const v = window.prompt(`Not validated by Tanmay: ${pending.join(', ')}.\nAdmin override – reason for releasing without his validation (logged):`);
       if (!v || !v.trim()) return;
       reason = v.trim();
     }
@@ -473,7 +473,7 @@ export function DailyPlanPage({
                       shop ? (
                         <button className="rounded bg-green-600 px-2 py-0.5 text-xs font-semibold text-white" disabled={busy} onClick={() => run(validateCardAction(c.id, false, ''), (x) => `${x.cardNo} validated by ${x.validatedBy}.`)}>Validate (Satya)</button>
                       ) : (
-                        <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Not validated by Satya</span>
+                        <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Not validated by Tanmay</span>
                       )
                     ) : null}
                     {c.lines.some((l) => !isApprovedForProduction(l.approved)) &&

@@ -22,6 +22,7 @@
 //            it superseded come back from the run's copy, BOM lines back, its task deleted or its text restored.
 // Pure rules: src/lib/drawingmap/partDrawingCopy.ts (tests/partDrawingCopy.test.ts). No AI call.
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { poNoKey, poNoKeySql } from '@/lib/orders/poNumber';
 import { drawingKey, norm } from '@/lib/drawingmap/mapping';
 import { approvedLabel, isBoughtOutLine, PART_DRG_TASK_SOURCE } from '@/lib/drawingmap/partDrawingsJob';
@@ -426,9 +427,9 @@ export async function runPartDrawingCopy(ctx: JobCtx): Promise<JobReport> {
       if (apply) {
         const t = await prisma.$transaction(async (tx) => {
           const t = await tx.adminTask.create({
-            data: { title, details: `${text} Copies made from ${src.poNumber}${tgt.docketNo ? ` for docket ${tgt.docketNo}` : ''}.`.slice(0, 4000), assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? 'Satya', dueDate: new Date(`${today}T00:00:00Z`), source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: tgt.id, createdByName: user!.name },
+            data: { title, details: `${text} Copies made from ${src.poNumber}${tgt.docketNo ? ` for docket ${tgt.docketNo}` : ''}.`.slice(0, 4000), assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? FACTORY_OWNER_NAME, dueDate: new Date(`${today}T00:00:00Z`), source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: tgt.id, createdByName: user!.name },
           });
-          await log(tx, 'admin_tasks', t.id, 'ALL_FIELDS', 'NONE (New Record)', { title, assignedTo: owner?.name ?? 'Satya', order: tgt.poNumber, marks: copied.length, job: PART_DRG_COPY_JOB });
+          await log(tx, 'admin_tasks', t.id, 'ALL_FIELDS', 'NONE (New Record)', { title, assignedTo: owner?.name ?? FACTORY_OWNER_NAME, order: tgt.poNumber, marks: copied.length, job: PART_DRG_COPY_JOB });
           return t;
         });
         taskRows.push({ Task: `#${t.id} ${title}`, 'Assigned to': owner?.name ?? 'Satya (no login)', Action: 'created', Marks: copied.join(', ') });

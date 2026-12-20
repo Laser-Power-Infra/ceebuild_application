@@ -12,6 +12,7 @@
 //    optionally every per-mark part drawing in mark order (the per-mark renderer is only called, never changed).
 // No AI call anywhere on this path.
 import 'server-only';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { PDFDocument } from 'pdf-lib';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -220,9 +221,9 @@ export async function ensureAdTask(orderId: number, user: { id: number | null; n
     const owner = await bomOwnerUser();
     const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
     const task = await prisma.adminTask.create({
-      data: { title: plan.title, details, assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? 'Satya', dueDate: new Date(`${today}T00:00:00Z`), source: AD_TASK_SOURCE, refTable: 'orders', refId: orderId, createdByName: user.name },
+      data: { title: plan.title, details, assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? FACTORY_OWNER_NAME, dueDate: new Date(`${today}T00:00:00Z`), source: AD_TASK_SOURCE, refTable: 'orders', refId: orderId, createdByName: user.name },
     });
-    await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: task.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: plan.title, assignedTo: owner?.name ?? 'Satya', order: po, sheets: toValidate.map((a) => `${a.drawingNo} ${a.revision}`) }).slice(0, 4000), userId: user.id, userName: user.name } });
+    await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: task.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: plan.title, assignedTo: owner?.name ?? FACTORY_OWNER_NAME, order: po, sheets: toValidate.map((a) => `${a.drawingNo} ${a.revision}`) }).slice(0, 4000), userId: user.id, userName: user.name } });
     return { action: 'CREATE', taskId: task.id, title: plan.title, toValidate };
   }
   await prisma.adminTask.update({ where: { id: open!.id }, data: { title: plan.title, details } });

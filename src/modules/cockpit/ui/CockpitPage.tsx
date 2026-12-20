@@ -217,7 +217,7 @@ function FollowUpsPanel({ rows: allRows }: { rows: FollowUpItem[] }) {
   return (
     <Panel
       title="Follow-ups required (others owe us)"
-      subtitle="Client approvals, MCs, supplier confirmations, Satya, vendors. Flagged = no response within 2 working days of the last follow-up."
+      subtitle="Client approvals, MCs, supplier confirmations, factory (Tanmay), vendors. Flagged = no response within 2 working days of the last follow-up."
       rows={rows}
       search={(r) => `${r.order} ${r.who} ${r.whoType} ${r.what}`}
       empty="Nothing awaited from others."

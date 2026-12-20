@@ -12,11 +12,11 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 export interface OrderAction { id: number; orderId: number; poNumber: string; code: string | null; action: string; owner: string | null; targetDate: string | null; status: string; link: string | null; remarks: string | null; overdue: boolean }
 
 const STANDARD: { code: string; action: string; owner: string; days: number; link: (o: number) => string }[] = [
-  { code: 'BOM_VALIDATION', action: 'BOM validated', owner: 'Satya', days: 3, link: (o) => `/orders/${o}?tab=bom` },
-  { code: 'QAP', action: 'QAP sent and approved', owner: 'Satya', days: 7, link: (o) => `/orders/${o}?tab=inspplan` },
-  { code: 'DRAWINGS', action: 'Drawings sent for approval / approved', owner: 'Satya', days: 7, link: (o) => `/orders/${o}?tab=documents` },
-  { code: 'INDENT', action: 'RM indent issued', owner: 'Satya', days: 5, link: (o) => `/orders/${o}?tab=indent` },
-  { code: 'INSPECTION_CALL', action: 'Inspection call raised', owner: 'Satya', days: -10, link: (o) => `/orders/${o}?tab=inspection` },
+  { code: 'BOM_VALIDATION', action: 'BOM validated', owner: 'Tanmay', days: 3, link: (o) => `/orders/${o}?tab=bom` },
+  { code: 'QAP', action: 'QAP sent and approved', owner: 'Arpan', days: 7, link: (o) => `/orders/${o}?tab=inspplan` },
+  { code: 'DRAWINGS', action: 'Drawings sent for approval / approved', owner: 'Arpan', days: 7, link: (o) => `/orders/${o}?tab=documents` },
+  { code: 'INDENT', action: 'RM indent issued', owner: 'Tanmay', days: 5, link: (o) => `/orders/${o}?tab=indent` },
+  { code: 'INSPECTION_CALL', action: 'Inspection call raised', owner: 'Arpan', days: -10, link: (o) => `/orders/${o}?tab=inspection` },
   { code: 'DISPATCH_PLAN', action: 'Dispatch plan (DI, vehicles)', owner: 'Office', days: -3, link: (o) => `/orders/${o}?tab=dispatch` },
 ];
 

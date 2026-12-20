@@ -41,6 +41,7 @@
 //  Step 3 undo: rows back from the run's copy (ids from its edit_logs), the lots' allocation as before (undoLotRemap),
 //  plan log rows of the run deleted, the re-run cutting plans of the gaining orders back from the copy.
 import { Prisma } from '@prisma/client';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import type { Client as PgClient } from 'pg';
 import type { AuthUser } from '@/lib/auth/server';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
@@ -958,7 +959,7 @@ async function applyStep3(c: S3Ctx, p: S3Plan, user: { id: number; name: string 
         res(it, 'WITHDRAWN');
       }
       if (parts.length) await sp.planReducedLog(tx, o9, null, `${STEP3_RELEASED} (${c.reason}): ${parts.join('; ')}`, actor);
-      if (wd.length) await tx.execPlanLog.create({ data: { orderId: o9, kind: 'ALLOCATION', status: 'WITHDRAWN', recipient: 'Satya', message: `Stock allocation(s) withdrawn – ${c.reason} (${ORDER9_SPLIT_TAG} Step 3): ${wd.join(', ')}`.slice(0, 1000), createdByName: user.name } });
+      if (wd.length) await tx.execPlanLog.create({ data: { orderId: o9, kind: 'ALLOCATION', status: 'WITHDRAWN', recipient: FACTORY_OWNER_NAME, message: `Stock allocation(s) withdrawn – ${c.reason} (${ORDER9_SPLIT_TAG} Step 3): ${wd.join(', ')}`.slice(0, 1000), createdByName: user.name } });
     },
     { timeout: 120_000, maxWait: 15_000 },
   );

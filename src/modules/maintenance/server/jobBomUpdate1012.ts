@@ -20,6 +20,7 @@
 // The total weight after a fill uses the BOM cell-edit formula (src/modules/bom/server/mutations.ts updatePiece), copied
 // into filledTotalWtKg (that file is not changed here).
 import type { AuthUser } from '@/lib/auth/server';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import type { SectionStd } from '@/lib/bom/checks';
 import type { RegisterLineForBom } from '@/lib/register/draftBomDb';
 import { RM_SCOPE_REASONS, RM_SCOPE_REASON_LABEL, rmScopeWhy, type RmScopeReason } from '@/lib/bom/rmScope';
@@ -396,9 +397,9 @@ export async function runBomUpdate1012(ctx: JobCtx): Promise<JobReport> {
     t.taskNew++;
     if (apply) {
       const row = await prisma.adminTask.create({
-        data: { title: task.title, details: task.details, assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? 'Satya', dueDate: new Date(`${today}T00:00:00Z`), source: BOM_TASK_SOURCE, refTable: 'orders', refId: o.id, createdByName: user!.name },
+        data: { title: task.title, details: task.details, assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? FACTORY_OWNER_NAME, dueDate: new Date(`${today}T00:00:00Z`), source: BOM_TASK_SOURCE, refTable: 'orders', refId: o.id, createdByName: user!.name },
       });
-      await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: row.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: task.title, assignedTo: owner?.name ?? 'Satya', order: o.poNumber, items: task.items, job: BOM_UPDATE_JOB }).slice(0, 4000), userId: user!.id, userName: user!.name } });
+      await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: row.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: task.title, assignedTo: owner?.name ?? FACTORY_OWNER_NAME, order: o.poNumber, items: task.items, job: BOM_UPDATE_JOB }).slice(0, 4000), userId: user!.id, userName: user!.name } });
     }
     taskRows.push({ 'PO no.': o.poNumber, Task: task.title, 'Assigned to': assignee, Action: apply ? 'Task added' : 'Task will be added', Details: task.details });
   }

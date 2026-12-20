@@ -11,6 +11,7 @@ import type { AnswerSource, GuidedAnswer } from '@/lib/assistant/types';
 import { adminUserIds, getAssistantSettings, guideDocs, notify, searchDocs, type AssistantContext } from './common';
 import { runQuestion } from './guided';
 import { guardedAiCall } from '@/lib/ai/guard';
+import { isOpenAiModel, openAiMessagesApi } from '@/lib/assistant/openaiAdapter';
 
 /**
  * Every Messages API call of the tool loop goes through the AI spend guard (ai_calls ledger, budget
@@ -20,7 +21,7 @@ import { guardedAiCall } from '@/lib/ai/guard';
 export function guardedMessagesApi(api: MessagesApi, who: { userId: number; userName: string; conversationId: number; page?: string | null }): MessagesApi {
   return {
     create: (params) =>
-      guardedAiCall({ purpose: 'ask_ceebuild', provider: 'anthropic', model: String((params as { model?: string }).model ?? ''), cacheKey: null, userId: who.userId, userName: who.userName, page: who.page ?? null, refTable: 'assistant_conversations', refId: who.conversationId }, async (ctx) => {
+      guardedAiCall({ purpose: 'ask_ceebuild', provider: isOpenAiModel(String((params as { model?: string }).model ?? '')) ? 'openai' : 'anthropic', model: String((params as { model?: string }).model ?? ''), cacheKey: null, userId: who.userId, userName: who.userName, page: who.page ?? null, refTable: 'assistant_conversations', refId: who.conversationId }, async (ctx) => {
         const res = await api.create(params);
         const u = res.usage as { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | undefined;
         ctx.reportUsage({ inputTokens: (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0), outputTokens: u?.output_tokens ?? 0, model: res.model ?? null });
@@ -37,8 +38,18 @@ export function guardedMessagesApi(api: MessagesApi, who: { userId: number; user
  */
 
 let realApi: MessagesApi | null = null;
-/** The real Messages API, or null when the key is not set. Tests never reach this (they pass `api`). */
-function defaultApi(): MessagesApi | null {
+let openAiApi: MessagesApi | null = null;
+/**
+ * The real API for the model, or null when its key is not set. Tests never reach this (they pass `api`).
+ * A GPT model id in AI_MODEL (Puja 20-12-2026: ChatGPT) = OpenAI Responses API with OPENAI_API_KEY; else Claude.
+ */
+function defaultApi(model?: string): MessagesApi | null {
+  if (isOpenAiModel(model)) {
+    const ok = (process.env.OPENAI_API_KEY ?? '').trim();
+    if (!ok) return null;
+    if (!openAiApi) openAiApi = openAiMessagesApi(ok);
+    return openAiApi;
+  }
   const key = process.env.CLAUDE_API_KEY || process.env.ANTHROPIC_API_KEY;
   if (!key) return null;
   if (!realApi) realApi = new Anthropic({ apiKey: key }).beta.messages;
@@ -78,11 +89,12 @@ export interface AiAnswer {
 export async function askAi(
   ctx: AssistantContext,
   input: { conversationId: number; question: string; page?: string | null; title?: string | null; selection?: string | null; lang: string; attachmentIds?: number[] },
-  api: MessagesApi | null = defaultApi(),
+  apiIn?: MessagesApi | null,
 ): Promise<AiAnswer> {
   if (!ctx.ai) throw new UserError('AI mode is only for Admin users (or users Admin has switched on).');
-  if (!api) throw new UserError('AI is not configured on the server (CLAUDE_API_KEY). Use the guided questions.');
   const s = await getAssistantSettings();
+  const api = apiIn === undefined ? defaultApi(s.aiModel) : apiIn;
+  if (!api) throw new UserError(`AI is not configured on the server (${isOpenAiModel(s.aiModel) ? 'OPENAI_API_KEY' : 'CLAUDE_API_KEY'}). Use the guided questions.`);
   const month = monthKey();
   if (capState(await monthSpendUsd(month), s).blocked) throw new UserError('The monthly AI limit has been reached. Use the guided questions, or ask Admin to raise the cap.');
 

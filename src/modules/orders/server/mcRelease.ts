@@ -1,4 +1,5 @@
 import 'server-only';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { after } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -267,9 +268,9 @@ async function upsertTask(source: string, s: McReleaseState, text: { title: stri
   const { bomOwnerUser } = await import('@/modules/satya/server/bomValidatedRematch');
   const owner = await bomOwnerUser().catch(() => null);
   const t = await prisma.adminTask.create({
-    data: { title: text.title, details: text.details, assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? 'Satya', dueDate: new Date(`${istToday()}T00:00:00Z`), source, refTable: 'orders', refId: s.orderId, createdByName: MC_RULE_USER.name },
+    data: { title: text.title, details: text.details, assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? FACTORY_OWNER_NAME, dueDate: new Date(`${istToday()}T00:00:00Z`), source, refTable: 'orders', refId: s.orderId, createdByName: MC_RULE_USER.name },
   });
-  await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: t.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: text.title, assignedTo: owner?.name ?? 'Satya', order: s.po, mc: s.mc, rule: MC_RELEASE_RULE }).slice(0, 4000), userId: null, userName: MC_RULE_USER.name } });
+  await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: t.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: text.title, assignedTo: owner?.name ?? FACTORY_OWNER_NAME, order: s.po, mc: s.mc, rule: MC_RELEASE_RULE }).slice(0, 4000), userId: null, userName: MC_RULE_USER.name } });
 }
 
 async function closeTasks(source: string, s: McReleaseState, why: string) {

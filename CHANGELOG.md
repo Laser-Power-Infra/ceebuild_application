@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Satya out of the process – Tanmay (factory) / Arpan (office & client) (20-12-2026, Puja)
+- Factory-level tasks, validations, stock / QC / calibration actions, job-card mail and plan notes go to Tanmay; QAP, drawings to client and inspection calls go to Arpan (src/lib/people/owners.ts). Screen labels updated; menu "Satya's app" = "Factory app".
+- Tanmay needs an active Production login with drawing-editor rights for validations.
+
+### Ask Ceebuild on ChatGPT (20-12-2026, Puja)
+- Admin › Assistant settings AI_MODEL = a GPT id (e.g. gpt-6.2-sol) runs Ask Ceebuild on the OpenAI Responses API (same tools, spend ledger, cap, AI guard); a Claude id keeps Claude. Needs OPENAI_API_KEY on the server.
 ### One table per page – extra tables become tabs (20-12-2026, Puja, rule 279)
 - Every page: when there are 2+ table blocks, a tab bar shows one table at a time (tab = block heading, last tab remembered). 58 of 164 menu pages had 2+ tables (crawl 20-12-2026).
 - Test: /management, /accounts/payments, /factory/galvanising.

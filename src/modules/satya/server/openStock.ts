@@ -1,4 +1,5 @@
 import 'server-only';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { Prisma } from '@prisma/client';
 import { isRecheckHeld } from '@/lib/rm/metFromStock';
 import { prisma } from '@/lib/prisma';
@@ -254,7 +255,7 @@ export async function applyAllocation(orderId: number, p: Record<string, unknown
         done.push(`${a.markNo} ${a.pcs} pcs`);
       }
       const msg = `Approved from stock: ${done.join(', ') || 'none'}${skipped.length ? `; skipped: ${skipped.join(', ')}` : ''}. Physical verification pending until stock take.`;
-      await tx.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'APPROVED', recipient: 'Satya', message: msg.slice(0, 1000), reason: remark, createdByName: admin.name } });
+      await tx.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'APPROVED', recipient: FACTORY_OWNER_NAME, message: msg.slice(0, 1000), reason: remark, createdByName: admin.name } });
       return msg;
     },
     { timeout: 60_000 },
@@ -270,7 +271,7 @@ export async function onSatyaRequestRejected(type: string, orderId: number | nul
     await prisma.stockAllocation.updateMany({ where: { id: { in: ids }, status: 'PENDING' }, data: { status: 'REJECTED', decidedAt: new Date() } });
     for (const id of ids) await prisma.editLog.create({ data: { tableName: 'stock_allocations', recordId: id, fieldName: 'status', oldValue: 'PENDING', newValue: `REJECTED: ${remark}`, ...auditUser(admin) } });
   }
-  await prisma.execPlanLog.create({ data: { orderId, kind: type === 'STOCK_ALLOCATION' ? 'ALLOCATION' : 'REASSIGN', status: 'REJECTED', recipient: 'Satya', refId: requestId, reason: remark, message: `Request #${requestId} rejected – material stays as it was.`, createdByName: admin.name } });
+  await prisma.execPlanLog.create({ data: { orderId, kind: type === 'STOCK_ALLOCATION' ? 'ALLOCATION' : 'REASSIGN', status: 'REJECTED', recipient: FACTORY_OWNER_NAME, refId: requestId, reason: remark, message: `Request #${requestId} rejected – material stays as it was.`, createdByName: admin.name } });
 }
 
 /** Approved "from stock" pieces of an order (RM indent netting), with their source in business words (indent warning / Excel). */

@@ -24,9 +24,9 @@ export function actionGroup(a: A): ActionGroup {
 /** Who does it. Source-specific first, then by group (Approve / Decide = Puja, Collect = Accounts). */
 const OWNER_BY_SOURCE: Record<string, string> = {
   'Production card': 'Arpan', // Puja 20-12-2026: drawing-missing card holds go to Arpan
-  'Satya stock': 'Satya',
-  'Calibration (F-09)': 'Satya',
-  'QA – TO BE ARRANGED': 'Satya',
+  'Satya stock': 'Tanmay',
+  'Calibration (F-09)': 'Tanmay',
+  'QA – TO BE ARRANGED': 'Tanmay',
   'ERP indent': 'Purchase',
   Drawings: 'Office',
   'Approval register': 'Office',

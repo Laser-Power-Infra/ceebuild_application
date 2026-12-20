@@ -17,6 +17,7 @@
 //    re-made as a new revision by holesRemake.ts.
 // Pure rules: src/lib/drawingmap/perMarkSheets.ts (tests/perMarkSheets.test.ts). No AI call.
 import 'server-only';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { prisma } from '@/lib/prisma';
 import { drawingKey, norm } from '@/lib/drawingmap/mapping';
 import { PART_DRG_TASK_SOURCE, isBoughtOutLine } from '@/lib/drawingmap/partDrawingsJob';
@@ -380,9 +381,9 @@ export async function notePerMarkTask(order: { id: number; poNumber: string; doc
   if (!apply) return { action: `would create for ${owner?.name ?? 'Satya (login not found)'}`, title, id: null, marks };
   const today = ist(new Date()).slice(0, 10);
   const t = await prisma.adminTask.create({
-    data: { title, details: `${text}${order.docketNo ? ` (docket ${order.docketNo})` : ''}`.slice(0, 4000), assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? 'Satya', dueDate: new Date(`${today}T00:00:00Z`), source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: order.id, createdByName: user.name },
+    data: { title, details: `${text}${order.docketNo ? ` (docket ${order.docketNo})` : ''}`.slice(0, 4000), assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? FACTORY_OWNER_NAME, dueDate: new Date(`${today}T00:00:00Z`), source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: order.id, createdByName: user.name },
   });
-  await log(t.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ title, assignedTo: owner?.name ?? 'Satya', order: order.poNumber, carried: carried.length, waiting: waiting.length, rule: 216 }));
+  await log(t.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ title, assignedTo: owner?.name ?? FACTORY_OWNER_NAME, order: order.poNumber, carried: carried.length, waiting: waiting.length, rule: 216 }));
   return { action: `created for ${owner?.name ?? 'Satya (no login)'}`, title, id: t.id, marks };
 }
 

@@ -133,7 +133,7 @@ export async function CountTab({ edit, confirm, back }: { edit: boolean; confirm
           <button className={btn}>Save count</button>
         </form>
       )}
-      <Table head={['Date', 'Item', 'Book', 'Physical', 'Difference', 'Status', 'Counted by', confirm ? 'Satya' : '']}>
+      <Table head={['Date', 'Item', 'Book', 'Physical', 'Difference', 'Status', 'Counted by', confirm ? 'Tanmay' : '']}>
         {counts.map((c) => (
           <tr key={c.id}>
             <td className={td}>{c.date}</td>
@@ -156,7 +156,7 @@ export async function CountTab({ edit, confirm, back }: { edit: boolean; confirm
           </tr>
         ))}
       </Table>
-      <p className="text-xs text-slate-600">Satya&apos;s confirmation makes the book follow the floor (an adjustment of the difference, logged). Recount = the count is set aside.</p>
+      <p className="text-xs text-slate-600">Tanmay&apos;s confirmation makes the book follow the floor (an adjustment of the difference, logged). Recount = the count is set aside.</p>
     </>
   );
 }

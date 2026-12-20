@@ -1,4 +1,5 @@
 import 'server-only';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { daysBetween, dueTone, followUpOverdue, riskAction, ymd } from '@/lib/cockpit/forecast';
@@ -54,7 +55,7 @@ const FLAG_FOLLOWUPS: Record<string, { whoType: string; what: string }> = {
   NO_DI_AFTER_MC: { whoType: 'Client', what: 'Dispatch instruction (DI) after MC' },
   GALV_PENDING: { whoType: 'Galvanizer', what: 'Return of galvanised pieces' },
   INDENT_NO_RECEIPT: { whoType: 'Supplier', what: 'RM supply against the issued indent' },
-  PARTS_TO_VALIDATE: { whoType: 'Satya', what: 'Validate the part list (BOM) for the indent' },
+  PARTS_TO_VALIDATE: { whoType: 'Tanmay', what: 'Validate the part list (BOM) for the indent' },
 };
 
 /** Panel 1 – Actions to be taken (by me). */
@@ -364,7 +365,7 @@ export async function listActions(
         order: po.get(r.refId!) ?? '–',
         client: null,
         action: r.source === 'MC_INDENT_RELEASE' ? 'MC received – release the indent (clear the gate)' : 'MC received – validate / release production cards',
-        detail: `${r.title} · owner ${r.assignedToName ?? 'Satya'}`,
+        detail: `${r.title} · owner ${r.assignedToName ?? FACTORY_OWNER_NAME}`,
         due: ymd(r.createdAt),
         href: r.source === 'MC_INDENT_RELEASE' ? orderHref(r.refId!, 'indent') : '/factory/production-plan',
         button: 'Open',

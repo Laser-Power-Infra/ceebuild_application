@@ -53,7 +53,7 @@ export interface RecipientPick {
  */
 export function pickRecipient(users: UserRow[], input: Record<string, unknown> | null | undefined): RecipientPick {
   const candidates = users
-    .filter((u) => u.isActive && /^\s*satya/i.test(u.name) && rolePartsOf(u.role).some((r) => FACTORY_ROLES.has(r)))
+    .filter((u) => u.isActive && /^\s*tanmay/i.test(u.name) && rolePartsOf(u.role).some((r) => FACTORY_ROLES.has(r)))
     .map((u) => ({ id: u.id, name: u.name, role: u.role, email: mailOf(u) }));
   const ccRaw = input?.cc;
   const cc = splitEmails(ccRaw);
@@ -68,10 +68,10 @@ export function pickRecipient(users: UserRow[], input: Record<string, unknown> |
   const withMail = candidates.filter((c) => c.email);
   if (withMail.length === 1) return { to: withMail[0].email, cc: cc.filter((x) => x !== withMail[0].email), error: null, source: 'USERS', candidates };
   const why = !candidates.length
-    ? 'No active Production / Factory login named "Satya…" found'
+    ? 'No active Production / Factory login named "Tanmay…" found'
     : !withMail.length
-      ? `Satya's login (${candidates.map((c) => c.name).join(', ')}) has no mail address`
-      : `${withMail.length} active Production / Factory logins named "Satya…" (${withMail.map((c) => `${c.name} <${c.email}>`).join(', ')})`;
+      ? `Tanmay's login (${candidates.map((c) => c.name).join(', ')}) has no mail address`
+      : `${withMail.length} active Production / Factory logins named "Tanmay…" (${withMail.map((c) => `${c.name} <${c.email}>`).join(', ')})`;
   return { to: null, cc, error: `${why} – type to=<email> in the job box.`, source: null, candidates };
 }
 
@@ -151,7 +151,7 @@ const kb = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} M
 export function jobCardBody(t: MailText): string {
   const extra = [t.docketNo ? `docket ${t.docketNo}` : null, t.orderNote || null].filter(Boolean).join(', ');
   const ref = `order ${t.poNumber}${extra ? ` (${extra})` : ''}`;
-  const out: string[] = ['Dear Satya,', ''];
+  const out: string[] = ['Dear Tanmay,', ''];
   if (t.cards.length) {
     out.push(`Please find the production job cards of ${ref} with the part drawings of their marks.`, '', 'Job cards:');
     for (const c of t.cards) out.push(`- ${c.cardNo} dated ${c.date} (${c.status}): ${c.marks} – ${c.pcs} pcs${c.machines ? ` – machine ${c.machines}` : ''}`);

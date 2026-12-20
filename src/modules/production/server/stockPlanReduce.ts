@@ -1,4 +1,5 @@
 import 'server-only';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { markKey } from '@/lib/factory/readyParts';
@@ -408,7 +409,7 @@ export async function applyJobLineCut(tx: Tx, c: { id: number; oldPlanned: numbe
 
 /** The order's execution plan log: one non-blocking "covered from stock" line per reduction (Satya / Puja see it there). */
 export function planReducedLog(tx: Db, orderId: number, refId: number | null, message: string, actor: Actor) {
-  return tx.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'PLAN_REDUCED', recipient: 'Satya', refId, message: message.slice(0, 1000), createdByName: actor.name } });
+  return tx.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'PLAN_REDUCED', recipient: FACTORY_OWNER_NAME, refId, message: message.slice(0, 1000), createdByName: actor.name } });
 }
 
 const routeOps = (v: unknown) => (Array.isArray(v) ? (v as { op?: string }[]) : []).map((r) => String(r?.op ?? '')).filter(Boolean);

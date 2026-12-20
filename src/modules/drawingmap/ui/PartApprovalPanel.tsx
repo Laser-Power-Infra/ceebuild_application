@@ -78,7 +78,7 @@ export function PartApprovalPanel({ orderId, onChanged }: { orderId: number; onC
           </button>
         ))}
       </div>
-      {!v.canApprove && <p className="text-xs text-slate-500">View only: Puja and Satya approve production drawings.</p>}
+      {!v.canApprove && <p className="text-xs text-slate-500">View only: Puja and Tanmay approve production drawings.</p>}
       <FormError error={error} />
       {msg && <p role="status" className="text-xs font-bold text-emerald-700">{msg}</p>}
 

@@ -64,7 +64,7 @@ export async function jobAllocationContext(user: AuthUser): Promise<{ canEdit: b
  * Not after the card (or its plan) is closed. Only the stages that change are written; each change in edit_logs.
  */
 export async function setCardJob(i: { cardId: number; opId: number | null; to: unknown; contractorPartyId: unknown }, user: AuthUser) {
-  if (!(await canAllocateJobs(user))) throw new UserError('Only Puja (Admin) and Satya (Production, drawing editor) can allocate the job of a card.');
+  if (!(await canAllocateJobs(user))) throw new UserError('Only Puja (Admin) and Tanmay (Production, drawing editor) can allocate the job of a card.');
   let to: JobTo | null;
   try {
     to = parseJobTo(i.to);

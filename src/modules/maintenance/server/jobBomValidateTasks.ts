@@ -10,6 +10,7 @@
 //  Undo    = the run's open tasks and its pending stock-assign requests go (edit_logs stay – audit).
 // Pure rules: src/lib/satya/bomValidatedRematch.ts (tests/bomValidatedRematch.test.ts).
 import type { AuthUser } from '@/lib/auth/server';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 import { bomTaskDecision, rematchDecision, saysBomNotValidated } from '@/lib/satya/bomValidatedRematch';
 import { poNoKey } from '@/lib/orders/poNumber';
@@ -98,9 +99,9 @@ export async function runBomValidateTasks(ctx: JobCtx): Promise<JobReport> {
       const title = `Validate the BOM – ${o.poNumber}`.slice(0, 200);
       const details = `${NOTE}: stock-assign request(s) ${reqText} rejected – BOM not validated. Open the order › BOM, check it and press "✓ Correct BOM"${bom ? '' : ' (upload the BOM first)'}; the stock match then re-runs by itself and fresh stock-assign requests are raised.`;
       const task = await prisma.adminTask.create({
-        data: { title, details, assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? 'Satya', dueDate: new Date(`${today}T00:00:00Z`), source: BOM_TASK_SOURCE, refTable: 'orders', refId: id, createdByName: user!.name },
+        data: { title, details, assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? FACTORY_OWNER_NAME, dueDate: new Date(`${today}T00:00:00Z`), source: BOM_TASK_SOURCE, refTable: 'orders', refId: id, createdByName: user!.name },
       });
-      await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: task.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title, assignedTo: owner?.name ?? 'Satya', order: o.poNumber, requests: t.requestIds, job: BOM_TASKS_JOB }).slice(0, 4000), userId: user!.id, userName: user!.name } });
+      await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: task.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title, assignedTo: owner?.name ?? FACTORY_OWNER_NAME, order: o.poNumber, requests: t.requestIds, job: BOM_TASKS_JOB }).slice(0, 4000), userId: user!.id, userName: user!.name } });
       applied.push({ Order: o.poNumber, Action: 'Task added', Result: `task #${task.id} for ${owner?.name ?? 'Satya (no login – assign on Users & tasks)'}` });
     } else if (rm?.ok && bom) {
       const au = { id: user!.id, name: user!.name, username: 'maintenance', role: 'Admin' } as AuthUser;

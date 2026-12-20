@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { BomChip, BomChips } from '@/components/BomChip';
 import { currentRole } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
@@ -216,7 +217,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   if (prod) {
     return (
       <Screen>
-        <PageHead eyebrow={`${dayDate(new Date())}`} title={tr(lang, `${user?.name ?? 'Satya'} · pick your machine`, `${user?.name ?? 'सत्या'} · अपनी मशीन चुनें`)} />
+        <PageHead eyebrow={`${dayDate(new Date())}`} title={tr(lang, `${user?.name ?? FACTORY_OWNER_NAME} · pick your machine`, `${user?.name ?? 'सत्या'} · अपनी मशीन चुनें`)} />
         {tiles}
         {cutBar && <div style={{ marginTop: 16 }}>{cutBar}</div>}
         <div style={{ marginTop: 16 }}>{cardArea}</div>

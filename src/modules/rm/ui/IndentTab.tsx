@@ -324,7 +324,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
           {ind.kind === 'PRIMARY' && ind.status === 'DRAFT' && <DraftLinesToApprove orderId={orderId} indentId={ind.id} role={role} reloadKey={version} onChanged={() => void load().then(() => onChanged?.())} />}
           {ind.plannedOnDraftBom && ind.status === 'DRAFT' && (
             <Notice tone="red">
-              BOM not validated – draft indent from the draft BOM, not issuable. Once Satya marks the BOM ✓ Correct this draft is made again from it automatically (stock first) and cancelled.
+              BOM not validated – draft indent from the draft BOM, not issuable. Once Tanmay marks the BOM ✓ Correct this draft is made again from it automatically (stock first) and cancelled.
             </Notice>
           )}
           {!ind.settings.confirmed && <Notice tone="amber">Made with planning settings not yet confirmed by the plant (end allowance, buffer %). Regenerate once they are confirmed.</Notice>}
@@ -390,7 +390,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             {preview?.bomDraft && (
               // Puja 11-12-2026 "Draft indent from draft BOM".
               <Notice tone="amber">
-                BOM not validated – the draft indent is made from the draft BOM and is not issuable. Once Satya marks the BOM ✓ Correct it is made again from it automatically and this draft is cancelled.
+                BOM not validated – the draft indent is made from the draft BOM and is not issuable. Once Tanmay marks the BOM ✓ Correct it is made again from it automatically and this draft is cancelled.
               </Notice>
             )}
             <StockFirstStepView preview={preview} error={previewErr} strategy={strategy} />

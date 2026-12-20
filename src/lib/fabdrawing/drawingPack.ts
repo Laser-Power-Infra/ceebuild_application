@@ -558,8 +558,8 @@ export function buildPartPage(p: PackMarkIn, c: PackCtx, usedBy: string[] = []):
     },
     c.machines,
   );
-  for (const s of stages) if (/NOT ON THE MARK'S ROUTE/.test(s.instruction)) add(`Stage "${s.stage}" is not on the mark's route – add it to the route`, 'Satya', false);
-  for (const s of stages) if (s.machine.startsWith(TO_CONFIRM)) add(`${s.stage}: ${s.machine}`, 'Satya', false);
+  for (const s of stages) if (/NOT ON THE MARK'S ROUTE/.test(s.instruction)) add(`Stage "${s.stage}" is not on the mark's route – add it to the route`, 'Tanmay', false);
+  for (const s of stages) if (s.machine.startsWith(TO_CONFIRM)) add(`${s.stage}: ${s.machine}`, 'Tanmay', false);
   const holdReasons = open.filter((o) => o.hold).map((o) => o.point);
   const hold = holdReasons.length ? holdReasons.join('; ').slice(0, 500) : null;
   const qty = p.qtyPerSet && p.sets ? `${r3(p.qtyPerSet)} / set × ${r3(p.sets)} sets = ${p.totalQty ?? '?'} nos` : `${p.totalQty ?? '?'} nos`;

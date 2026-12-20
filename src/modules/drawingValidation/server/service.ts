@@ -1276,7 +1276,7 @@ export async function canApproveParts(user: { id: number; role: string }): Promi
   return !!u?.drawingEditor;
 }
 async function assertApprover(user: AuthUser) {
-  if (!(await canApproveParts(user))) throw new UserError('Only Puja (Admin) and Satya can approve part drawings – you can view.');
+  if (!(await canApproveParts(user))) throw new UserError('Only Puja (Admin) and Tanmay can approve part drawings – you can view.');
 }
 
 /**

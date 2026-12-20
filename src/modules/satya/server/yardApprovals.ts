@@ -177,6 +177,6 @@ export async function queueFactoryApprovalNotice(sources: readonly string[]): Pr
   if (!items.length) return 0;
   const { queueWa } = await import('@/modules/stores/server/common');
   const link = `${(process.env.APP_URL || process.env.NEXTAUTH_URL || 'https://ceebuild.gmdalui.co.in').replace(/\/+$/, '')}/my-tasks`;
-  await queueWa(prisma, { kind: 'FACTORY_APPROVAL', to, toName: 'Satya', body: factoryApprovalText(items.map((x) => x.text), link), refTable: items.map((x) => x.key).join(','), refId: 0, autoSend: true, byName: AUTO_RULE_USER.name });
+  await queueWa(prisma, { kind: 'FACTORY_APPROVAL', to, toName: 'Tanmay', body: factoryApprovalText(items.map((x) => x.text), link), refTable: items.map((x) => x.key).join(','), refId: 0, autoSend: true, byName: AUTO_RULE_USER.name });
   return items.length;
 }

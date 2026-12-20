@@ -58,7 +58,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const issuedToday = issues.filter((m) => m.date === today);
   return (
     <div className="space-y-3 p-3 text-slate-900">
-      <TemplateHeader screen="FAC-03" title={S.title} sub="Stores master · min stock proposed by Satya → Puja approves · issue against machine / card" help={S.help} />
+      <TemplateHeader screen="FAC-03" title={S.title} sub="Stores master · min stock proposed by Tanmay → Puja approves · issue against machine / card" help={S.help} />
       <TemplateTiles
         money={money}
         active={tab === 'reorder' ? 'below' : tab === 'issue' ? 'issued' : tab === 'indents' ? 'indents' : null}

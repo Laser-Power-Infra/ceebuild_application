@@ -21,6 +21,7 @@
 //            drawing step set come back from the run's copy, the run's open tasks go. Stored PDFs stay in S3.
 // Pure rules: src/lib/drawingmap/partDrawingsJob.ts (tests/partDrawingsJob.test.ts).
 import type { AuthUser } from '@/lib/auth/server';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 import { adDrawingNo, AD_INDEX, suggestPrefix } from '@/lib/assembly/core';
 import { isDrawnAd } from '@/lib/assembly/annex';
@@ -397,9 +398,9 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
         const details = `Part drawings of ${po}${o.docket_no ? ` (docket ${o.docket_no})` : ''} to validate against the client's approved sheet: ${marks.slice(0, 40).join(', ')}${marks.length > 40 ? ` … (+${marks.length - 40})` : ''}. Open Factory › Section release › Part drawings to validate (order ${po}). ${PART_DRG_JOB} (Puja 10-12-2026).`;
         if (apply) {
           const task = await prisma.adminTask.create({
-            data: { title: tp.title, details: details.slice(0, 4000), assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? 'Satya', dueDate: new Date(`${today}T00:00:00Z`), source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: o.id, createdByName: user!.name },
+            data: { title: tp.title, details: details.slice(0, 4000), assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? FACTORY_OWNER_NAME, dueDate: new Date(`${today}T00:00:00Z`), source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: o.id, createdByName: user!.name },
           });
-          await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: task.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: tp.title, assignedTo: owner?.name ?? 'Satya', order: po, marks: marks.length, job: PART_DRG_JOB }).slice(0, 4000), userId: user!.id, userName: user!.name } });
+          await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: task.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: tp.title, assignedTo: owner?.name ?? FACTORY_OWNER_NAME, order: po, marks: marks.length, job: PART_DRG_JOB }).slice(0, 4000), userId: user!.id, userName: user!.name } });
           openTasks.set(o.id, task.id);
           taskText = `Task #${task.id} for ${owner?.name ?? 'Satya (no login – assign on Users & tasks)'}`;
         } else taskText = `Would add: "${tp.title}" for ${owner?.name ?? 'Satya (login not found)'}`;

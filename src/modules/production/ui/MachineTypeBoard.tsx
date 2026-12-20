@@ -211,7 +211,7 @@ export async function MachineTypeBoard({
           {admin && rows.some((r) => r.planStatus === 'DRAFT') && (
             <form id="release-selected" action={releaseSelectedCardsFormAction} className="flex flex-wrap items-center gap-2 rounded bg-slate-50 p-2 text-xs">
               <Back type={type} f={f} cut={cut} />
-              <input name="reason" placeholder="Reason – only if a card is not validated by Satya (override, logged)" className="h-8 min-w-72 flex-1 rounded border border-slate-300 bg-white px-2" />
+              <input name="reason" placeholder="Reason – only if a card is not validated by Tanmay (override, logged)" className="h-8 min-w-72 flex-1 rounded border border-slate-300 bg-white px-2" />
               <button className={`${btn} bg-green-600 text-white`}>Release selected cards</button>
               <span className="w-full text-slate-500">A plan is released as a whole: the other cards of the same plan go with it (named in the message). Same checks as Release on the plan below (machines, approved drawings, Satya&apos;s validation).</span>
             </form>

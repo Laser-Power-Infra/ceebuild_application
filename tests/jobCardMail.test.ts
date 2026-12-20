@@ -4,37 +4,37 @@ import { ATTACH_MAX_TOTAL_BYTES, JOBCARD_MAIL_FROM, jobCardBody, jobCardSubject,
 
 const u = (id: number, name: string, role: string, email: string | null, isActive = true, username = `user${id}`): UserRow => ({ id, name, username, email, role, isActive });
 
-test('recipient: the one active Production / Factory Satya', () => {
-  const r = pickRecipient([u(1, 'Satya Prakash', 'Production', 'satya@ceebuild.example'), u(2, 'Satyam', 'Accounts', 'acc@x.example'), u(3, 'Satya old', 'Production', 'old@x.example', false)], null);
-  assert.equal(r.to, 'satya@ceebuild.example');
+test('recipient: the one active Production / Factory Tanmay', () => {
+  const r = pickRecipient([u(1, 'Tanmay Prakash', 'Production', 'tanmay@ceebuild.example'), u(2, 'Tanmaym', 'Accounts', 'acc@x.example'), u(3, 'Tanmay old', 'Production', 'old@x.example', false)], null);
+  assert.equal(r.to, 'tanmay@ceebuild.example');
   assert.equal(r.source, 'USERS');
   assert.deepEqual(r.cc, []);
   assert.equal(r.error, null);
 });
 
 test('recipient: multi-role login and e-mail username count', () => {
-  const r = pickRecipient([u(1, 'Satya', 'Production+QC', null, true, 'Satya@Ceebuild.example')], {});
-  assert.equal(r.to, 'satya@ceebuild.example');
+  const r = pickRecipient([u(1, 'Tanmay', 'Production+QC', null, true, 'Tanmay@Ceebuild.example')], {});
+  assert.equal(r.to, 'tanmay@ceebuild.example');
 });
 
 test('recipient: none or several = input to= needed', () => {
   assert.equal(pickRecipient([], null).to, null);
   assert.match(pickRecipient([], null).error ?? '', /to=<email>/);
-  const two = pickRecipient([u(1, 'Satya A', 'Production', 'a@x.example'), u(2, 'Satya B', 'Factory', 'b@x.example')], null);
+  const two = pickRecipient([u(1, 'Tanmay A', 'Production', 'a@x.example'), u(2, 'Tanmay B', 'Factory', 'b@x.example')], null);
   assert.equal(two.to, null);
   assert.match(two.error ?? '', /2 active/);
-  const noMail = pickRecipient([u(1, 'Satya', 'Production', null)], null);
+  const noMail = pickRecipient([u(1, 'Tanmay', 'Production', null)], null);
   assert.match(noMail.error ?? '', /no mail address/);
 });
 
 test('recipient: input to= / cc= only, nothing else', () => {
-  const r = pickRecipient([u(1, 'Satya A', 'Production', 'a@x.example'), u(2, 'Satya B', 'Production', 'b@x.example')], { to: 'B@x.example', cc: 'c@x.example; b@x.example' });
+  const r = pickRecipient([u(1, 'Tanmay A', 'Production', 'a@x.example'), u(2, 'Tanmay B', 'Production', 'b@x.example')], { to: 'B@x.example', cc: 'c@x.example; b@x.example' });
   assert.equal(r.to, 'b@x.example');
   assert.equal(r.source, 'INPUT');
   assert.deepEqual(r.cc, ['c@x.example']);
   assert.match(pickRecipient([], { to: 'a@x.example, b@x.example' }).error ?? '', /exactly one/);
   assert.match(pickRecipient([], { to: 'not-a-mail' }).error ?? '', /exactly one/);
-  assert.match(pickRecipient([u(1, 'Satya', 'Production', 'a@x.example')], { cc: 'bad' }).error ?? '', /cc=/);
+  assert.match(pickRecipient([u(1, 'Tanmay', 'Production', 'a@x.example')], { cc: 'bad' }).error ?? '', /cc=/);
 });
 
 const f = (fileName: string, sizeBytes: number, kind: FileIn['kind'] = 'PART_DRAWING'): FileIn => ({ fileName, sizeBytes, kind, link: `https://app/${fileName}`, ref: fileName });
@@ -51,7 +51,7 @@ test('body / subject: no card = said so, business refs, signed by Puja; hash sta
   const plan = planAttachments([f('PartDrawing_A1.pdf', 2048)]);
   const t = { poNumber: 'PO AWAITED – ADV-33SETS', docketNo: 'CEE-000542', orderNote: 'Assam DTR fencing, 33 sets', cards: [], marks: [{ mark: 'A1', drawing: 'CB/CEE-000542/PD rev 0', approvedDrawing: 'RDSS/ASSAM/22' }], noCardReason: 'its BOM Rev 3 is still DRAFT', plan };
   const body = jobCardBody(t);
-  assert.match(body, /^Dear Satya,/);
+  assert.match(body, /^Dear Tanmay,/);
   assert.match(body, /No production job card has been made yet for order PO AWAITED – ADV-33SETS \(docket CEE-000542, Assam DTR fencing, 33 sets\)/);
   assert.match(body, /A1: CB\/CEE-000542\/PD rev 0 \(approved drawing RDSS\/ASSAM\/22\)/);
   assert.match(body, /PartDrawing_A1\.pdf \(2 KB\)/);

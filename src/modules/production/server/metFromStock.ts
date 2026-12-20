@@ -1,4 +1,5 @@
 import 'server-only';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/auth/server';
@@ -288,7 +289,7 @@ export async function planMetFromStock(orderId: number, user: AuthUser, opts: { 
             made.push({ plan: plan.planNo, card: card.cardNo, section: p.sectionLabel, barLengthMm: p.lengthMm, bars: p.cut.barsUsed, pcs: p.cut.pieces, status: 'Draft', reasons: '' });
           }
           await audit(tx, user, 'daily_plan', plan.id, 'MET FROM STOCK (cards added)', null, made.map((m) => `${m.card} ${m.section} ${m.barLengthMm} mm × ${m.bars} → ${m.pcs} pcs`));
-          await tx.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'PLANNED', recipient: 'Satya', message: `Met from stock – production cards ${made.map((m) => m.card).join(', ')} on plan ${plan.planNo} (${planDate}): validate them to release (${MFS_RULE}).`.slice(0, 1000), createdByName: user.name } });
+          await tx.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'PLANNED', recipient: FACTORY_OWNER_NAME, message: `Met from stock – production cards ${made.map((m) => m.card).join(', ')} on plan ${plan.planNo} (${planDate}): validate them to release (${MFS_RULE}).`.slice(0, 1000), createdByName: user.name } });
           return { made, cardIds: ctx.cardIds, warnings: ctx.warnings };
         },
         { timeout: 120_000, maxWait: 10_000 },

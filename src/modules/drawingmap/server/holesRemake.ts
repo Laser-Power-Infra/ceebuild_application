@@ -8,6 +8,7 @@
 // Used by the Maintenance jobs HOLES_CAPTURE_1012 and PER_MARK_DRAWINGS_1012 (apply) and the automatic part drawings
 // (daily). Pure rules: src/lib/drawingmap/holesCapture.ts (tests/holesCapture.test.ts). No AI call here.
 import 'server-only';
+import { FACTORY_OWNER_NAME, OFFICE_OWNER_NAME } from '@/lib/people/owners';
 import { prisma } from '@/lib/prisma';
 import { drawingKey, norm } from '@/lib/drawingmap/mapping';
 import { PART_DRG_TASK_SOURCE } from '@/lib/drawingmap/partDrawingsJob';
@@ -289,8 +290,8 @@ export async function noteHolesTask(order: { id: number; poNumber: string; docke
   if (!apply) return { action: `would create for ${owner?.name ?? 'Satya (login not found)'}`, title, id: null };
   const today = ist(new Date()).slice(0, 10);
   const t = await prisma.adminTask.create({
-    data: { title, details: `${text}${order.docketNo ? ` (docket ${order.docketNo})` : ''}`.slice(0, 4000), assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? 'Satya', dueDate: new Date(`${today}T00:00:00Z`), source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: order.id, createdByName: user.name },
+    data: { title, details: `${text}${order.docketNo ? ` (docket ${order.docketNo})` : ''}`.slice(0, 4000), assignedToUserId: owner?.id ?? null, assignedToName: owner?.name ?? FACTORY_OWNER_NAME, dueDate: new Date(`${today}T00:00:00Z`), source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: order.id, createdByName: user.name },
   });
-  await log(t.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ title, assignedTo: owner?.name ?? 'Satya', order: order.poNumber, marks: marks.length, job: HOLES_CAPTURE_JOB }));
+  await log(t.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ title, assignedTo: owner?.name ?? FACTORY_OWNER_NAME, order: order.poNumber, marks: marks.length, job: HOLES_CAPTURE_JOB }));
   return { action: `created for ${owner?.name ?? 'Satya (no login)'}`, title, id: t.id };
 }

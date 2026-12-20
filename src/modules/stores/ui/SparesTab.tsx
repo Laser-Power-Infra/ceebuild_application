@@ -33,7 +33,7 @@ export async function SparesTab({ edit, admin, money, q, win, minBuys }: { edit:
         {' '}MOQ formula (R82, Costing Master CONSUMABLE_MOQ):{' '}
         {d.limits ? `${d.limits.moqMonths} month(s) of need, reorder at ${d.limits.reorderWeeks} week(s), change over ${d.limits.deviationPct} % goes to Puja` : <b className="text-amber-700">not set in Costing Master – MOQ entries go to Puja</b>}
         {' '}· load {d.avgMt !== null ? `${d.avgMt} MT/month (average dispatched)` : 'not known (no dispatches)'}.
-        {' '}Current stock goes as a physical count (Satya confirms).
+        {' '}Current stock goes as a physical count (Tanmay confirms).
       </p>
       {admin && proposed.length > 0 && (
         <Card title={`MOQ awaiting Puja (${proposed.length})`} tone="border-amber-300">

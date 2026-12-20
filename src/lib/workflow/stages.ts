@@ -95,7 +95,7 @@ export const STAGES: FlowStage[] = [
   {
     id: 'drawings',
     title: 'Drawings / BOM / approvals',
-    who: [{ role: 'office' }, { role: 'production', person: 'Satya' }, { role: 'admin', person: 'Puja' }],
+    who: [{ role: 'office' }, { role: 'production', person: 'Tanmay' }, { role: 'admin', person: 'Puja' }],
     what: 'Uploaded drawings and GTPs are read automatically and the BOM, part drawings and assembly drawings are made. Satya validates; drawings and QAP go to the client for approval.',
     rules: [
       'The BOM stays a draft until Satya validates it.',
@@ -111,7 +111,7 @@ export const STAGES: FlowStage[] = [
   {
     id: 'indent',
     title: 'Indent / purchase',
-    who: [{ role: 'purchase' }, { role: 'production', person: 'Satya' }],
+    who: [{ role: 'purchase' }, { role: 'production', person: 'Tanmay' }],
     what: 'The BOM gives the RM indent by section and length. Lines are approved, then purchase places the order with the right supplier.',
     rules: [
       'Indent lengths rounded up to the nearest 10 mm; maximum bar 7 m (standard 6 m).',
@@ -129,7 +129,7 @@ export const STAGES: FlowStage[] = [
   {
     id: 'rm',
     title: 'RM receipt',
-    who: [{ role: 'production', person: 'Satya' }, { role: 'purchase' }, { role: 'qc' }],
+    who: [{ role: 'production', person: 'Tanmay' }, { role: 'purchase' }, { role: 'qc' }],
     what: 'Bars received are entered as lots (section, length, nos). The app maps them to the pieces needed and reserves them against the BOM. Mill TCs are attached.',
     rules: [
       'No negative tolerance on any size.',
@@ -147,7 +147,7 @@ export const STAGES: FlowStage[] = [
   {
     id: 'production',
     title: 'Production stages',
-    who: [{ role: 'production', person: 'Satya' }],
+    who: [{ role: 'production', person: 'Tanmay' }],
     what: 'Cards are released on the daily plan. Each mark follows its route from the drawing; a stage takes only the pieces done at the stage before. Threading is done outside.',
     steps: ['Cutting', 'Punching / drilling', 'Notching', 'Bending', 'Welding', 'Threading (outside, G.M. Dalui)', 'Marking / numbering'],
     rules: [
@@ -166,7 +166,7 @@ export const STAGES: FlowStage[] = [
   {
     id: 'galv',
     title: 'Galvanising',
-    who: [{ role: 'production', person: 'Satya' }, { role: 'qc' }],
+    who: [{ role: 'production', person: 'Tanmay' }, { role: 'qc' }],
     what: 'Marks for galvanised finish go out on an OUT challan (a lot) and come back on IN challans. The app tracks black kg sent, returned and zinc picked up.',
     rules: [
       'Galvanising applies only when the finish is galvanised.',
@@ -198,7 +198,7 @@ export const STAGES: FlowStage[] = [
   {
     id: 'dispatch',
     title: 'Packing / dispatch',
-    who: [{ role: 'office' }, { role: 'production', person: 'Satya' }],
+    who: [{ role: 'office' }, { role: 'production', person: 'Tanmay' }],
     what: 'A mark-wise packing / weight list is made per lot, DI or dispatch. Vehicles are arranged and the dispatch is recorded against the order.',
     rules: [
       'Hold point 7.1: dispatch and invoice need the release + the purchaser\'s DCC on file.',
