@@ -374,6 +374,19 @@ export async function runOnceFixes() {
   await once('once_20261220_lg_orders_report', 'Report: legacy orders linked by rule 280 + those still on no app order (nothing changed)', async () => (await import('@/modules/legacy/server/lgOrderLink')).lgOrderLinkReport(), { refId: null });
   await once('once_20261220_lg_orders_report2', 'Report: legacy orders linked by rule 280 + those still on no app order (nothing changed)', async () => (await import('@/modules/legacy/server/lgOrderLink')).lgOrderLinkReport(), { refId: null });
   await once('once_20261220_lg_orders_report3', 'Report: legacy orders linked by rule 280 + those still on no app order (nothing changed)', async () => (await import('@/modules/legacy/server/lgOrderLink')).lgOrderLinkReport(), { refId: null });
+  // Puja 20-12-2026 "ni abhi phle fix kro": legacy order OZ25302-001 (planning CPL0000067) – its Tally ref is saved on UA25Y-00005 (order_ref_aliases).
+  await once('once_20261220_lg_order_oz25302', 'Legacy order OZ25302-001 → UA25Y-00005 (Tally order ref alias on that order); backward mapping', async () => {
+    const o = await prisma.$queryRaw<{ id: number; po: string }[]>`SELECT o.id, o.po_number AS po FROM orders o JOIN order_ref_aliases a ON a.order_id = o.id WHERE regexp_replace(upper(a.alias_key), '[^A-Z0-9]', '', 'g') = 'OZ25302001' GROUP BY 1, 2`;
+    if (o.length !== 1) return [`alias OZ25302-001 names ${o.length} app orders (${o.map((x) => x.po).join(', ')}) – not linked`];
+    const l = await prisma.$queryRaw<{ id: number }[]>`SELECT id FROM lg_order WHERE order_id IS NULL AND regexp_replace(upper(po_no), '[^A-Z0-9]', '', 'g') = 'OZ25302001'`;
+    for (const x of l) {
+      await prisma.$executeRaw`UPDATE lg_order SET order_id = ${o[0].id}, link_status = 'LINKED_APP_ORDER', updated_at = now() WHERE id = ${x.id}`;
+      await prisma.editLog.create({ data: { tableName: 'lg_order', recordId: x.id, fieldName: 'order_id', oldValue: null, newValue: `${o[0].id} (${o[0].po}) – Tally order ref OZ25302-001 saved on this order (Puja 20-12-2026)`, userId: null, userName: BY_PUJA.name } });
+    }
+    const out = [`legacy OZ25302-001 → ${o[0].po}: ${l.length} legacy order(s)`];
+    if (l.length) { const { backwardMapping } = await import('./backwardMapping'); out.push(...(await backwardMapping().catch((e: Error) => [`backward mapping: ${e.message}`])).slice(-6)); }
+    return out;
+  }, { refId: null });
 }
 
 const orderOk = async () => {
