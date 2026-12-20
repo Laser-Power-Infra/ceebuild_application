@@ -122,3 +122,20 @@ export async function kgnTrace(): Promise<string[]> {
   out.push(`cut-piece / store rows with these marks: ${stock[0]?.n} rows, ${Math.round(stock[0]?.kg ?? 0)} pcs`);
   return out;
 }
+
+/** Puja 21-12-2026 "item confirm kro" – every line of KGN bills CB/39 and CB/40 (sales, delivery note, e-way) + legacy dispatch / gate rows of those days. */
+export async function kgnBillItems(): Promise<string[]> {
+  const out: string[] = [];
+  const s = await prisma.$queryRaw<Record<string, unknown>[]>(sql`
+    SELECT voucher_no, voucher_date::text AS dt, line_no, item_name, qty::float, uom, rate::float, taxable_value::float AS val, dispatch_ref, narration
+    FROM tl_sales WHERE party_name ~* 'K\\.?\\s*G\\.?\\s*N' ORDER BY voucher_date, voucher_no, line_no`);
+  out.push(...s.map((r) => `SALE ${r.voucher_no} ${r.dt} #${r.line_no}: ${r.item_name} ${r.qty} ${r.uom ?? ''} @${r.rate} = ${Math.round(Number(r.val ?? 0))}${r.dispatch_ref ? ` disp ${r.dispatch_ref}` : ''}${r.narration ? ` | ${String(r.narration).slice(0, 160)}` : ''}`));
+  const dn = await prisma.$queryRaw<Record<string, unknown>[]>(sql`SELECT * FROM tl_delivery_note WHERE party_name ~* 'K\\.?\\s*G\\.?\\s*N' AND voucher_date BETWEEN '2026-05-25' AND '2026-06-05'`).catch(() => []);
+  out.push(...dn.map((r) => `DN ${r.voucher_no} ${String(r.voucher_date).slice(4, 15)}: ${r.item_name} ${r.qty} ${r.uom ?? ''}${r.narration ? ` | ${String(r.narration).slice(0, 160)}` : ''}${r.godown ? ` godown ${r.godown}` : ''}`));
+  const ew = await prisma.$queryRaw<Record<string, unknown>[]>(sql`SELECT * FROM tl_eway WHERE party_name ~* 'K\\.?\\s*G\\.?\\s*N'`).catch(() => []);
+  out.push(...ew.map((r) => `EWAY ${r.voucher_no} ${String(r.voucher_date).slice(4, 15)}: ${r.eway_bill_no ?? '–'} vehicle ${r.vehicle_no ?? '–'} ${r.distance_km ?? ''} km`));
+  const gate = await prisma.$queryRaw<{ t: string; v: string }[]>(sql`
+    SELECT source_tab AS t, vals::text AS v FROM lg_row WHERE vals::text ~* 'K\\.?\\s*G\\.?\\s*N' AND vals::text ~ '2026-05-(29|30|31)|2026-06-0[1-3]|(29|30|31)-0?5-2026|(29|30|31)/0?5/2026|(29|30|31)-May-2026' LIMIT 12`);
+  out.push(...gate.map((g) => `LEGACY ${g.t}: ${g.v.replace(/\s+/g, ' ').slice(0, 300)}`));
+  return out;
+}
