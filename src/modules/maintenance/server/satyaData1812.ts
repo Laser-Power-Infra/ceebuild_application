@@ -364,3 +364,49 @@ export async function mergeDoublePlanned(by: AuthUser): Promise<string[]> {
   for (const [i, t] of res.entries()) await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: `merge plan 20-12 ${String(i).padStart(3, '0')}`, oldValue: null, newValue: t.slice(0, 4000), ...auditUser(by) } }).catch(() => null);
   return res;
 }
+
+/**
+ * Correction of mergeDoublePlanned (20-12-2026): the balance must never raise the plan above what was planned on the
+ * cards (BOM qty includes pieces cut earlier off-card / planned later). Target = min(planned before merge, BOM qty);
+ * keeper = its cut + (target − cut on the group); other lines = their cut (0 = closed). Old values from edit_logs.
+ */
+export async function fixMergeDoublePlanned(by: AuthUser): Promise<string[]> {
+  const CUT_OPS = ['CROPPING', 'SHEARING'];
+  const logs = await prisma.editLog.findMany({ where: { tableName: 'production_card_line', fieldName: 'planned_pcs', newValue: { contains: 'merged: BOM' } }, orderBy: { id: 'asc' }, select: { recordId: true, oldValue: true, newValue: true } });
+  const orig = new Map<number, number>();
+  for (const l of logs) if (!orig.has(l.recordId)) orig.set(l.recordId, Number(l.oldValue));
+  if (!orig.size) return ['no merge found'];
+  const logged = await prisma.planCardLine.findMany({ where: { id: { in: [...orig.keys()] } }, select: { orderId: true, markNo: true, cutLengthMm: true } });
+  const keys = new Set(logged.map((l) => `${l.orderId}|${l.markNo.toUpperCase()}|${l.cutLengthMm}`));
+  const cand = await prisma.planCardLine.findMany({
+    where: { OR: [{ id: { in: [...orig.keys()] } }, { status: 'OPEN', card: { status: { not: 'CLOSED' }, plan: { status: { in: ['DRAFT', 'RELEASED'] } } }, orderId: { in: [...new Set(logged.map((l) => l.orderId))] } }] },
+    select: { id: true, cardNo: true, orderId: true, poNumber: true, markNo: true, cutLengthMm: true, plannedPcs: true, status: true, bomLineId: true, card: { select: { createdAt: true } } },
+  });
+  const lines = cand.filter((l) => keys.has(`${l.orderId}|${l.markNo.toUpperCase()}|${l.cutLengthMm}`));
+  const made = new Map((await prisma.cardEntry.groupBy({ by: ['cardLineId'], where: { cardLineId: { in: lines.map((l) => l.id) }, operation: { in: CUT_OPS } }, _sum: { qtyMade: true } })).map((r) => [r.cardLineId!, r._sum.qtyMade ?? 0]));
+  const boms = new Map((await prisma.bomPiece.findMany({ where: { id: { in: lines.map((l) => l.bomLineId).filter((x): x is number => x != null) } }, select: { id: true, totalQty: true } })).map((b) => [b.id, b.totalQty == null ? null : Number(b.totalQty)]));
+  const groups = new Map<string, typeof lines>();
+  for (const l of lines) { const k = `${l.orderId}|${l.markNo.toUpperCase()}|${l.cutLengthMm}`; groups.set(k, [...(groups.get(k) ?? []), l]); }
+  const out: string[] = [];
+  const now = new Date();
+  for (const g of groups.values()) {
+    const bomQty = g.map((l) => (l.bomLineId != null ? boms.get(l.bomLineId) : null)).find((x) => x != null) ?? Infinity;
+    const before = g.reduce((a, l) => a + (orig.get(l.id) ?? l.plannedPcs), 0);
+    const target = Math.min(before, bomQty);
+    const cut = g.reduce((a, l) => a + (made.get(l.id) ?? 0), 0);
+    const keeper = [...g].sort((a, b) => +b.card.createdAt - +a.card.createdAt || b.id - a.id)[0];
+    const ch: string[] = [];
+    for (const l of g) {
+      const m = made.get(l.id) ?? 0;
+      const next = l.id === keeper.id ? m + Math.max(0, target - cut) : m;
+      const status = next === 0 ? 'CLOSED' : 'OPEN';
+      if (next === l.plannedPcs && status === l.status) continue;
+      await prisma.planCardLine.update({ where: { id: l.id }, data: { plannedPcs: next, status, closedAt: status === 'CLOSED' ? now : null } });
+      await prisma.editLog.create({ data: { tableName: 'production_card_line', recordId: l.id, fieldName: 'planned_pcs', oldValue: String(l.plannedPcs), newValue: `${next}${status === 'CLOSED' ? ' (CLOSED)' : ''} – merge corrected: planned before ${before}, BOM ${bomQty}, cut ${cut} (never above the plan)`, ...auditUser(by) } });
+      ch.push(`${l.cardNo} ${l.plannedPcs}→${next}`);
+    }
+    out.push(`${g[0].poNumber.slice(-28)} ${g[0].markNo} ${g[0].cutLengthMm}: before ${before}, BOM ${bomQty}, cut ${cut}, open ${Math.max(0, target - cut)} on ${keeper.cardNo} | ${ch.join(', ') || 'ok'}`);
+  }
+  for (const [i, t] of out.entries()) await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: `merge fix 20-12 ${String(i).padStart(3, '0')}`, oldValue: null, newValue: t.slice(0, 4000), ...auditUser(by) } }).catch(() => null);
+  return out;
+}
