@@ -103,3 +103,22 @@ export async function deleteWhatsAppForEveryone(remoteJid: string, id: string, k
     return { ok: false, error: (e as Error).message };
   }
 }
+
+/** Reply in a chat quoting an earlier message the app sent, people tagged (Puja 21-12-2026: "validated – not pending"). */
+export async function sendWhatsAppReply(remoteJid: string, text: string, quotedId: string, mention: string[], key?: string | null): Promise<{ to: string; ok: boolean; id?: string; error?: string }> {
+  const apiKey = clean(process.env.EVOLUTION_API_KEY) || clean(key ?? undefined);
+  if (!apiKey) throw new Error('WhatsApp is not set up: EVOLUTION_API_KEY missing.');
+  const nums = mention.map((m) => waNumber(m)).filter((x): x is string => !!x && !x.endsWith('@g.us'));
+  try {
+    const res = await fetch(`${baseUrl()}/message/sendText/${encodeURIComponent(instance())}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', apikey: apiKey },
+      body: JSON.stringify({ number: remoteJid, text: waText(text), mentioned: nums, quoted: { key: { id: quotedId, remoteJid, fromMe: true }, message: { conversation: '' } }, options: { mentions: { mentioned: nums }, quoted: { key: { id: quotedId, remoteJid, fromMe: true } } } }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const body = (await res.json().catch(() => ({}))) as { key?: { id?: string } };
+    return res.ok ? { to: remoteJid, ok: true, id: body.key?.id } : { to: remoteJid, ok: false, error: `${res.status} ${JSON.stringify(body).slice(0, 200)}` };
+  } catch (e) {
+    return { to: remoteJid, ok: false, error: (e as Error).message };
+  }
+}

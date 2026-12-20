@@ -100,6 +100,9 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // 22:12: any time until closed / replied; staff hours only if switched on. Reminder of open items every N hours.
   WA_STAFF_HOURS_ONLY: 'false',
   WA_REMIND_HOURS: '24',
+  // Puja 21-12-2026: she validates part drawings herself – no WhatsApp for them unless switched on.
+  WA_PART_DRAWING_ON: 'false',
+  WA_DONE_NOTE_TAG: '8820044755',
   // Doer via coordinator, tagged together: "Name:mobile | Name:mobile".
   WA_ROUTE_STOCK_CHECK: 'Abhijit: | Pandeyji:6394349347',
   WA_ROUTE_PART_DRAWING: 'Souren:9836465917 | Tanmoy:8509735514',

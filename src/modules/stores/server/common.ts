@@ -280,6 +280,12 @@ async function closeAndRemind() {
     pt.filter((t) => !(pend.get(t.refId!) ?? 0)).forEach((t) => closedTask.add(t.id));
   }
   const done = open.filter((r) => (r.refTable === 'approval_requests' ? closedAppr : closedTask).has(r.refId!)).map((r) => r.id);
+  // Part drawing WhatsApp switched off (Puja validates herself): open items close, no reminders.
+  const exp = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
+  if (String(exp.WA_PART_DRAWING_ON ?? 'false') !== 'true') {
+    const pd = await prisma.waOutbox.findMany({ where: { kind: 'PART_DRAWING_VALIDATION', status: { in: ['SENT', 'QUEUED', 'QUEUED_URGENT', 'HELD_HOURS', 'NO_NUMBER'] } }, select: { id: true } });
+    done.push(...pd.map((x) => x.id).filter((x) => !done.includes(x)));
+  }
   if (done.length) {
     await prisma.waOutbox.updateMany({ where: { id: { in: done } }, data: { status: 'DONE', error: 'Closed – approval decided / task closed / drawings validated' } });
     await (await import('@/lib/wa/events')).waEvent(done, 'CLOSED', { detail: 'approval decided / task closed' });
@@ -302,6 +308,9 @@ export async function partDrawingsPending(orderIds: number[]): Promise<Map<numbe
  * the message says the live count; a task whose drawings are all validated gets no message.
  */
 export async function queuePartDrawingTasks() {
+  const exs = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
+  // Puja 21-12-2026: "validation to main kar rahi hun" – no part drawing WhatsApp unless switched on.
+  if (String(exs.WA_PART_DRAWING_ON ?? 'false') !== 'true') return 0;
   const all = await prisma.adminTask.findMany({ where: { status: 'OPEN', title: { startsWith: 'Validate part drawings' } }, select: { id: true, title: true, details: true, refTable: true, refId: true } });
   const pend = await partDrawingsPending(all.filter((t) => t.refTable === 'orders' && t.refId).map((t) => t.refId!));
   const tasks = all
@@ -374,9 +383,26 @@ async function deleteSentCopies(row: { id: number; providerId: string | null; to
 }
 
 /** Admin › WhatsApp (Puja 20-12-2026): mark an outbox row done / release a held one / cancel – logged in edit_logs. */
-export async function outboxAction(id: number, action: 'DONE' | 'RELEASE' | 'CANCEL' | 'RETRY' | 'RESEND' | 'UNSEND', byName: string) {
+export async function outboxAction(id: number, action: 'DONE' | 'RELEASE' | 'CANCEL' | 'RETRY' | 'RESEND' | 'UNSEND' | 'NOTE_DONE', byName: string) {
   const row = await prisma.waOutbox.findUnique({ where: { id } });
   if (!row) throw new Error('Message not found.');
+  if (action === 'NOTE_DONE') {
+    // Puja 21-12-2026: a reply in the same chat, quoting the message, "Validated – not pending", Puja tagged; item closed.
+    if (!row.providerId) throw new Error('This message has no WhatsApp id – it cannot be quoted.');
+    const ex = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
+    const satya = await import('@/modules/satya/server/settings').then((m) => m.getSatyaSettings()).catch(() => null);
+    const puja = String(ex.WA_DONE_NOTE_TAG || satya?.pujaMobile || '8820044755').replace(/\D/g, '').slice(-10);
+    const groupName = (row.error ?? '').match(/in group (.+)$/)?.[1] ?? null;
+    const jid = groupName ? await import('@/modules/factory/server/stagePlanWa').then((m) => m.groupJid(groupName)).catch(() => null) : row.toNumber ? `${row.toNumber.replace(/\D/g, '').replace(/^(\d{10})$/, '91$1')}@s.whatsapp.net` : null;
+    if (!jid) throw new Error('Chat not found for this message.');
+    const text = `#${id} – Validated, not pending. @91${puja}`;
+    const r = await (await import('@/lib/whatsapp')).sendWhatsAppReply(jid, text, row.providerId, [puja]);
+    if (!r.ok) throw new Error(`Not sent: ${r.error}`);
+    await prisma.waOutbox.update({ where: { id }, data: { status: 'DONE', error: 'Validated – not pending (reply sent)' } });
+    await prisma.editLog.create({ data: { tableName: 'wa_outbox', recordId: id, fieldName: 'status', oldValue: row.status, newValue: 'DONE (validated – reply sent)', userName: byName } });
+    await (await import('@/lib/wa/events')).waEvent([id], 'DONE', { detail: text, sentTo: groupName ?? jid, providerId: r.id ?? null, by: byName });
+    return `Message #${id}: reply "Validated, not pending" sent.`;
+  }
   if (action === 'UNSEND') {
     // Sent by mistake (e.g. for drawings already validated): deleted for everyone in WhatsApp, item closed.
     const deleted = await deleteSentCopies(row);

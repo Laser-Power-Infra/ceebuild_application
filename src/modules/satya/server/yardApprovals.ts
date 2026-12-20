@@ -167,8 +167,11 @@ export async function queueFactoryApprovalNotice(sources: readonly string[]): Pr
   const done = new Set(told.flatMap((t) => String(t.refTable).split(',')));
   const { maskOrderRefs } = await import('@/lib/orders/worksOrder');
   const orders = new Map((await prisma.order.findMany({ where: { id: { in: tasks.filter((t) => t.refTable === 'orders' && t.refId).map((t) => t.refId!) } }, select: { id: true, poNumber: true, client: true, project: true, docketNo: true } })).map((o) => [o.id, o]));
+  // Puja 21-12-2026: she validates part / assembly drawings herself – those tasks are not sent to the factory.
+  const exs = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
+  const skipDrg = String(exs.WA_PART_DRAWING_ON ?? 'false') !== 'true';
   const items = [
-    ...tasks.map((t) => {
+    ...tasks.filter((t) => !(skipDrg && /^Validate (part|assembly) drawings/i.test(t.title))).map((t) => {
       const o = t.refTable === 'orders' && t.refId ? orders.get(t.refId) : undefined;
       return { key: `t${t.id}`, text: o ? (maskOrderRefs(t.title, o, o.id) ?? t.title) : t.title };
     }),
