@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Ready stock without approval, card holds to Arpan, Sasaram ready stock (20-12-2026, Puja, rule 278)
+- Start from stock / stock allocations: approved at once by the rule; no WhatsApp stock check.
+- Home › Needs you: production card holds (drawing missing) owned by Arpan.
+- Maintenance job SASARAM_READY_2012: dry run lists the galvanised pieces of PO UA26Y-00011 at works (galvanising IN − dispatched) per mark; apply loads them as [GALVANISED] [FINISHED] stock allocated to the order and books them as made.
+- Test: Admin › Maintenance › SASARAM_READY_2012 › Dry run; check the 'Ready stock to load' sheet.
+
 ### Dispatch by DI – many vehicles, one entry no., one challan per vehicle (20-12-2026, Puja, rule 277)
 - New page Dispatch › Dispatch by DI (/execution/by-di): DI → its lines with DI balance and mark → pieces per vehicle column → "Save entry" = entry no. DE/<FY>/<nnnn> + one dispatch and challan per vehicle (challans open for print).
 - Test: open a DI with lines, add 2 vehicles, enter pieces, save; check the order's Dispatch register and the challans.

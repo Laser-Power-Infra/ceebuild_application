@@ -161,8 +161,19 @@ export async function raiseAllocationRequest(orderId: number, mine: (Allocation 
   }
   await prisma.stockAllocation.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { approvalRequestId: req.id } });
   await prisma.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'REQUESTED', recipient: 'Puja', refId: req.id, message: `From stock: ${pcs} pcs / ${kg} kg (${rows.length} line(s)) – physical verification pending`, createdByName: user.name } });
-  autoPartDrawingsOnEvent({ kind: 'STOCK_ALLOCATED', orderId, status: 'PENDING' }); // backlog 1.9
-  return { requestId: req.id, lines: rows.length, pcs, kg };
+  // Start from stock needs no approval (Puja 20-12-2026): the request is approved at once by the rule (same approve path,
+  // recorded); if the approve path fails (stock changed …) it stays PENDING with the reason.
+  let autoApproved = false;
+  try {
+    const { decideApprovalRequest } = await import('@/modules/approvalRequests/server');
+    const { AUTO_RULE_USER } = await import('./stockAssignAuto');
+    await decideApprovalRequest(req.id, true, 'Rule (Puja 20-12-2026): start from stock needs no approval', AUTO_RULE_USER);
+    autoApproved = true;
+  } catch (e) {
+    await prisma.approvalRequest.updateMany({ where: { id: req.id, status: 'PENDING' }, data: { result: `Auto approve failed: ${(e as Error).message}`.slice(0, 1000) } });
+  }
+  if (!autoApproved) autoPartDrawingsOnEvent({ kind: 'STOCK_ALLOCATED', orderId, status: 'PENDING' }); // backlog 1.9 (approved = fired by applyAllocation)
+  return { requestId: req.id, lines: rows.length, pcs, kg, autoApproved };
 }
 
 async function cuttingMachine(tx: Tx, sectionKey: string) {

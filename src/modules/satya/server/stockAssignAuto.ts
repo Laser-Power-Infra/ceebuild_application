@@ -187,7 +187,7 @@ export async function autoDecideStockAssign(requestId: number, opts: { apply: bo
  * the stock-assign rule and the met-from-stock rule (rule 237, STOCK_ALLOCATION). Never throws (a failure is logged).
  */
 export async function recordAutoReview(requestId: number, targetLabel: string, rule: string): Promise<void> {
-  await queueStockCheck(requestId);
+  // No WhatsApp check of rule-assigned stock (Puja 20-12-2026: "not reqd") – queueStockCheck is no longer called.
   try {
     const { saveFix } = await import('@/modules/fix/server/records');
     const f = await saveFix({ listKey: STOCK_AUTO_LIST, rowKey: `req:${requestId}`, action: 'LINK', ruleOk: true, ruleNote: REVIEW_NOTE, targetRef: `req:${requestId}`, targetLabel: targetLabel.slice(0, 300), reason: rule.slice(0, 500), owner: 'Puja' }, AUTO_RULE_USER);

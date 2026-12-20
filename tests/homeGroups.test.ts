@@ -17,7 +17,7 @@ test('groups: Approve / Collect / Decide / Fix from the verb', () => {
 
 test('owner: action plan owner text, else by source, else by group', () => {
   assert.equal(actionOwner(a({ detail: 'Action plan · owner Satya · target 2026-12-09', source: 'Action plan' })), 'Satya');
-  assert.equal(actionOwner(a({ source: 'Production card' })), 'Satya');
+  assert.equal(actionOwner(a({ source: 'Production card' })), 'Arpan'); // Puja 20-12-2026
   assert.equal(actionOwner(a({ action: 'Approve held offer', source: 'Offer' })), 'Puja');
   assert.equal(actionOwner(a({ action: 'Collect overdue receivable', source: 'Receivables' })), 'Accounts');
 });
