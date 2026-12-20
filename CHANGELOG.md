@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Dispatch by DI – many vehicles, one entry no., one challan per vehicle (20-12-2026, Puja, rule 277)
+- New page Dispatch › Dispatch by DI (/execution/by-di): DI → its lines with DI balance and mark → pieces per vehicle column → "Save entry" = entry no. DE/<FY>/<nnnn> + one dispatch and challan per vehicle (challans open for print).
+- Test: open a DI with lines, add 2 vehicles, enter pieces, save; check the order's Dispatch register and the challans.
+
 ### Menu: one place per page (20-12-2026, Puja – "kuch cheezein multiple jagah h jo user ko confuse kr rha h")
 - Order Rebuild listed once; Indent lines to approve and Mill TCs show under Factory records / QC only for a login without Purchase; Stores settings only under Admin › Settings. `unless` now works on sub-items too.
 

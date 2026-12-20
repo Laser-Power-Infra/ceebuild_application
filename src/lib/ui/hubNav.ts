@@ -324,6 +324,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   dispatch: [
     // Puja 06-12-2026: "Dispatch & documents" once – the screen button; its registers are listed under it.
     G('Registers', EXECUTION_KEYS.map((k, i) => L(REGISTER_LABELS[k], i === 0 ? '/execution' : `/execution?reg=${k}`, i === 0 ? ['Inspection, DI & Dispatch'] : []))),
+    // Rule 277 (Puja 20-12-2026): DI → items with DI balance → pieces per vehicle → one challan per vehicle, one entry no.
+    L('Dispatch by DI', '/execution/by-di', ['DI dispatch entry', 'Dispatch entry', 'Multiple challans', 'Load by DI']),
     L('Vehicles', '/logistics', ['Vehicle Indents']),
     L('Packing & weight lists', '/execution/packing', ['Packing & Weight Lists']),
     // Puja 06-12-2026: material out vs Tally invoices / returns (owner Accounts + Dispatch; Accounts finds it under Tally checks).
