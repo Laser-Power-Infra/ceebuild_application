@@ -27,6 +27,10 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 20-12-2026 – Sasaram legacy order linked
 - `once_20261220_sasaram_lg_order_link`: the legacy order written "UA26Y-00011" (planning CPL0000104 / 105, ~54 t of movement) had no app order; it is linked to Sasaram (order #162, edit_logs), then the 104 / 105 bill rule and the backward mapping re-run. Report jobs `once_20261220_sasaram_planning_list(2)`.
 
+### 20-12-2026 – Double-planned marks merged to one balance line (once-fix)
+- A mark (order + mark + cut length) on more than one open card, or planned above its BOM qty: each line keeps only what was cut on it (0 cut = closed), the newest card's line carries the balance (BOM qty − cut). No entry is moved. Pandeyji's count (21-12) then settles the pending qty and the plan is updated.
+- Report rows "merge plan 20-12 nnn" (Who entered what), incl. marks without an approved drawing by PO.
+
 ### 20-12-2026 – Cards checked and validated for Puja (once-fix)
 - `src/lib/planning/cardCheck.ts`: every not-validated card of a draft plan is checked – live order, BOM line present / not on hold, cut length = BOM (+ tolerance = note), section = BOM, pattern fits the bar (kerf), pattern pieces >= planned, pieces on all open cards <= BOM qty.
 - Cards with no FAIL are validated ("Puja Agarwal instruction 20-12-2026 (system check)"); the others stay pending with the reason. Report: Factory entry › Who entered what, rows "card check 20-12 nnn".

@@ -313,3 +313,54 @@ export async function validateCheckedCards(by: AuthUser): Promise<string[]> {
   for (const [i, t] of res.entries()) await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: `card check 20-12 ${String(i).padStart(3, '0')}`, oldValue: null, newValue: t.slice(0, 4000), ...auditUser(by) } }).catch(() => null);
   return res;
 }
+
+/**
+ * Puja 20-12-2026: a mark planned on more than one open card (or more than its BOM qty) is merged to ONE balance line.
+ * No entry is moved: each other line keeps only what was already cut on it (0 cut = line closed); the newest card's
+ * line carries its own cut + the balance (BOM qty − everything cut on these lines). Pandeyji's count 21-12 then
+ * settles what is pending and the plan is updated from it.
+ */
+export async function mergeDoublePlanned(by: AuthUser): Promise<string[]> {
+  const CUT_OPS = ['CROPPING', 'SHEARING'];
+  const lines = await prisma.planCardLine.findMany({
+    where: { status: 'OPEN', card: { status: { not: 'CLOSED' }, plan: { status: { in: ['DRAFT', 'RELEASED'] } } } },
+    select: { id: true, cardId: true, cardNo: true, orderId: true, poNumber: true, markNo: true, cutLengthMm: true, plannedPcs: true, bomLineId: true, card: { select: { createdAt: true } } },
+  });
+  const made = new Map((lines.length ? await prisma.cardEntry.groupBy({ by: ['cardLineId'], where: { cardLineId: { in: lines.map((l) => l.id) }, operation: { in: CUT_OPS } }, _sum: { qtyMade: true } }) : []).map((r) => [r.cardLineId!, r._sum.qtyMade ?? 0]));
+  const boms = new Map((await prisma.bomPiece.findMany({ where: { id: { in: lines.map((l) => l.bomLineId).filter((x): x is number => x != null) } }, select: { id: true, totalQty: true } })).map((b) => [b.id, b.totalQty == null ? null : Number(b.totalQty)]));
+  const groups = new Map<string, typeof lines>();
+  for (const l of lines) { const k = `${l.orderId}|${l.markNo.toUpperCase()}|${l.cutLengthMm}`; groups.set(k, [...(groups.get(k) ?? []), l]); }
+  const out: string[] = [];
+  const now = new Date();
+  for (const g of groups.values()) {
+    const bomQty = g.map((l) => (l.bomLineId != null ? boms.get(l.bomLineId) : null)).find((x) => x != null) ?? null;
+    const planned = g.reduce((a, l) => a + l.plannedPcs, 0);
+    if (g.length < 2 && (bomQty == null || planned <= bomQty)) continue;
+    if (bomQty == null) { out.push(`SKIPPED ${g[0].poNumber} ${g[0].markNo} ${g[0].cutLengthMm}: BOM qty blank (${g.map((l) => l.cardNo).join(', ')})`); continue; }
+    const cut = g.reduce((a, l) => a + (made.get(l.id) ?? 0), 0);
+    const balance = Math.max(0, bomQty - cut);
+    const keeper = [...g].sort((a, b) => +b.card.createdAt - +a.card.createdAt || b.id - a.id)[0];
+    const changes: string[] = [];
+    for (const l of g) {
+      const m = made.get(l.id) ?? 0;
+      const next = l.id === keeper.id ? m + balance : m;
+      if (next === l.plannedPcs) continue;
+      const close = next === 0;
+      await prisma.planCardLine.update({ where: { id: l.id }, data: close ? { plannedPcs: 0, status: 'CLOSED', closedAt: now } : { plannedPcs: next } });
+      await prisma.editLog.create({ data: { tableName: 'production_card_line', recordId: l.id, fieldName: 'planned_pcs', oldValue: String(l.plannedPcs), newValue: `${next}${close ? ' (CLOSED)' : ''} – merged: BOM ${bomQty}, cut ${cut} on ${g.length} lines, balance ${balance} on ${keeper.cardNo} (Puja 20-12-2026)`, ...auditUser(by) } });
+      changes.push(`${l.cardNo} ${l.plannedPcs}→${next}${close ? ' closed' : ''}`);
+    }
+    out.push(`${g[0].poNumber} ${g[0].markNo} ${g[0].cutLengthMm}: BOM ${bomQty}, planned ${planned} on ${g.length} cards, cut ${cut}, balance ${balance} → ${keeper.cardNo} | ${changes.join(', ') || 'no change'}`);
+  }
+  // Marks without an approved drawing on open cards, by order (for Arpan's follow-up).
+  const { cardDrawingGaps } = await import('@/modules/drawingmap/server/approvedRefs');
+  const openCards = [...new Set((await prisma.planCardLine.findMany({ where: { status: 'OPEN', card: { status: { not: 'CLOSED' } } }, select: { cardId: true } })).map((r) => r.cardId))];
+  const gaps = await cardDrawingGaps(openCards);
+  const gapLines = await prisma.planCardLine.findMany({ where: { cardId: { in: [...gaps.keys()] }, status: 'OPEN' }, select: { cardId: true, poNumber: true, markNo: true, client: true } });
+  const byPo = new Map<string, Set<string>>();
+  for (const l of gapLines) if ((gaps.get(l.cardId) ?? []).some((x) => x.toUpperCase().startsWith(l.markNo.toUpperCase()))) { const k = `${l.client ?? ''} PO ${l.poNumber}`; byPo.set(k, (byPo.get(k) ?? new Set()).add(l.markNo)); }
+  for (const [po, marks] of byPo) out.push(`DRAWING GAP ${po}: ${[...marks].sort().join(', ')}`);
+  const res = out.length ? out : ['nothing to merge'];
+  for (const [i, t] of res.entries()) await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: `merge plan 20-12 ${String(i).padStart(3, '0')}`, oldValue: null, newValue: t.slice(0, 4000), ...auditUser(by) } }).catch(() => null);
+  return res;
+}
