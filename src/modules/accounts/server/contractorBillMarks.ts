@@ -114,7 +114,10 @@ export async function computeContractorChecks(lines: CheckInput[]): Promise<{ st
   const ids = [...routes.keys()];
   if (ids.length) {
     const done = new Map<string, Set<string>>();
+    // Only fabrication stages count (sale, segregation, job returned … are not work on the piece).
+    const FAB = /CUT|CROP|SHEAR|PUNCH|DRILL|NOTCH|BEND|FORM|WELD|THREAD|STAMP|NUMBER|MARK/i;
     const add = (oid: number, mark: string, proc: string) => {
+      if (!FAB.test(proc)) return;
       const k = `${oid}|${mark.toUpperCase().replace(/\s+/g, '')}`;
       done.set(k, (done.get(k) ?? new Set()).add(proc.toUpperCase().trim()));
     };
