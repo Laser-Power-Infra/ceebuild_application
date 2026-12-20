@@ -34,3 +34,23 @@ export async function linkLegacyOrdersByPo(byName: string, dry = false): Promise
   const left = await prisma.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM lg_order WHERE order_id IS NULL`);
   return { linked, twoOrders, noOrder: (left[0]?.n ?? 0) };
 }
+
+/** Report (Puja 20-12-2026 "number kaun kaun sa mila"): legacy orders linked by rule 280 and those still on no app order. */
+export async function lgOrderLinkReport(): Promise<string[]> {
+  const linked = await prisma.$queryRaw<{ po: string; client: string | null; plans: string | null }[]>(sql`
+    SELECT l.po_no AS po, left(coalesce(o.client, l.client, ''), 20) AS client, array_to_string(l.planning_nos, ' ') AS plans
+    FROM edit_logs e JOIN lg_order l ON l.id = e.record_id LEFT JOIN orders o ON o.id = l.order_id
+    WHERE e.table_name = 'lg_order' AND e.field_name = 'order_id' AND e.new_value LIKE '%rule 280%' ORDER BY l.po_no`).catch(async () => prisma.$queryRaw<{ po: string; client: string | null; plans: string | null }[]>(sql`
+    SELECT l.po_no AS po, left(coalesce(l.client, ''), 20) AS client, array_to_string(l.planning_nos, ' ') AS plans
+    FROM edit_logs e JOIN lg_order l ON l.id = e.record_id WHERE e.table_name = 'lg_order' AND e.field_name = 'order_id' AND e.new_value LIKE '%rule 280%' ORDER BY l.po_no`));
+  const left = await prisma.$queryRaw<{ po: string; client: string | null; plans: string | null; lines: number; disp: number }[]>(sql`
+    SELECT po_no AS po, left(coalesce(client, ''), 25) AS client, array_to_string(planning_nos, ' ') AS plans, planning_lines AS lines, dispatch_lines AS disp
+    FROM lg_order WHERE order_id IS NULL ORDER BY po_no`);
+  const out: string[] = [`LINKED ${linked.length}`];
+  const fmt = (r: { po: string; client: string | null; plans: string | null }) => `${r.po} (${r.client ?? ''}; planning ${r.plans || '–'})`;
+  let buf = '';
+  for (const r of linked) { const x = fmt(r); if ((buf + x).length > 900) { out.push(buf); buf = ''; } buf += (buf ? '; ' : '') + x; }
+  if (buf) out.push(buf);
+  out.push(`NOT LINKED ${left.length}: ${left.map((r) => `${r.po} (${r.client ?? ''}; planning ${r.plans || '–'}; ${r.lines} plan lines, ${r.disp} dispatch lines)`).join('; ')}`);
+  return out;
+}
