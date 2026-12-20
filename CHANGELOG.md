@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 20-12-2026 – Sasaram: job-work bills of planning 104 / 105, planning 117 report
+- One-time job `once_20261220_sasaram_bills_117` (Puja "usi k sath map krna", "117 bhi shyd wahi tha"): a pending job-work bill of the same party dated 0..JW_LEGACY_WINDOW_DAYS after an IN docket of planning 104 / 105, kg within JW_MOVE_KG_TOL_PCT, one-to-one, is linked to UA26Y-00011 (`Rule – planning 104 / 105 movement …`); several fits stay on Fix. Planning 117 (any prefix) is only reported. Test: /admin/audit?q=once_20261220_sasaram_bills_117.
+
 ### Same look, new engine – all at once (20-12-2026, Puja, rule 279)
 - Home / Stock: View by card (client · order · mark · section). Orders list: Made MT, Balance MT.
 - Stage entry: "Where every mark stands" table; labour defaults to in-house (contractor only for entries before 1 Dec 2026).
