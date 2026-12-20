@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Bulk part-sheet upload can store an approved sheet
+- /api/admin/part-sheets: meta.kind "APPROVED" stores the client's approved drawing (e.g. PIL PSC-001 page 4) so the double check can read it.
+
 ## 2026-12-21 – Lanarsy R02 part drawing R3
 - R02 (HT-009 horizontal cross arm): 650 is the centre marking only, no flange hole – flange holes 40 / 100 / 710 / 1200 / 1260; web slots 235 c/c about the centre (Puja validated). Generator scripts/drawings/lanarsy_features.py writes the double-check features.
 
