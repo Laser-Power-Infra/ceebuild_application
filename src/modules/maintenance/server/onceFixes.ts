@@ -418,6 +418,12 @@ export async function runOnceFixes() {
     const r = await runKescoSampleRemap2012({ apply: true, user: { id: 0, name: BY_PUJA.name.replace('18-12-2026', '20-12-2026') }, files: {} });
     return [...r.Summary.map((x) => `${x.item}: ${x.value}`), ...r.Changes.map((x) => `${x.area} ${x.record}: ${x.from} → ${x.to} [${x.status}]`)];
   }, { refId: null });
+  // Second run: the 900 mm 1-FCH-3 sample is on card PC-261205-006 (the first run looked on -002 only).
+  await once('once_20261220_kesco_1fch3_card006', 'KESCo N926Y-00023: sample 1-FCH-3 (900 mm, card PC-261205-006) → 3-FCH-3 (Type B, no trim)', async () => {
+    const { runKescoSampleRemap2012 } = await import('./jobKescoSampleRemap2012');
+    const r = await runKescoSampleRemap2012({ apply: true, user: { id: 0, name: BY_PUJA.name.replace('18-12-2026', '20-12-2026') }, files: {} });
+    return [...r.Summary.map((x) => `${x.item}: ${x.value}`), ...r.Changes.map((x) => `${x.area} ${x.record}: ${x.from} → ${x.to} [${x.status}]`)];
+  }, { refId: null });
 }
 
 const orderOk = async () => {

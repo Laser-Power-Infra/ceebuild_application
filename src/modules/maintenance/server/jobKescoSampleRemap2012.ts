@@ -18,9 +18,10 @@ const n = (v: unknown) => (v == null || v === '' ? 0 : Number(v) || 0);
 export const KESCO_PO = 'N926Y-00023';
 export const KESCO_CARD = 'PC-261205-002';
 /** old card mark + cut length → Type B mark of the same length */
-export const KESCO_MOVES: { from: string; len: number; to: string }[] = [
-  { from: '1-FCH-2', len: 2000, to: '3-FCH-2' },
-  { from: '1-FCH-3', len: 900, to: '3-FCH-3' },
+export const KESCO_MOVES: { from: string; len: number; to: string; card: string }[] = [
+  { from: '1-FCH-2', len: 2000, to: '3-FCH-2', card: KESCO_CARD },
+  // the 900 mm sample is on card PC-261205-006 (traceability 20-12-2026), not -002
+  { from: '1-FCH-3', len: 900, to: '3-FCH-3', card: 'PC-261205-006' },
 ];
 export const LCC_PO = '42008150';
 export const LCC_MARK = '4P-45';
@@ -46,7 +47,7 @@ export async function runKescoSampleRemap2012(ctx: JobCtx): Promise<JobReport> {
 
   // ------------------------------------------------------------------ 1. KESCo
   const ko = await orderOf(KESCO_PO);
-  type Plan = { lineId: number; from: string; to: string; len: number; pieceId: number | null; drawingFileId: number | null; peIds: number[]; pcs: number; ok: boolean; why: string };
+  type Plan = { lineId: number; card: string; from: string; to: string; len: number; pieceId: number | null; drawingFileId: number | null; peIds: number[]; pcs: number; ok: boolean; why: string };
   const plans: Plan[] = [];
   if (!ko) summary.push({ item: `KESCo ${KESCO_PO}`, value: 'order not found – nothing done' });
   else {
@@ -54,11 +55,11 @@ export async function runKescoSampleRemap2012(ctx: JobCtx): Promise<JobReport> {
     const [upl] = await q(`SELECT id FROM bom_uploads WHERE order_id = $1 ORDER BY id DESC LIMIT 1`, oid);
     const pieces = upl ? await q(`SELECT id, mark_no, length_mm FROM bom_pieces WHERE upload_id = $1`, upl.id) : [];
     for (const m of KESCO_MOVES) {
-      const lines = await q(`SELECT card_line_id, mark_no, cut_length_mm, planned_pcs, status FROM production_card_line WHERE order_id = $1 AND card_no = $2 AND upper(trim(mark_no)) = $3`, oid, KESCO_CARD, m.from);
+      const lines = await q(`SELECT card_line_id, mark_no, cut_length_mm, planned_pcs, status FROM production_card_line WHERE order_id = $1 AND card_no = $2 AND upper(trim(mark_no)) = $3`, oid, m.card, m.from);
       const piece = pieces.find((p) => up(p.mark_no) === m.to && n(p.length_mm) === m.len);
       const [dr] = await q(`SELECT part_drawing_file_id FROM production_card_line WHERE order_id = $1 AND upper(trim(mark_no)) = $2 AND part_drawing_file_id IS NOT NULL ORDER BY card_line_id DESC LIMIT 1`, oid, m.to);
       if (!lines.length) {
-        plans.push({ lineId: 0, from: m.from, to: m.to, len: m.len, pieceId: null, drawingFileId: null, peIds: [], pcs: 0, ok: false, why: `no ${m.from} line on ${KESCO_CARD} (already moved?)` });
+        plans.push({ lineId: 0, card: m.card, from: m.from, to: m.to, len: m.len, pieceId: null, drawingFileId: null, peIds: [], pcs: 0, ok: false, why: `no ${m.from} line on ${m.card} (already moved?)` });
         continue;
       }
       for (const l of lines) {
@@ -67,6 +68,7 @@ export async function runKescoSampleRemap2012(ctx: JobCtx): Promise<JobReport> {
           n(l.cut_length_mm) !== m.len ? `cut length on the card is ${l.cut_length_mm}, not ${m.len}` : !piece ? `BOM has no ${m.to} at ${m.len} mm` : '';
         plans.push({
           lineId: Number(l.card_line_id),
+          card: m.card,
           from: m.from,
           to: m.to,
           len: m.len,
@@ -80,7 +82,7 @@ export async function runKescoSampleRemap2012(ctx: JobCtx): Promise<JobReport> {
       }
     }
     for (const p of plans)
-      add('KESCo card line', `${KESCO_CARD} line #${p.lineId || '–'} · ${p.len} mm · ${p.pcs} pc(s) cut`, p.from, p.to, p.ok ? (ctx.apply ? 'moved' : 'will move') : `NOT moved – ${p.why}`);
+      add('KESCo card line', `${p.card} line #${p.lineId || '–'} · ${p.len} mm · ${p.pcs} pc(s) cut`, p.from, p.to, p.ok ? (ctx.apply ? 'moved' : 'will move') : `NOT moved – ${p.why}`);
   }
 
   // ------------------------------------------------------------------ 2. LCC 4P-45
