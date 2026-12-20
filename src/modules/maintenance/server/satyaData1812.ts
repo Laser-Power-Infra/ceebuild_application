@@ -197,3 +197,24 @@ export async function oldCardReport(): Promise<string[]> {
   for (const o of orders) out.push(`ORDER ${o.id} ${o.po} status ${o.status ?? '–'} cancel ${o.cancel ?? '–'} created ${o.created}`);
   return out;
 }
+
+/** Read-only: WO-2 cutting rows of 18-12-2026 grouped by card (card, bar length, planned vs entered, material source). */
+export async function cards1812Report(): Promise<string[]> {
+  const out: string[] = [];
+  const es = await prisma.cardEntry.findMany({ where: { entryDate: new Date('2026-12-18T00:00:00Z'), operation: { in: ['CROPPING', 'SHEARING'] }, OR: [{ orderId: 2 }, { productionEntriesId: { not: null } }] }, orderBy: { id: 'asc' } });
+  const pe = new Map((await prisma.productionEntry.findMany({ where: { id: { in: es.map((e) => e.productionEntriesId).filter((x): x is number => !!x) } }, select: { id: true, orderId: true, markNo: true } })).map((p) => [p.id, p]));
+  const byCard = new Map<string, typeof es>();
+  for (const e of es) {
+    const p = e.productionEntriesId ? pe.get(e.productionEntriesId) : undefined;
+    if ((p?.orderId ?? e.orderId) !== 2) continue;
+    const k = e.cardNo ?? `no card (${e.mapStatus ?? 'unplanned'})`;
+    byCard.set(k, [...(byCard.get(k) ?? []), e]);
+  }
+  for (const [k, list] of byCard) {
+    const card = list[0].cardId ? await prisma.planCard.findUnique({ where: { id: list[0].cardId }, select: { cardDate: true, barLengthMm: true, barsUsed: true, pieces: true, status: true, validatedBy: true, plan: { select: { planNo: true } } } }) : null;
+    const pcs = list.reduce((s, e) => s + e.qtyMade, 0);
+    out.push(`CARD ${k}${card ? ` (${card.plan.planNo}, ${card.cardDate.toISOString().slice(0, 10)}, bar ${card.barLengthMm} × ${card.barsUsed}, planned ${card.pieces} pcs, ${card.status}, validated ${card.validatedBy ?? '–'})` : ''}: ${list.length} entries, ${pcs} pcs, src ${[...new Set(list.map((e) => e.materialSource ?? '–'))].join('/')}, by ${[...new Set(list.map((e) => e.enteredBy))].join('/')}, ${list[0].enteredAt.toISOString().slice(11, 16)}–${list[list.length - 1].enteredAt.toISOString().slice(11, 16)} UTC`);
+    for (const e of list) out.push(`  ${e.cardNo ?? '–'} line ${e.cardLineId} ${e.qtyMade} pcs ${e.lengthMm ?? ''} ${(e.productionEntriesId && pe.get(e.productionEntriesId)?.markNo) || e.manualMarkNo || ''}`);
+  }
+  return out;
+}
