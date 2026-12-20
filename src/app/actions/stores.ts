@@ -955,3 +955,14 @@ export async function voidCashVoucherForm(fd: FormData) {
 export async function outboxActionForm(fd: FormData) {
   await run(fd, ADMIN, async (u, i) => (await import('@/modules/stores/server/common')).outboxAction(id(i.id), String(i.action) as 'DONE' | 'RELEASE' | 'CANCEL' | 'RETRY' | 'RESEND' | 'UNSEND' | 'NOTE_DONE', u.name ?? u.username));
 }
+
+/** Admin › WhatsApp: point the WhatsApp instance's webhook at the app so every message in / out is recorded (Puja 21-12-2026). */
+export async function connectWaRecordForm(fd: FormData) {
+  await run(fd, ADMIN, async () => {
+    const base = process.env.APP_BASE_URL || process.env.NEXTAUTH_URL || 'https://ceebuild.gmdalui.co.in';
+    const m = await import('@/modules/stores/server/waLog');
+    const msg = await m.connectWebhook(base);
+    const named = await m.nameGroups().catch(() => 0);
+    return `${msg}${named ? ` (${named} group name(s) filled)` : ''}`;
+  });
+}

@@ -1,0 +1,83 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { parseEvolutionMessage, webhookItems } from '@/lib/wa/inbound';
+
+// WhatsApp message record (Puja 21-12-2026): every message in the chats / groups of the app's WhatsApp number, in and
+// out (Evolution webhook MESSAGES_UPSERT → /api/n8n/wa-webhook). Stored once per message id; a reply quoting an app message
+// or naming its #no. closes that outbox item (REPLIED). Guarded raw SQL (migration 20261231100000_wa_messages).
+
+export async function recordWebhook(body: unknown): Promise<{ stored: number; replies: number }> {
+  let stored = 0;
+  let replies = 0;
+  const { recordWaReply } = await import('./common');
+  for (const it of webhookItems(body)) {
+    const m = parseEvolutionMessage(it);
+    if (!m) continue;
+    const outbox = m.fromMe
+      ? (await prisma.waOutbox.findFirst({ where: { providerId: m.messageId }, select: { id: true } }).catch(() => null))?.id ?? null
+      : null;
+    const n = await prisma
+      .$executeRaw(
+        Prisma.sql`INSERT INTO wa_messages (message_id, chat_jid, from_me, sender, sender_name, body, kind, quoted_id, outbox_id, sent_at, raw)
+          VALUES (${m.messageId}, ${m.chatJid}, ${m.fromMe}, ${m.sender}, ${m.senderName}, ${m.body}, ${m.kind}, ${m.quotedId}, ${outbox}, ${m.sentAt}, ${JSON.stringify(it).slice(0, 20000)}::jsonb)
+          ON CONFLICT (message_id, chat_jid) DO NOTHING`,
+      )
+      .catch(() => 0);
+    stored += n;
+    if (n && !m.fromMe && m.body && (m.quotedId || /#\d+/.test(m.body))) {
+      const r = await recordWaReply(m.sender ?? '', m.body, m.quotedId).catch(() => ({ closed: 0 }));
+      replies += r.closed;
+    }
+  }
+  return { stored, replies };
+}
+
+export interface WaLogRow { id: number; chat: string; chatName: string | null; fromMe: boolean; sender: string | null; senderName: string | null; body: string | null; kind: string | null; outboxId: number | null; at: string }
+
+export async function listWaLog(q: string, limit = 300): Promise<{ rows: WaLogRow[]; setUp: boolean }> {
+  const t = q.trim();
+  const like = `%${t}%`;
+  try {
+    const rows = await prisma.$queryRaw<{ id: number; chat_jid: string; chat_name: string | null; from_me: boolean; sender: string | null; sender_name: string | null; body: string | null; kind: string | null; outbox_id: number | null; at: string }[]>(Prisma.sql`
+      SELECT id, chat_jid, chat_name, from_me, sender, sender_name, body, kind, outbox_id,
+             to_char(COALESCE(sent_at, created_at) AT TIME ZONE 'Asia/Kolkata', 'DD-MM-YYYY HH24:MI') AS at
+      FROM wa_messages
+      WHERE ${t ? Prisma.sql`(body ILIKE ${like} OR sender ILIKE ${like} OR sender_name ILIKE ${like} OR chat_name ILIKE ${like} OR chat_jid ILIKE ${like})` : Prisma.sql`true`}
+      ORDER BY COALESCE(sent_at, created_at) DESC LIMIT ${limit}`);
+    return { setUp: true, rows: rows.map((r) => ({ id: r.id, chat: r.chat_jid, chatName: r.chat_name, fromMe: r.from_me, sender: r.sender, senderName: r.sender_name, body: r.body, kind: r.kind, outboxId: r.outbox_id, at: r.at })) };
+  } catch {
+    return { setUp: false, rows: [] };
+  }
+}
+
+/** Group names for the record (from the WhatsApp instance), filled where missing. */
+export async function nameGroups(): Promise<number> {
+  const clean = (v: string | undefined) => (v || '').replace(/^["']|["']$/g, '').trim();
+  const key = clean(process.env.EVOLUTION_API_KEY);
+  if (!key) return 0;
+  const base = (clean(process.env.EVOLUTION_URL) || 'http://192.168.1.190:6026').replace(/\/+$/, '');
+  const inst = clean(process.env.EVOLUTION_INSTANCE) || 'reminder-bot';
+  const res = await fetch(`${base}/group/fetchAllGroups/${encodeURIComponent(inst)}?getParticipants=false`, { headers: { apikey: key }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
+  if (!res?.ok) return 0;
+  const groups = (await res.json().catch(() => [])) as { id?: string; subject?: string }[];
+  let n = 0;
+  for (const g of groups) if (g.id && g.subject) n += await prisma.$executeRaw(Prisma.sql`UPDATE wa_messages SET chat_name = ${g.subject} WHERE chat_jid = ${g.id} AND chat_name IS DISTINCT FROM ${g.subject}`).catch(() => 0);
+  return n;
+}
+
+/** Point the WhatsApp instance's webhook at the app (Admin › WhatsApp, "Connect message record"). */
+export async function connectWebhook(appBase: string): Promise<string> {
+  const clean = (v: string | undefined) => (v || '').replace(/^["']|["']$/g, '').trim();
+  const key = clean(process.env.EVOLUTION_API_KEY);
+  const token = clean(process.env.WA_WEBHOOK_TOKEN) || clean(process.env.N8N_API_KEY);
+  if (!key) throw new Error('EVOLUTION_API_KEY is not on the server.');
+  if (!token) throw new Error('WA_WEBHOOK_TOKEN (or N8N_API_KEY) is not on the server.');
+  const base = (clean(process.env.EVOLUTION_URL) || 'http://192.168.1.190:6026').replace(/\/+$/, '');
+  const inst = clean(process.env.EVOLUTION_INSTANCE) || 'reminder-bot';
+  const url = `${appBase.replace(/\/+$/, '')}/api/n8n/wa-webhook?token=${encodeURIComponent(token)}`;
+  const body = { webhook: { enabled: true, url, byEvents: false, base64: false, events: ['MESSAGES_UPSERT'] }, enabled: true, url, webhook_by_events: false, events: ['MESSAGES_UPSERT'] };
+  const res = await fetch(`${base}/webhook/set/${encodeURIComponent(inst)}`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: key }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`WhatsApp server answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
+  return 'WhatsApp message record connected – every new message in and out is kept from now.';
+}

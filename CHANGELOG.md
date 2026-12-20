@@ -4553,3 +4553,7 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 ## 20-12-2026 (22:27) – WhatsApp messages and follow-up records kept in the app (Puja)
 - `wa_outbox_events` (migration 20261228200000, additive – apply on Admin › Maintenance): every QUEUED / SENT / REMINDER / HELD / FAILED / BLOCKED / REPLIED / CLOSED / DONE / CANCELLED / RELEASED of each WhatsApp item, with time, who / which group it went to, the text sent and who acted; never changed.
 - Admin › WhatsApp outbox: "All messages" tab, search (person, number, #no., text), person-wise follow-up (open, sent, reminders, replied, last follow-up) and a "Follow-up record" under each message.
+
+## 21-12-2026 – Every WhatsApp message in and out kept as a record (Puja)
+- `wa_messages` (migration 20261231100000, additive): every message in the chats / groups of the app's WhatsApp number (in and out, text / image / document / voice / reaction / delete), from the Evolution webhook MESSAGES_UPSERT → `/api/n8n/wa-webhook?token=` (WA_WEBHOOK_TOKEN, else N8N_API_KEY). Stored once per message id; a reply quoting an app message or naming its #no. closes that outbox item (REPLIED).
+- Admin › WhatsApp outbox › "Message record (all in / out)": search, group names, the app item each message belongs to; "Connect message record" points the instance webhook at the app once.

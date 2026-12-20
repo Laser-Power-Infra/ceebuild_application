@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { listOutbox, outboxSummary } from '@/modules/stores/server/common';
-import { flushOutboxForm, outboxActionForm } from '@/app/actions/stores';
+import { connectWaRecordForm, flushOutboxForm, outboxActionForm } from '@/app/actions/stores';
+import { listWaLog } from '@/modules/stores/server/waLog';
 import { evolutionConfigured } from '@/lib/whatsapp';
 import { waEvents } from '@/lib/wa/events';
 import { btn, Msg } from '@/modules/stores/ui/kit';
@@ -14,7 +15,8 @@ const TABS: { key: string; label: string; statuses: string[] }[] = [
   { key: 'sent', label: 'Sent – not done', statuses: ['SENT'] },
   { key: 'problem', label: 'Failed / blocked', statuses: ['FAILED', 'BLOCKED'] },
   { key: 'done', label: 'Closed (done / replied)', statuses: ['DONE', 'REPLIED', 'CANCELLED'] },
-  { key: 'all', label: 'All messages', statuses: [] },
+  { key: 'all', label: 'All app messages', statuses: [] },
+  { key: 'record', label: 'Message record (all in / out)', statuses: ['__none__'] },
 ];
 const LABEL: Record<string, string> = {
   QUEUED: 'Queued',
@@ -39,9 +41,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
   const sp = await searchParams;
   const tab = TABS.find((t) => t.key === sp.tab) ?? TABS[0];
   const q = (sp.q ?? '').trim();
-  const [rows, sum] = await Promise.all([listOutbox(undefined, tab.statuses, q), outboxSummary()]);
+  const [rows, sum, log] = await Promise.all([tab.key === 'record' ? Promise.resolve([]) : listOutbox(undefined, tab.statuses, q), outboxSummary(), tab.key === 'record' ? listWaLog(q) : Promise.resolve(null)]);
   const history = await waEvents(rows.map((r) => r.id));
-  const count = (t: (typeof TABS)[number]) => (t.statuses.length ? t.statuses.reduce((s, k) => s + (sum[k] ?? 0), 0) : Object.values(sum).reduce((a, b) => a + b, 0));
+  const count = (t: (typeof TABS)[number]) => (t.key === 'record' ? (log?.rows.length ?? 0) : t.statuses.length ? t.statuses.reduce((s, k) => s + (sum[k] ?? 0), 0) : Object.values(sum).reduce((a, b) => a + b, 0));
   const back = `/admin/whatsapp?tab=${tab.key}${q ? `&q=${encodeURIComponent(q)}` : ''}`;
   // Person-wise follow-up record of the rows shown.
   const people = new Map<string, { name: string; open: number; sent: number; reminders: number; replied: number; last: string }>();
@@ -84,7 +86,34 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
           <button className={btn}>Send queued now</button>
         </form>
       </div>
-      <Card icon="users" title={`Person-wise follow-up (${people.size})`}>
+      {log && (
+        <Card icon="mail" title={`Message record – every message in and out (${log.rows.length}${log.rows.length >= 300 ? '+ latest' : ''})`}>
+          {!log.setUp && <p className="small" style={{ color: 'var(--bad)' }}>The record table is not on the server yet (migration 20261231100000_wa_messages, applied at the next start).</p>}
+          <form action={connectWaRecordForm} className="mb-2 flex items-center gap-2">
+            <input type="hidden" name="_back" value={back} />
+            <button className={btn}>Connect message record</button>
+            <span className="small muted">Points the WhatsApp number&apos;s webhook to the app once; from then every message in its chats and groups (in and out, including replies) is kept here. A reply quoting an app message or naming its #no. closes that item.</span>
+          </form>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[13px]">
+              <thead><tr className="bg-slate-100 text-left text-xs uppercase"><th className="p-1.5">When</th><th className="p-1.5">Chat</th><th className="p-1.5">From</th><th className="p-1.5">Message</th><th className="p-1.5">App item</th></tr></thead>
+              <tbody>
+                {log.rows.map((m) => (
+                  <tr key={m.id} className={`border-b border-slate-200 align-top ${m.fromMe ? 'bg-emerald-50' : ''}`}>
+                    <td className="p-1.5 text-xs whitespace-nowrap">{m.at}</td>
+                    <td className="p-1.5 text-xs">{m.chatName ?? m.chat.replace(/@.*$/, '')}</td>
+                    <td className="p-1.5 text-xs">{m.fromMe ? 'App number (out)' : `${m.senderName ?? ''} ${m.sender ?? ''}`.trim()}</td>
+                    <td className="p-1.5 whitespace-pre-wrap" style={{ maxWidth: 560 }}>{(m.body ?? `[${m.kind}]`).slice(0, 800)}</td>
+                    <td className="p-1.5 text-xs">{m.outboxId ? `#${m.outboxId}` : ''}</td>
+                  </tr>
+                ))}
+                {!log.rows.length && <tr><td className="p-2 text-slate-500" colSpan={5}>No message recorded yet – press Connect message record.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+      {!log && <Card icon="users" title={`Person-wise follow-up (${people.size})`}>
         <table className="w-full border-collapse text-[13px]">
           <thead>
             <tr className="bg-slate-100 text-left text-xs uppercase"><th className="p-1.5">Person</th><th className="p-1.5 text-right">Open</th><th className="p-1.5 text-right">Sent</th><th className="p-1.5 text-right">Reminders</th><th className="p-1.5 text-right">Replied</th><th className="p-1.5">Last follow-up</th></tr>
@@ -98,8 +127,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
             ))}
           </tbody>
         </table>
-      </Card>
-      <Card icon="mail" title={`${tab.label} (${rows.length})`}>
+      </Card>}
+      {!log && <Card icon="mail" title={`${tab.label} (${rows.length})`}>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-[13px]">
             <thead>
@@ -156,7 +185,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
             </tbody>
           </table>
         </div>
-      </Card>
+      </Card>}
     </Screen>
   );
 }
