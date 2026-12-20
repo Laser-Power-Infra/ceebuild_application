@@ -220,6 +220,27 @@ export async function runOnceFixes() {
     }
     return out;
   }, { by: BY_PUJA, refId: 2 });
+  // Puja 20-12-2026 ("khud kro" + "against the other matching parts too"): V-cross arm ISMC 75x40 / 1476 – the old
+  // annexure sheet showed a straight bar. New part drawings (notch-and-bend, 4 V-notches 63 x 68 deep at 80 / 545 /
+  // 931 / 1396, bend 49.5 deg, calculated from the approved V 80/302/386/302/80; scripts/drawings/
+  // lanarsy_v_cross_arm_1476.py) were uploaded for all 5 Lanarsy marks (HT-007 / 007A R04, HT-022 / 022A / 022C 905).
+  // Validated here in Puja's name; other orders' V-cross arms (75x40) are listed for the follow-up.
+  await once('once_20261220_lanarsy_v_cross_arm_notch', 'Lanarsy PO …/112: V-cross arm 75x40 / 1476 part drawings (notch-and-bend) validated by Puja; other orders\' V-cross arms listed', async () => {
+    const out: string[] = [];
+    const files = await prisma.drawingFile.findMany({ where: { kind: 'PRODUCTION', status: 'CURRENT', fileName: { startsWith: 'VCA_HT-0' } }, select: { id: true, drawingNo: true, revision: true, marks: true } });
+    const who = 'Puja Agarwal (Admin) – V-cross arm notch-and-bend calculated from the SBPDCL approved V, no Satya validation (20-12-2026)';
+    const now = new Date();
+    const rows = files.length ? await prisma.drawingValidation.findMany({ where: { unitKind: 'PART', deletedAt: null, status: { not: 'VALIDATED' }, drawingRef: { in: files.map((f) => `DF:${f.id}`) } }, select: { id: true, markNo: true, drawingNo: true, revision: true, status: true } }) : [];
+    for (const r of rows) {
+      await prisma.drawingValidation.update({ where: { id: r.id }, data: { status: 'VALIDATED', validatedById: null, validatedByName: who, validatedAt: now, remarks: 'Validated by Puja – V-cross arm: 4 V-notches + 4 bends 49.5 deg, Ø22 flange holes, web slots (Puja 20-12-2026)', updatedAt: now } });
+      await prisma.editLog.create({ data: { tableName: 'drawing_validations', recordId: r.id, fieldName: 'status', oldValue: r.status, newValue: `VALIDATED – ${who}`, userId: null, userName: BY_PUJA.name } });
+      out.push(`${r.markNo} ${r.drawingNo} r${r.revision}: validated`);
+    }
+    out.unshift(`V-cross arm sheets found: ${files.length} (${files.map((f) => f.drawingNo).join(', ')}); validations set: ${rows.length}`);
+    const others = await prisma.$queryRaw<{ order_id: number; mark_no: string; length_mm: number | null; total_qty: number | null }[]>`SELECT order_id, mark_no, length_mm, total_qty FROM bom_pieces WHERE order_id <> 2 AND upper(coalesce(section_key, '')) LIKE '%75%40%' AND (upper(coalesce(description, '')) LIKE '%V%CROSS%' OR upper(mark_no) LIKE '%V%CROSS%') ORDER BY order_id, mark_no LIMIT 60`.catch(() => []);
+    out.push(`Other orders – V-cross arm 75x40 marks: ${others.length}`, ...others.map((o) => `order ${o.order_id} ${o.mark_no} ${o.length_mm ?? '–'} mm x ${o.total_qty ?? '–'}`));
+    return out;
+  }, { by: BY_PUJA, refId: 2 });
   // Puja 18-12-2026 ("Satya ko hata do, sab ko mere behalf par validate kar do, ek bar check karke"): every live order's
   // pending part drawings checked once by the rules (autoValidateForPuja) – pass = validated in Puja's name; Satya's open
   // "Validate part drawings" tasks move to Puja with what is still held and why.
