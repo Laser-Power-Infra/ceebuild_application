@@ -10,6 +10,7 @@ import { A1375, GI_NOTE, rows1375, rowsFor, YARD_1612 } from '@/lib/stores/aanch
 // right, and writes edit_logs. The record names Satya as the source and says that the system entered it for Puja.
 
 const BY = { id: 0, username: 'system', name: 'Satya Nayak report 16-12-2026 (entered by system for Puja)', role: 'Admin' } as AuthUser;
+const BY_SYS_CB = { id: 0, username: 'system', name: 'system – contractor bill loader fix 21-12-2026', role: 'Admin' } as AuthUser;
 const BY_PUJA = { id: 0, username: 'system', name: 'Puja Agarwal instruction 18-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 400);
 
@@ -447,12 +448,12 @@ export async function runOnceFixes() {
        WHERE p.name ILIKE '%bhagabati%' AND v.remarks LIKE '%(RT-005)%' AND v.valid_to IS NOT NULL AND v.valid_to < v.effective_from`;
     for (const r of rows) {
       await prisma.$executeRaw`UPDATE vendor_rate_contracts SET valid_to = NULL WHERE id = ${r.id}`;
-      await prisma.editLog.create({ data: { tableName: 'vendor_rate_contracts', recordId: r.id, fieldName: 'valid_to', oldValue: r.vt, newValue: null, userName: BY.name } });
+      await prisma.editLog.create({ data: { tableName: 'vendor_rate_contracts', recordId: r.id, fieldName: 'valid_to', oldValue: r.vt, newValue: null, userName: BY_SYS_CB.name } });
     }
     const { recheckContractorBills } = await import('@/modules/accounts/server/contractorBillMarks');
     const n = await recheckContractorBills().catch(() => 0);
     return [`${rows.length} rate line(s) reopened`, `contractor bill checks re-run on ${n} lines`];
-  }, { refId: null });
+  }, { refId: null, by: BY_SYS_CB });
   await once('once_20261220_kgn_recheck', 'Report: KGN – Ceebuild planning / movement / dispatch vs Tally invoices', async () => (await import('./kgnLink')).kgnRecheck(), { refId: null });
   await once('once_20261220_kgn_trace', 'Report: KGN – source of the 4,760 kg (bill CB/40) and where the rest of the galvanised CPL0000081 material went', async () => (await import('./kgnLink')).kgnTrace(), { refId: null });
   // Puja 20-12-2026 ("app me update kr dia kro", no maintenance job): KESCo sample pieces cut on the old BOM → Type B marks;
