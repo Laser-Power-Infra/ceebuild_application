@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
+import { AutoTableTabs } from '@/components/hub/AutoTableTabs';
 import StoreProvider from '@/components/StoreProvider';
 import { OpsShell } from '@/components/OpsShell';
 import { getSessionUser } from '@/lib/auth/server';
@@ -27,7 +28,13 @@ export default async function OpsLayout({ children }: { children: ReactNode }) {
   const asFactory = hub.role !== hub.realRole && (hub.role === 'production' || hub.role === 'qc');
   return (
     <StoreProvider>
-      <OpsShell user={user} hub={{ ...hub, empty }} assistant={assistant} orderNames={asFactory ? null : orderNames}>{children}</OpsShell>
+      <OpsShell user={user} hub={{ ...hub, empty }} assistant={assistant} orderNames={asFactory ? null : orderNames}>
+        {children}
+        {/* Rule 279 (Puja 20-12-2026): two or more tables on a page become tabs. */}
+        <Suspense fallback={null}>
+          <AutoTableTabs />
+        </Suspense>
+      </OpsShell>
     </StoreProvider>
   );
 }
