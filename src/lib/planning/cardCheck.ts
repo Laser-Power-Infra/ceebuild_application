@@ -5,7 +5,7 @@ export type CheckPattern = { bars: number; cuts: number[] };
 export type CheckLine = {
   id: number; orderId: number; poNumber: string; markNo: string; cutLengthMm: number; plannedPcs: number;
   orderDead: string | null;
-  bom: null | { lengthMm: number | null; sectionKey: string | null; totalQty: number | null; hold: string | null };
+  bom: null | { lengthMm: number | null; sectionKey: string | null; totalQty: number | null; hold: string | null; substitutionOk?: boolean };
   plannedAllOpenCards: number; // same order + mark + length on every open card
 };
 export type CheckCard = { cardNo: string; sectionKey: string; barLengthMm: number; barsUsed: number; pattern: CheckPattern[]; lines: CheckLine[] };
@@ -27,7 +27,8 @@ export function checkCard(c: CheckCard, kerfMm: number, tolPlusMm: number): { fa
       if (d > 0 && d <= tolPlusMm) notes.push(`${tag}: +${d} mm over BOM ${l.bom.lengthMm} (within + tolerance)`);
       else fails.push(`${tag}: cut length ≠ BOM ${l.bom.lengthMm}`);
     }
-    if (l.bom.sectionKey && key(l.bom.sectionKey) !== key(c.sectionKey)) fails.push(`${tag}: BOM section ${l.bom.sectionKey} ≠ card ${c.sectionKey}`);
+    if (l.bom.sectionKey && key(l.bom.sectionKey) !== key(c.sectionKey) && l.bom.substitutionOk) notes.push(`${tag}: BOM ${l.bom.sectionKey} cut from ${c.sectionKey} (approved substitution)`);
+    else if (l.bom.sectionKey && key(l.bom.sectionKey) !== key(c.sectionKey)) fails.push(`${tag}: BOM section ${l.bom.sectionKey} ≠ card ${c.sectionKey}`);
     if (l.plannedPcs <= 0) fails.push(`${tag}: planned 0`);
     if (l.bom.totalQty != null && l.plannedAllOpenCards > l.bom.totalQty) fails.push(`${tag}: ${l.plannedAllOpenCards} pcs on open cards > BOM ${l.bom.totalQty}`);
   }

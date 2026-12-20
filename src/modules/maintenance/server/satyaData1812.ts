@@ -284,6 +284,9 @@ export async function validateCheckedCards(by: AuthUser): Promise<string[]> {
   const lines = cards.flatMap((c) => c.lines);
   const orders = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set(lines.map((l) => l.orderId))] } }, select: { id: true, cancelStatus: true } })).map((o) => [o.id, o.cancelStatus]));
   const boms = new Map((await prisma.bomPiece.findMany({ where: { id: { in: lines.map((l) => l.bomLineId).filter((x): x is number => x != null) } }, select: { id: true, lengthMm: true, sectionKey: true, totalQty: true, supplyHold: true, scopeRemoved: true, clientSupply: true } })).map((b) => [b.id, b]));
+  const subs = await prisma.sectionSubstitution.findMany({ select: { orderId: true, fromKey: true, toKey: true } });
+  const k = (x: string | null | undefined) => String(x ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const subOk = (orderId: number, from: string | null, to: string) => subs.some((x) => (x.orderId == null || x.orderId === orderId) && k(x.fromKey) === k(from) && k(x.toKey) === k(to));
   const gaps = await cardDrawingGaps(cards.map((c) => c.id));
   const out: string[] = [];
   let ok = 0, bad = 0;
@@ -297,7 +300,7 @@ export async function validateCheckedCards(by: AuthUser): Promise<string[]> {
         return {
           id: l.id, orderId: l.orderId, poNumber: l.poNumber, markNo: l.markNo, cutLengthMm: l.cutLengthMm, plannedPcs: l.plannedPcs,
           orderDead: st && (DEAD_ORDER_STATUSES as readonly string[]).includes(st) ? st : null,
-          bom: b ? { lengthMm: b.lengthMm, sectionKey: b.sectionKey, totalQty: b.totalQty == null ? null : Number(b.totalQty), hold: b.scopeRemoved ? 'removed from scope' : b.clientSupply ? 'client supply' : b.supplyHold ? 'on supply hold' : null } : null,
+          bom: b ? { lengthMm: b.lengthMm, sectionKey: b.sectionKey, totalQty: b.totalQty == null ? null : Number(b.totalQty), hold: b.scopeRemoved ? 'removed from scope' : b.clientSupply ? 'client supply' : b.supplyHold ? 'on supply hold' : null, substitutionOk: subOk(l.orderId, b.sectionKey, c.sectionKey) } : null,
           plannedAllOpenCards: planned.get(sumKey(l.orderId, l.markNo, l.cutLengthMm)) ?? 0,
         };
       }),
@@ -310,7 +313,7 @@ export async function validateCheckedCards(by: AuthUser): Promise<string[]> {
     } else { bad++; out.push(`NOT validated ${c.cardNo} ${c.sectionKey} ${c.barLengthMm}: ${r.fails.join('; ')}${info.length ? ` | ${info.join('; ')}` : ''}`); }
   }
   const res = [`${ok} validated, ${bad} not validated (of ${cards.length})`, ...out];
-  for (const [i, t] of res.entries()) await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: `card check 20-12 ${String(i).padStart(3, '0')}`, oldValue: null, newValue: t.slice(0, 4000), ...auditUser(by) } }).catch(() => null);
+  for (const [i, t] of res.entries()) await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: `card check ${new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(5, 16).replace("T", " ")} ${String(i).padStart(3, "0")}`, oldValue: null, newValue: t.slice(0, 4000), ...auditUser(by) } }).catch(() => null);
   return res;
 }
 

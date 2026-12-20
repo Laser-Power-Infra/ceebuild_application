@@ -17,3 +17,7 @@ test('+ tolerance length is a note, not a fail', () => {
   const r = checkCard(card([line({ cutLengthMm: 2010 })], [{ bars: 2, cuts: [2010, 2010, 1950] }]), 3, 30);
   assert.deepEqual(r.fails, []); assert.match(r.notes.join(), /\+10 mm/);
 });
+test('approved substitution = note', () => {
+  const r = checkCard(card([line({ bom: { lengthMm: 2000, sectionKey: 'FLAT90X10', totalQty: 10, hold: null, substitutionOk: true } })]), 3, 30);
+  assert.deepEqual(r.fails, []); assert.match(r.notes.join(), /approved substitution/);
+});
