@@ -218,3 +218,34 @@ export async function cards1812Report(): Promise<string[]> {
   }
   return out;
 }
+
+/**
+ * Puja 20-12-2026: "agr ye us contract ki h jo cancelled h to close kro warna new cutting plan k sath merge kr do".
+ * Open lines of card PC-261202-001 (02-12 old-stock plan, never released): order cancelled / superseded / short-closed / closed
+ * → line closed; live order → line closed so its balance (planned − cut) goes back to the open need and is planned with the
+ * new bars in the next cutting plan (an open card line holds its pieces away from new plans). Entries already made stay.
+ */
+export async function closeOrMergeOldCard(by: AuthUser): Promise<string[]> {
+  const card = await prisma.planCard.findUnique({ where: { cardNo: OLD_CARD_NO }, include: { lines: true } });
+  if (!card) return [`${OLD_CARD_NO} not found – nothing changed`];
+  const out: string[] = [];
+  const orders = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set(card.lines.map((l) => l.orderId))] } }, select: { id: true, poNumber: true, cancelStatus: true } })).map((o) => [o.id, o]));
+  const now = new Date();
+  await prisma.$transaction(async (tx) => {
+    for (const l of card.lines) {
+      if (l.status !== 'OPEN') { out.push(`line ${l.id} ${l.markNo}: already ${l.status}`); continue; }
+      const made = (await tx.cardEntry.aggregate({ where: { cardLineId: l.id, operation: { in: ['CROPPING', 'SHEARING'] } }, _sum: { qtyMade: true } }))._sum.qtyMade ?? 0;
+      const bal = Math.max(0, l.plannedPcs - made);
+      const o = orders.get(l.orderId);
+      const dead = !!o?.cancelStatus && ['CANCELLED', 'SUPERSEDED', 'SHORT_CLOSED', 'CLOSED'].includes(o.cancelStatus.toUpperCase());
+      const why = dead ? `order ${o?.poNumber} ${o?.cancelStatus} – line closed` : `live order ${o?.poNumber} – balance ${bal} pcs merged into the new cutting plan`;
+      await tx.planCardLine.update({ where: { id: l.id }, data: { status: 'CLOSED', closedAt: now, priorityNote: [l.priorityNote, `Puja 20-12-2026: ${why}`].filter(Boolean).join(' | ').slice(0, 500) } });
+      await tx.editLog.create({ data: { tableName: 'production_card_line', recordId: l.id, fieldName: 'status', oldValue: `OPEN (planned ${l.plannedPcs}, cut ${made})`, newValue: `CLOSED – ${why}`, ...auditUser(by) } });
+      out.push(`line ${l.id} ${l.markNo} ${l.cutLengthMm} mm: planned ${l.plannedPcs}, cut ${made} → ${why}`);
+    }
+    await tx.planCard.update({ where: { id: card.id }, data: { status: 'CLOSED', closedAt: now, validationNote: 'Closed (Puja 20-12-2026): old 02-12 plan; cancelled-contract lines closed, live balances merged into the new cutting plan' } });
+    await tx.editLog.create({ data: { tableName: 'production_card', recordId: card.id, fieldName: 'status', oldValue: card.status, newValue: 'CLOSED (Puja 20-12-2026)', ...auditUser(by) } });
+  });
+  return out;
+}
+const OLD_CARD_NO = 'PC-261202-001';
