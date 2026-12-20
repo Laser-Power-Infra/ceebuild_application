@@ -64,6 +64,6 @@ export async function lgOrderLinkReport(): Promise<string[]> {
       OR (l.tally_so_no IS NOT NULL AND o.id IN (SELECT a.order_id FROM order_ref_aliases a WHERE a.alias_key = ${Prisma.raw(poNoKeySql('l.tally_so_no'))})))
     WHERE l.order_id IS NULL GROUP BY 1`).catch(() => []);
   const cOf = new Map(cands.map((c) => [c.po, c.cand]));
-  out.push(`NOT LINKED ${left.length}: ${left.map((r) => `${r.po} (${r.client ?? ''}; planning ${r.plans || '–'}; ${r.lines} plan lines, ${r.disp} dispatch lines; app candidates: ${cOf.get(r.po) ?? 'none'})`).join('; ')}`);
+  out.unshift(`NOT LINKED ${left.length}: ${left.map((r) => `${r.po} (${r.client ?? ''}; planning ${r.plans || '–'}; ${r.lines} plan lines, ${r.disp} dispatch lines; app candidates: ${cOf.get(r.po) ?? 'none'})`).join('; ')}`);
   return out;
 }
