@@ -23,6 +23,7 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // Puja 20-12-2026: 08:00 Mon–Sat stage plans to group CEEBUILD ORDERS ("only valid for today"); hourly 09–19 question to CEEBUILD FACTORY.
   'stage-plans-whatsapp': async () => (await import('@/modules/factory/server/stagePlanWa')).runDailyStagePlans(),
   'hourly-cut-question': async () => (await import('@/modules/factory/server/stagePlanWa')).runHourlyCutQuestion(),
+  'puja-msgs-2112': async () => (await import('@/modules/factory/server/pujaMsgs2112')).runPujaMsgs2112(),
   'approved-drawing-followup': async () => (await import('@/modules/factory/server/drawingFollowup')).runDrawingFollowup(),
   // Puja 21-12-2026 (LCC PO 42008150): pending client points re-sent to the client's WhatsApp group every N h (staff hours).
   'client-query-followup': async () => (await import('@/modules/orders/server/clientFollowups')).runClientFollowups(),
