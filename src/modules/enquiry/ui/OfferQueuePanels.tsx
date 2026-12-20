@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { batchEnquiryDecisionAction, resolveDocketDuplicateAction, sendApprovedOffersAction } from '@/app/actions/enquiry';
+import { batchEnquiryDecisionAction, markOfferSentByHandAction, resolveDocketDuplicateAction, sendApprovedOffersAction, syncOffersSentByMailAction } from '@/app/actions/enquiry';
 import type { ApprovedNotSent, DocketDuplicate } from '@/lib/enquiry/offerQueue';
 
 // Fix 31 (Puja 06-12-2026): panels on top of the Enquiries page (and the first one in My tasks).
@@ -27,9 +27,33 @@ export function ApprovedNotSentPanel({ rows, isAdmin, autoSendOn }: { rows: Appr
     setMsg((m) => ({ ...m, [docketId]: r.success ? (r.data[0]?.result ?? 'Done') : r.error }));
     if (r.success) router.refresh();
   };
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const syncMail = async () => {
+    setSyncMsg('Checking the mailbox…');
+    const r = await syncOffersSentByMailAction();
+    if (!r.success) return setSyncMsg(r.error);
+    setSyncMsg(r.data.marked.length ? `Found in mail and marked sent: ${r.data.marked.map((m) => `${m.docketNo} (${m.fileName})`).join(', ')}` : `No offer PDF found in mail for these ${r.data.checked} dockets.${r.data.errors.length ? ` ${r.data.errors.join('; ')}` : ''}`);
+    router.refresh();
+  };
+  const markSent = async (docketId: number) => {
+    const remark = prompt('Offer already mailed? Write the mail subject / date (recorded in the log):');
+    if (!remark) return;
+    setBusy(docketId);
+    const r = await markOfferSentByHandAction(docketId, remark);
+    setBusy(null);
+    setMsg((m) => ({ ...m, [docketId]: r.success ? 'Marked sent' : r.error }));
+    if (r.success) router.refresh();
+  };
   return (
     <div className="rounded-xl border border-amber-300 bg-amber-50 p-3" id="approved-not-sent">
       <h2 className="text-sm font-semibold text-amber-900">Approved – not sent · {rows.length}</h2>
+      {isAdmin && (
+        <p className="mb-1 text-[11px] text-amber-900">
+          Offers mailed from the mailbox are picked up from mail daily (the offer PDF named with the docket no.).{' '}
+          <button type="button" className="rounded border border-amber-400 bg-white px-2 py-0.5 font-semibold" onClick={() => void syncMail()}>Check mail now</button>
+          {syncMsg && <span className="ml-2">{syncMsg}</span>}
+        </p>
+      )}
       <p className="mb-2 text-[11px] text-amber-900">
         The offer is approved but has not gone to the party. {autoSendOn ? 'Send mails it now.' : 'Offer auto-send is OFF: Send only logs "would send" (nothing is mailed).'}
       </p>
@@ -55,6 +79,9 @@ export function ApprovedNotSentPanel({ rows, isAdmin, autoSendOn }: { rows: Appr
                     <button className={btn} disabled={busy !== null} onClick={() => void send(r.docketId)}>{busy === r.docketId ? 'Sending…' : 'Send'}</button>
                   ) : (
                     <Link className="text-[11px] text-blue-800 hover:underline" href={`/costing/docket/${r.docketId}`}>Open</Link>
+                  )}
+                  {isAdmin && (
+                    <button className={`${btn} mt-1 block`} disabled={busy !== null} onClick={() => void markSent(r.docketId)}>Already mailed</button>
                   )}
                 </td>
               </tr>

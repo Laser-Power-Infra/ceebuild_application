@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { hasAnyRole } from '@/lib/auth/session';
 import { Trash2 } from 'lucide-react';
 import { can, isFactoryLogin } from '@/lib/auth/permissions';
 import { factoryOrderHref, maskOrderRefs, worksOrderNo } from '@/lib/orders/worksOrder';
@@ -37,7 +38,7 @@ export function ReworkPanel({ orderId, role, onChanged }: { orderId: number; rol
   useEffect(() => {
     void load();
   }, [load]);
-  const shop = can(role, 'orders.edit') || role === 'Production';
+  const shop = can(role, 'orders.edit') || hasAnyRole(role, ['Production']);
   const money = can(role, 'money.view');
   const editor = can(role, 'orders.edit');
   const done = async (p: Promise<{ success: boolean; error?: string }>) => {

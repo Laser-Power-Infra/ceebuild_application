@@ -1,6 +1,7 @@
 'use client';
 
 import { isAdminRole } from '@/lib/auth/session';
+import { hasAnyRole } from '@/lib/auth/session';
 import { BomChip } from '@/components/BomChip';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -72,7 +73,7 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const isAdmin = isAdminRole(role);
-  const canValidate = isAdminRole(role) || role === 'Production';
+  const canValidate = isAdminRole(role) || hasAnyRole(role, ['Production']);
   const canShop = canValidate || role === 'User';
 
   useEffect(() => {

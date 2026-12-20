@@ -150,3 +150,25 @@ export const keepOpenUntil = (today: string, days: number) => addDaysYmd(today, 
 
 /** Days left before the auto-close would close it as lost (0 = closes at the next run). */
 export const daysToAutoClose = (daysPast: number, limit: number) => Math.max(0, limit - daysPast + 1);
+
+// ------------------------------------------------------------------ (e) offer sent from the mailbox (Puja 20-12-2026)
+
+/**
+ * Offers mailed by hand from the Ceebuild mailbox (not through the app's Send) still showed "Approved – not sent".
+ * A mail thread proves the offer went out when it carries the app's offer PDF of that docket: a file named
+ * "<docket no>_…" or "R<n>_<docket no>_…" (e.g. CEE-000531_INDIA POWER CORPORATION LIMITED.pdf). Rules only, no AI.
+ */
+export function offerFileInThreads(
+  docketNo: string,
+  threads: { threadId: string; date: string | null; subject: string | null; files: { name: string }[] }[],
+): { threadId: string; date: string | null; subject: string | null; fileName: string } | null {
+  const key = docketNo.trim().toUpperCase();
+  if (!/^[A-Z]+-\d+$/.test(key)) return null;
+  const re = new RegExp(`^(R\\d+_)?${key}(?!\\d)[ _.-]`, 'i');
+  const hits = threads
+    .map((t) => ({ t, f: t.files.find((f) => re.test(f.name.trim())) }))
+    .filter((x) => x.f)
+    .sort((a, b) => String(a.t.date ?? '').localeCompare(String(b.t.date ?? '')));
+  const h = hits[0];
+  return h ? { threadId: h.t.threadId, date: h.t.date, subject: h.t.subject, fileName: h.f!.name } : null;
+}

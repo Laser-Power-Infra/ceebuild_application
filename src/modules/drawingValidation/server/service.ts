@@ -1,4 +1,5 @@
 import { isAdminRole } from '@/lib/auth/session';
+import { hasAnyRole } from '@/lib/auth/session';
 import 'server-only';
 import { featureOps, type PartFeature } from '@/lib/drawingmap/partLayout';
 import { stageInfoFor, withStageInfo } from '@/modules/production/server/markRoutes';
@@ -1271,7 +1272,7 @@ export interface PartApprovalGroup {
  */
 export async function canApproveParts(user: { id: number; role: string }): Promise<boolean> {
   if (isAdminRole(user.role)) return true;
-  if (user.role !== 'Production') return false;
+  if (!hasAnyRole(user.role, ['Production'])) return false; // combined roles too (Tanmoy: User+Production+Costing)
   const u = await prisma.user.findUnique({ where: { id: user.id }, select: { drawingEditor: true } });
   return !!u?.drawingEditor;
 }

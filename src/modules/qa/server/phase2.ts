@@ -468,6 +468,8 @@ export async function assertGalvLotReleased(tx: Tx, orderId: number, lines: { ma
   if (!(await galv41HoldOn())) return; // exec_settings GALV_41_HOLD = false: 4.1 not a block for now (user 15-12-2026)
   const st = await releaseState(tx, orderId);
   if (!st.qap || !st.hasCheckpoint || st.orderReleased) return;
+  // QAP not required for this order (Bihar / KESCo / Assam …): hold 4.1 is released automatically (Puja 20-12-2026).
+  if (await import('./qapScope').then((m) => m.qapNotRequiredReason(orderId))) return;
   const short = galvReleaseShort(st.released, st.sent, sumByMark(lines));
   if (!short.length) return;
   throw new UserError(
@@ -480,6 +482,8 @@ export async function assertGalvLotReleased(tx: Tx, orderId: number, lines: { ma
 
 export async function getFabReleases(orderId: number) {
   const st = await releaseState(prisma, orderId);
+  const notReq = await import('./qapScope').then((m) => m.qapNotRequiredReason(orderId)).catch(() => null);
+  if (notReq) return { hasQap: !!st.qap, hasCheckpoint: false, orderReleased: true, releases: st.releases, byMark: [] as { markNo: string; released: number; sent: number }[], autoReleased: notReq };
   const marks = [...new Set([...st.released.keys(), ...st.sent.keys()])].sort();
   return {
     hasQap: !!st.qap,
@@ -487,6 +491,7 @@ export async function getFabReleases(orderId: number) {
     orderReleased: st.orderReleased,
     releases: st.releases,
     byMark: marks.map((m) => ({ markNo: m, released: st.released.get(m) ?? 0, sent: st.sent.get(m) ?? 0 })),
+    autoReleased: null as string | null,
   };
 }
 export type FabReleasesView = Awaited<ReturnType<typeof getFabReleases>>;

@@ -244,3 +244,58 @@ export async function batchEnquiryDecision(idsRaw: unknown[], decision: string, 
   }
   return { decision: d, done, skipped };
 }
+
+/**
+ * Offers mailed from the Ceebuild mailbox by hand (Puja 20-12-2026): for every "Approved – not sent" docket the mail
+ * archive is searched by docket no.; a thread carrying the app's offer PDF of the docket records the offer as SENT
+ * (offer_sends mode MAIL, the thread and file named, edit_logs). Daily with `enquiry-auto-lost` and on the button.
+ */
+export async function syncOffersSentByMail(byName: string): Promise<{ checked: number; marked: { docketNo: string; fileName: string; date: string | null }[]; errors: string[] }> {
+  const { mailDbConfigured, searchMailThreads } = await import('@/lib/mailDb');
+  const { offerFileInThreads } = await import('@/lib/enquiry/offerQueue');
+  if (!mailDbConfigured()) return { checked: 0, marked: [], errors: ['Mail archive not configured (MAIL_API_URL).'] };
+  const list = await approvedNotSentList();
+  const marked: { docketNo: string; fileName: string; date: string | null }[] = [];
+  const errors: string[] = [];
+  for (const r of list) {
+    if (!r.docketNo) continue;
+    try {
+      const hit = offerFileInThreads(r.docketNo, await searchMailThreads(r.docketNo, 30));
+      if (!hit) continue;
+      const at = hit.date ? new Date(hit.date) : new Date();
+      const row = await prisma.offerSend.create({
+        data: {
+          docketId: r.docketId,
+          docketNo: r.docketNo,
+          partyName: r.party,
+          mode: 'MAIL',
+          status: 'SENT',
+          reason: `Sent from the mailbox – found in mail "${(hit.subject ?? '').slice(0, 150)}" with ${hit.fileName}`.slice(0, 500),
+          fileName: hit.fileName.slice(0, 300),
+          messageId: hit.threadId,
+          decidedByName: byName,
+          sentAt: Number.isNaN(at.getTime()) ? new Date() : at,
+        },
+      });
+      await prisma.editLog
+        .create({ data: { tableName: 'offer_sends', recordId: row.id, fieldName: 'status', oldValue: 'Approved – not sent', newValue: `SENT (mail ${hit.threadId})`, userName: byName } })
+        .catch(() => null);
+      marked.push({ docketNo: r.docketNo, fileName: hit.fileName, date: hit.date });
+    } catch (e) {
+      errors.push(`${r.docketNo}: ${(e as Error).message.slice(0, 150)}`);
+    }
+  }
+  return { checked: list.length, marked, errors };
+}
+
+/** Admin: the offer went out by mail but the archive has no offer PDF of the docket – record it as sent with a remark. */
+export async function markOfferSentByHand(docketId: number, remark: string, user: AuthUser) {
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can mark an offer as sent.');
+  const note = remark.trim();
+  if (note.length < 3) throw new UserError('Write where / when it was sent (mail subject or date).');
+  const r = (await approvedNotSentList()).find((x) => x.docketId === docketId);
+  if (!r) throw new UserError('This docket is not in "Approved – not sent".');
+  const row = await prisma.offerSend.create({ data: { docketId, docketNo: r.docketNo, partyName: r.party, mode: 'MAIL', status: 'SENT', reason: `Sent by mail (marked by ${user.name}): ${note}`.slice(0, 500), decidedByName: user.name, sentAt: new Date() } });
+  await prisma.editLog.create({ data: { tableName: 'offer_sends', recordId: row.id, fieldName: 'status', oldValue: 'Approved – not sent', newValue: `SENT by mail: ${note}`.slice(0, 500), userId: user.id, userName: user.name } });
+  return { id: row.id };
+}

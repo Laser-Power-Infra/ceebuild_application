@@ -146,7 +146,12 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
   for (const n of notices) if (!latest.has(n.orderId)) latest.set(n.orderId, { orderId: n.orderId, status: n.status, readyKg: Number(n.readyKg ?? 0), on: ymd(n.createdAt)! });
   const ready = [...latest.values()].filter((n) => ['SENT', 'WOULD_SEND'].includes(n.status));
   detail.ncrs = ncrs.map((n) => ({ id: n.id, ncrNo: n.ncrNo, orderId: n.orderId, poNumber: poOf.get(n.orderId) ?? '', markNo: n.markNo, stage: n.stage, raisedDate: ymd(n.raisedDate)!, defect: n.defect }));
-  detail.holds41 = holds.filter((h) => !h.releasedDate).map((h) => ({ orderId: h.qap.orderId, poNumber: poOf.get(h.qap.orderId) ?? '', title: h.title, plannedDate: ymd(h.plannedDate), callStatus: h.callStatus }));
+  // QAP not required (Bihar / KESCo / Assam …) = 4.1 released automatically (Puja 20-12-2026).
+  const { qapNotRequiredReason } = await import('@/modules/qa/server/qapScope');
+  const notReq = new Set<number>();
+  for (const oid of new Set(holds.filter((h) => !h.releasedDate).map((h) => h.qap.orderId))) if (await qapNotRequiredReason(oid).catch(() => null)) notReq.add(oid);
+  const open41 = holds.filter((h) => !h.releasedDate && !notReq.has(h.qap.orderId));
+  detail.holds41 = open41.map((h) => ({ orderId: h.qap.orderId, poNumber: poOf.get(h.qap.orderId) ?? '', title: h.title, plannedDate: ymd(h.plannedDate), callStatus: h.callStatus }));
   detail.ready = ready.map((n) => ({ ...n, poNumber: poOf.get(n.orderId) ?? '' }));
   return {
     tiles: {
@@ -154,7 +159,7 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
       checksDone: summary.filter((s) => s.checked >= s.required).length,
       ncrsOpen: ncrs.length,
       flags: flagsTotal,
-      awaiting41: holds.filter((h) => !h.releasedDate).length,
+      awaiting41: open41.length,
       readyOffer: ready.length,
       readyOfferKg: ready.reduce((a, n) => a + n.readyKg, 0),
     },

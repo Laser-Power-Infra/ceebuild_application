@@ -97,3 +97,11 @@ export async function logEnquiryAction(form: FormData) {
     { roles: rolesWith('costing.edit'), fallback: 'Could not log the enquiry' },
   );
 }
+
+// Puja 20-12-2026: offers mailed by hand from the mailbox – found in the mail archive (offer PDF of the docket) or marked.
+export async function syncOffersSentByMailAction() {
+  return write(async (user) => (await import('@/modules/enquiry/server/offerQueue')).syncOffersSentByMail(user.name), { roles: ADMIN_ROLES });
+}
+export async function markOfferSentByHandAction(docketId: unknown, remark: unknown) {
+  return write(async (user) => (await import('@/modules/enquiry/server/offerQueue')).markOfferSentByHand(toId(docketId, 'docket'), String(remark ?? ''), user), { roles: ADMIN_ROLES });
+}
