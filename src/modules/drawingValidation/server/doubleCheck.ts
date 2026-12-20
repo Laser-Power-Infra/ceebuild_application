@@ -34,15 +34,20 @@ async function readA(file: { mimeType: string; data: Buffer; name: string }, pro
   try {
     const out = await geminiJson<SheetReading>({ files: [file], prompt, schema: READING_SCHEMA, model: getGeminiModel(), purpose: 'part_double_check', maxOutputTokens: 4096, timeoutMs: 120_000 });
     // geminiJson falls back to Claude when Gemini is down: then it is not an independent reading.
-    if (/claude/i.test(out.model)) return { r: null, model: `${out.model} (Gemini unavailable)` };
-    return { r: out.data, model: out.model };
+    if (!/claude/i.test(out.model)) return { r: out.data, model: out.model };
   } catch (e) {
     console.error('[double check A]', (e as Error).message);
-    return { r: null, model: null };
   }
+  // Gemini down / over its spend cap: reader A becomes a second, separate Claude read with ANOTHER model
+  // (env CLAUDE_CHECK_MODEL_A, default claude-sonnet-5-5) – still two independent readings.
+  return readClaude(file, prompt, null, process.env.CLAUDE_CHECK_MODEL_A?.trim() || 'claude-sonnet-5-5', ' (Gemini unavailable)');
 }
 
 async function readB(file: { mimeType: string; data: Buffer; name: string }, prompt: string, refId: number): Promise<{ r: SheetReading | null; model: string | null }> {
+  return readClaude(file, prompt, refId, null, '');
+}
+
+async function readClaude(file: { mimeType: string; data: Buffer; name: string }, prompt: string, refId: number | null, modelOverride: string | null, tag: string): Promise<{ r: SheetReading | null; model: string | null }> {
   try {
     const { claudeJson, claudeConfigured, claudeRunSettings } = await import('@/lib/ai/claudeRead');
     if (!claudeConfigured()) return { r: null, model: null };
@@ -53,13 +58,13 @@ async function readB(file: { mimeType: string; data: Buffer; name: string }, pro
       system: SYSTEM,
       prompt: `${prompt}\n\nAnswer with one JSON object that follows this schema:\n${JSON.stringify(READING_SCHEMA)}`,
       budget: new RunBudget(st.capUsd),
-      model: st.model,
+      model: modelOverride ?? st.model,
       purpose: 'part_double_check',
       refTable: 'drawing_files',
       refId,
       effort: 'medium',
     });
-    return { r: out.data, model: out.model };
+    return { r: out.data, model: `${out.model}${tag}` };
   } catch (e) {
     console.error('[double check B]', (e as Error).message);
     return { r: null, model: null };
