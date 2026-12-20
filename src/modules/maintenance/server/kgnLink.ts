@@ -139,3 +139,32 @@ export async function kgnBillItems(): Promise<string[]> {
   out.push(...gate.map((g) => `LEGACY ${g.t}: ${g.v.replace(/\s+/g, ' ').slice(0, 300)}`));
   return out;
 }
+
+/** Puja 21-12-2026: what of planning CPL0000081 was made (galvanised) but never went to KGN, and whether Lanarsy orders can use it. Report only. */
+export async function kgnLeftoverLanarsy(): Promise<string[]> {
+  const out: string[] = [];
+  const rows = await prisma.$queryRaw<{ mark: string | null; sec: string | null; len: number | null; pcs: number | null; kg: number | null; galv: number | null; sold: number | null }[]>(sql`
+    WITH m AS (
+      SELECT coalesce(pl.mark_no, r.vals->>5) AS mark, m.move_type AS t, coalesce(m.kg_legacy, m.kg_std) AS kg, m.pcs
+      FROM lg_movement_link m LEFT JOIN lg_planning_line pl ON pl.lg_row_id = m.planning_lg_row_id LEFT JOIN lg_row r ON r.id = m.lg_row_id
+      WHERE split_part(m.planning_key, '@', 1) LIKE '%0000081')
+    SELECT p.mark, p.sec, p.len, p.pcs, p.kg,
+      (SELECT sum(m.pcs) FROM m WHERE m.mark = p.mark AND m.t ~* 'GAL IN')::float AS galv,
+      (SELECT sum(m.pcs) FROM m WHERE m.mark = p.mark AND m.t ~* 'SALE')::float AS sold
+    FROM (SELECT pl.mark_no AS mark, max(pl.section_key) AS sec, max(pl.length_mm)::float AS len, sum(pl.req_pcs)::float AS pcs, sum(pl.req_kg_std)::float AS kg
+          FROM lg_planning_line pl JOIN lg_planning lp ON lp.id = pl.planning_id WHERE lp.planning_no LIKE '%0000081' GROUP BY 1) p ORDER BY 1`);
+  const left = rows.filter((r) => (r.galv ?? 0) - (r.sold ?? 0) > 0 || (!r.sold && (r.pcs ?? 0) > 0));
+  out.push(`CPL0000081 made but not gone (pcs galvanised − sold; planned pcs): ${left.map((r) => `${r.mark} ${r.sec} ${r.len}mm galv ${r.galv ?? 0} sold ${r.sold ?? 0} (planned ${r.pcs}, ${Math.round(r.kg ?? 0)} kg)`).join('; ')}`);
+  const lan = await prisma.$queryRaw<{ id: number; po: string; status: string | null }[]>(sql`SELECT o.id, o.po_number AS po, NULL::text AS status FROM orders o WHERE o.client ILIKE '%lanarsy%' ORDER BY o.id`);
+  out.push(`Lanarsy orders: ${lan.map((o) => `#${o.id} ${o.po} (${o.status ?? ''})`).join('; ')}`);
+  if (!lan.length) return out;
+  for (const r of left) {
+    if (!r.sec || !r.len) continue;
+    const hits = await prisma.$queryRaw<{ po: string; mark: string | null; len: number | null; qty: number | null }[]>(sql`
+      SELECT o.po_number AS po, b.mark_no AS mark, b.length_mm::float AS len, b.total_qty::float AS qty FROM bom_pieces b JOIN orders o ON o.id = b.order_id
+      WHERE b.order_id IN (${Prisma.join(lan.map((o) => o.id))}) AND regexp_replace(upper(coalesce(b.section_key, b.section, '')), '[^A-Z0-9]', '', 'g') = regexp_replace(upper(${r.sec}), '[^A-Z0-9]', '', 'g')
+        AND abs(b.length_mm - ${r.len}) <= 2`);
+    out.push(`${r.mark} ${r.sec} ${r.len}mm → Lanarsy: ${hits.length ? hits.map((h) => `${h.po} mark ${h.mark} ${h.len}mm qty ${h.qty}`).join('; ') : 'no same section + length'}`);
+  }
+  return out;
+}
