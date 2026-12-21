@@ -171,6 +171,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             fromStock: cut.reduce((t, w) => t + w.waiting, 0),
             kg: (c?.readyKg ?? 0) + cut.reduce((t, w) => t + (w.waitingKg ?? 0), 0),
             noWt: (c?.noWtPcs ?? 0) + cut.reduce((t, w) => t + (w.waitingKg === null ? w.waiting : 0), 0),
+            isCut: x.key === 'cut',
+            moved: c?.moved ?? null,
           };
         }),
       )
@@ -911,6 +913,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                     {w.noWt > 0 && w.noWt < total && <span className="small muted" style={{ fontWeight: 400 }}> · {w.noWt.toLocaleString('en-IN')} {tr(lang, 'pcs without weight', 'पीस बिना वज़न')}</span>}
                   </div>
                 )}
+                {/* Puja 08-12-2026 (Stage entry redesign): what moved today – bar cards cut at Cutting, order · mark line items at the later stages. Source failed = "–", never 0. */}
+                <div className="small" style={{ color: '#0f172a' }}>
+                  {tr(lang, 'Today', 'आज')}: {w.moved ? `${(w.isCut ? w.moved.cards : w.moved.lines).toLocaleString('en-IN')} ${w.isCut ? tr(lang, 'bar card(s) cut', 'बार कार्ड कटे') : tr(lang, 'line item(s) moved', 'लाइन आइटम आगे बढ़े')} · ${w.moved.pcs.toLocaleString('en-IN')} ${tr(lang, 'pcs', 'पीस')}` : '–'}
+                </div>
                 <div className="small muted">{total ? `${w.ready.toLocaleString('en-IN')} ${tr(lang, 'on cards', 'कार्ड पर')}${w.fromStock ? ` + ${w.fromStock.toLocaleString('en-IN')} ${tr(lang, 'cut stock', 'कटा स्टॉक')}` : ''}` : tr(lang, 'idle – plan work for this stage', 'खाली – काम प्लान करें')}</div>
               </Link>
             );

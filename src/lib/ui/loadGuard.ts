@@ -3,7 +3,7 @@
 // (server restarted / new version deployed while the page was open, proxy time-out, a response the browser cannot
 // read) rejects the promise instead of returning { success: false } – the tab then kept its spinner and showed no
 // error. guardedLoad turns every outcome into a result with a message the user can act on.
-// Pure (no React / server imports) – tests/loadGuard.test.ts.
+// Pure (no React / server imports) – tests/order29Drawings.test.ts. Rule book R194 names this file.
 
 export type LoadResult<T> = { ok: true; data: T } | { ok: false; error: string };
 

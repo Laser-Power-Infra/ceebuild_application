@@ -23,7 +23,7 @@ import { audit, type Tx } from '@/modules/rm/server/common';
 import { markInfos } from './jobs';
 import { holeKey, markHoleSources } from './cutHoles';
 import { cardBarGroups, type BarGroupRow, type CardLineLite, type CardTagLite, type HoleSources } from '@/lib/planning/cutNextStep';
-import { cardSplitCheck, istDay, type CardSplitResult } from '@/lib/factory/stageFlow';
+import { cardSplitCheck, dayMoved, istDay, type CardSplitResult } from '@/lib/factory/stageFlow';
 import { resolveLabour } from './labour';
 import { jobAllocationsFor, noteLabourVsAllocation } from './jobAllocation';
 import type { JobAllocation } from '@/lib/planning/jobAllocation';
@@ -1908,7 +1908,7 @@ export async function recentStageEntries(operations: string[] | null, limit = 50
 /** Operations in progress per stage group: open lines, planned / made / ready pieces, made today. */
 export async function stageSummary(groups: { key: string; label: string; ops: string[] }[]) {
   const today = istToday();
-  const out: { key: string; label: string; openLines: number; planned: number; made: number; ready: number; /** Weight of the ready pieces. */ readyKg: number; /** Ready pieces with no known weight (not in readyKg). */ noWtPcs: number; today: number }[] = [];
+  const out: { key: string; label: string; openLines: number; planned: number; made: number; ready: number; /** Weight of the ready pieces. */ readyKg: number; /** Ready pieces with no known weight (not in readyKg). */ noWtPcs: number; today: number; /** Production date = today: bar cards / line items with an entry, pieces (dayMoved). */ moved: { cards: number; lines: number; pcs: number } }[] = [];
   const kgm = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((s) => [s.sectionKey.toUpperCase(), s.kgPerM.toNumber()]));
   for (const g of groups) {
     if (!g.ops.length) continue;
@@ -1916,6 +1916,8 @@ export async function stageSummary(groups: { key: string; label: string; ops: st
     const waiting = ls.filter((l) => l.ready > 0);
     const wl = new Map((await prisma.planCardLine.findMany({ where: { id: { in: waiting.map((l) => l.cardLineId) } }, select: { id: true, unitWtKg: true, cutLengthMm: true, card: { select: { sectionKey: true } } } })).map((l) => [l.id, pieceWeightKg(l.unitWtKg?.toNumber() ?? null, kgm.get(l.card.sectionKey.toUpperCase()) ?? null, l.cutLengthMm)]));
     const t = await prisma.cardEntry.aggregate({ where: { operation: { in: g.ops }, enteredAt: { gte: new Date(`${today}T00:00:00+05:30`) } }, _sum: { qtyMade: true } });
+    // Production date of the entry (back-entries count on their own day); older rows without it = the day they were typed.
+    const day = await prisma.cardEntry.findMany({ where: { operation: { in: g.ops }, OR: [{ entryDate: new Date(`${today}T00:00:00Z`) }, { entryDate: null, enteredAt: { gte: new Date(`${today}T00:00:00+05:30`) } }] }, select: { cardId: true, cardLineId: true, qtyMade: true, remark: true } });
     out.push({
       key: g.key,
       label: g.label,
@@ -1926,6 +1928,7 @@ export async function stageSummary(groups: { key: string; label: string; ops: st
       readyKg: waiting.reduce((a, l) => a + l.ready * (wl.get(l.cardLineId) ?? 0), 0),
       noWtPcs: waiting.reduce((a, l) => a + (wl.get(l.cardLineId) == null ? l.ready : 0), 0),
       today: t._sum.qtyMade ?? 0,
+      moved: dayMoved(day.map((e) => ({ cardId: e.cardId, cardLineId: e.cardLineId, qty: e.qtyMade, remark: e.remark }))),
     });
   }
   return out;

@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  dayMoved,
   cardSplitCheck,
   cardSplitText,
   evaluateTests,
@@ -223,5 +224,21 @@ describe('stage tests from the QA check lines', () => {
     const none = evaluateTests(stageTests(lines, 'PUNCHING'), { HOLE_PITCH: '60.4' });
     assert.equal(none.rows[0].ok, null);
     assert.equal(none.fail, false);
+  });
+});
+
+describe('Factory summary – what moved at a stage today', () => {
+  it('bar cards and line items are counted once; reversed and re-book correction entries are not work of the day', () => {
+    const r = dayMoved([
+      { cardId: 1, cardLineId: 11, qty: 40 },
+      { cardId: 1, cardLineId: 11, qty: 20 },
+      { cardId: 1, cardLineId: 12, qty: 10 },
+      { cardId: 2, cardLineId: 21, qty: 5 },
+      { cardId: 3, cardLineId: 31, qty: -5 },
+      { cardId: 4, cardLineId: 41, qty: 8, remark: REBOOK_TAG + ' run 3' },
+      { cardId: null, cardLineId: null, qty: 6 },
+    ]);
+    assert.deepEqual(r, { cards: 2, lines: 3, pcs: 81 });
+    assert.deepEqual(dayMoved([]), { cards: 0, lines: 0, pcs: 0 });
   });
 });

@@ -4,7 +4,7 @@ import { listPendingInputs } from '@/modules/controls/server/pendingInputs';
 import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { shortDate } from '@/lib/ui/format';
-import { Screen, PageHead, Card, Chip, Tbl, RuleTag, type Status } from '@/components/hub/ui';
+import { Screen, PageHead, Card, Chip, Tbl, type Status } from '@/components/hub/ui';
 
 export const metadata = { title: 'Open items · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -25,7 +25,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   return (
     <Screen>
       <PageHead eyebrow={tr(lang, 'Open items · data pending', 'बाकी डेटा')} title={tr(lang, 'What the app is still waiting for', 'ऐप किस डेटा का इंतज़ार कर रहा है')} />
-      <Card id="open-data" title={tr(lang, 'Data not available or pending', 'डेटा नहीं मिला या बाकी')} icon="rules" right={<RuleTag n={64} />}>
+      <Card id="open-data" title={tr(lang, 'Data not available or pending', 'डेटा नहीं मिला या बाकी')} icon="rules">
         <div className="pill-row" style={{ marginBottom: 8 }}>
           <Link className={f ? 'secondary small' : 'primary small'} href="/open">All · {mine.length}</Link>
           {statuses.map((s) => <Link key={s} className={f === s ? 'primary small' : 'secondary small'} href={`/open?f=${encodeURIComponent(s)}`}>{s} · {mine.filter((p) => p.status === s).length}</Link>)}

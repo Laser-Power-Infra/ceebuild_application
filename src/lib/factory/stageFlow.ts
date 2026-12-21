@@ -296,6 +296,17 @@ export const istDay = (d: Date | string) => new Date(new Date(d).getTime() + 5.5
 /** Remark start of the correction entries of the re-booking job (never undone from the screen). */
 export const REBOOK_TAG = 'Re-book STAGE_REBOOK_1012';
 
+/**
+ * What moved at a stage on one day (Puja 08-12-2026, Stage entry redesign – Factory summary): bar cards cut = cards with
+ * an entry, line items moved = order · mark lines with an entry. Reversed entries (0 / minus) and the correction
+ * entries of the re-booking job are not work of the day.
+ */
+export function dayMoved(entries: readonly { cardId: number | null; cardLineId: number | null; qty: number; remark?: string | null }[]): { cards: number; lines: number; pcs: number } {
+  const real = entries.filter((e) => e.qty > 0 && !(e.remark ?? '').startsWith(REBOOK_TAG));
+  const distinct = (xs: (number | null)[]) => new Set(xs.filter((x) => x != null)).size;
+  return { cards: distinct(real.map((e) => e.cardId)), lines: distinct(real.map((e) => e.cardLineId)), pcs: real.reduce((t, e) => t + e.qty, 0) };
+}
+
 export interface UndoIn {
   entry: { id: number; qty: number; enteredById: number | null; enteredDay: string; remark?: string | null; deleted?: boolean };
   /** Id of the last (newest) live entry of the same line + stage. */

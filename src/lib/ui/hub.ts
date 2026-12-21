@@ -8,6 +8,7 @@ export type HubScreen =
   | 'home' | 'enquiry' | 'order' | 'receive' | 'purchase' | 'plan' | 'quality' | 'assets'
   | 'dispatch' | 'money' | 'review' | 'masters' | 'open' | 'rules' | 'inspection';
 
+// Keep it very simple (Puja): about 6 screens per role, one per job – each role sees only its own screens.
 // Seven roles (Puja 06-12-2026): Marketing / Execution merged into Office (stored "Execution" = Office).
 export type HubRole = 'admin' | 'office' | 'production' | 'qc' | 'purchase' | 'accounts' | 'management';
 export type Lang = 'en' | 'hi' | 'bn' | 'or';
