@@ -56,6 +56,12 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 2026-12-21 – Lanarsy clamps: Part No. = mark-top x height
 - Once fix once_20261221_lanarsy_clamp_part_nos: 96 clamp BOM lines of order 2 get Part No. like 925-104x85 / 925-207x40 (shown in front of the mark on shop, inspection and dispatch screens), so same-code clamps of another shape are never mixed. Check: /admin/audit?q=lanarsy_clamp_part_nos.
 
+## 2026-12-21 – GMD stock: confirmed matches saved, uncertain ones on Fix, as-of time (rule 296)
+- What: every bought-out line of an order's indent register (not only the open ones) shows "GMD stock: <free qty> <unit> · <ERP code> · <description>", "Not in GMD stock", "GMD stock not reachable" or "GMD stock not linked", with "GMD stock as of <time>" (10-minute cache). Match = the ERP code confirmed for the item (new table gmd_item_map) first, else description + size: one GMD item = shown (locations summed, free of valve bookings), several = amber "to confirm" with a Fix button (list gmdstock) – the app never picks; the choice (or "not a GMD item") is saved once for every line with that item, logged in edit_logs, Undo removes it. Square washers are not looked up. The GMD session is read-only; the error text no longer shows connection details. Unit = GMD rate_unit (GMD has no other unit column).
+- Screens: Orders › <order> › Indents (register); Fix screen.
+- Migration: 20261231120000_gmd_item_map (apply on Admin › Maintenance; until then matches show, only saving a Fix is refused).
+- Test: tests/gmdStockMatch.test.ts; N926Y-00023 › Indents – M10 bolt sets, M6 SS bolts, chain-link mesh show GMD stock / "Not in GMD stock" / "to confirm".
+
 ## 2026-12-21 – GMD stock shown against bought-out indent lines (rule 296, Puja)
 - What: the order's RM indent register shows, under every open bought-out line, the matching GMD Physical Stock rows (enquiry-to-quotation app, `PhysicalStock`, available qty > 0): ERP code, description, qty. Match = kind word (BOLT, MESH, WASHER …) + every size (M10, 35, 50X50 …), whole numbers. Read-only, 10-minute cache. Connection env GMD_STOCK_DATABASE_URL – from the repo secret GMD_STOCK_DATABASE_URL (set by an Admin, read-only DB user advised), written into .env.production by the deploy like FILE_DB_URL; missing / unreachable = grey note.
 - Screens: Orders › <order> › Indents (register).

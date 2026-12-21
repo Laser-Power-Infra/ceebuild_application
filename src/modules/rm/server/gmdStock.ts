@@ -1,71 +1,58 @@
 import 'server-only';
-import { stockRowMatches, stockSearchWords } from '@/lib/gmd/stockMatch';
+import { prisma } from '@/lib/prisma';
+import { GMD_NOT_LINKED, GMD_NOT_REACHABLE, gmdItemKey, gmdNote, type GmdNote, type GmdRow } from '@/lib/gmd/stockMatch';
 
 // GMD physical stock (enquiry-to-quotation app, table "PhysicalStock" in its stock database) read-only, for the
-// bought-out lines of Ceebuild indents (Puja 21-12-2026). Connection: env GMD_STOCK_DATABASE_URL (repo secret of the same
-// name, set by an Admin, written to .env.production by the deploy; never in the repo). Not set / not reachable = note.
+// bought-out lines of Ceebuild indents (rule 296, Puja 21-12-2026). Connection: env GMD_STOCK_DATABASE_URL (repo secret of
+// the same name, set by an Admin, written to .env.production by the deploy; never in the repo). Nothing is written to GMD
+// and its rows are not copied: one read, kept 10 minutes in memory.
 
-export interface GmdStockHit {
-  erpCode: string | null;
-  text: string;
-  availableQty: number;
-  /** Booked for GMD valve contracts (StockAllocation, manual + locked offers). */
-  valveQty: number;
-  /** availableQty − valveQty, never below 0: what Ceebuild may take (Puja 21-12-2026 "stock valve minus krk dikhe"). */
-  freeQty: number;
-}
+type Row = { erp_code: string | null; txt: string; unit: string | null; qty: string | null; booked: string | null };
+export type GmdStock = { rows: GmdRow[]; at: number } | string;
+let cache: { at: number; rows: GmdRow[] } | null = null;
 
-type Row = { erp_code: string | null; txt: string; qty: string | null; booked: string | null };
-let cache: { at: number; rows: Row[] } | null = null;
-
-async function stockRows(): Promise<Row[] | string> {
+export async function gmdStockRows(): Promise<GmdStock> {
   const url = process.env.GMD_STOCK_DATABASE_URL;
-  if (!url) return 'GMD stock not linked (GMD_STOCK_DATABASE_URL not set)';
-  if (cache && Date.now() - cache.at < 10 * 60_000) return cache.rows;
+  if (!url) return GMD_NOT_LINKED;
+  if (cache && Date.now() - cache.at < 10 * 60_000) return cache;
   const { Client } = await import('pg');
-  const c = new Client({ connectionString: url, connectionTimeoutMillis: 5000, statement_timeout: 10000 });
+  // read-only session: even a wrong statement can never change GMD data
+  const c = new Client({ connectionString: url, connectionTimeoutMillis: 5000, statement_timeout: 10000, options: '-c default_transaction_read_only=on' });
   try {
     await c.connect();
     const r = await c.query<Row>(
-      `SELECT ps.erp_code, concat_ws(' ', l2_valve_type, l4_component, l5_material, l6_std, dimension, l7_dimension, l8_item_category, item_type, remarks) AS txt, available_qty AS qty,
+      `SELECT ps.erp_code, concat_ws(' ', l2_valve_type, l4_component, l5_material, l6_std, dimension, l7_dimension, l8_item_category, item_type, remarks) AS txt,
+              nullif(btrim(ps.rate_unit), '') AS unit, available_qty AS qty,
               (SELECT COALESCE(SUM(sa.qty), 0) FROM "StockAllocation" sa
                 WHERE sa."erpCode" = ps.erp_code AND (sa.location IS NULL OR ps.location IS NULL OR upper(sa.location) = upper(ps.location)))::text AS booked
          FROM "PhysicalStock" ps
         WHERE replace(btrim(coalesce(available_qty, '')), ',', '') ~ '^[0-9]+([.][0-9]+)?$' AND replace(btrim(available_qty), ',', '')::numeric > 0`,
     );
-    cache = { at: Date.now(), rows: r.rows };
-    return r.rows;
+    cache = { at: Date.now(), rows: r.rows.map((x) => ({ erpCode: x.erp_code, text: x.txt, unit: x.unit, availableQty: Number(String(x.qty).replace(/,/g, '')), valveQty: Number(x.booked ?? 0) || 0 })) };
+    return cache;
   } catch (e) {
-    return `GMD stock not reachable: ${(e instanceof Error ? e.message : String(e)).slice(0, 120)}`;
+    // only the error code: the message can carry the host / user of the connection
+    console.error('[gmd stock] not reachable', (e as { code?: string })?.code ?? (e as Error)?.name);
+    return GMD_NOT_REACHABLE;
   } finally {
     await c.end().catch(() => null);
   }
 }
 
-/** Per bought-out item: GMD stock rows that match (kind + sizes), or the reason none could be looked up. */
-export async function gmdStockFor(items: string[]): Promise<Map<string, GmdStockHit[] | string>> {
-  const out = new Map<string, GmdStockHit[] | string>();
+/** Saved matches: indent item key -> GMD ERP code ('' = confirmed not a GMD item). Empty while the table is not there. */
+export async function gmdItemMap(): Promise<Map<string, string>> {
+  const rows = await prisma.$queryRaw<{ item_key: string; erp_code: string }[]>`SELECT item_key, erp_code FROM gmd_item_map`.catch(() => []);
+  return new Map(rows.map((r) => [r.item_key, r.erp_code]));
+}
+
+/** Per bought-out item: the note for the indent register (null = not looked up, e.g. square washers). */
+export async function gmdStockFor(items: string[]): Promise<Map<string, GmdNote>> {
+  const out = new Map<string, GmdNote>();
   if (!items.length) return out;
-  const rows = await stockRows();
+  const [stock, map] = await Promise.all([gmdStockRows(), gmdItemMap()]);
   for (const item of new Set(items)) {
-    if (typeof rows === 'string') {
-      out.set(item, rows);
-      continue;
-    }
-    const words = stockSearchWords(item);
-    if (!words.length) continue;
-    out.set(
-      item,
-      rows
-        .filter((r) => stockRowMatches(r.txt, words))
-        .map((r) => {
-          const availableQty = Number(String(r.qty).replace(/,/g, ''));
-          const valveQty = Number(r.booked ?? 0) || 0;
-          return { erpCode: r.erp_code, text: r.txt.replace(/\s+/g, ' ').trim().slice(0, 120), availableQty, valveQty, freeQty: Math.max(0, availableQty - valveQty) };
-        })
-        .sort((a, b) => b.freeQty - a.freeQty)
-        .slice(0, 5),
-    );
+    const note = gmdNote(item, stock, map.get(gmdItemKey(item)));
+    if (note) out.set(item, note);
   }
   return out;
 }

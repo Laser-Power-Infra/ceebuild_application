@@ -85,15 +85,12 @@ export async function indentRegister(opts: { orderId?: number } = {}): Promise<R
     if (!head) continue;
     rows.push(boughtOutRow({ id: l.id, orderId: l.orderId, indentId: head.id, indentNo: head.indentNo, indentKind: head.kind, item: l.item, markNo: l.markNo, qty: l.qty, unit: l.qtyUnit, kg: l.kg, receivedQty: l.receivedQty, vendor: l.vendorName, poRef: l.tallyPo, deliveryDate: l.deliveryDate, closed: l.status === 'CLOSED' || l.status === 'SHORT_CLOSED', hold: holdOf.get(l.orderId) ?? null }));
   }
-  // GMD physical stock against the open bought-out lines (Puja 21-12-2026), only on one order's register (read-only).
-  const openBo = rows.filter((r) => r.boughtOut && r.qtyToBuy > 0);
-  if (opts.orderId && openBo.length) {
+  // GMD physical stock against the bought-out lines (rule 296, Puja 21-12-2026), only on one order's register (read-only).
+  const boRows = rows.filter((r) => r.boughtOut);
+  if (opts.orderId && boRows.length) {
     const { gmdStockFor } = await import('./gmdStock');
-    const hits = await gmdStockFor(openBo.map((r) => r.sectionLabel)).catch(() => new Map());
-    for (const r of openBo) {
-      const h = hits.get(r.sectionLabel);
-      if (h !== undefined) r.gmdStock = h;
-    }
+    const notes = await gmdStockFor(boRows.map((r) => r.sectionLabel)).catch(() => null);
+    for (const r of boRows) r.gmdStock = notes?.get(r.sectionLabel);
   }
   return sortRegister(rows);
 }

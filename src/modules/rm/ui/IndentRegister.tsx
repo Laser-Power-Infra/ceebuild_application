@@ -272,18 +272,16 @@ export function IndentRegisterTable({
                   <td className={td}>
                     <div className="whitespace-nowrap">{r.sectionLabel}</div>
                     <div className="text-[11px] text-slate-500">{r.lengthType}</div>
-                    {r.gmdStock !== undefined && (
-                      <div className="mt-0.5 text-[11px]" title="GMD physical stock (enquiry-to-quotation app), read-only">
-                        {typeof r.gmdStock === 'string' ? (
-                          <span className="text-slate-400">{r.gmdStock}</span>
-                        ) : r.gmdStock.length ? (
-                          r.gmdStock.map((g, i) => (
-                            <div key={i} className="text-emerald-700">
-                              GMD stock free: {g.freeQty.toLocaleString('en-IN')}{g.valveQty > 0 ? ` (stock ${g.availableQty.toLocaleString('en-IN')} − valves ${g.valveQty.toLocaleString('en-IN')})` : ''} · {g.erpCode ?? '–'} · {g.text}
-                            </div>
-                          ))
-                        ) : (
-                          <span className="text-slate-400">Not in GMD stock</span>
+                    {r.gmdStock && (
+                      <div className="mt-0.5 text-[11px]" title="GMD physical stock (enquiry-to-quotation app), read-only. Qty = free of GMD valve bookings.">
+                        <span className={r.gmdStock.tone === 'ok' ? 'text-emerald-700' : r.gmdStock.tone === 'unsure' ? 'text-amber-700' : 'text-slate-400'}>{r.gmdStock.text}</span>
+                        {r.gmdStock.unsure && (
+                          <a className="ml-1 font-semibold text-blue-700" href={`/fix?list=gmdstock&k=b${r.key.split('|')[2]}&back=${encodeURIComponent(`/orders/${r.orderId}?tab=indent`)}`}>
+                            Fix
+                          </a>
+                        )}
+                        {r.gmdStock.asOf && (
+                          <div className="text-slate-400">GMD stock as of {new Date(r.gmdStock.asOf).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}</div>
                         )}
                       </div>
                     )}
