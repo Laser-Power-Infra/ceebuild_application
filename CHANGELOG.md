@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Purchases → orders through the indent; contractor bills RM_AFTER
+- Maintenance job PURCHASE_ORDER_MAP (no file): Tally steel purchases → indent (our PO > CIND > oldest open indent of the section) → orders, into purchase_order_map (migration 20261228280000_purchase_order_map). Report tabs Summary / Orders (indented vs purchased kg per order) / Map / Skipped.
+- Contractor bills: new tile "Steel came after the mark went out" (stock_state RM_AFTER) – no contractor work for that line.
+- Test: Admin › Maintenance › PURCHASE_ORDER_MAP dry run → Orders tab; apply → Accounts › Contractor bills tile.
+
 ## 2026-12-21 – Lanarsy clamps: Part No. = mark-top x height
 - Once fix once_20261221_lanarsy_clamp_part_nos: 96 clamp BOM lines of order 2 get Part No. like 925-104x85 / 925-207x40 (shown in front of the mark on shop, inspection and dispatch screens), so same-code clamps of another shape are never mixed. Check: /admin/audit?q=lanarsy_clamp_part_nos.
 

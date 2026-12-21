@@ -31,6 +31,7 @@ import { CONTRACTOR_MASTER_FILES, runContractorMaster } from './jobContractorMas
 import { GATE_INWARD_FILES, runGateInward } from './jobGateInward';
 import { LEGACY_DAILY_OPS_FILES, runLegacyDailyOps } from './jobLegacyDailyOps';
 import { LEGACY_ORDER_SHEET_FILES, runLegacyOrderSheets } from './jobLegacyOrderSheets';
+import { runPurchaseOrderMap } from './jobPurchaseOrderMap';
 import { runRmFix } from './jobRmFix';
 import { runAilRemap } from './jobAilRemap';
 import { runBomBackfill } from './jobBomBackfill';
@@ -106,6 +107,7 @@ export const JOBS = {
   JW_LEGACY: { label: 'Job-work Bill Check legacy records – AD Report gate sheet (OUT / IN-OUT) and server 242 job-work challans (xlsx / csv, either or both), then re-run the legacy match', files: Object.values(JW_LEGACY_FILES), optional: true, run: runJwLegacyLoad, tag: 'jw-legacy', backup: ['jw_legacy_moves', 'fix_records'] },
   KANTA_LEGACY: { label: 'Kanta slips of old movements: actual weight per challan / galvaniser bill for the Job-work Bill Check', files: Object.values(KANTA_LEGACY_FILES), run: runKantaLegacy, tag: 'kanta-legacy', backup: ['kanta_legacy_lines'] },
   ZINC_LEGACY: { label: 'Old zinc register: zinc sent, used and due per galvaniser, mapped to the old challans (zinc account on Galvanising)', files: Object.values(ZINC_LEGACY_FILES), run: runZincLegacy, tag: 'zinc-legacy', backup: ['zinc_legacy_lines'] },
+  PURCHASE_ORDER_MAP: { label: 'Purchases → orders through the indent: every Tally steel purchase line to its indent (our PO no. > CIND no. > oldest open indent of the section) and that indent\'s orders; apply rebuilds the map and re-runs the contractor bill checks (steel that came after a mark went out = no contractor work)', files: [] as string[], run: runPurchaseOrderMap, tag: 'purchase-order-map', backup: ['purchase_order_map'] },
   LEGACY_ORDER_SHEETS: { label: 'Old order sheets – ORDER BOOKING SHEET (client PO -> our Tally SO no., saved as order ref alias for the sales map) + SUPPLY HISTORY ORDER HISTORY 2004–2016 (reference only)', files: Object.values(LEGACY_ORDER_SHEET_FILES), run: runLegacyOrderSheets, tag: 'legacy-order-sheets', backup: ['order_ref_aliases', 'lg_old_order_history'] },
   LEGACY_DAILY_OPS: { label: 'Legacy daily operations 2025 – "Ceebuild – All Sheets" tab DAILY OPERATION ENTRY AGAINST PLANING (CSV): date-wise cutting … sale pcs + GI challans per planning line (history only)', files: Object.values(LEGACY_DAILY_OPS_FILES), run: runLegacyDailyOps, tag: 'legacy-daily-ops', backup: ['lg_daily_operation'] },
   GATE_INWARD: { label: 'Gate register – AD Report Ceebuild IN-OUT and OUT tabs (CSV / xlsx): arrivals with party, goods, qty, weight slip, for the contractor bill stock check (never stock)', files: Object.values(GATE_INWARD_FILES), run: runGateInward, tag: 'gate-inward', backup: ['gate_inward_lines'] },
@@ -697,6 +699,10 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'KANTA_LEGACY') {
         const kl = await c.query('DELETE FROM kanta_legacy_lines WHERE created_by_name = $1', [r.run_user]);
         done.push(`${kl.rowCount} kanta slip lines deleted`);
+      }
+      if (r.job === 'PURCHASE_ORDER_MAP') {
+        const pm = await c.query('DELETE FROM purchase_order_map WHERE created_by_name = $1', [r.run_user]);
+        done.push(`${pm.rowCount} purchase → order map rows deleted`);
       }
       if (r.job === 'LEGACY_ORDER_SHEETS') {
         const a = await c.query("DELETE FROM order_ref_aliases WHERE source = 'LEGACY_BOOKING_SHEET' AND set_by_name = $1", [r.run_user]);

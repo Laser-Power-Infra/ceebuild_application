@@ -178,9 +178,23 @@ export async function recheckContractorBills(): Promise<number> {
   const inp = await mappingInputs(rows.map((r) => r.mark));
   const gates = await trailGates();
   const trailOf = new Map(rows.filter((r) => r.orderId).map((r) => [r.id, trailFor({ date: r.date, mark: r.mark }, r.orderId!, inp.moves, gates, { afterDays: inp.laterDays, gateDays: 1 })]));
+  // Steel bought for the order (purchase_order_map, through its indent) arriving only after the mark went out =
+  // the contractor did not make it from that steel (Puja 21-12-2026).
+  const { rmArrivedAfter } = await import('@/lib/rm/purchaseOrderMap');
+  const pm = await prisma.$queryRaw<{ o: number; sec: string; d: string; kg: number }[]>(sql`
+    SELECT order_id AS o, section_key AS sec, to_char(purchase_date, 'YYYY-MM-DD') AS d, kg::float AS kg FROM purchase_order_map WHERE order_id IS NOT NULL`).catch(() => []);
+  const pmOf = new Map<number, { section: string; date: string; kg: number }[]>();
+  for (const x of pm) pmOf.set(x.o, [...(pmOf.get(x.o) ?? []), { section: x.sec, date: x.d, kg: x.kg }]);
+  const secOf = (s: string | null) => (String(s ?? '').toUpperCase().match(/\d+(?:\.\d+)?/g) ?? []).map(Number).join('x');
   for (const r of rows) {
     await prisma.$executeRaw(sql`UPDATE contractor_bill_marks SET trail = ${JSON.stringify(trailOf.get(r.id) ?? [])}::jsonb WHERE id = ${r.id}`);
-    const s = stock.get(r.id);
+    const st0 = stock.get(r.id);
+    let s: { state: string; note: string | null } | undefined = st0 ? { state: st0.state, note: st0.note ?? null } : undefined;
+    if (r.orderId && r.date) {
+      const out = (trailOf.get(r.id) ?? []).find((t) => t.stage === 'GI_OUT')?.date ?? r.date;
+      const late = rmArrivedAfter(secOf(r.size), out, pmOf.get(r.orderId) ?? []);
+      if (late) s = { state: 'RM_AFTER', note: `Steel ${r.size} for this order first came ${late.firstDate} (${late.kg} kg via its indent), after this mark went out ${out} – no contractor work` };
+    }
     const t = rate.get(r.id);
     await prisma.$executeRaw(sql`UPDATE contractor_bill_marks SET stock_state = ${s?.state ?? null}, stock_note = ${s?.note ?? null}, rate_state = ${t?.state ?? null},
       rate_expected = ${t?.expected ?? null}, rate_excess = ${t?.excess ?? null}, rate_note = ${t?.note ?? null}, checked_at = now() WHERE id = ${r.id}`);

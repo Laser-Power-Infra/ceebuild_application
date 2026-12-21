@@ -8,11 +8,11 @@ export const metadata = { title: 'Contractor bills → orders · Accounts' };
 export const dynamic = 'force-dynamic';
 
 const BACK = '/accounts/contractor-bills';
-const STATES = ['FIX', 'AUTO', 'MANUAL', 'NOT_IN_BOM', 'NO_ORDER', 'NO_STOCK', 'DIRECT_CUT', 'RATE_ABOVE', 'ALL'] as const;
+const STATES = ['FIX', 'AUTO', 'MANUAL', 'NOT_IN_BOM', 'NO_ORDER', 'NO_STOCK', 'DIRECT_CUT', 'RM_AFTER', 'RATE_ABOVE', 'ALL'] as const;
 type St = (typeof STATES)[number];
-const LABEL: Record<St, string> = { FIX: 'Fix – several orders', AUTO: 'Auto-linked', MANUAL: 'Linked on Fix', NOT_IN_BOM: 'Not in any BOM', NO_ORDER: 'No order', NO_STOCK: 'Steel not with us / outsourced', DIRECT_CUT: 'Came cut', RATE_ABOVE: 'Rate above drawing work', ALL: 'All lines' };
+const LABEL: Record<St, string> = { FIX: 'Fix – several orders', AUTO: 'Auto-linked', MANUAL: 'Linked on Fix', NOT_IN_BOM: 'Not in any BOM', NO_ORDER: 'No order', NO_STOCK: 'Steel not with us / outsourced', DIRECT_CUT: 'Came cut', RM_AFTER: 'Steel came after the mark went out', RATE_ABOVE: 'Rate above drawing work', ALL: 'All lines' };
 const inState = (m: { state: string; stockState: string | null; rateState: string | null }, x: St) =>
-  x === 'ALL' ? true : x === 'NO_STOCK' ? m.stockState === 'NO_RM' || m.stockState === 'SHORT' || m.stockState === 'OUTSOURCED' : x === 'DIRECT_CUT' ? m.stockState === 'DIRECT_CUT' : x === 'RATE_ABOVE' ? m.rateState === 'ABOVE' : m.state === x;
+  x === 'ALL' ? true : x === 'NO_STOCK' ? m.stockState === 'NO_RM' || m.stockState === 'SHORT' || m.stockState === 'OUTSOURCED' : x === 'DIRECT_CUT' ? m.stockState === 'DIRECT_CUT' : x === 'RM_AFTER' ? m.stockState === 'RM_AFTER' : x === 'RATE_ABOVE' ? m.rateState === 'ABOVE' : m.state === x;
 const dmy = (s: string | null) => (s ? s.split('-').reverse().join('-') : '–');
 const kg = (n: number | null | undefined) => (n == null ? '–' : (Math.round(n * 10) / 10).toLocaleString('en-IN'));
 
@@ -67,7 +67,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       </Section>
 
       <div className="flex flex-wrap gap-2">
-        {STATES.map((x) => <Kpi key={x} label={LABEL[x]} value={`${cnt(x)} · ${kg(kgOf(x))} kg`} tone={(x === 'FIX' || x === 'DIRECT_CUT') && cnt(x) ? 'amber' : (x === 'NOT_IN_BOM' || x === 'NO_STOCK' || x === 'RATE_ABOVE') && cnt(x) ? 'red' : undefined} href={`${BACK}?s=${x}${bill ? `&bill=${encodeURIComponent(bill)}` : ''}#lines`} />)}
+        {STATES.map((x) => <Kpi key={x} label={LABEL[x]} value={`${cnt(x)} · ${kg(kgOf(x))} kg`} tone={(x === 'FIX' || x === 'DIRECT_CUT') && cnt(x) ? 'amber' : (x === 'NOT_IN_BOM' || x === 'NO_STOCK' || x === 'RM_AFTER' || x === 'RATE_ABOVE') && cnt(x) ? 'red' : undefined} href={`${BACK}?s=${x}${bill ? `&bill=${encodeURIComponent(bill)}` : ''}#lines`} />)}
         <Kpi label="Excess over contract rate" value={`₹ ${rs(excess)}`} tone={excess ? 'red' : undefined} href={`${BACK}?s=RATE_ABOVE${bill ? `&bill=${encodeURIComponent(bill)}` : ''}#lines`} />
         <AForm op="cbmark.remap" back={back} canEdit={edit}><Submit>Re-map orders</Submit></AForm>
         <AForm op="cbmark.recheck" back={back} canEdit={edit}><Submit>Re-check stock + rates</Submit></AForm>
@@ -127,7 +127,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                   : '–'}
               </Td>
               <Td cls="whitespace-normal text-xs">
-                <span className={m.stockState === 'NO_RM' || m.stockState === 'SHORT' || m.stockState === 'OUTSOURCED' ? 'font-semibold text-rose-700' : m.stockState === 'DIRECT_CUT' ? 'font-semibold text-amber-700' : 'text-slate-600'}>{m.stockNote ?? '–'}</span>
+                <span className={m.stockState === 'NO_RM' || m.stockState === 'SHORT' || m.stockState === 'OUTSOURCED' || m.stockState === 'RM_AFTER' ? 'font-semibold text-rose-700' : m.stockState === 'DIRECT_CUT' ? 'font-semibold text-amber-700' : 'text-slate-600'}>{m.stockNote ?? '–'}</span>
               </Td>
               <Td cls="whitespace-normal text-xs">
                 <span className={m.rateState === 'ABOVE' ? 'font-semibold text-rose-700' : m.rateState === 'NO_CONTRACT' ? 'text-amber-700' : 'text-slate-600'}>

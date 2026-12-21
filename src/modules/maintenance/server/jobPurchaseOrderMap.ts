@@ -1,0 +1,149 @@
+// Purchases -> orders through the indent (Puja 21-12-2026, see src/lib/rm/purchaseOrderMap.ts). Maintenance job
+// PURCHASE_ORDER_MAP: every Tally purchase line of steel (section + kg from tally_voucher_size, else the item name) goes
+// to its indent and the indent's orders. Indents: app RM indents (issued / legacy, with the order, our PO on the line,
+// the ERP CIND no.) + legacy register indent lines (S4 planning line -> legacy order -> app order) with the PO nos. of
+// the S5 indent sheet. An app indent with the same CIND no. for the same order + section replaces the legacy line.
+// Apply replaces the earlier map (rows of earlier runs are deleted first) and re-runs the contractor bill checks.
+import { Prisma } from '@prisma/client';
+import { needUser, type JobCtx, type JobReport } from './jobTypes';
+import { mapPurchases, indentKeyOf, type IndentLine, type Purchase } from '@/lib/rm/purchaseOrderMap';
+import { poNoKey } from '@/lib/orders/poNumber';
+
+const sql = Prisma.sql;
+const secKey = (s: string | null | undefined) => (String(s ?? '').toUpperCase().match(/\d+(?:\.\d+)?/g) ?? []).map(Number).join('x');
+const STEEL = /\b(MS|M\.S\.|FLAT|ANGLE|CHANNEL|ISMC|ISA|ISMB|BEAM|PLATE|ROD|ROUND|SQ|SQUARE|PIPE|TUBE|STEEL|HR|SHEET|JOIST)\b/i;
+const NOT_STEEL = /\b(ZINC|NUT|BOLT|WASHER|PAINT|GAS|OXYGEN|ELECTRODE|DIESEL|GRIND|CUTTING WHEEL|BLADE)\b/i;
+
+export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
+  const user = needUser(ctx);
+  const { prisma } = await import('@/lib/prisma');
+
+  // ---- indents
+  const app = await prisma.$queryRaw<{ ino: string; erp: string | null; d: string | null; sec: string; kg: number | null; ord: number; ref: string | null; id: number }[]>(sql`
+    SELECT i.indent_no AS ino, i.erp_indent_no AS erp, to_char(coalesce(i.issued_at, i.created_at), 'YYYY-MM-DD') AS d, l.section_key AS sec,
+           l.wt_kg::float AS kg, i.order_id AS ord, l.order_ref AS ref, i.id
+      FROM rm_indents i JOIN rm_indent_lines l ON l.indent_id = i.id
+     WHERE i.status NOT IN ('DRAFT', 'CANCELLED') AND coalesce(l.wt_kg, 0) > 0`).catch(() => []);
+  const lg = await prisma.$queryRaw<{ ino: string | null; sec: string | null; kg: number | null; ord: number | null; lgo: number | null; d: string | null; rd: string | null }[]>(sql`
+    SELECT coalesce(i.indent_no, li.indent_raw) AS ino, li.section_key AS sec, li.rm_order_kg::float AS kg, lo.order_id AS ord, pl.lg_order_id AS lgo,
+           to_char(p.planning_date, 'YYYY-MM-DD') AS d, to_char(pl.required_date, 'YYYY-MM-DD') AS rd
+      FROM lg_indent_line li LEFT JOIN lg_indent i ON i.id = li.indent_id
+      JOIN lg_planning_line pl ON pl.lg_row_id = li.planning_lg_row_id
+      LEFT JOIN lg_order lo ON lo.id = pl.lg_order_id LEFT JOIN lg_planning p ON p.id = pl.planning_id
+     WHERE li.stock_category = 'INDENT' AND coalesce(li.rm_order_kg, 0) > 0`).catch(() => []);
+  const s5 = await prisma.$queryRaw<{ ino: string | null; sec: string | null; po: string | null }[]>(sql`
+    SELECT coalesce(i.indent_no, li.indent_raw) AS ino, li.section_key AS sec, li.po_no AS po
+      FROM lg_indent_line li LEFT JOIN lg_indent i ON i.id = li.indent_id WHERE li.s5_lg_row_id IS NOT NULL AND li.po_no IS NOT NULL`).catch(() => []);
+  const poOf = new Map<string, Set<string>>();
+  for (const r of s5) {
+    const k = `${indentKeyOf(r.ino) ?? r.ino}|${secKey(r.sec)}`;
+    poOf.set(k, (poOf.get(k) ?? new Set()).add(poNoKey(r.po)));
+  }
+  const indents: IndentLine[] = [];
+  const appKeys = new Set<string>();
+  for (const r of app) {
+    const ik = indentKeyOf(r.erp) ?? indentKeyOf(r.ino) ?? poNoKey(r.ino);
+    const sec = secKey(r.sec);
+    appKeys.add(`${ik}|${r.ord}|${sec}`);
+    const pos = new Set<string>(poOf.get(`${ik}|${sec}`) ?? []);
+    if (r.ref) pos.add(poNoKey(r.ref));
+    indents.push({ indentKey: ik, indentNo: r.erp ? `${r.erp} (${r.ino})` : r.ino, seq: 0, date: r.d, section: sec, kg: r.kg ?? 0, orderId: r.ord, lgOrderId: null, poKeys: [...pos], source: 'APP' });
+  }
+  let lgSkipped = 0;
+  for (const r of lg) {
+    const ik = indentKeyOf(r.ino) ?? poNoKey(r.ino ?? '');
+    const sec = secKey(r.sec);
+    if (!sec || !ik) continue;
+    if (r.ord && appKeys.has(`${ik}|${r.ord}|${sec}`)) {
+      lgSkipped += 1;
+      continue;
+    }
+    indents.push({ indentKey: ik, indentNo: r.ino ?? ik, seq: 0, date: r.d ?? r.rd, section: sec, kg: r.kg ?? 0, orderId: r.ord, lgOrderId: r.ord ? null : r.lgo, poKeys: [...(poOf.get(`${ik}|${sec}`) ?? [])], source: 'LEGACY' });
+  }
+  // raising order: date, then the number inside the indent no.
+  const n = (s: string) => Number((s.match(/\d+/) ?? ['0'])[0]);
+  indents.sort((a, b) => (a.date ?? '9999') < (b.date ?? '9999') ? -1 : (a.date ?? '9999') > (b.date ?? '9999') ? 1 : n(a.indentKey) - n(b.indentKey));
+  indents.forEach((l, i) => (l.seq = i));
+
+  // ---- purchases
+  const rows = await prisma.$queryRaw<{ id: bigint; d: string; party: string | null; vno: string | null; ref: string | null; item: string | null; qty: number | null; uom: string | null; narr: string | null; vt: string | null }[]>(sql`
+    SELECT id, to_char(voucher_date, 'YYYY-MM-DD') AS d, party_name AS party, voucher_no AS vno, order_ref AS ref, item_name AS item, qty::float AS qty, uom, narration AS narr, voucher_type AS vt
+      FROM tl_purchase WHERE coalesce(voucher_type, '') !~* '(debit|credit)'`).catch(() => []);
+  const sizes = await prisma.$queryRaw<{ pid: bigint; sec: string; kg: number }[]>(sql`SELECT tl_purchase_id AS pid, section_key AS sec, kg::float AS kg FROM tally_voucher_size`).catch(() => []);
+  const sizeOf = new Map<string, { sec: string; kg: number }[]>();
+  for (const s of sizes) sizeOf.set(String(s.pid), [...(sizeOf.get(String(s.pid)) ?? []), { sec: secKey(s.sec), kg: s.kg }]);
+  const purchases: Purchase[] = [];
+  const meta = new Map<string, { party: string | null; vno: string | null; d: string }>();
+  const skipped: Record<string, unknown>[] = [];
+  for (const r of rows) {
+    const id = String(r.id);
+    const item = r.item ?? '';
+    if (!STEEL.test(item) || NOT_STEEL.test(item)) continue;
+    meta.set(id, { party: r.party, vno: r.vno, d: r.d });
+    const poKey = r.ref ? poNoKey(r.ref) : null;
+    const indentKey = indentKeyOf(`${r.ref ?? ''} ${r.narr ?? ''}`);
+    const known = sizeOf.get(id);
+    if (known?.length) {
+      for (const s of known) if (s.sec && s.kg > 0) purchases.push({ id, date: r.d, section: s.sec, kg: s.kg, poKey, indentKey, supplier: r.party });
+      continue;
+    }
+    const sec = secKey(item);
+    const kg = r.qty && /^(KG|KGS)$/i.test(r.uom ?? '') ? r.qty : r.qty && /^(MT|TON|TONNE)/i.test(r.uom ?? '') ? r.qty * 1000 : null;
+    if (!sec || sec.split('x').length < 2 || !kg) {
+      skipped.push({ voucher: r.vno, date: r.d, supplier: r.party, item, qty: r.qty, uom: r.uom, why: !kg ? 'qty not in kg / MT' : 'size not in the item name and not set (Steel – size pending)' });
+      continue;
+    }
+    purchases.push({ id, date: r.d, section: sec, kg, poKey, indentKey, supplier: r.party });
+  }
+
+  const map = mapPurchases(purchases, indents);
+  if (ctx.apply) {
+    await prisma.$executeRaw(sql`DELETE FROM purchase_order_map`);
+    for (const m of map) {
+      const mt = meta.get(m.purchaseId)!;
+      await prisma.$executeRaw(sql`INSERT INTO purchase_order_map (tl_purchase_id, purchase_date, supplier, voucher_no, section_key, kg, indent_no, order_id, lg_order_id, basis, created_by_name)
+        VALUES (${BigInt(m.purchaseId)}, ${mt.d}::date, ${mt.party}, ${mt.vno}, ${m.section}, ${m.kg}, ${m.indentNo}, ${m.orderId}, ${m.lgOrderId}, ${m.basis}, ${user!.name})`);
+    }
+    await prisma.$executeRaw(sql`INSERT INTO "edit-logs" (table_name, record_id, field_name, old_value, new_value, user_id, user_name)
+      VALUES ('purchase_order_map', 0, 'rebuild', NULL, ${`${map.length} rows from ${purchases.length} purchase lines`}, ${user!.id}, ${user!.name})`);
+    const { recheckContractorBills } = await import('@/modules/accounts/server/contractorBillMarks');
+    await recheckContractorBills().catch(() => 0);
+  }
+
+  // per order summary
+  const orders = await prisma.order.findMany({ select: { id: true, poNumber: true } });
+  const poOfOrder = new Map(orders.map((o) => [o.id, o.poNumber]));
+  const per = new Map<string, { indented: number; got: number; assumed: number; first: string; last: string }>();
+  for (const l of indents) {
+    const k = l.orderId ? `order ${poOfOrder.get(l.orderId) ?? l.orderId}` : l.lgOrderId ? `legacy order #${l.lgOrderId}` : 'no order';
+    const e = per.get(k) ?? { indented: 0, got: 0, assumed: 0, first: '', last: '' };
+    e.indented += l.kg;
+    per.set(k, e);
+  }
+  for (const m of map) {
+    const k = m.orderId ? `order ${poOfOrder.get(m.orderId) ?? m.orderId}` : m.lgOrderId ? `legacy order #${m.lgOrderId}` : 'stock (no open indent)';
+    const e = per.get(k) ?? { indented: 0, got: 0, assumed: 0, first: '', last: '' };
+    const d = meta.get(m.purchaseId)!.d;
+    e.got += m.kg;
+    if (/^Assumed/.test(m.basis)) e.assumed += m.kg;
+    e.first = !e.first || d < e.first ? d : e.first;
+    e.last = !e.last || d > e.last ? d : e.last;
+    per.set(k, e);
+  }
+  const bases: Record<string, number> = {};
+  for (const m of map) {
+    const b = m.basis.replace(/ \(.*$/, '').replace(/indent [^,]+$/, 'indent');
+    bases[b] = (bases[b] ?? 0) + m.kg;
+  }
+  return {
+    Summary: [
+      { item: 'Indent lines (app / legacy; legacy replaced by app)', value: `${indents.filter((l) => l.source === 'APP').length} / ${indents.filter((l) => l.source === 'LEGACY').length}; ${lgSkipped}` },
+      { item: 'Steel purchase lines mapped / skipped', value: `${purchases.length} / ${skipped.length}` },
+      { item: 'Kg by basis', value: Object.entries(bases).map(([k, v]) => `${k}: ${Math.round(v)}`).join(' · ') },
+      { item: ctx.apply ? 'Map rows written' : 'Map rows that would be written', value: map.length },
+    ],
+    Orders: [...per.entries()].map(([k, e]) => ({ order: k, 'indented kg': Math.round(e.indented), 'purchased kg mapped': Math.round(e.got), 'of which assumed (oldest open indent)': Math.round(e.assumed), 'first purchase': e.first, 'last purchase': e.last })).sort((a, b) => b['purchased kg mapped'] - a['purchased kg mapped']),
+    Map: map.slice(0, 20000).map((m) => ({ date: meta.get(m.purchaseId)!.d, voucher: meta.get(m.purchaseId)!.vno, supplier: meta.get(m.purchaseId)!.party, section: m.section, kg: m.kg, indent: m.indentNo ?? '', order: m.orderId ? poOfOrder.get(m.orderId) ?? m.orderId : m.lgOrderId ? `legacy #${m.lgOrderId}` : '', basis: m.basis })),
+    Skipped: skipped,
+  };
+}
