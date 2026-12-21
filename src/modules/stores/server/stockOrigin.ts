@@ -37,15 +37,16 @@ async function purchasesBySection(): Promise<Map<string, PurchaseCandidate[]>> {
     SELECT l.section_key, r.order_id, r.receipt_date AS d, r.receipt_no FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id
      WHERE l.decision <> 'REJECTED'`).catch(() => []);
   for (const l of lots) add(l.section_key, { orderId: l.order_id, date: ymd(l.d), ref: `RM receipt ${l.receipt_no}` });
+  // Tally purchases → orders through the indent (rule 297, Maintenance PURCHASE_ORDER_MAP → purchase_order_map),
+  // plus any purchase line linked straight to an order (tl_order_links).
+  const pm = await prisma.$queryRaw<{ section_key: string | null; order_id: number; d: Date; voucher_no: string | null; basis: string | null }[]>(Prisma.sql`
+    SELECT section_key, order_id, purchase_date AS d, voucher_no, basis FROM purchase_order_map WHERE order_id IS NOT NULL`).catch(() => []);
+  for (const p of pm) add(p.section_key, { orderId: p.order_id, date: ymd(p.d), ref: `Tally purchase ${p.voucher_no ?? '–'}${p.basis && /assum/i.test(p.basis) ? ' (indent assumed)' : ''}` });
   const idx = await loadSectionMasterIndex();
-  const tp = await prisma.$queryRaw<{ id: bigint; item_name: string | null; voucher_no: string | null; d: Date; order_id: number; vs_key: string | null }[]>(Prisma.sql`
-    SELECT p.id, p.item_name, p.voucher_no, p.voucher_date AS d, k.order_id, vs.section_key AS vs_key
-      FROM tl_purchase p JOIN tl_order_links k ON k.tl_table = 'tl_purchase' AND k.tl_row_id = p.id
-      LEFT JOIN tally_voucher_size vs ON vs.tl_purchase_id = p.id`).catch(() => []);
-  for (const p of tp) {
-    const key = p.vs_key ?? sectionKeyWithMaster(p.item_name, idx);
-    add(key, { orderId: p.order_id, date: ymd(p.d), ref: `Tally purchase ${p.voucher_no ?? p.id}` });
-  }
+  const tp = await prisma.$queryRaw<{ id: bigint; item_name: string | null; voucher_no: string | null; d: Date; order_id: number }[]>(Prisma.sql`
+    SELECT p.id, p.item_name, p.voucher_no, p.voucher_date AS d, k.order_id
+      FROM tl_purchase p JOIN tl_order_links k ON k.tl_table = 'tl_purchase' AND k.tl_row_id = p.id`).catch(() => []);
+  for (const p of tp) add(sectionKeyWithMaster(p.item_name, idx), { orderId: p.order_id, date: ymd(p.d), ref: `Tally purchase ${p.voucher_no ?? p.id}` });
   return out;
 }
 
