@@ -10,7 +10,19 @@ import { mapPurchases, indentKeyOf, type IndentLine, type Purchase } from '@/lib
 import { poNoKey } from '@/lib/orders/poNumber';
 
 const sql = Prisma.sql;
-const secKey = (s: string | null | undefined) => (String(s ?? '').toUpperCase().match(/\d+(?:\.\d+)?/g) ?? []).map(Number).join('x');
+// One section from a size text: angle (first two equal) = 3 figures, channel / flat = 2, round / square = 1; lengths and
+// counts after the section ("100X50X6.2X6600X397") are not part of it.
+const secKey = (s: string | null | undefined) => {
+  const n = (String(s ?? '').toUpperCase().match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  if (!n.length) return '';
+  if (n.length >= 3 && n[0] === n[1]) return n.slice(0, 3).join('x');
+  return n.slice(0, Math.min(2, n.length)).join('x');
+};
+// A text naming more than one section ("50X50X6 & 65X65X6", "100x50, 75x40") – its kg cannot be split, so it gives no size.
+const multiSection = (s: string | null | undefined) => {
+  const parts = String(s ?? '').toUpperCase().split(/[,&+\/;]|\bAND\b/).filter((x) => /\d+\s*X\s*\d+/.test(x));
+  return new Set(parts.map((x) => secKey(x))).size > 1;
+};
 const STEEL = /\b(MS|M\.S\.|FLAT|ANGLE|CHANNEL|ISMC|ISA|ISMB|BEAM|PLATE|ROD|ROUND|SQ|SQUARE|PIPE|TUBE|STEEL|HR|SHEET|JOIST)\b/i;
 const NOT_STEEL = /\b(ZINC|NUT|BOLT|WASHER|PAINT|GAS|OXYGEN|ELECTRODE|DIESEL|GRIND|CUTTING WHEEL|BLADE)\b/i;
 
@@ -85,8 +97,8 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
     billSizes.set(k, [...(billSizes.get(k) ?? []), r]);
   };
   for (const g of await prisma.$queryRaw<{ inv: string | null; sec: string | null; kg: number | null; party: string | null; d: string }[]>(sql`
-    SELECT invoice_no AS inv, size_key AS sec, kg::float AS kg, party, to_char(received_date, 'YYYY-MM-DD') AS d FROM gate_inward_lines WHERE direction = 'IN' AND kind = 'RM' AND received_date IS NOT NULL`).catch(() => []))
-    addBill(g.inv, { sec: secKey(g.sec), kg: g.kg ?? 0, party: g.party, d: g.d, src: 'gate register' });
+    SELECT invoice_no AS inv, coalesce(description, size_key) AS sec, kg::float AS kg, party, to_char(received_date, 'YYYY-MM-DD') AS d FROM gate_inward_lines WHERE direction = 'IN' AND kind = 'RM' AND received_date IS NOT NULL`).catch(() => []))
+    if (!multiSection(g.sec)) addBill(g.inv, { sec: secKey(g.sec), kg: g.kg ?? 0, party: g.party, d: g.d, src: 'gate register' });
   for (const g of await prisma.$queryRaw<{ inv: string | null; sec: string; kg: number | null; party: string | null; d: string }[]>(sql`
     SELECT r.invoice_no AS inv, l.section_key AS sec, l.wt_kg::float AS kg, r.supplier AS party, to_char(r.receipt_date, 'YYYY-MM-DD') AS d FROM rm_receipts r JOIN rm_receipt_lots l ON l.receipt_id = r.id`).catch(() => []))
     addBill(g.inv, { sec: secKey(g.sec), kg: g.kg ?? 0, party: g.party, d: g.d, src: 'app RM receipt' });
@@ -120,7 +132,7 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
       for (const s of known) if (s.sec && s.kg > 0) purchases.push({ id, date: r.d, section: s.sec, kg: s.kg, poKey, indentKey, supplier: r.party });
       continue;
     }
-    const sec = secKey(item);
+    const sec = multiSection(item) ? '' : secKey(item);
     const kg = r.qty && /^(KG|KGS)$/i.test(r.uom ?? '') ? r.qty : r.qty && /^(MT|TON|TONNE)/i.test(r.uom ?? '') ? r.qty * 1000 : null;
     if (kg && (!sec || sec.split('x').length < 2)) {
       const fw = firstWord(r.party);
