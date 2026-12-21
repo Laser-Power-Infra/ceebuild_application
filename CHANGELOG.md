@@ -4710,3 +4710,4 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - R3 drawings filed: CB/CEE-000523/PD-R3 rev 3 (changes, foundation layout + templates, 4P plan A–B 5,303, 8P continuous beams with joints, splice detail), P-4P-5 rev 3, P-8P-SP1 / P-8P-SP2 / P-FT-475 / P-FT-400 rev 0, 8P beam end detail rev 3.
 - Test: order 5 (PO 42008150) › BOM and Drawings & mapping.
 - 21-12-2026 (2nd pass, `once_20261221_lcc_r3_sheets`): R3 set and 8P end detail filed as PRODUCTION drawings of order 5 (no marks) – ASSEMBLY is not a drawing_files kind.
+- 21-12-2026 (`once_20261221_lcc_r3_desc`): 4P-5 BOM description changed from LCC "8650 mm" to the R3 cut 6,369 from 6,400 bar.

@@ -158,3 +158,20 @@ export async function fileLccR3Sheets(by: AuthUser): Promise<string[]> {
   }
   return out;
 }
+
+/** 4P-5 description still read LCC's "8650 mm" after R3 (Puja 21-12-2026 "thik kro"): description + raw Description. */
+export async function fixLccR3Desc(by: AuthUser): Promise<string[]> {
+  const { poNoKey } = await import('@/lib/orders/poNumber');
+  const orders = (await prisma.order.findMany({ where: { poNumber: { contains: PO } }, select: { id: true, poNumber: true } })).filter((o) => poNoKey(o.poNumber).includes(PO));
+  if (orders.length !== 1) return [`stopped: order PO ${PO} found ${orders.length} times`];
+  const upload = await prisma.bomUpload.findFirst({ where: { orderId: orders[0].id }, orderBy: { id: 'desc' } });
+  if (!upload) return ['stopped: no BOM'];
+  const p = (await prisma.bomPiece.findMany({ where: { uploadId: upload.id } })).find((x) => up(x.markNo) === '4P-5');
+  if (!p) return ['4P-5 not on the BOM'];
+  const text = 'ISMC 200 4P column, cut 6,369 mm from 6,400 bar (R3 21-12-2026)';
+  if (p.description === text) return ['already done'];
+  const raw = { ...((p.raw ?? {}) as Record<string, unknown>), Description: text };
+  await prisma.bomPiece.update({ where: { id: p.id }, data: { description: text, raw: raw as never } });
+  await prisma.editLog.create({ data: { tableName: 'bom_pieces', recordId: p.id, fieldName: 'description', oldValue: p.description ?? '', newValue: `${text} (${TAG})`, userId: null, userName: by.name } });
+  return [`4P-5 description: "${p.description}" -> "${text}"`];
+}

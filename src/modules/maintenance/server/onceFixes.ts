@@ -638,6 +638,7 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 (chat, LCC Chheligada): R3 – BOM + drawings to her decisions (A–B 5,303, column 6,400, 8P splices, templates).
   await once('once_20261221_lcc_r3', 'LCC PO 42008150 (CEE-000523): R3 – BOM updated (4P-5 6,369, 4P-21 ×3, 8P splices, templates) and R3 drawings filed', async () => (await import('./jobLccR3')).runLccR3({ id: 0, username: 'system', name: 'Puja Agarwal decision 21-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: null });
   await once('once_20261221_lcc_r3_sheets', 'LCC PO 42008150: R3 drawing set + 8P splice end detail filed on the order', async () => (await import('./jobLccR3')).fileLccR3Sheets({ id: 0, username: 'system', name: 'Puja Agarwal decision 21-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: null });
+  await once('once_20261221_lcc_r3_desc', 'LCC PO 42008150: 4P-5 description corrected to the R3 length', async () => (await import('./jobLccR3')).fixLccR3Desc({ id: 0, username: 'system', name: 'Puja Agarwal decision 21-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: null });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
     const o = await prisma.order.findUnique({ where: { id: 26 }, select: { poNumber: true, onHold: true, holdReason: true } });
     if (!o || o.poNumber !== 'N926Y-00023') return [`skipped: order 26 is ${o?.poNumber ?? 'missing'}`];
