@@ -17,6 +17,10 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 21-12-2026 – Arpan's answers on legacy orders without app order
 - `arpanLegacyAnswers.ts` + once job: Arpan's WhatsApp answers (117/118 = 123/PR/NBPDCL/2025; BW26Y-00001 = RDSS Nadia pk-29; Lanarsy 072 supplied / closed; OZ25120-001 = Cachar PKG-2; PT25Y-00006 = internal Laser MFG order; UMPESL = PVVNL Noida 8100008312 / JBVNL Jamshedpur 8100007997; Planing 67-68 stock and Shortlisted Assam = no information) stored on the legacy orders (PO spelling, project, flag ARPAN_2112, edit_logs); linked only to exactly one app order with that PO / project.
 
+### Dispatch Docs → sub-tab of Dispatch; no new pages without approval (21-12-2026, Puja)
+- What: the separate "Dispatch Docs" page (made today) is removed from the menu; its list is now the "Documents" sub-tab of Dispatch (`/dispatch?tab=docs`, search kept, old `/dispatch-docs` links redirect). Dispatch page tables are sub-tabs: Dispatches · DI · Invoices · Documents (DI / Invoices now show all rows, not 20). "Dispatch by DI (entry)" link added under More. Rule (Puja): no new / duplicate page without her approval – several tables = sub-tabs inside the page; `tests/approvedPages.test.ts` blocks any page not on `tests/fixtures/approved-pages.txt`.
+- Test: open Dispatch, click each sub-tab; Documents → search NC26Y-00008 → 4 buttons; open /dispatch-docs → lands on Documents.
+
 ### 21-12-2026 – CPL0000014 / 15 on their right POs; PT25Y-00006 internal order
 - Legacy sheet ORDER TO EXECUTION (Planing ag MC + BOM against planing): CPL0000014 = AJ24Y-00026 (RDSS Howrah PK-7), CPL0000015 = BW25Y-00006 (RDSS Nadia PK-29). Their planning lines / links / MC rows move off PT25Y-00006 (only when one legacy order of that PO exists; edit_logs).
 - PT25Y-00006 (Laser internal PO 24-07-2025, twin eye anchor rods 500 + 500, Rs 16,10,713, ship to Polypark) kept as its own legacy order, noted as part of Harish ji's export work (EXPORT INDENT trading).

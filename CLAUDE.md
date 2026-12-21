@@ -16,6 +16,7 @@ Read `AGENTS.md` first (Next.js 16 has breaking changes).
 - DB changes by hand-written migrations only (`prisma/migrations/<ts>_<name>/migration.sql`, additive, `IF NOT EXISTS`); take a DB backup before a migration or data import; dry-run imports with a reconciliation report first.
 - Every change to business data is written to `edit_logs`.
 - Never put passwords, API keys or the DB connection string in a prompt, the repo or a log. Use environment variables.
+- No new page or duplicate page without Puja's written approval (Puja 21-12-2026). A page with several tables shows them as sub-tabs inside that page (`?tab=`); add to the existing page, never a new page / table screen. `tests/approvedPages.test.ts` fails on any page.tsx not in `tests/fixtures/approved-pages.txt` – add a line there only with her approval.
 - After each task add a short change note (what changed, which screens, how to test) to `CHANGELOG.md`.
 
 ## Business rules (Puja Agarwal, GM – consolidated list 30-11-2026)

@@ -163,8 +163,6 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     L('Offers & costing', '/?tab=dockets', ['Costing & Offers', 'Costing & offers']),
     // Puja 19-12-2026: office expenses (item name + amount), right after Enquiry and Costing.
     L('Expense', '/expense', ['Office expense', 'Expenses']),
-    // Puja 21-12-2026: delivery challan + packing list + guarantee certificate of every dispatch, right after Expense.
-    L('Dispatch Docs', '/dispatch-docs', ['Dispatch documents', 'Delivery challan', 'Packing list', 'Guarantee certificate']),
     L('Follow-ups & pipeline', '/growth', ['Sales Pipeline', 'Sales pipeline']),
     // Rule 245 (Puja 11-12-2026): Laser's Power BI purchase data (values in crore, party names) – Admin / Management only.
     L('Project purchase history (Laser)', '/sales/laser-purchases', ['Project purchase review', 'Historical purchase', 'Power BI purchase', 'Laser purchases', 'Project purchase execution tracking'], { roleOnly: ['admin', 'management'] }),
@@ -347,7 +345,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   money: [
     G('Billing', [
       L('Billing & collection (invoices)', '/billing', ['Billing']),
-      L('Dispatch & billing register', '/dispatch'),
+      L('Dispatch & billing register', '/dispatch', ['Dispatch Docs', 'Dispatch documents', 'Delivery challan', 'Packing list', 'Guarantee certificate']),
       L('Credit control & LD', '/billing/credit'),
       L('Unbilled dispatch', '/dispatch/unbilled', ['Dispatch not billed', 'Material out without invoice'], { unless: 'dispatch' }),
     ], ['Bills to clients']),
