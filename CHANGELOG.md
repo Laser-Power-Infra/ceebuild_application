@@ -5,6 +5,10 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ### Dispatch Docs tab (21-12-2026, Puja)
 - What: new left-panel tab "Dispatch Docs" right after Expense (`/dispatch-docs`, office roles). Lists every dispatch of every order (latest 300, search by PO no., client, DI, challan, vehicle, LR, invoice) with buttons Delivery challan · Packing list · Guarantee certificate · All 3 (PDF) – the same documents as the UPCL NC26Y-00008 set (CBFO178 / CBFO179). `/api/dispatch/challan` now also takes `&only=packing` / `&only=guarantee` (`singleDispatchDocHtml`). Data from the dispatch entry (vehicle, transporter, LR, marks) and its DI (consignee, addresses, contact persons, project); new dispatches are still made from Execution › Dispatch.
 - Test: open Dispatch Docs, search NC26Y-00008, open each of the 4 buttons for challan CBFO178.
+### Stock origin – which order each bar / offcut / cut piece was for (rule 299, 21-12-2026, Puja)
+- What: new table stock_origin (migration 20261231110000) filled by rules – own record > BOM mark > purchase mapping (RM receipts + Tally purchases linked to orders, same section, before it came into stock; one order = From purchase, else latest = Assumed) > Not traced; Admin choices kept. Daily job stock-origin 05:30; first fill Maintenance STOCK_ORIGIN_2112 (dry run, Undo).
+- Screens: Factory › Stock ("Bought / cut for" under Order · mark), Admin › Maintenance, Admin › Scheduler.
+- Test: tests/stockOrigin.test.ts; apply the migration + dry run, check rows, apply, open Factory › Stock.
 
 ### New PO: "No docket for this order" (21-12-2026, Puja)
 - What: when a PO comes without an offer of ours in the app, both the PO intake review (Orders › PO intake, step 3) and the "New order from PO" dialog now offer "No docket for this order". The order is booked on one shared placeholder docket NO-DOCKET ("No docket – PO without our offer", made on first use, logged in edit_logs; `src/modules/orders/server/noDocket.ts`); no quotation lines / BOM are copied and the PO lines carry no quoted rate. An Admin moves the order to its real docket later from the order's PO tab (change docket, with reason).
@@ -120,7 +124,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 2026-12-21 – Double check: Gemini through n8n too
 - Reader A uses Gemini by key or through n8n (was key only, so it never read); the result names both models.
 
-## 2026-12-21 – Bare-size cut pieces matched to open orders (rule 292)
+## 2026-12-21 – Bare-size cut pieces matched to open orders (rule 300)
 - What: Start from stock / open-stock match reads cut-piece keys like "50X6" as FLAT50X6 (and "100X50X6" as ISMC100X50, "50X50X6" as ISA50X50X6) when the master has that key.
 - Stored rows: Maintenance job CUT_PIECE_KEYS_2112 moves cut-piece rows from the bare size to the master key + label (dry run, Undo); stock-take Add cut piece saves the master key.
 - Screens: Factory › Start from stock, Factory › Stock, Admin › Maintenance.

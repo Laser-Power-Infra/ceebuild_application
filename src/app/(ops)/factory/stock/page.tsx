@@ -12,6 +12,7 @@ import { StoreStockPage } from '@/modules/rm/ui/StoreStockPage';
 import { listStoreStockAction } from '@/app/actions/storeStock';
 import { entryDeleteStates } from '@/modules/stores/server/entryDelete';
 import { stockRowRefs } from '@/modules/production/server/stockPlanReduce';
+import { stockOriginsFor } from '@/modules/stores/server/stockOrigin';
 import { EntryDeleteCell } from '@/modules/stores/ui/EntryDelete';
 import { StockPending } from '@/modules/finance/ui/FlowPending';
 import { Msg } from '@/modules/stores/ui/kit';
@@ -64,6 +65,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   // Stock first (Puja 10-12-2026): a row reserved / allocated to an order shows the PO + mark (allocation / cutting job).
   const cutIds = list.slice(0, 300).filter((r) => r.key.startsWith('CUTPIECE|') && r.sourceId).map((r) => r.sourceId!);
   const refs = storeIds.length || cutIds.length ? await stockRowRefs(storeIds, cutIds).catch(() => null) : null;
+  // Rule 299 (Puja 21-12-2026): which order the bar / offcut / cut piece was bought or cut for, and how that was decided.
+  const origins = storeIds.length || cutIds.length ? await stockOriginsFor(storeIds, cutIds).catch(() => null) : null;
+  const originOf = (r: SectionListRow) => (r.sourceId ? origins?.get(`${r.key.startsWith('STORE|') ? 'STORE' : 'CUT_PIECE'}|${r.sourceId}`) ?? null : null);
   const refsOf = (r: SectionListRow) => (r.sourceId ? (refs?.get(`${r.key.startsWith('STORE|') ? 'STORE' : 'CUTPIECE'}|${r.sourceId}`) ?? []) : []);
   const approvalsHref = fixHref(role, '/approvals');
   const delCell = (r: SectionListRow) =>
@@ -236,6 +240,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                   {refsOf(r).map((t) => (
                     <span key={t} className="small muted">{t}</span>
                   ))}
+                  {originOf(r) ? (
+                    <span className="small" title={originOf(r)!.how} style={{ color: originOf(r)!.basis === 'NOT_TRACED' || originOf(r)!.basis === 'PURCHASE_ASSUMED' ? 'var(--warn, #b45309)' : 'var(--muted)' }}>
+                      {tr(lang, 'Bought / cut for', 'किसके लिए')}: {originOf(r)!.orderId ? worksOrderNo(originOf(r)!.orderId) : '–'} – {originOf(r)!.how}
+                    </span>
+                  ) : null}
                 </span>,
                 <span key="sd" style={{ whiteSpace: 'nowrap' }}>{ddmmyyyy(r.inStockSince)}</span>,
                 <span key="pd" style={{ whiteSpace: 'nowrap' }}>{ddmmyyyy(r.lastEntryDate)}</span>,

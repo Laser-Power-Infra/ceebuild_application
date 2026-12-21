@@ -82,6 +82,7 @@ import { BOM_FILES_READ_BACKUP, BOM_FILES_READ_INPUT_HELP, BOM_FILES_READ_LABEL,
 import { DRAWING_PACK_INPUT_HELP, DRAWING_PACK_LABEL, runDrawingPack1112, undoDrawingPack } from './jobDrawingPack1112';
 import { INDENT_REVISE_INPUT_HELP, INDENT_REVISE_LABEL, runIndentRevise1612, undoIndentRevise } from './jobIndentRevise1612';
 import { RECEIPT_MOVE_INPUT_HELP, RECEIPT_MOVE_LABEL, runReceiptMove1612, undoReceiptMove } from './jobReceiptMove1612';
+import { STOCK_ORIGIN_LABEL, runStockOrigin2112, undoStockOrigin } from './jobStockOrigin2112';
 import { CUT_PIECE_KEYS_LABEL, runCutPieceKeys2112, undoCutPieceKeys } from './jobCutPieceKeys2112';
 import { CUT_PIECE_HOLD_INPUT_HELP, CUT_PIECE_HOLD_LABEL, runCutPieceHold1612, undoCutPieceHold } from './jobCutPieceHold1612';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
@@ -333,6 +334,7 @@ export const JOBS = {
   // Puja 11-12-2026 "populate indent against all open orders": DRAFT primary indent per open order without one, through
   // the RM Indent tab's Generate (stock first, already cut, never issued); refresh=yes regenerates untouched drafts.
   // part_validations: lines the indent auto-approve accepts after the Generate (as the button does).
+  STOCK_ORIGIN_2112: { label: STOCK_ORIGIN_LABEL, files: [] as string[], run: runStockOrigin2112, tag: 'stock-origin', backup: ['stock_origin'] },
   CUT_PIECE_KEYS_2112: { label: CUT_PIECE_KEYS_LABEL, files: [] as string[], run: runCutPieceKeys2112, tag: 'cut-piece-keys', backup: ['cut_piece_stock'] },
   CUT_PIECE_HOLD_1612: { label: CUT_PIECE_HOLD_LABEL, files: [] as string[], run: runCutPieceHold1612, tag: 'cut-piece-hold', input: CUT_PIECE_HOLD_INPUT_HELP, backup: ['cut_piece_stock'] },
   RECEIPT_MOVE_1612: { label: RECEIPT_MOVE_LABEL, files: [] as string[], run: runReceiptMove1612, tag: 'receipt-move', input: RECEIPT_MOVE_INPUT_HELP, backup: ['rm_receipts', 'rm_receipt_lots', 'rm_lot_allocations'] },
@@ -1207,6 +1209,7 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'DRAWING_PACK_1112') done.push(await undoDrawingPack(c, r.run_user, bk));
       if (r.job === 'CUT_PIECE_HOLD_1612') done.push(await undoCutPieceHold(c, r.run_user, bk));
       if (r.job === 'CUT_PIECE_KEYS_2112') done.push(await undoCutPieceKeys(c, r.run_user, bk));
+      if (r.job === 'STOCK_ORIGIN_2112') done.push(await undoStockOrigin(c, r.run_user, bk));
       if (r.job === 'RECEIPT_MOVE_1612') done.push(await undoReceiptMove(c, r.run_user, bk));
       if (r.job === 'INDENT_REVISE_1612') done.push(await undoIndentRevise(c, r.run_user, bk));
       if (r.job === 'FENCING_PD_1212') done.push(await undoFencingPd(c, r.run_user));

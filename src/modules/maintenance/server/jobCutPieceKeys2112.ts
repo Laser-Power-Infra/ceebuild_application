@@ -1,11 +1,11 @@
-// CUT_PIECE_KEYS_2112 (rule 292, Puja 21-12-2026 "check if its updated in stock main source sheet"): cut-piece stock rows
+// CUT_PIECE_KEYS_2112 (rule 300, Puja 21-12-2026 "check if its updated in stock main source sheet"): cut-piece stock rows
 // stored under a bare size key ("50X6", "100X50X6") are put on their section master key (FLAT50X6, ISMC100X50) with the
 // master label, so the Stock page, reports and every match show one section. Only rows whose key changes; pcs, length,
 // note never touched. Dry run lists them; Undo = key + label back from the run's copy.
 import type { Client as PgClient } from 'pg';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 
-export const CUT_PIECE_KEYS_LABEL = 'Cut-piece stock on the section master key (rule 292, Puja 21-12-2026): rows stored under a bare size ("50X6", "100X50X6") move to the master section (FLAT50X6, ISMC100X50 …) with its label. Pieces, length and notes are never changed. Dry run lists the rows; Undo = keys back.';
+export const CUT_PIECE_KEYS_LABEL = 'Cut-piece stock on the section master key (rule 300, Puja 21-12-2026): rows stored under a bare size ("50X6", "100X50X6") move to the master section (FLAT50X6, ISMC100X50 …) with its label. Pieces, length and notes are never changed. Dry run lists the rows; Undo = keys back.';
 
 type Row = Record<string, unknown>;
 
@@ -28,7 +28,7 @@ export async function runCutPieceKeys2112(ctx: JobCtx): Promise<JobReport> {
       for (const { r, to } of change) {
         const label = labelOf.get(to) ?? r.sectionLabel;
         await tx.cutPieceStock.update({ where: { id: r.id }, data: { sectionKey: to, sectionLabel: label, updatedAt: new Date() } });
-        await tx.editLog.create({ data: { tableName: 'cut_piece_stock', recordId: r.id, fieldName: 'section key (rule 292)', oldValue: JSON.stringify({ key: r.sectionKey, label: r.sectionLabel }), newValue: JSON.stringify({ key: to, label }), userName: user!.name } });
+        await tx.editLog.create({ data: { tableName: 'cut_piece_stock', recordId: r.id, fieldName: 'section key (rule 300)', oldValue: JSON.stringify({ key: r.sectionKey, label: r.sectionLabel }), newValue: JSON.stringify({ key: to, label }), userName: user!.name } });
       }
     });
   }
@@ -45,7 +45,7 @@ export async function runCutPieceKeys2112(ctx: JobCtx): Promise<JobReport> {
 /** Undo: key + label of the run's rows as in its copy. */
 export async function undoCutPieceKeys(c: PgClient, runUser: string, bk: (t: string) => string | undefined): Promise<string> {
   const b = bk('cut_piece_stock');
-  const ids = (await c.query(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'cut_piece_stock' AND field_name = 'section key (rule 292)' AND user_name = $1`, [runUser])).rows.map((x) => Number(x.id));
+  const ids = (await c.query(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'cut_piece_stock' AND field_name = 'section key (rule 300)' AND user_name = $1`, [runUser])).rows.map((x) => Number(x.id));
   if (!b || !ids.length) return 'no cut-piece key was changed';
   const n = (await c.query(`UPDATE cut_piece_stock x SET section_key = b.section_key, section_label = b.section_label, updated_at = now() FROM ${b} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [ids])).rowCount;
   return `${n} cut-piece row(s) back on their old key`;

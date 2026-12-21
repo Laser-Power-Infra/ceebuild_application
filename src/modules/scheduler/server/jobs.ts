@@ -85,6 +85,7 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // auto-send ON (default OFF = "would send" logged); Sundays / CUTTING_REVIEW_HOLIDAYS skipped.
   // Rule 286 (Puja 21-12-2026): before the 6 am cutting review – free stock auto-assigned at the lowest scrap, then uncut
   // bars an order no longer needs move to the open order with the least scrap (never a bar still needed or on a job).
+  'stock-origin': async () => (await import('@/modules/stores/server/stockOrigin')).runStockOriginJob(BY),
   'stock-auto-assign': async () => (await import('@/modules/satya/server/stockReassign')).runStockAutoAssignJob(BY),
   'cutting-review-6am': async () => (await import('@/modules/production/server/cuttingReview')).runCuttingReviewJob(),
   'tolerance-capture': async () => (await import('@/modules/production/server/toleranceCapture')).runToleranceCaptureJob(),
