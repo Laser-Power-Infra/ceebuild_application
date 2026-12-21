@@ -174,6 +174,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'enquiries', label: 'Enquiries', icon: History, href: '/costing/enquiries', sub: "Marketing" },
       { key: 'dockets', label: 'Costing & Offers', icon: Building, href: '/?tab=dockets', tab: 'dockets', sub: "Marketing" },
       { key: 'expense', label: 'Expense', icon: IndianRupee, href: '/expense', sub: "Marketing" },
+      { key: 'dispatch-docs', label: 'Dispatch Docs', icon: FileText, href: '/dispatch-docs', sub: "Marketing" },
       { key: 'terms', label: 'Terms & Conditions', icon: FileText, href: '/?tab=terms', tab: 'terms', sub: "Marketing" },
       { key: 'orders', label: 'Orders', icon: Package, href: '/orders', sub: "Orders" },
       { key: 'order-setup', label: 'Order Set-up / Contract Review', icon: FileCheck, href: '/orders/setup', sub: "Orders" },

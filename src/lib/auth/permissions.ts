@@ -438,6 +438,7 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/dispatch', 'billing.view'],
   ['/enquiry', 'dockets.view'],
   ['/expense', 'dockets.view'], // office expenses (Puja 19-12-2026): office roles only
+  ['/dispatch-docs', 'dockets.view'], // challan / packing list / guarantee per dispatch (Puja 21-12-2026): office roles
   ['/masters', 'approvals.view'],
   ['/rules', 'approvals.view'],
   ['/api/management', 'management.open'],

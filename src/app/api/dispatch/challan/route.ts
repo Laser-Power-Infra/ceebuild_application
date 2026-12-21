@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
 import { deliveryChallanData } from '@/modules/dispatch/server/dispatchLines';
-import { deliveryChallanHtml } from '@/lib/dispatch/challanHtml';
+import { deliveryChallanHtml, singleDispatchDocHtml } from '@/lib/dispatch/challanHtml';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +25,13 @@ export async function GET(req: Request) {
       const bytes = await renderDispatchDocsPdf(data, logo ? new Uint8Array(logo) : null);
       return new Response(Buffer.from(bytes), { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="Dispatch_documents_${String(data.challanNo).replace(/[^A-Za-z0-9-]+/g, '_')}.pdf"`, 'Cache-Control': 'private, no-store' } });
     }
-    const html = deliveryChallanHtml(await deliveryChallanData(id), { autoPrint: sp.get('print') === '1', withDocs: sp.get('only') !== 'challan' });
+    const only = sp.get('only');
+    // Dispatch Docs tab (Puja 21-12-2026): &only=packing / &only=guarantee opens that document on its own.
+    if (only === 'packing' || only === 'guarantee') {
+      const html = singleDispatchDocHtml(await deliveryChallanData(id), only, { autoPrint: sp.get('print') === '1' });
+      return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' } });
+    }
+    const html = deliveryChallanHtml(await deliveryChallanData(id), { autoPrint: sp.get('print') === '1', withDocs: only !== 'challan' });
     return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' } });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 400 });

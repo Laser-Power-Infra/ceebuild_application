@@ -146,6 +146,15 @@ ${rows.map((r) => `<tr><td class="c">${r.no ?? ''}</td><td>${esc(r.description)}
 <div class="sign"><div>Checked by (Stores / QC)</div><div>For ${esc(d.company)}<br><br>Authorised signatory</div></div></div>`;
 }
 
+/** One document of a dispatch on its own (Dispatch Docs tab, Puja 21-12-2026): packing list or guarantee certificate. */
+export function singleDispatchDocHtml(d: DeliveryChallanData, which: 'packing' | 'guarantee', opts: { autoPrint?: boolean } = {}): string {
+  const title = which === 'packing' ? 'Packing list' : 'Guarantee certificate';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${title} ${esc(d.challanNo)}</title><style>${DOC_CSS}</style></head><body>
+${which === 'packing' ? packingListPage(d) : guaranteePage(d)}
+<p><button onclick="window.print()">Print</button></p>
+${opts.autoPrint ? '<script>window.onload=function(){window.print()}</script>' : ''}</body></html>`;
+}
+
 /** Guarantee certificate for the material of this dispatch (Puja 19-12-2026). Period: PO terms, else 18 / 12 months. */
 export function guaranteePage(d: DeliveryChallanData, opts: { period?: string } = {}): string {
   const rows = partyLines(d);

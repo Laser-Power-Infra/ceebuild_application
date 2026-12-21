@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Dispatch Docs tab (21-12-2026, Puja)
+- What: new left-panel tab "Dispatch Docs" right after Expense (`/dispatch-docs`, office roles). Lists every dispatch of every order (latest 300, search by PO no., client, DI, challan, vehicle, LR, invoice) with buttons Delivery challan · Packing list · Guarantee certificate · All 3 (PDF) – the same documents as the UPCL NC26Y-00008 set (CBFO178 / CBFO179). `/api/dispatch/challan` now also takes `&only=packing` / `&only=guarantee` (`singleDispatchDocHtml`). Data from the dispatch entry (vehicle, transporter, LR, marks) and its DI (consignee, addresses, contact persons, project); new dispatches are still made from Execution › Dispatch.
+- Test: open Dispatch Docs, search NC26Y-00008, open each of the 4 buttons for challan CBFO178.
+
 ### New PO: "No docket for this order" (21-12-2026, Puja)
 - What: when a PO comes without an offer of ours in the app, both the PO intake review (Orders › PO intake, step 3) and the "New order from PO" dialog now offer "No docket for this order". The order is booked on one shared placeholder docket NO-DOCKET ("No docket – PO without our offer", made on first use, logged in edit_logs; `src/modules/orders/server/noDocket.ts`); no quotation lines / BOM are copied and the PO lines carry no quoted rate. An Admin moves the order to its real docket later from the order's PO tab (change docket, with reason).
 - Test: open a PO intake, pick "No docket for this order", Confirm – the order is made on NO-DOCKET; same from Orders › New order.
