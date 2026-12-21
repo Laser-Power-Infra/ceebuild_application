@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 21-12-2026 – Arpan's answers on legacy orders without app order
+- `arpanLegacyAnswers.ts` + once job: Arpan's WhatsApp answers (117/118 = 123/PR/NBPDCL/2025; BW26Y-00001 = RDSS Nadia pk-29; Lanarsy 072 supplied / closed; OZ25120-001 = Cachar PKG-2; PT25Y-00006 = internal Laser MFG order; UMPESL = PVVNL Noida 8100008312 / JBVNL Jamshedpur 8100007997; Planing 67-68 stock and Shortlisted Assam = no information) stored on the legacy orders (PO spelling, project, flag ARPAN_2112, edit_logs); linked only to exactly one app order with that PO / project.
+
 ### Dispatch Docs tab (21-12-2026, Puja)
 - What: new left-panel tab "Dispatch Docs" right after Expense (`/dispatch-docs`, office roles). Lists every dispatch of every order (latest 300, search by PO no., client, DI, challan, vehicle, LR, invoice) with buttons Delivery challan · Packing list · Guarantee certificate · All 3 (PDF) – the same documents as the UPCL NC26Y-00008 set (CBFO178 / CBFO179). `/api/dispatch/challan` now also takes `&only=packing` / `&only=guarantee` (`singleDispatchDocHtml`). Data from the dispatch entry (vehicle, transporter, LR, marks) and its DI (consignee, addresses, contact persons, project); new dispatches are still made from Execution › Dispatch.
 - Test: open Dispatch Docs, search NC26Y-00008, open each of the 4 buttons for challan CBFO178.
