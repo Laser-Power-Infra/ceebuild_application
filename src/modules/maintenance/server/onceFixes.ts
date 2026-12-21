@@ -495,6 +495,15 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261221_find_meghdoot', 'Puja 21-12: where is Meghdoot named (party / contacts / orders / docket / mail threads)', async () => {
+    const out: string[] = [];
+    const tabs = await prisma.$queryRaw<{ t: string; c: string }[]>`SELECT table_name AS t, column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND data_type IN ('text', 'character varying') AND table_name NOT LIKE 'bk_%' AND table_name NOT IN ('edit-logs', 'lg_row') AND table_name IN ('party_master', 'party_contacts', 'orders', 'dockets', 'enquiries', 'order_mail_threads', 'inspection_calls', 'vendors', 'client_query_followups', 'lg_order', 'tl_sales', 'order_lines', 'exec_settings', 'wa_outbox')`;
+    for (const x of tabs) {
+      const r = await prisma.$queryRawUnsafe<{ id: unknown; v: string }[]>(`SELECT ${x.t === 'exec_settings' ? 'key' : 'id'}::text AS id, left("${x.c}", 120) AS v FROM "${x.t}" WHERE "${x.c}" ~* 'megh' LIMIT 5`).catch(() => []);
+      for (const y of r) out.push(`${x.t}.${x.c} #${y.id}: ${y.v}`);
+    }
+    return out.length ? out : ['Meghdoot not found'];
+  }, { refId: null });
   await once('once_20261221_no_meghdoot', 'Puja 21-12: Meghdoot was a temporary intermediary – out of client follow-ups; report where else named', async () => {
     const out: string[] = [];
     const fs = await prisma.$queryRaw<{ id: number; title: string; group_name: string; mention_numbers: string | null; greeting: string | null; closing_note: string | null; items: string }[]>`
