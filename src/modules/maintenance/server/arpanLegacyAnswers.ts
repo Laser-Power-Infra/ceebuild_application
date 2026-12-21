@@ -102,3 +102,46 @@ export async function planning97ToSasaram(byName: string): Promise<string[]> {
   out.push(`planning lines ${kg[0]?.n ?? '?'}, ${Math.round(kg[0]?.kg ?? 0)} kg`);
   return out.length ? out : ['CPL0000097 not found'];
 }
+
+/**
+ * Puja 21-12-2026 14:14 ("ok"): CPL0000014 / CPL0000015 belong to AJ24Y-00026 (RDSS Howrah PK-7) and BW25Y-00006
+ * (RDSS Nadia PK-29) per the legacy "ORDER TO EXECUTION" sheet (PLANING AG MC + BOM AGAINST PLANING), not to
+ * PT25Y-00006. Their planning lines / links / MC rows move to the legacy order of that PO (only when exactly one is
+ * found). PT25Y-00006 stays its own legacy order: Laser internal PO dt 24-07-2025, twin eye anchor rods (copper
+ * coated) 500 + 500 nos, Rs 16,10,713, ship to Polypark – part of Harish ji's export work (EXPORT INDENT trading).
+ */
+export async function fixCpl14And15(byName: string): Promise<string[]> {
+  const out: string[] = [];
+  const key = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const pt = await prisma.$queryRaw<{ id: number; plans: string[] }[]>(sql`SELECT id, planning_nos AS plans FROM lg_order WHERE upper(regexp_replace(po_no, '[^A-Za-z0-9]', '', 'g')) = 'PT25Y00006' OR 'PT25Y-00006' = ANY(po_spellings)`);
+  if (pt.length !== 1) return [`PT25Y-00006 legacy orders: ${pt.length} – nothing done`];
+  const ptId = pt[0].id;
+  for (const [plan, po, proj] of [['CPL0000014', 'AJ24Y-00026', 'RDSS HOWRAH PK-7'], ['CPL0000015', 'BW25Y-00006', 'RDSS NADIA PK-29']] as const) {
+    const tgt = await prisma.$queryRaw<{ id: number; po_no: string }[]>(sql`SELECT id, po_no FROM lg_order WHERE id <> ${ptId} AND (upper(regexp_replace(po_no, '[^A-Za-z0-9]', '', 'g')) = ${key(po)} OR ${po} = ANY(po_spellings))`);
+    if (tgt.length !== 1) { out.push(`${plan}: ${tgt.length} legacy orders for ${po} – not moved`); continue; }
+    const t = tgt[0].id;
+    const lines = await prisma.$executeRaw(sql`UPDATE lg_planning_line SET lg_order_id = ${t}, updated_at = now() WHERE lg_order_id = ${ptId} AND planning_key = ${plan}`);
+    await prisma.$executeRaw(sql`INSERT INTO lg_planning_orders (planning_id, lg_order_id, register_lot_id, source)
+      SELECT planning_id, ${t}, register_lot_id, 'Puja 21-12 fix (sheet: ORDER TO EXECUTION)' FROM lg_planning_orders po JOIN lg_planning p ON p.id = po.planning_id
+      WHERE po.lg_order_id = ${ptId} AND p.planning_no = ${plan} ON CONFLICT DO NOTHING`);
+    await prisma.$executeRaw(sql`DELETE FROM lg_planning_orders po USING lg_planning p WHERE p.id = po.planning_id AND po.lg_order_id = ${ptId} AND p.planning_no = ${plan}`);
+    await prisma.$executeRaw(sql`UPDATE lg_order_mc SET lg_order_id = ${t} WHERE lg_order_id = ${ptId} AND planning_no = ${plan}
+      AND NOT EXISTS (SELECT 1 FROM lg_order_mc x WHERE x.lg_order_id = ${t} AND x.planning_no = lg_order_mc.planning_no AND x.mc_no = lg_order_mc.mc_no)`).catch(() => 0);
+    await prisma.$executeRaw(sql`UPDATE lg_order SET planning_nos = CASE WHEN ${plan} = ANY(planning_nos) THEN planning_nos ELSE array_append(planning_nos, ${plan}) END,
+      project = coalesce(project, ${proj}), updated_at = now() WHERE id = ${t}`);
+    await prisma.$executeRaw(sql`UPDATE lg_order SET planning_nos = array_remove(planning_nos, ${plan}), updated_at = now() WHERE id = ${ptId}`);
+    await prisma.editLog.create({ data: { tableName: 'lg_order', recordId: ptId, fieldName: 'planning_nos', oldValue: plan, newValue: `moved to #${t} ${tgt[0].po_no} (${lines} planning lines) – sheet ORDER TO EXECUTION: ${plan} = ${po} ${proj} (Puja 21-12-2026)`, userId: null, userName: byName } });
+    out.push(`${plan}: ${lines} lines -> #${t} ${tgt[0].po_no}`);
+  }
+  await prisma.$executeRaw(sql`UPDATE lg_order SET
+      client = coalesce(client, 'Laser Power & Infra Limited'), po_date = coalesce(po_date, DATE '2025-07-24'),
+      project = 'Internal (Laser MFG) – twin eye anchor rods, export work (Harish ji)',
+      del_address = coalesce(del_address, 'Laser Power & Infra Limited, Plot PPB-1, Food & Poly Park, NH-6, Polypark, Dhulagori, Howrah 711302'),
+      flags = CASE WHEN 'PT25Y_INTERNAL_2112' = ANY(flags) THEN flags ELSE array_append(flags, 'PT25Y_INTERNAL_2112') END, updated_at = now()
+    WHERE id = ${ptId}`);
+  await prisma.editLog.create({ data: { tableName: 'lg_order', recordId: ptId, fieldName: 'po_details', oldValue: null,
+    newValue: 'PT25Y-00006 dt 24-07-2025 (Laser -> Ceebuild, internal): H/W twin eye anchor rod copper coated 16x7 mm 500 nos @ 1,120.564 + 12x8 mm 500 nos @ 1,609.458 = 13,65,010.75 + GST 2,45,701.94 = 16,10,713; delivery 30-07-2025, 30 days credit, ship to Polypark. Part of export work (EXPORT INDENT – INDENT_TRADING: Prakash, copper coating) with Harish ji\'s Rezayat orders ELO-1242#1 / ELO-1244. PO copy: Arpan WhatsApp 21-12 11:12.',
+    userId: null, userName: byName } });
+  out.push('PT25Y-00006: details + flag saved');
+  return out;
+}
