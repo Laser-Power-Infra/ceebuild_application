@@ -279,7 +279,7 @@ export function IndentRegisterTable({
                         ) : r.gmdStock.length ? (
                           r.gmdStock.map((g, i) => (
                             <div key={i} className="text-emerald-700">
-                              GMD stock: {g.availableQty.toLocaleString('en-IN')} · {g.erpCode ?? '–'} · {g.text}
+                              GMD stock free: {g.freeQty.toLocaleString('en-IN')}{g.valveQty > 0 ? ` (stock ${g.availableQty.toLocaleString('en-IN')} − valves ${g.valveQty.toLocaleString('en-IN')})` : ''} · {g.erpCode ?? '–'} · {g.text}
                             </div>
                           ))
                         ) : (

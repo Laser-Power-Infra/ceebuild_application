@@ -9,9 +9,13 @@ export interface GmdStockHit {
   erpCode: string | null;
   text: string;
   availableQty: number;
+  /** Booked for GMD valve contracts (StockAllocation, manual + locked offers). */
+  valveQty: number;
+  /** availableQty − valveQty, never below 0: what Ceebuild may take (Puja 21-12-2026 "stock valve minus krk dikhe"). */
+  freeQty: number;
 }
 
-type Row = { erp_code: string | null; txt: string; qty: string | null };
+type Row = { erp_code: string | null; txt: string; qty: string | null; booked: string | null };
 let cache: { at: number; rows: Row[] } | null = null;
 
 async function stockRows(): Promise<Row[] | string> {
@@ -23,8 +27,10 @@ async function stockRows(): Promise<Row[] | string> {
   try {
     await c.connect();
     const r = await c.query<Row>(
-      `SELECT erp_code, concat_ws(' ', l2_valve_type, l4_component, l5_material, l6_std, dimension, l7_dimension, l8_item_category, item_type, remarks) AS txt, available_qty AS qty
-         FROM "PhysicalStock"
+      `SELECT ps.erp_code, concat_ws(' ', l2_valve_type, l4_component, l5_material, l6_std, dimension, l7_dimension, l8_item_category, item_type, remarks) AS txt, available_qty AS qty,
+              (SELECT COALESCE(SUM(sa.qty), 0) FROM "StockAllocation" sa
+                WHERE sa."erpCode" = ps.erp_code AND (sa.location IS NULL OR ps.location IS NULL OR upper(sa.location) = upper(ps.location)))::text AS booked
+         FROM "PhysicalStock" ps
         WHERE replace(btrim(coalesce(available_qty, '')), ',', '') ~ '^[0-9]+([.][0-9]+)?$' AND replace(btrim(available_qty), ',', '')::numeric > 0`,
     );
     cache = { at: Date.now(), rows: r.rows };
@@ -52,8 +58,13 @@ export async function gmdStockFor(items: string[]): Promise<Map<string, GmdStock
       item,
       rows
         .filter((r) => stockRowMatches(r.txt, words))
-        .slice(0, 5)
-        .map((r) => ({ erpCode: r.erp_code, text: r.txt.replace(/\s+/g, ' ').trim().slice(0, 120), availableQty: Number(String(r.qty).replace(/,/g, '')) })),
+        .map((r) => {
+          const availableQty = Number(String(r.qty).replace(/,/g, ''));
+          const valveQty = Number(r.booked ?? 0) || 0;
+          return { erpCode: r.erp_code, text: r.txt.replace(/\s+/g, ' ').trim().slice(0, 120), availableQty, valveQty, freeQty: Math.max(0, availableQty - valveQty) };
+        })
+        .sort((a, b) => b.freeQty - a.freeQty)
+        .slice(0, 5),
     );
   }
   return out;

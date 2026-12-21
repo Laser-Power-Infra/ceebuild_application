@@ -4597,3 +4597,8 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 ## 21-12-2026 – Every WhatsApp message in and out kept as a record (Puja)
 - `wa_messages` (migration 20261231100000, additive): every message in the chats / groups of the app's WhatsApp number (in and out, text / image / document / voice / reaction / delete), from the Evolution webhook MESSAGES_UPSERT → `/api/n8n/wa-webhook?token=` (WA_WEBHOOK_TOKEN, else N8N_API_KEY). Stored once per message id; a reply quoting an app message or naming its #no. closes that outbox item (REPLIED).
 - Admin › WhatsApp outbox › "Message record (all in / out)": search, group names, the app item each message belongs to; "Connect message record" points the instance webhook at the app once.
+
+## 21-12-2026 – GMD stock shown net of valve bookings (rule 296)
+- What: bought-out lines on Order › Indents now show GMD **free** stock = available − qty booked for GMD valve contracts (GMD StockAllocation, manual + locked offers), as "GMD stock free: X (stock Y − valves Z)"; best free row first.
+- Screens: Order › Indents (register).
+- Test: KESCo N926Y-00023 › Indents – bolt / mesh lines show free qty once GMD_STOCK_DATABASE_URL is set.
