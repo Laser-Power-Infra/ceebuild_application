@@ -495,6 +495,30 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261221_cpl81_count', 'Puja 21-12 14:45: factory count of CPL0000081 leftovers in store (rows #389-397)', async () => {
+    const cnt: Record<string, number> = { '33 V': 19, '3K2': 144, '3K7': 87, '3K3': 15, '3K4': 3, '654DM': 82, 'EYE ROD': 8 };
+    const rows = await prisma.cutPieceStock.findMany({ where: { id: { gte: 389, lte: 397 } } });
+    const out: string[] = [];
+    for (const r of rows) {
+      const k = Object.keys(cnt).find((x) => (r.markNo ?? '').toUpperCase().replace(/\s+/g, ' ') === x);
+      if (k) {
+        await prisma.cutPieceStock.update({ where: { id: r.id }, data: { pcs: cnt[k], physicalVerificationPending: false, location: 'Ceebuild store', note: `${r.note ?? ''} | Counted 21-12-2026 (Puja): ${cnt[k]} pcs galvanised`.slice(0, 1000) } });
+        await prisma.editLog.create({ data: { tableName: 'cut_piece_stock', recordId: r.id, fieldName: 'pcs', oldValue: String(r.pcs), newValue: `${cnt[k]} – physical count 21-12-2026`, userId: null, userName: 'system:once (Puja 21-12)' } });
+        out.push(`#${r.id} ${r.markNo}: ${r.pcs} -> ${cnt[k]}`);
+      } else {
+        await prisma.cutPieceStock.update({ where: { id: r.id }, data: { note: `${r.note ?? ''} | Not in the 21-12-2026 count – still to check`.slice(0, 1000) } });
+        out.push(`#${r.id} ${r.markNo}: not in count (still pending)`);
+      }
+      if (k === '33 V') {
+        const ex = await prisma.cutPieceStock.findFirst({ where: { markNo: '33 V', note: { contains: 'BLACK – dimension to verify' } } });
+        if (!ex) {
+          const b = await prisma.cutPieceStock.create({ data: { sectionKey: r.sectionKey, sectionLabel: r.sectionLabel, grade: r.grade, lengthMm: r.lengthMm, pcs: 6, markNo: '33 V', fromOrderId: r.fromOrderId, nablOpen: false, physicalVerificationPending: true, location: 'Ceebuild store', note: 'BLACK – dimension to verify (Puja 21-12-2026: 6 pcs black V cross arm, not sure the dimension matches 33 V) | KGN-CPL0000081 leftover', createdByName: 'system:once (Puja 21-12)' } });
+          out.push(`#${b.id} 33 V black 6 pcs – dimension to verify`);
+        }
+      }
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261221_find_meghdoot', 'Puja 21-12: where is Meghdoot named (party / contacts / orders / docket / mail threads)', async () => {
     const out: string[] = [];
     const tabs = await prisma.$queryRaw<{ t: string; c: string }[]>`SELECT table_name AS t, column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND data_type IN ('text', 'character varying') AND table_name NOT LIKE 'bk_%' AND table_name NOT IN ('edit-logs', 'lg_row') AND table_name IN ('party_master', 'party_contacts', 'orders', 'dockets', 'enquiries', 'order_mail_threads', 'inspection_calls', 'vendors', 'client_query_followups', 'lg_order', 'tl_sales', 'order_lines', 'exec_settings', 'wa_outbox')`;
