@@ -616,7 +616,7 @@ export interface ReminderRow {
 }
 
 /** E5 escalation list for the daily n8n mail: due date passed, due within 2 days, drafts waiting, backlog. */
-export async function enquiryReminders(opts: { skipMissedMails?: boolean } = {}): Promise<{ rows: ReminderRow[]; red: number; text: string; missed: MissedMail[] }> {
+export async function enquiryReminders(opts: { skipMissedMails?: boolean } = {}): Promise<{ rows: ReminderRow[]; red: number; text: string; missed: MissedMail[]; items: string[] }> {
   const rows = (await enquiryTracker()).filter((r) => !r.outcome && !r.ordered && !r.sentOn);
   const out: ReminderRow[] = [];
   for (const r of rows) {
@@ -642,7 +642,10 @@ export async function enquiryReminders(opts: { skipMissedMails?: boolean } = {})
   }
   const body = out.length ? out.map(line).join('\n') : 'No open enquiry needs action.';
   const text = missed.length ? `${missedMailsText(missed)}\n\n${body}` : body;
-  return { rows: out, red: out.filter((x) => x.severity === 'RED').length + missed.length, text, missed };
+  // Puja 21-12-2026: one WhatsApp message (and one number) per enquiry / unread mail, never one big digest.
+  // Puja 21-12-2026: every message starts with the company it refers to, in bold (WhatsApp *bold*).
+  const items = [...missed.map((m) => `*Ceebuild* – ${missedMailsText([m]).replace(/^MAILS NOT READ[^\n]*\n- /, 'Mail not read (PO / enquiry missed?): ')}`), ...out.map((x) => `*Ceebuild* – ${line(x).replace(/^- /, '')}\nDashboard: Quotation > Enquiries`)];
+  return { rows: out, red: out.filter((x) => x.severity === 'RED').length + missed.length, text, missed, items };
 }
 
 export interface EnquiryRow {

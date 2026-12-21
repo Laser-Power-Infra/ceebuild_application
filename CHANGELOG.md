@@ -4618,3 +4618,8 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - What: bought-out lines on Order › Indents now show GMD **free** stock = available − qty booked for GMD valve contracts (GMD StockAllocation, manual + locked offers), as "GMD stock free: X (stock Y − valves Z)"; best free row first.
 - Screens: Order › Indents (register).
 - Test: KESCo N926Y-00023 › Indents – bolt / mesh lines show free qty once GMD_STOCK_DATABASE_URL is set.
+
+## 2026-12-21 – Enquiry reminders: one WhatsApp message per enquiry, company in bold
+- Puja 21-12-2026: the daily "enquiries needing action" WhatsApp (one long list, one #number) now goes as ONE message per enquiry / unread mail, each with its own #number from the outbox, starting with the company in bold (`*Ceebuild*`). The mail digest stays one mail.
+- Code: `enquiryReminders()` returns `items`; `planDelivery` / `executeDelivery` (`src/lib/scheduler/delivery.ts`) send `whatsappItems` one by one (each its own outbox row); jobs without items are unchanged.
+- Test: `tests/aiGuardScheduler.test.ts`. Auto-send of the job stays as set on Admin > Scheduler (default OFF = "would send").

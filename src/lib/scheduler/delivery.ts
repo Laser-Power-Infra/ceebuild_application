@@ -21,6 +21,8 @@ export interface DeliveryPlan {
   text: string;
   /** Shorter WhatsApp text (defaults to text). */
   whatsapp: string;
+  /** One WhatsApp message per entry (Puja 21-12-2026: one item = one number = one message). Set: sent instead of `whatsapp`. */
+  whatsappItems?: string[];
   mailTo: string[];
   whatsappTo: string[];
 }
@@ -41,7 +43,7 @@ type Any = Record<string, unknown>;
 const arr = (v: unknown) => (Array.isArray(v) ? v : []);
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
 
-function content(jobKey: DeliverableJob, r: Any): { has: boolean; why?: string; subject: string; text: string; whatsapp?: string; extraOn?: boolean } {
+function content(jobKey: DeliverableJob, r: Any): { has: boolean; why?: string; subject: string; text: string; whatsapp?: string; items?: string[]; extraOn?: boolean } {
   switch (jobKey) {
     case 'cash-alert':
       return {
@@ -58,7 +60,7 @@ function content(jobKey: DeliverableJob, r: Any): { has: boolean; why?: string; 
     case 'accounts-due-reminders':
       return { has: num(r.count) > 0, why: 'nothing due', subject: `Ceebuild accounts due – ${String(r.date ?? '')} (${num(r.overdue)} overdue)`, text: String(r.text ?? '') };
     case 'enquiry-reminders':
-      return { has: arr(r.rows).length > 0, why: 'no enquiry needs action', subject: `Ceebuild enquiries needing action – ${num(r.red)} red`, text: String(r.text ?? '') };
+      return { has: arr(r.rows).length > 0, why: 'no enquiry needs action', subject: `Ceebuild enquiries needing action – ${num(r.red)} red`, text: String(r.text ?? ''), items: arr(r.items).map((x) => String(x)).filter((x) => x.trim()) };
     case 'cockpit-digest':
       return { has: true, subject: String(r.subject ?? 'Ceebuild daily digest'), text: String(r.whatsapp ?? ''), whatsapp: String(r.whatsapp ?? '') };
     case 'dispatch-tracking': {
@@ -105,7 +107,7 @@ function content(jobKey: DeliverableJob, r: Any): { has: boolean; why?: string; 
 
 export function planDelivery(jobKey: DeliverableJob, result: unknown, cfg: DeliveryConfig): DeliveryPlan {
   const c = content(jobKey, (result ?? {}) as Any);
-  const base = { subject: c.subject, text: c.text, whatsapp: c.whatsapp ?? c.text, mailTo: cfg.mailTo, whatsappTo: cfg.whatsappTo };
+  const base = { subject: c.subject, text: c.text, whatsapp: c.whatsapp ?? c.text, ...(c.items?.length ? { whatsappItems: c.items } : {}), mailTo: cfg.mailTo, whatsappTo: cfg.whatsappTo };
   if (!c.has) return { ...base, send: false, reason: c.why ?? 'nothing to send' };
   if (!c.text.trim()) return { ...base, send: false, reason: 'empty text' };
   if (!cfg.autoSend && !c.extraOn) return { ...base, send: false, reason: 'auto-send OFF – would send' };
@@ -127,8 +129,14 @@ export async function executeDelivery(plan: DeliveryPlan, senders: DeliverySende
     out.mail = r.ok ? `mailed to ${plan.mailTo.join(', ')}` : `mail failed: ${r.error ?? ''}`;
   }
   if (plan.whatsappTo.length) {
-    const r = await senders.whatsapp(plan.whatsappTo, plan.whatsapp).catch((e: Error) => ({ ok: false, error: e.message }));
-    out.whatsapp = r.ok ? `WhatsApp to ${plan.whatsappTo.join(', ')}` : `WhatsApp failed: ${r.error ?? ''}`;
+    // One message per entry when the job gives its items (each becomes its own outbox row and number).
+    const texts = plan.whatsappItems?.length ? plan.whatsappItems : [plan.whatsapp];
+    let failed = '';
+    for (const t of texts) {
+      const r = await senders.whatsapp(plan.whatsappTo, t).catch((e: Error) => ({ ok: false, error: e.message }));
+      if (!r.ok) failed = r.error ?? 'not sent';
+    }
+    out.whatsapp = failed ? `WhatsApp failed: ${failed}` : `WhatsApp to ${plan.whatsappTo.join(', ')}${texts.length > 1 ? ` (${texts.length} messages)` : ''}`;
   }
   if ((out.mail ?? '').includes('failed') || (out.whatsapp ?? '').includes('failed')) out.status = 'partly failed';
   return out;

@@ -317,3 +317,31 @@ describe('scheduler cron (IST)', () => {
     assert.equal(summariseResult('x'.repeat(50), 10).length, 10);
   });
 });
+
+describe('enquiry reminders: one WhatsApp message per enquiry (Puja 21-12-2026)', () => {
+  const cfg = { autoSend: true, mailTo: ['puja@x.com'], whatsappTo: ['919000000001'] };
+  const senders = () => {
+    const sent: { ch: string; text: string }[] = [];
+    const s: DeliverySenders = {
+      mail: async (_to, _subject, body) => (sent.push({ ch: 'mail', text: body }), { ok: true }),
+      whatsapp: async (_to, text) => (sent.push({ ch: 'wa', text }), { ok: true }),
+    };
+    return { sent, s };
+  };
+  it('sends every enquiry as its own message and the mail as one digest', async () => {
+    const { sent, s } = senders();
+    const plan = planDelivery('enquiry-reminders', { rows: [1, 2, 3], red: 0, text: 'digest', items: ['E1', 'E2', 'E3'] }, cfg);
+    const r = await executeDelivery(plan, s);
+    assert.deepEqual(sent.filter((x) => x.ch === 'wa').map((x) => x.text), ['E1', 'E2', 'E3']);
+    assert.equal(sent.filter((x) => x.ch === 'mail').length, 1);
+    assert.match(r.whatsapp ?? '', /3 messages/);
+  });
+  it('keeps the single message for jobs that give no items, and reports a failed item', async () => {
+    const { sent, s } = senders();
+    await executeDelivery(planDelivery('enquiry-reminders', { rows: [1], red: 0, text: 'only text' }, cfg), s);
+    assert.deepEqual(sent.filter((x) => x.ch === 'wa').map((x) => x.text), ['only text']);
+    const bad: DeliverySenders = { mail: async () => ({ ok: true }), whatsapp: async (_t, text) => (text === 'E2' ? { ok: false, error: 'queue down' } : { ok: true }) };
+    const r = await executeDelivery(planDelivery('enquiry-reminders', { rows: [1, 2], red: 0, text: 'd', items: ['E1', 'E2'] }, cfg), bad);
+    assert.equal(r.status, 'partly failed');
+  });
+});
