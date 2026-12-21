@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Lanarsy clamps: Part No. = mark-top x height
+- Once fix once_20261221_lanarsy_clamp_part_nos: 96 clamp BOM lines of order 2 get Part No. like 925-104x85 / 925-207x40 (shown in front of the mark on shop, inspection and dispatch screens), so same-code clamps of another shape are never mixed. Check: /admin/audit?q=lanarsy_clamp_part_nos.
+
 ## 2026-12-21 – GMD stock shown against bought-out indent lines (rule 296, Puja)
 - What: the order's RM indent register shows, under every open bought-out line, the matching GMD Physical Stock rows (enquiry-to-quotation app, `PhysicalStock`, available qty > 0): ERP code, description, qty. Match = kind word (BOLT, MESH, WASHER …) + every size (M10, 35, 50X50 …), whole numbers. Read-only, 10-minute cache. Connection env GMD_STOCK_DATABASE_URL – from the repo secret GMD_STOCK_DATABASE_URL (set by an Admin, read-only DB user advised), written into .env.production by the deploy like FILE_DB_URL; missing / unreachable = grey note.
 - Screens: Orders › <order> › Indents (register).
