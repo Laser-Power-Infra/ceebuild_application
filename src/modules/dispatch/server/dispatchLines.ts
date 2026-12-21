@@ -62,13 +62,23 @@ export async function markBalances(orderId: number, db: Db = prisma): Promise<Ma
   });
 }
 
-/** Next delivery challan no. of the financial year of the date: DC/2026-27/0001. */
+/**
+ * Next delivery challan no. of the financial year of the date: DC/2026-27/0001. Call inside a transaction: the advisory
+ * lock (held until commit) keeps two saves / document opens at the same moment from taking the same number
+ * (21-12-2026: "Unique constraint failed on dispatches_challan_no_key").
+ */
 export async function nextChallanNo(tx: Db, date: Date): Promise<string> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('dispatch_challan_no'))::text AS l`;
   const fy = fyOf(date);
   const prefix = `DC/${fy}/`;
   const rows = await tx.$queryRaw<{ n: number | null }[]>(sql`SELECT max(substring(challan_no FROM ${prefix.length + 1})::int) AS n
     FROM dispatches WHERE challan_no LIKE ${`${prefix}%`} AND substring(challan_no FROM ${prefix.length + 1}) ~ '^[0-9]+$'`);
-  return `${prefix}${String((rows[0]?.n ?? 0) + 1).padStart(4, '0')}`;
+  // Never a number already on a dispatch (any spelling the max above does not read, e.g. typed with spaces / lower case).
+  for (let n = (rows[0]?.n ?? 0) + 1; ; n++) {
+    const no = `${prefix}${String(n).padStart(4, '0')}`;
+    const taken = await tx.$queryRaw<{ id: number }[]>(sql`SELECT id FROM dispatches WHERE upper(btrim(challan_no)) = ${no} LIMIT 1`);
+    if (!taken.length) return no;
+  }
 }
 
 /** Validates the typed lines against the order's marks and saves them on the dispatch. Returns totals + warnings. */
@@ -85,6 +95,29 @@ export async function saveDispatchLines(tx: Prisma.TransactionClient, orderId: n
   return { pieces: plan.pieces, kg: plan.kg, warnings: plan.warnings, count: plan.lines.length };
 }
 
+/**
+ * Give a dispatch without a challan no. its number (once): under the challan-no. lock, only while it still has none – a
+ * second open of the same dispatch at the same time gets the number the first one saved, never a new one. A clash with
+ * a number saved outside the lock is retried with the next number.
+ */
+async function assignChallanNo(dispatchId: number, date: Date): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const no = await nextChallanNo(tx, date);
+        const r = await tx.dispatch.updateMany({ where: { id: dispatchId, OR: [{ challanNo: null }, { challanNo: '' }] }, data: { challanNo: no } });
+        if (r.count) return no;
+        const cur = await tx.dispatch.findUnique({ where: { id: dispatchId }, select: { challanNo: true } });
+        if (!cur?.challanNo?.trim()) throw new UserError('Dispatch not found.');
+        return cur.challanNo;
+      });
+    } catch (e) {
+      if (attempt < 3 && e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') continue;
+      throw e;
+    }
+  }
+}
+
 /** Delivery challan data of a saved dispatch (challan no. made now for an older dispatch without one). */
 export async function deliveryChallanData(dispatchId: number) {
   const d = await prisma.dispatch.findUnique({
@@ -92,14 +125,7 @@ export async function deliveryChallanData(dispatchId: number) {
     include: { lines: { orderBy: { id: 'asc' } }, di: { select: { diNo: true, clientDiNo: true, consignee: true, deliveryTo: true, billingAddress: true, contactPersons: true, projectName: true, lines: { orderBy: { lineNo: 'asc' } } } }, order: { select: { poNumber: true, poDate: true, client: true, customerGstin: true, deliveryAddress: true, project: true, state: true } } },
   });
   if (!d) throw new UserError('Dispatch not found.');
-  let challanNo = d.challanNo;
-  if (!challanNo) {
-    challanNo = await prisma.$transaction(async (tx) => {
-      const no = await nextChallanNo(tx, d.dispatchDate);
-      await tx.dispatch.update({ where: { id: d.id }, data: { challanNo: no } });
-      return no;
-    });
-  }
+  const challanNo = d.challanNo?.trim() || (await assignChallanNo(d.id, d.dispatchDate));
   const { movementsOf } = await import('@/modules/factory/server/kantaSlips');
   const moves = await movementsOf('DISPATCH', [d.id]).catch(() => new Map());
   const nets = ((moves.get(d.id) ?? []) as { net: { netKg: number | null } }[]).map((m) => m.net.netKg).filter((x): x is number => x !== null);
