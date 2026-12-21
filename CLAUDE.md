@@ -8,7 +8,7 @@ Read `AGENTS.md` first (Next.js 16 has breaking changes).
 - n8n (cloud) reads PO / enquiry / order mails from the MySQL mail archive and posts to `/api/n8n/*`.
 - Deploy: push to `main` → GitHub Actions builds the Docker image and the self-hosted runner restarts the container on the server (`.github/workflows/deploy.yml`). There is no staging server yet: check locally (`npm run dev`, port 3001) before pushing.
 - Checks before every commit: `npm run typecheck`, `npm test`.
-
+ 
 ## How to work
 - One task per branch. Plan first (current code, files, tables), then implement.
 - Acceptance tests from each "Done when"; test against real data (dockets 531, 533, 538, Lanarsy / UPCL POs).
