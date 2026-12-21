@@ -152,6 +152,8 @@ export interface RegisterRow {
   boughtOut?: boolean;
   /** Nos. received – only on bought-out rows. */
   qtyReceived?: number;
+  /** GMD physical stock matching this bought-out item (Puja 21-12-2026), or why it could not be looked up. */
+  gmdStock?: { erpCode: string | null; text: string; availableQty: number }[] | string;
   qtyFromStock: number;
   /** Pieces already cut for the order (Puja 11-12-2026) – only on "Already cut" rows. */
   qtyAlreadyCut: number;

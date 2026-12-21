@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – GMD stock shown against bought-out indent lines (rule 296, Puja)
+- What: the order's RM indent register shows, under every open bought-out line, the matching GMD Physical Stock rows (enquiry-to-quotation app, `PhysicalStock`, available qty > 0): ERP code, description, qty. Match = kind word (BOLT, MESH, WASHER …) + every size (M10, 35, 50X50 …), whole numbers. Read-only, 10-minute cache. Connection env GMD_STOCK_DATABASE_URL – from the repo secret GMD_STOCK_DATABASE_URL (set by an Admin, read-only DB user advised), written into .env.production by the deploy like FILE_DB_URL; missing / unreachable = grey note.
+- Screens: Orders › <order> › Indents (register).
+- Test: tests/gmdStockMatch.test.ts; open N926Y-00023 › Indents – the bolt / mesh lines show "GMD stock: …" or "Not in GMD stock".
+
 ## 2026-12-21 – Legacy daily operations → orders by GI challan
 - Once-fix once_20261221_dailyops_challan_link: lg_daily_operation rows take the app order of their GI challan (galv_challans or legacy GAL movement, one order only); the whole sheet line follows. Migration 20261228270000_lg_daily_operation_order (order_id, link_basis). Result on /admin/audit?table=app_maintenance.
 

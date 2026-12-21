@@ -272,6 +272,21 @@ export function IndentRegisterTable({
                   <td className={td}>
                     <div className="whitespace-nowrap">{r.sectionLabel}</div>
                     <div className="text-[11px] text-slate-500">{r.lengthType}</div>
+                    {r.gmdStock !== undefined && (
+                      <div className="mt-0.5 text-[11px]" title="GMD physical stock (enquiry-to-quotation app), read-only">
+                        {typeof r.gmdStock === 'string' ? (
+                          <span className="text-slate-400">{r.gmdStock}</span>
+                        ) : r.gmdStock.length ? (
+                          r.gmdStock.map((g, i) => (
+                            <div key={i} className="text-emerald-700">
+                              GMD stock: {g.availableQty.toLocaleString('en-IN')} · {g.erpCode ?? '–'} · {g.text}
+                            </div>
+                          ))
+                        ) : (
+                          <span className="text-slate-400">Not in GMD stock</span>
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td className={`${td} text-right tabular-nums`}>{r.boughtOut ? '–' : fmt(r.lengthMm)}</td>
                   <td className={td}>
