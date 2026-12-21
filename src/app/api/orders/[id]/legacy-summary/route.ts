@@ -58,9 +58,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         ORDER BY i.indent_no, il.id`.catch((e) => [{ error: String(e) }])
     : [];
 
+  // ?stock=1: the stock-first view of the order (store stock / offcuts / cut pieces that fit its open marks, by the
+  // open-stock match rules) – a preview only, nothing allocated.
+  const sp = new URL(req.url).searchParams;
+  const stock = sp.get('stock')
+    ? await (await import('@/modules/rm/server/stockFirst')).stockFirstPreview(orderId, sp.get('plan') ?? 'COMMON', auth.user).catch((e) => ({ error: String(e) }))
+    : null;
+
   return NextResponse.json(
     {
       order,
+      stock,
       legacy: { orders: lgOrders, stage: lgStage, indents: lgIndents },
       register,
       indents: indents.map((i) => ({ ...i, totalWtKg: Number(i.totalWtKg), lines: i.lines.map((l) => ({ ...l, wtKg: l.wtKg === null ? null : Number(l.wtKg) })) })),
