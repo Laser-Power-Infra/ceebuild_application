@@ -12,10 +12,10 @@ const sql = Prisma.sql;
 type Ans = { lg: string; po?: string; project?: string; findProject?: string; note: string };
 const ANSWERS: Ans[] = [
   { lg: '%117, 118%', po: '123/PR/NBPDCL/2025', note: 'Arpan 21-12: LOA 117, 118 dt 06.02.2026 & NIT 123/PR/NBPDCL/2025 – same PO, already supplied' },
-  { lg: 'BW26Y-00001', project: 'RDSS NADIA PK-29', findProject: '%NADIA%29%', note: 'Arpan 21-12: for RDSS Nadia pk-29 project of Laser Power & Infra Limited' },
+  { lg: 'BW26Y-00001', project: 'RDSS NADIA PK-29', note: 'Arpan 21-12: for RDSS Nadia pk-29 project of Laser Power & Infra Limited' },
   { lg: '%GI Fabrication Material/2025-26/072%', note: 'Arpan 21-12: already supplied, order closed in app' },
   { lg: 'OZ25120-001', project: 'CACHAR RDSS PKG-2', findProject: '%CACHAR%2%', note: 'Arpan 21-12: for Cachar RDSS project PKG-2 of Laser Power & Infra Limited' },
-  { lg: '%PLANING 67 68%', note: 'Arpan 21-12: no information (stock planning) – no order' },
+  { lg: '%67%68%', note: 'Arpan 21-12: no information (stock planning) – no order' },
   { lg: 'PT25Y-00006', po: 'PT25Y-00006', note: 'Arpan 21-12: internal order Laser MFG -> Ceebuild dt 24-07-2025 (PO copy PT25Y-00006.PDF on WhatsApp)' },
   { lg: '%SHORTLISTED ASSAM%', note: 'Arpan 21-12: no information available – no order' },
   { lg: '%22-07-2026%', po: '8100008312', project: 'PVVNL Noida', findProject: '%NOIDA%', note: 'Arpan 21-12: UMPESL – PVVNL Noida project, PO 8100008312' },
@@ -50,6 +50,35 @@ export async function applyArpanLegacyAnswers(byName: string): Promise<string[]>
       } else res = cands.length ? `${cands.length} app orders (${cands.map((c) => c.po).join(' / ').slice(0, 120)}) – not linked` : 'no app order';
     }
     out.push(`${l.po_no.slice(0, 40)}: ${res}`);
+  }
+  return out;
+}
+
+/** v2: undo the BW26Y-00001 -> BW25Y-00006 link (same project, other PO no. – "ni milti to ni jodni"), list UMPESL / Planing 67-68 legacy orders. */
+export async function arpanLegacyV2(byName: string): Promise<string[]> {
+  const out: string[] = [];
+  const bw = await prisma.$queryRaw<{ id: number; order_id: number | null }[]>(sql`SELECT id, order_id FROM lg_order WHERE po_no = 'BW26Y-00001'`);
+  for (const b of bw) if (b.order_id) {
+    await prisma.$executeRaw(sql`UPDATE lg_order SET order_id = NULL, link_status = 'LEGACY_ONLY', updated_at = now() WHERE id = ${b.id}`);
+    await prisma.editLog.create({ data: { tableName: 'lg_order', recordId: b.id, fieldName: 'order_id', oldValue: String(b.order_id), newValue: null, userId: null, userName: byName } });
+    out.push(`BW26Y-00001 unlinked from #${b.order_id}`);
+  }
+  const rows = await prisma.$queryRaw<{ id: number; po_no: string; label: string; client: string | null; plans: string }[]>(sql`
+    SELECT id, po_no, label, client, array_to_string(planning_nos, ' ') AS plans FROM lg_order
+    WHERE order_id IS NULL AND (client ILIKE '%UNIVERSAL%' OR client ILIKE '%UMPESL%' OR po_no ILIKE '%UMPESL%' OR label ILIKE '%UMPESL%' OR po_no ILIKE '%PLAN%' OR label ILIKE '%PLAN%'
+      OR 'CPL0000101' = ANY(planning_nos) OR 'CPL0000082' = ANY(planning_nos) OR 'CPL0000097' = ANY(planning_nos))`);
+  for (const r of rows) out.push(`#${r.id} po "${r.po_no.slice(0, 50)}" label "${r.label.slice(0, 50)}" [${(r.client ?? '').slice(0, 20)}] ${r.plans}`);
+  const ump: Record<string, [string, string]> = { CPL0000101: ['8100008312', 'PVVNL Noida'], CPL0000082: ['8100007997', 'JBVNL Jamshedpur'] };
+  for (const r of rows) for (const [plan, [po, proj]] of Object.entries(ump)) if (r.plans.split(' ').includes(plan)) {
+    await prisma.$executeRaw(sql`UPDATE lg_order SET po_spellings = CASE WHEN ${po} = ANY(po_spellings) THEN po_spellings ELSE array_append(po_spellings, ${po}) END, project = ${proj},
+      flags = CASE WHEN 'ARPAN_2112' = ANY(flags) THEN flags ELSE array_append(flags, 'ARPAN_2112') END, updated_at = now() WHERE id = ${r.id}`);
+    await prisma.editLog.create({ data: { tableName: 'lg_order', recordId: r.id, fieldName: 'arpan_answer', oldValue: null, newValue: `Arpan 21-12: UMPESL – ${proj} project, PO ${po}`, userId: null, userName: byName } });
+    const c = await prisma.$queryRaw<{ id: number; po: string }[]>(sql`SELECT id, po_number AS po FROM orders WHERE ${Prisma.raw(poNoKeySql('po_number'))} = ${po}`);
+    if (c.length === 1) {
+      await prisma.$executeRaw(sql`UPDATE lg_order SET order_id = ${c[0].id}, link_status = 'LINKED_APP_ORDER', updated_at = now() WHERE id = ${r.id} AND order_id IS NULL`);
+      await prisma.editLog.create({ data: { tableName: 'lg_order', recordId: r.id, fieldName: 'order_id', oldValue: null, newValue: `${c[0].id} (${c[0].po}) – Arpan 21-12 PO ${po}`, userId: null, userName: byName } });
+      out.push(`${plan}: LINKED -> ${c[0].po}`);
+    } else out.push(`${plan}: PO ${po} stored, ${c.length} app orders`);
   }
   return out;
 }

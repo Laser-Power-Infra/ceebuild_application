@@ -492,6 +492,7 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261221_arpan_legacy_v2', 'Arpan 21-12 v2: undo BW26Y-00001 link to another PO; UMPESL PO nos.', async () => (await import('./arpanLegacyAnswers')).arpanLegacyV2('system:once'), { refId: null });
   await once('once_20261221_arpan_legacy_answers', 'Arpan 21-12: answers on legacy orders without app order – store, link where one app order', async () => (await import('./arpanLegacyAnswers')).applyArpanLegacyAnswers('system:once'), { refId: null });
   await once('once_20261221_daily_plan_pdf_now', 'Send today\'s daily plan PDF (portrait) to the WhatsApp groups now', async () => { const r = await (await import('@/modules/factory/server/stagePlanWa')).runDailyStagePlans(); return [JSON.stringify(r).slice(0, 900)]; }, { refId: null });
   // Puja 20-12-2026 ("app me update kr dia kro", no maintenance job): KESCo sample pieces cut on the old BOM → Type B marks;
