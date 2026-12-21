@@ -96,7 +96,7 @@ TYPES = {
     'R03P': dict(L=385, section='ISMC 75x40', faces=[('web', 75)], holes=[('web', 25, 'hole', 18, None), ('web', 125, 'hole', 18, None)], desc='POLE TOP BRACKET',
                  mate='pole (Ø18) · welded channel 75x40 x 75 at the top (R03-75)', note='Approved item 4 (HT-007): Ø18 at 25 and 125 from the bottom; 75 long channel piece welded at the top (260 above the holes), Ø22 pin hole.'),
     'R03W': dict(L=75, section='ISMC 75x40', faces=[('flange', 40)], holes=[('flange', 37.5, 'hole', 22, 20)], desc='WELDED CHANNEL PIECE (POLE TOP BRACKET)',
-                 mate='pole top bracket R03 (welded) · pin insulator Ø22', note='Approved item 4: 75 long 75x40 piece, Ø22 through both flanges, welded on top of the bracket.'),
+                 mate='pole top bracket R03 (welded) · pin insulator Ø22', note='Approved item 4: 75 long 75x40 piece welded flush at the top of the bracket, flanges up / down 75 apart; Ø22 through BOTH flanges at the centre (37.5 along, 20 from the web) for the pin insulator.'),
     'R04W': dict(L=50, section='FL 50x6', faces=[('face', 50)], holes=[('face', 25, 'hole', 22, None)], desc='WELDED PLATE 50x50x6 (V-CROSS ARM)',
                  mate='V-cross arm ends (top + bottom), Ø22', note='Approved item 5: 50x50x6 plate, Ø22 at centre, welded top + bottom at both ends of the V-cross arm (4 per arm).'),
     'EB': dict(L=355, section='16 Dia round', faces=[('bar', 16)], holes=[], desc='EYE BOLT Ø16', mate='guarding cross arm (eye-bolt holes)',
