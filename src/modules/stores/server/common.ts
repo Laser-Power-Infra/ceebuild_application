@@ -171,7 +171,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
       // Cut pieces register (Puja 20-12-2026): Souren and Pandeyji tagged – mobiles from WA_ROUTE_CUT_REGISTER, else found in the group by name.
       let tags: string[] = [];
       let tagLine = '';
-      if (r.kind === 'FACTORY_CUT_REGISTER') {
+      if (r.kind === 'FACTORY_CUT_REGISTER' || r.kind === 'FACTORY_STORE_LOCATION') {
         const { parseRoute } = await import('@/lib/wa/outboxRules');
         const route = parseRoute(ex.WA_ROUTE_CUT_REGISTER ?? 'Souren: | Pandeyji:');
         const byMob = route.filter((p) => p.mobile.length >= 10).map((p) => ({ name: p.name, mobile: p.mobile.length === 10 ? `91${p.mobile}` : p.mobile }));

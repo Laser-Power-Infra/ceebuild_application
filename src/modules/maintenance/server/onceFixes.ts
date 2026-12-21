@@ -515,6 +515,12 @@ export async function runOnceFixes() {
     return [...out, ...(missing.length ? [`not in BOM: ${missing.join(', ')}`] : []), `${out.length} BOM lines updated`];
   }, { by: BY_PUJA, refId: 2 });
 
+  // Puja 21-12-2026: store rows without a location – list to the factory group (Souren + Pandeyji) to fill.
+  await once('once_20261221_store_location_list', 'Store stock without location: xlsx to the factory group, Souren + Pandeyji tagged', async () => {
+    const r = await import('@/modules/factory/server/cutRegister').then((m) => m.queueStoreLocationList());
+    return [JSON.stringify(r)];
+  }, { refId: null });
+
   // Puja 21-12-2026: material / location / received-from column on cards – filled on the cards still open.
   await once('once_20261221_card_material_backfill', 'Production cards: material / location / received from filled on open cards', async () => {
     const { cardMaterial } = await import('@/modules/production/server/dailyPlan');

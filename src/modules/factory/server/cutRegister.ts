@@ -167,3 +167,43 @@ export async function queueWeeklyCutRegister(byName = 'Scheduler (automatic)') {
   });
   return { lines: rows.length, task: task.id, outbox: row.id, file: fileName, totals: t };
 }
+
+/**
+ * Store stock without a location (Puja 21-12-2026): one xlsx of the active store rows (old stock / offcut) whose location
+ * is blank, to the factory group with Souren + Pandeyji tagged to fill the location column and send it back; one open
+ * task "Fill store locations" (reminded until closed). The filled locations show on the cutting cards' Material column.
+ */
+export async function queueStoreLocationList(byName = 'Puja (21-12-2026)') {
+  const XLSX = await import('xlsx');
+  const { putObject } = await import('@/lib/s3');
+  const { execSettings } = await import('@/modules/orderExec/server/common');
+  const ex = (await execSettings().catch(() => ({}))) as Record<string, string>;
+  const rows = await prisma.rmStoreStock.findMany({
+    where: { active: true, qty: { gt: 0 }, OR: [{ location: null }, { location: '' }] },
+    orderBy: [{ sectionKey: 'asc' }, { lengthMm: 'desc' }],
+    select: { id: true, section: true, lengthMm: true, qty: true, kind: true, note: true, notToCut: true, reservedIndentNo: true },
+  });
+  if (!rows.length) return { rows: 0, note: 'every store row already has a location' };
+  const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  const head = ['Row ID', 'Section', 'Length (mm)', 'Nos', 'Kind', 'Reserved for', 'Note', 'LOCATION (fill: yard / rack)'];
+  const ws = XLSX.utils.aoa_to_sheet([head, ...rows.map((r) => [r.id, r.section, r.lengthMm, r.qty, r.kind === 'FULL' ? 'Full bar' : 'Offcut', r.reservedIndentNo ?? '', [r.note, r.notToCut ? `Not to be cut: ${r.notToCut}` : ''].filter(Boolean).join(' | '), ''])]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Store locations');
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  const fileName = `Store_stock_locations_to_fill_${day}.xlsx`;
+  const key = `reports/store-locations/${fileName}`;
+  await putObject(key, buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  const names = String(ex.WA_ROUTE_CUT_REGISTER ?? 'Souren: | Pandeyji:').split('|').map((x) => x.split(':')[0].trim()).filter(Boolean);
+  const pcs = rows.reduce((a, r) => a + r.qty, 0);
+  const task = await prisma.adminTask.create({
+    data: { title: `Fill store stock locations ${day}`, details: `${rows.length} store rows (${pcs} pcs) have no location. Fill the LOCATION column (yard / rack) and send the sheet back in the factory group.`, status: 'OPEN', source: 'STORE_LOCATION', createdByName: byName, assignedToName: names.join(', ') },
+  });
+  const body = [
+    `Store stock – location missing (${day}). ${names.join(' & ')}: ${rows.length} rows / ${pcs} pcs of old stock and offcuts have no location in the app.`,
+    'Please fill the last column "LOCATION" (yard / rack) for every row and send the sheet back here. The location will then print on the cutting cards (Material / Location / Received from).',
+  ].join('\n');
+  const row = await prisma.waOutbox.create({
+    data: { kind: 'FACTORY_STORE_LOCATION', toNumber: null, toName: names.join(' & '), body, lang: 'en', refTable: 'admin_tasks', refId: task.id, status: 'QUEUED', createdByName: byName, groupName: ex.WA_GROUP_FACTORY ?? 'CEEBUILD FACTORY', attachmentKey: key, attachmentName: fileName },
+  });
+  return { rows: rows.length, pcs, task: task.id, outbox: row.id, file: fileName };
+}

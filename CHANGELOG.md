@@ -116,6 +116,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Plan from received material: cards are now common per section + bar length (like the Daily Plan) – all orders on one card, each cut tagged PO + mark; lot shares / priority still decided order by order. Plan line item = the WO nos. on the card.
 - Every new card stores Material / Location / Received from (migration 20261229000000_card_material_source; `src/lib/planning/materialSource.ts`, `cardMaterial` in dailyPlan); shown under the card head on Daily Plan and on the printed card; open cards back-filled once (once_20261221_card_material_backfill). Lot location is not captured at inward yet, so received bars show "RM yard (inward) – location not recorded".
 - Lot location (Puja 21-12-2026): Factory › RM inward and the order RM Receipt tab have a "Location (yard / rack)" box per lot (migration 20261229010000_rm_lot_location); new cards show it, else "RM yard (inward) – location not recorded".
+- Store locations (Puja 21-12-2026): one-time list of active store rows without a location (xlsx, LOCATION column to fill) to the factory group with Souren + Pandeyji tagged + task "Fill store stock locations" (once_20261221_store_location_list, outbox kind FACTORY_STORE_LOCATION, staff hours).
 - Test: Factory › Plan from received material → Generate cards: one card per section + bar; card head shows the Material line.
 
 ## 2026-12-21 – Stock auto-assign + reassign of uncut surplus bars, daily (rule 288, Puja)
