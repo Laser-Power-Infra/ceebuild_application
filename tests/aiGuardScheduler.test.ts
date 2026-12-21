@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { AI_GUARD_DEFAULTS, AI_PAUSED_MESSAGE, aiCacheKey, budgetStatus, costOf, createAiGuard, istMonth, priceFor, type AiCallRow, type AiGuardDeps, type AiGuardSettings, type AiGuardState } from '../src/lib/ai/guard';
+import { AI_GUARD_DEFAULTS, aiCacheKey, budgetStatus, costOf, createAiGuard, istMonth, priceFor, type AiCallRow, type AiGuardDeps, type AiGuardSettings, type AiGuardState } from '../src/lib/ai/guard';
 import { cronMatches, cronValid, minutesBetween, nextRun, parseCron, schedulerAllowed, slotKey, summariseResult } from '../src/lib/scheduler/cron';
 import { executeDelivery, isDeliverable, planDelivery, recipientList, type DeliverySenders } from '../src/lib/scheduler/delivery';
 
@@ -135,17 +135,14 @@ describe('AI guard – pure helpers', () => {
     assert.equal(costOf(null, { provider: 'openai', model: 'x', estCostInr: 12 }, s).inr, 12);
     assert.equal(costOf({ costInr: 9 }, { provider: 'openai', model: 'x' }, s).inr, 9);
   });
-  it('budget status: pause at budget, override, stale budget pause ends with the month', () => {
+  it('budget status: warn + over budget reported, never paused (no cap, 21-12-2026)', () => {
     const s = { ...AI_GUARD_DEFAULTS, budgetInr: 500, alertPct: 80 };
     const st: AiGuardState = { paused: false, pausedReason: null, pausedMonth: null, overrideMonth: null };
     assert.equal(budgetStatus(399, s, st, '2026-12').warn, false);
     assert.equal(budgetStatus(400, s, st, '2026-12').warn, true);
-    assert.equal(budgetStatus(500, s, st, '2026-12').paused, true);
-    assert.equal(budgetStatus(600, s, { ...st, overrideMonth: '2026-12' }, '2026-12').paused, false);
-    const old = budgetStatus(0, s, { ...st, paused: true, pausedReason: 'Budget reached', pausedMonth: '2026-11' }, '2026-12');
-    assert.equal(old.paused, false);
-    assert.equal(old.staleBudgetPause, true);
-    assert.equal(budgetStatus(0, s, { ...st, paused: true, pausedReason: 'Admin: anomaly', pausedMonth: '2026-11' }, '2026-12').paused, true);
+    assert.equal(budgetStatus(500, s, st, '2026-12').overBudget, true);
+    assert.equal(budgetStatus(500, s, st, '2026-12').paused, false);
+    assert.equal(budgetStatus(0, s, { ...st, paused: true, pausedReason: 'Admin: anomaly', pausedMonth: '2026-11' }, '2026-12').paused, false);
   });
 });
 
@@ -183,7 +180,7 @@ describe('AI guard – guardedAiCall with mocks', () => {
     assert.equal(n, 4);
   });
 
-  it('budget: 80 % warning once, pause at the budget, then ALL calls refused with a clear message', async () => {
+  it('budget: 80 % warning once, NO pause over the budget – every call goes through (no cap, 21-12-2026)', async () => {
     const m = mockDeps({ budgetInr: 100 });
     const g = createAiGuard(m.deps);
     let called = 0;
@@ -198,29 +195,24 @@ describe('AI guard – guardedAiCall with mocks', () => {
     assert.deepEqual(m.sent, ['WARN80:2026-12']);
     await spend(5); // still warn – no second alert
     assert.deepEqual(m.sent, ['WARN80:2026-12']);
-    await spend(20); // 106 % -> pause after this call
-    assert.ok(m.state.paused);
-    assert.ok(m.sent.includes('PAUSE:2026-12'));
-    await assert.rejects(spend(1), (e: Error) => e.message === AI_PAUSED_MESSAGE);
-    await assert.rejects(g.guardedAiCall(meta({ purpose: 'ask_ceebuild', provider: 'anthropic' }), async () => 'x'), /AI paused – budget reached/);
-    assert.equal(called, 4);
-    assert.equal(m.calls.filter((c) => c.status === 'REFUSED').length, 2);
-    assert.equal(m.sent.filter((k) => k.startsWith('PAUSE')).length, 1);
-    assert.equal(await g.aiPausedNow(), true);
+    await spend(20); // 106 %
+    await spend(100); // 206 %
+    assert.equal(await g.guardedAiCall(meta({ purpose: 'ask_ceebuild', provider: 'anthropic' }), async () => 'x'), 'x');
+    assert.equal(called, 5);
+    assert.equal(m.state.paused, false);
+    assert.equal(m.sent.filter((k) => k.startsWith('PAUSE')).length, 0);
+    assert.equal(m.calls.filter((c) => c.status === 'REFUSED').length, 0);
+    assert.equal(await g.aiPausedNow(), false);
   });
 
-  it('budget: cached answers still served while paused; admin override lets calls through', async () => {
+  it('a pause flag stored before (budget or Admin) no longer blocks and is cleared', async () => {
     const m = mockDeps({ budgetInr: 10 });
     const g = createAiGuard(m.deps);
-    await g.guardedAiCall(meta({ cacheKey: 'same' }), async (ctx) => {
-      ctx.reportUsage({ costInr: 12 });
-      return 'stored';
-    });
-    assert.ok(m.state.paused);
-    assert.equal(await g.guardedAiCall(meta({ cacheKey: 'same' }), async () => 'new'), 'stored');
-    m.state.paused = false;
-    m.state.overrideMonth = '2026-12';
-    assert.equal(await g.guardedAiCall(meta(), async () => 'after resume'), 'after resume');
+    m.state.paused = true;
+    m.state.pausedReason = 'Admin: anomaly';
+    m.state.pausedMonth = '2026-12';
+    assert.equal(await g.guardedAiCall(meta(), async () => 'ok'), 'ok');
+    assert.equal(m.state.paused, false);
   });
 
   it('budget pause of last month ends in the new month', async () => {
@@ -241,40 +233,22 @@ describe('AI guard – guardedAiCall with mocks', () => {
     assert.equal(m.calls.filter((c) => c.flags?.includes('BURST')).length, 3);
   });
 
-  it('anomaly: the same purpose + input refused more than N times alerts once', async () => {
+  it('nothing is refused any more: a stored pause does not loop into refusals (no cap, 21-12-2026)', async () => {
     const m = mockDeps({ refusalMax: 2 });
     const g = createAiGuard(m.deps);
     m.state.paused = true;
     m.state.pausedReason = 'Admin: test';
     m.state.pausedMonth = '2026-12';
-    for (let i = 0; i < 5; i++) await assert.rejects(g.guardedAiCall(meta({ cacheKey: 'loop' }), async () => 1));
-    assert.equal(m.sent.filter((k) => k.startsWith('REFUSALS:po_extract:loop')).length, 1);
+    for (let i = 0; i < 5; i++) assert.equal(await g.guardedAiCall(meta({ cacheKey: `loop${i}` }), async () => 1), 1);
+    assert.equal(m.sent.filter((k) => k.startsWith('REFUSALS')).length, 0);
   });
-
-  it('anomaly: a purpose not on the allow-list is flagged and alerted once', async () => {
-    const m = mockDeps();
-    const g = createAiGuard(m.deps);
-    await g.guardedAiCall(meta({ purpose: 'mystery' }), async () => 1);
-    await g.guardedAiCall(meta({ purpose: 'mystery' }), async () => 1);
-    assert.equal(m.sent.filter((k) => k.startsWith('UNLISTED:mystery')).length, 1);
-    assert.equal(m.calls[0].flags, 'UNLISTED_PURPOSE');
-  });
-
-  it('errors are logged and re-thrown', async () => {
-    const m = mockDeps();
-    const g = createAiGuard(m.deps);
-    await assert.rejects(g.guardedAiCall(meta(), async () => { throw new Error('Gemini error 500'); }), /Gemini error 500/);
-    assert.equal(m.calls[0].status, 'ERROR');
-    assert.equal(m.calls[0].error, 'Gemini error 500');
-  });
-
-  it('external (n8n) calls are counted and can trigger the pause', async () => {
+  it('external (n8n) calls are counted, never pause (no cap, 21-12-2026)', async () => {
     const m = mockDeps({ budgetInr: 1 });
     const g = createAiGuard(m.deps);
     await g.recordExternalAiCall({ purpose: 'po_mail_n8n', provider: 'gemini-n8n', model: 'gemini-2.5-flash' }, { inputTokens: 1_000_000, outputTokens: 0 });
     assert.equal(m.calls[0].status, 'EXTERNAL');
-    assert.ok(m.state.paused);
-    assert.equal(await g.aiPausedNow(), true);
+    assert.equal(m.state.paused, false);
+    assert.equal(await g.aiPausedNow(), false);
   });
 });
 

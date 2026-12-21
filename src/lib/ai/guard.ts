@@ -4,8 +4,9 @@ import { createHash } from 'crypto';
  * AI spend guard (02-12-2026 r2). EVERY AI call of the app goes through `guardedAiCall`:
  *   (a) dedupe – the same purpose + cacheKey within `ai_cache_hours` returns the stored answer (no new call);
  *   (b) ledger – every call (OK / CACHED / REFUSED / ERROR) is one row in `ai_calls` with cost in Rs;
- *   (c) budget – when the month's spend (IST calendar month) reaches `ai_budget_inr` ALL AI calls pause
- *       until an Admin resumes or raises the budget (/admin/ai-guard);
+ *   (c) budget – the month's spend (IST calendar month) against `ai_budget_inr` is shown and alerted only.
+ *       NO limit (21-12-2026, Minmoy: "koi cap koi limitation mat lagao"): calls are never paused or refused –
+ *       not at the budget, not by a stored pause flag;
  *   (d) anomaly – burst (> ai_burst_max_per_hour calls in an hour), the same purpose + input refused more
  *       than ai_refusal_max times in an hour, or a purpose not on the allow-list = flagged + alerted;
  *   (e) alerts by WhatsApp to `ai_alert_whatsapp` – one per event (80 %, pause, anomaly).
@@ -206,7 +207,8 @@ export function budgetStatus(spentInr: number, s: AiGuardSettings, st: AiGuardSt
   const overBudget = spentInr >= s.budgetInr;
   // A pause of an earlier month for the budget ends with the new month; any other pause stays until resumed.
   const budgetPauseOld = st.paused && st.pausedMonth !== null && st.pausedMonth !== month && /budget/i.test(st.pausedReason ?? '');
-  const paused = (st.paused && !budgetPauseOld) || (overBudget && !overridden);
+  // No cap (21-12-2026): nothing pauses the AI any more – over budget is reported, never blocking.
+  const paused = false;
   return { spentInr: Math.round(spentInr * 100) / 100, budgetInr: s.budgetInr, pct, warn: pct >= s.alertPct, overBudget, overridden, paused, staleBudgetPause: budgetPauseOld };
 }
 
@@ -215,11 +217,6 @@ const money = (n: number) => `Rs ${n.toFixed(2)}`;
 // ---------- the guard
 
 export function createAiGuard(deps: AiGuardDeps) {
-  async function pause(month: string, spent: number, s: AiGuardSettings) {
-    await deps.setPaused({ paused: true, reason: `Budget reached (${money(spent)} of ${money(s.budgetInr)})`, month });
-    await deps.alert(`PAUSE:${month}`, 'PAUSE', `Ceebuild AI PAUSED: spend ${money(spent)} reached the monthly budget ${money(s.budgetInr)} (${month}). All AI calls are stopped until an Admin resumes or raises the budget on /admin/ai-guard.`, s.alertWhatsapp);
-  }
-
   async function guardedAiCall<T>(meta: AiCallMeta, fn: (ctx: AiCallContext) => Promise<T>): Promise<T> {
     const now = deps.now();
     const month = istMonth(now);
@@ -270,22 +267,10 @@ export function createAiGuard(deps: AiGuardDeps) {
       }
     }
 
-    // (c) budget / pause
+    // (c) budget: no pause, no refusal (21-12-2026) – a pause flag left from before is cleared.
     const st = await deps.state();
     let spent = await deps.monthSpendInr(month);
-    const b = budgetStatus(spent, s, st, month);
-    if (b.staleBudgetPause && !b.overBudget) await deps.setPaused({ paused: false, reason: null, month: null });
-    if (b.paused) {
-      if (!st.paused || b.staleBudgetPause) await pause(month, spent, s);
-      flags.push('PAUSED');
-      await deps.logCall(row({ status: 'REFUSED', error: 'AI paused' }));
-      const since = new Date(now.getTime() - 3600_000);
-      const refused = await deps.refusalsSince(meta.purpose, cacheKey, since);
-      if (refused > s.refusalMax) {
-        await deps.alert(`REFUSALS:${meta.purpose}:${cacheKey ?? '-'}:${istHour(now)}`, 'REFUSALS', `Ceebuild AI anomaly: "${meta.purpose}" was refused ${refused} times in the last hour while AI is paused (something keeps retrying).`, s.alertWhatsapp);
-      }
-      throw deps.userError(AI_PAUSED_MESSAGE);
-    }
+    if (st.paused) await deps.setPaused({ paused: false, reason: null, month: null });
 
     // (d) burst
     const lastHour = await deps.callsSince(new Date(now.getTime() - 3600_000));
@@ -315,8 +300,7 @@ export function createAiGuard(deps: AiGuardDeps) {
     // alerts after the spend
     spent += c.inr;
     const after = budgetStatus(spent, s, { ...st, paused: false }, month);
-    if (after.warn) await deps.alert(`WARN${s.alertPct}:${month}`, 'WARN', `Ceebuild AI spend ${money(spent)} = ${after.pct}% of the monthly budget ${money(s.budgetInr)} (${month}). At 100% all AI calls pause.`, s.alertWhatsapp);
-    if (after.overBudget && !after.overridden) await pause(month, spent, s);
+    if (after.warn) await deps.alert(`WARN${s.alertPct}:${month}`, 'WARN', `Ceebuild AI spend ${money(spent)} = ${after.pct}% of the monthly budget ${money(s.budgetInr)} (${month}). No limit – AI calls go on.`, s.alertWhatsapp);
     return result;
   }
 
@@ -351,16 +335,12 @@ export function createAiGuard(deps: AiGuardDeps) {
     const st = await deps.state();
     const spent = await deps.monthSpendInr(month);
     const b = budgetStatus(spent, s, { ...st, paused: false }, month);
-    if (b.warn) await deps.alert(`WARN${s.alertPct}:${month}`, 'WARN', `Ceebuild AI spend ${money(spent)} = ${b.pct}% of the monthly budget ${money(s.budgetInr)} (${month}). At 100% all AI calls pause.`, s.alertWhatsapp);
-    if (b.overBudget && !b.overridden && !st.paused) await pause(month, spent, s);
+    if (b.warn) await deps.alert(`WARN${s.alertPct}:${month}`, 'WARN', `Ceebuild AI spend ${money(spent)} = ${b.pct}% of the monthly budget ${money(s.budgetInr)} (${month}). No limit – AI calls go on.`, s.alertWhatsapp);
   }
 
-  /** True while AI is paused (n8n feeds stop handing out mails to read). */
+  /** AI is never paused (no cap, 21-12-2026): n8n feeds always hand out mails to read. */
   async function aiPausedNow(): Promise<boolean> {
-    const now = deps.now();
-    const month = istMonth(now);
-    const s = await deps.settings();
-    return budgetStatus(await deps.monthSpendInr(month), s, await deps.state(), month).paused;
+    return false;
   }
 
   return { guardedAiCall, recordExternalAiCall, aiPausedNow };

@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### AI: no cap, no pause; tolerance read 400 fixed; challan no. clash fixed (21-12-2026, Minmoy)
+- AI guard (`src/lib/ai/guard.ts`): calls are never paused or refused any more – not at the monthly budget, not by a stored pause flag (cleared on the next call); `aiPausedNow()` is always false so the n8n PO / enquiry / order mail feeds never stop. Spend is still logged with cost and the warning / anomaly WhatsApp alerts still go. Google's own Gemini spend cap (429) is set in AI Studio, not in the app.
+- Drawing tolerance read: Gemini refused the request (400 "enum[2]: cannot be empty") – "not stated" is now NONE; test `tests/aiSchemaEnums.test.ts` keeps empty enum values out of every AI schema.
+- Delivery challan no.: advisory lock + skip numbers already taken + set only while blank (no more "Unique constraint failed on dispatches_challan_no_key").
+
 ## 2026-12-21 – Rule book: only the main rules, page by page (274 entries → 85 main rules + rule zero)
 - Why: "still too many rules – merge them or apply them in code; only the main logic should be present as rules". Every rule was read in full for this.
 - Rule book (`/rules`) now lists only the main rules, page by page in the order of the left panel (new first column "Page"; chips filter by head: Every page · Home · Sales · Orders · Purchase · Factory · Quality (QC) · Dispatch · Accounts · Admin). A long rule shows its main line; "Details" under it opens the merged rules and the case detail. No new page.
