@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 21-12-2026 – WhatsApp outbox: no double sends
+- `flushOutbox` (Puja: "Pandeyji ko reminder wale msgs double double ja rahe hain", #36 / #37 twice): the outbox is flushed by the 10-min scheduler and by the n8n hooks at the same time, so two runs sent the same row. Each row is now claimed (status SENDING, one atomic update) just before its send; a run that cannot claim it skips it; a claim older than 15 min goes back to QUEUED.
+
 ## 2026-12-21 – Dispatch check: scrap / linked delivery notes cleared; OBND out of contractor bills
 - Tally ↔ app flow check "Dispatches (delivery notes)": scrap delivery notes and delivery notes linked to an order (tl_order_links) are no longer "Dispatch not entered".
 - Contractor bill mapping skips OBND / direct-dispatch orders.

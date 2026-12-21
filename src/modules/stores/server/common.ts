@@ -129,8 +129,18 @@ export async function flushOutbox(limit = 200, key?: string | null) {
   const { planFlush, digits } = await import('@/lib/wa/outboxRules');
   await closeAndRemind().catch((e: Error) => console.error('[wa-outbox close/remind]', e.message));
   await import('@/modules/satya/server/offcutCutWa').then((m) => m.releaseOffcutQueue()).catch((e: Error) => console.error('[offcut cut release]', e.message));
+  // Puja 21-12-2026 ("Pandeyji ko reminder wale msgs double double ja rahe hain, group mein bhi"): the outbox is flushed
+  // by the 10-min scheduler AND by the n8n hooks (/api/n8n/wa-outbox, /api/n8n/whatsapp) – two runs at the same time
+  // read the same QUEUED rows and both sent them. Every row is now CLAIMED (status SENDING, one atomic update) right
+  // before its send; a run that cannot claim it skips it. A claim left by a crashed run goes back to QUEUED after 15 min.
+  {
+    const stuck = await prisma.waOutbox.findMany({ where: { status: 'SENDING' }, select: { id: true, error: true } }).catch(() => []);
+    const old = stuck.filter((r) => { const t = Date.parse(String(r.error ?? '').replace(/^sending since /, '')); return !Number.isFinite(t) || Date.now() - t > 15 * 60_000; }).map((r) => r.id);
+    if (old.length) await prisma.waOutbox.updateMany({ where: { id: { in: old }, status: 'SENDING' }, data: { status: 'QUEUED', error: 'claim expired – queued again' } });
+  }
   const rows = await prisma.waOutbox.findMany({ where: { status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS'] }, kind: { not: 'SCRAP_VOICE' } }, orderBy: { id: 'asc' }, take: limit });
   if (!rows.length) return [];
+  const claim = async (id: number) => (await prisma.waOutbox.updateMany({ where: { id, status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS'] } }, data: { status: 'SENDING', error: `sending since ${new Date().toISOString()}` } })).count === 1;
   const [exec, satya] = await Promise.all([
     import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}) as Record<string, string>),
     import('@/modules/satya/server/settings').then((m) => m.getSatyaSettings()).catch(() => null),
@@ -167,6 +177,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
         await prisma.waOutbox.update({ where: { id: r.id }, data: { status: 'FAILED', error: `group ${r.groupName} not found` } });
         continue;
       }
+      if (!(await claim(r.id))) continue;
       const att = r.attachmentKey ? await import('@/lib/s3').then((m) => m.getObject(r.attachmentKey!)).catch(() => null) : null;
       // Cut pieces register (Puja 20-12-2026): Souren and Pandeyji tagged – mobiles from WA_ROUTE_CUT_REGISTER, else found in the group by name.
       let tags: string[] = [];
@@ -239,6 +250,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
         await waEvent([r.id], 'HELD', { detail: 'route has no mobile, no group' });
         continue;
       }
+      if (!(await claim(r.id))) continue;
       try {
         // Attachment (DI draft tax invoice): sent as a document with the text as caption.
         const att = x?.attachmentKey ? await import('@/lib/s3').then((m) => m.getObject(x.attachmentKey!)).catch(() => null) : null;
