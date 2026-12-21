@@ -34,3 +34,25 @@ export async function linkDailyOpsByChallan(): Promise<string[]> {
   const r = s[0];
   return [`${n} process rows linked now; in all ${r.rows} rows / ${r.lines} sheet lines on ${r.orders} orders, from ${r.challans} GI challans on the sheet`];
 }
+
+/** Report: why the sheet's GI challans find no order – what the same challan looks like in each source. */
+export async function dailyOpsChallanReport(): Promise<string[]> {
+  const { prisma } = await import('@/lib/prisma');
+  const chs = await prisma.$queryRaw<{ c: string; d: string; n: number }[]>(Prisma.sql`
+    SELECT challan_no AS c, to_char(min(op_date), 'YYYY-MM-DD') AS d, count(*)::int AS n FROM lg_daily_operation
+     WHERE challan_no IS NOT NULL AND process IN ('GAL_OUT', 'GAL_IN') GROUP BY challan_no ORDER BY 2`);
+  const out: string[] = [];
+  for (const ch of chs) {
+    const num = (ch.c.match(/(\d+)\s*$/) ?? [])[1] ?? '';
+    const lg = await prisma.$queryRaw<{ c: string; d: string; p: string | null; lo: number | null; o: number | null }[]>(Prisma.sql`
+      SELECT m.challan_no AS c, to_char(m.move_date, 'YYYY-MM-DD') AS d, m.process AS p, m.lg_order_id AS lo, lo.order_id AS o
+        FROM lg_movement_link m LEFT JOIN lg_order lo ON lo.id = m.lg_order_id
+       WHERE m.challan_no IS NOT NULL AND (upper(m.challan_no) = upper(${ch.c}) OR (${num} <> '' AND m.challan_no ~ ('(^|\\D)' || ${num} || '$') AND m.move_date BETWEEN ${ch.d}::date - 10 AND ${ch.d}::date + 10))
+       LIMIT 4`);
+    const app = await prisma.$queryRaw<{ c: string; o: number }[]>(Prisma.sql`
+      SELECT challan_no AS c, order_id AS o FROM galv_challans WHERE upper(challan_no) = upper(${ch.c}) OR (${num} <> '' AND challan_no ~ ('(^|\\D)' || ${num} || '$') AND challan_date BETWEEN ${ch.d}::date - 10 AND ${ch.d}::date + 10) LIMIT 3`);
+    const gate = await prisma.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT count(*)::int AS n FROM gate_inward_lines WHERE upper(challan_no) = upper(${ch.c})`);
+    out.push(`${ch.c} (${ch.d}, ${ch.n} rows): legacy ${lg.map((x) => `${x.c}/${x.d}/${x.p}/lgo ${x.lo ?? '–'}/order ${x.o ?? '–'}`).join('; ') || 'none'} | app ${app.map((x) => `${x.c}/order ${x.o}`).join('; ') || 'none'} | gate OUT ${gate[0]?.n ?? 0}`);
+  }
+  return out.length ? out : ['no challans'];
+}

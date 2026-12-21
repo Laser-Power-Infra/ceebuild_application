@@ -460,6 +460,7 @@ export async function runOnceFixes() {
     return [`${r.changed} of ${r.lines} rule-mapped lines changed; trail and checks re-run`];
   }, { refId: null, by: BY_SYS_CB });
   // Puja 21-12-2026 "k": old daily operation sheet rows -> orders through their GI challans.
+  await once('once_20261221_dailyops_challan_report', 'Report: legacy daily operations GI challans – same challan in legacy movements / app GI challans / gate OUT', async () => (await import('./dailyOpsChallanLink')).dailyOpsChallanReport(), { refId: null });
   await once('once_20261221_dailyops_challan_link', 'Legacy daily operations 2025 → orders by GI challan (app GI challan / legacy GAL movement, one order only)', async () => (await import('./dailyOpsChallanLink')).linkDailyOpsByChallan(), { refId: null });
   await once('once_20261221_cb_trail_v2', 'Contractor bills: trail re-run (GI-outs only around the statement date, pcs compared)', async () => {
     const { recheckContractorBills } = await import('@/modules/accounts/server/contractorBillMarks');
