@@ -477,6 +477,8 @@ export async function runOnceFixes() {
     return [`${r.changed} of ${r.lines} rule-mapped lines changed; trail and checks re-run`];
   }, { refId: null, by: BY_SYS_CB });
   // Puja 21-12-2026 "k": old daily operation sheet rows -> orders through their GI challans.
+  // Puja 21-12-2026 "ok": PO series O2nnY = OBND (direct dispatch) – flag those orders.
+  await once('once_20261221_obnd_series', 'OBND PO series O2nnY → orders flagged direct dispatch (no indent / purchase / contractor bill)', async () => (await import('@/modules/orders/server/directDispatch')).flagObndSeriesOrders(), { refId: null });
   // v2: also the SALE BILL NO column -> Tally sales invoice -> its mapped order (the GI challans are in no order record).
   await once('once_20261221_dailyops_challan_link_v2', 'Legacy daily operations 2025 → orders by sale bill (Tally invoice mapped to one order) or GI challan', async () => (await import('./dailyOpsChallanLink')).linkDailyOpsByChallan(), { refId: null });
   await once('once_20261221_dailyops_challan_report', 'Report: legacy daily operations GI challans – same challan in legacy movements / app GI challans / gate OUT', async () => (await import('./dailyOpsChallanLink')).dailyOpsChallanReport(), { refId: null });

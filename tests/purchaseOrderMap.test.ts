@@ -67,3 +67,9 @@ test('size text: section, length, pieces – single and several', () => {
   assert.deepEqual(parseSizeText('75x40x5600x350x75x40x6600x125'), [{ section: '75x40', lengthMm: 5600, pcs: 350 }, { section: '75x40', lengthMm: 6600, pcs: 125 }]);
   assert.deepEqual(parseSizeText('MS FLAT 50X6'), [{ section: '50x6', lengthMm: null, pcs: null }]);
 });
+
+import { isObndPoSeries } from '../src/lib/orders/directDispatch';
+test('OBND PO series', () => {
+  for (const p of ['O224Y-00008', 'O226Y-00051', 'PO NO-O225Y-00037']) assert.equal(isObndPoSeries(p), true, p);
+  for (const p of ['OZ23Y-00124', 'OZ26826-003', 'UA25Y-00013', '8100007997']) assert.equal(isObndPoSeries(p), false, p);
+});

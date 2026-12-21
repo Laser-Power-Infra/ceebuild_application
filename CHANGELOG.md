@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – OBND PO series
+- Orders with a PO no. in the series O2nnY- (O224Y-…, O225Y-…, O226Y-…) are OBND / direct dispatch (`isObndPoSeries`); once-fix once_20261221_obnd_series flags the existing ones (edit_logs). They take no indent, purchase (purchase → order map) or contractor bill.
+
 ## 21-12-2026 – Client reminders 6 h apart, Meghdoot out
 - Client query follow-ups: default and minimum used interval 6 h (open ones under 6 h set to 6, logged) – clients were getting irritated.
 - Meghdoot (temporary intermediary) removed from client follow-up mentions / greeting / asked-to; orders naming Meghdoot are reported.
