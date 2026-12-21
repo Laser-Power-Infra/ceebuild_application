@@ -19,11 +19,17 @@ export function stockSearchWords(item: string): string[] {
   return [kinds[0], ...sizes, ...stainless];
 }
 
-/** Does a GMD stock row's text carry every search word? (spaces / × ignored for size words). */
+/** Does a GMD stock row's text carry every search word, each as a whole word? (spaces / × ignored for size words). */
 export function stockRowMatches(rowText: string, words: string[]): boolean {
   if (!words.length) return false;
-  const t = ` ${rowText.toUpperCase().replace(/[×*]/g, 'X').replace(/\s*X\s*/g, 'X')} `;
-  return words.every((w) => (/^\d+$/.test(w) ? new RegExp(`(^|[^0-9])${w}([^0-9]|$)`).test(t) : t.includes(w)));
+  const t = rowText.toUpperCase().replace(/[×*]/g, 'X').replace(/(\d)\s*X\s*(?=\d)/g, '$1X'); // only between figures: HEX BOLT stays two words
+  return words.every((w) => {
+    // whole words only – GMD is valve stock: SS is not CLASS, BOLT is not BOLTED, M10 is not M100
+    if (/^\d/.test(w)) return new RegExp(`(^|[^0-9])${w}([^0-9]|$)`).test(t); // 35, 50X50
+    if (/^M\d+$/.test(w)) return new RegExp(`(^|[^A-Z0-9])${w}([^0-9]|$)`).test(t); // M10, M10X35
+    if (w === 'SS') return /(^|[^A-Z])SS([^A-Z]|$)/.test(t); // SS, SS304
+    return new RegExp(`(^|[^A-Z])${w}S?([^A-Z]|$)`).test(t); // BOLT, BOLTS
+  });
 }
 
 // ---- Decision per bought-out line (rule 296, Puja 21-12-2026): saved mapping (indent item -> GMD ERP code) first, else
@@ -37,7 +43,11 @@ export const GMD_NONE = 'Not in GMD stock';
 export const gmdItemKey = (item: string) => item.toUpperCase().replace(/[×*]/g, 'X').replace(/[^A-Z0-9]/g, '').slice(0, 300);
 
 /** Square washers are made in-house from scrap – never looked up in GMD stock. */
-export const isSquareWasher = (item: string) => /\b(SQ|SQR|SQUARE)\b\.?\s*(PLATE\s*)?WASHER/i.test(item);
+export const isSquareWasher = (item: string) => {
+  const up = item.toUpperCase().replace(/[×*]/g, 'X');
+  // by the word, or by the in-house sizes 50x5 / 65x5 (same sizes as classifyFab SQ_WASHER)
+  return /WASHER/.test(up) && (/\b(SQ|SQR|SQUARE)\b/.test(up) || /(50X50X5|65X65X5|50X5|65X5)(?!\d)/.test(up.replace(/\s+/g, '')));
+};
 
 export interface GmdRow {
   erpCode: string | null;
@@ -90,7 +100,9 @@ export function gmdDecide(item: string, rows: GmdRow[], mapped?: string): GmdDec
   }
   const items = [...groups.values()].map(sumRows).sort((a, b) => b.freeQty - a.freeQty);
   if (!items.length) return { status: 'NONE', why: 'no description + size match' };
-  return items.length === 1 ? { status: 'MATCH', basis: 'One item fits', item: items[0] } : { status: 'UNSURE', candidates: items };
+  // certain only with a size in the match: 'SS split pin (hinge pins)' = HINGE + SS could be any valve hinge part
+  const sized = words.some((w) => /\d/.test(w));
+  return items.length === 1 && sized ? { status: 'MATCH', basis: 'One item fits', item: items[0] } : { status: 'UNSURE', candidates: items };
 }
 
 const n = (x: number) => x.toLocaleString('en-IN');

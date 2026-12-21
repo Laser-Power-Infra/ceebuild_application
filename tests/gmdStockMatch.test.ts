@@ -74,3 +74,17 @@ test('square washers (made in-house) are never looked up', () => {
 test('item key ignores spacing, case and × / x', () => {
   assert.equal(gmdItemKey('M10×35 bolt'), gmdItemKey('m10 x 35  BOLT'));
 });
+test('words match as whole words only (valve stock: CLASS, BOLTED, M100)', () => {
+  assert.equal(stockRowMatches('BOLTED BONNET GATE VALVE M10 X 35', ['BOLT', 'M10', '35']), false);
+  assert.equal(stockRowMatches('HEX BOLT M100 X 35', ['BOLT', 'M10', '35']), false);
+  assert.equal(stockRowMatches('HEX BOLT M6 X 20 CLASS 8.8', ['BOLT', 'M6', '20', 'SS']), false);
+  assert.equal(stockRowMatches('HEX BOLTS M6X20 SS304', ['BOLT', 'M6', '20', 'SS']), true);
+});
+test('square washer named only by its in-house size', () => {
+  assert.equal(isSquareWasher('Washer 50×50×5 HDG'), true);
+  assert.equal(isSquareWasher('Plain washer M10'), false);
+});
+test('a match without any size is never certain (KESCo: SS split pin Ø4 × 32 (hinge pins))', () => {
+  const d = gmdDecide('SS split pin Ø4 × 32 (hinge pins) [no]', [row('HNG-1', 'SWING CHECK HINGE PIN SS410', 6)]);
+  assert.equal(d?.status, 'UNSURE');
+});

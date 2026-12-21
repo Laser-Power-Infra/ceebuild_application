@@ -16,10 +16,11 @@ export async function gmdStockRows(): Promise<GmdStock> {
   if (!url) return GMD_NOT_LINKED;
   if (cache && Date.now() - cache.at < 10 * 60_000) return cache;
   const { Client } = await import('pg');
-  // read-only session: even a wrong statement can never change GMD data
-  const c = new Client({ connectionString: url, connectionTimeoutMillis: 5000, statement_timeout: 10000, options: '-c default_transaction_read_only=on' });
+  const c = new Client({ connectionString: url, connectionTimeoutMillis: 5000, statement_timeout: 10000 });
   try {
     await c.connect();
+    // read-only transaction: even a wrong statement can never change GMD data
+    await c.query('BEGIN TRANSACTION READ ONLY');
     const r = await c.query<Row>(
       `SELECT ps.erp_code, concat_ws(' ', l2_valve_type, l4_component, l5_material, l6_std, dimension, l7_dimension, l8_item_category, item_type, remarks) AS txt,
               nullif(btrim(ps.rate_unit), '') AS unit, available_qty AS qty,
@@ -28,6 +29,7 @@ export async function gmdStockRows(): Promise<GmdStock> {
          FROM "PhysicalStock" ps
         WHERE replace(btrim(coalesce(available_qty, '')), ',', '') ~ '^[0-9]+([.][0-9]+)?$' AND replace(btrim(available_qty), ',', '')::numeric > 0`,
     );
+    await c.query('COMMIT');
     cache = { at: Date.now(), rows: r.rows.map((x) => ({ erpCode: x.erp_code, text: x.txt, unit: x.unit, availableQty: Number(String(x.qty).replace(/,/g, '')), valveQty: Number(x.booked ?? 0) || 0 })) };
     return cache;
   } catch (e) {
