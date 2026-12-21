@@ -122,6 +122,7 @@ def sheet(c, p):
 
 
 CLAMPS = {
+    '925-022A': dict(L=423, t=8, b=50, foot=60, rise=40, top=207, edge=30, pitch=282, dia=18, desc='STAY CLAMP (STAY SET CLAMP 50x8)', mate='stay set', note='HT-022A item 7 STAY SET CLAMP (BOM code 925, 423): 30 | 282 | 30 = 341, rise 40, top 207 (same shape as 926).'),
     '839': dict(L=441, t=8, b=50, foot=60, rise=70, top=165, edge=30, pitch=241, dia=18, desc='BACK CLAMP FOR CUTPOINT CHANNEL FLAT SIDE (8M PSC)', mate='cut point channel 838 (241 c/c)', note='PSC-001 item 3: 30 | 241 | 30, rise 70, top 165.'),
     '938': dict(L=502, t=8, b=50, foot=60, rise=80, top=206, edge=30, pitch=282, dia=18, desc='BACK CLAMP FOR CUTPOINT CHANNEL FLAT SIDE (9M PSC)', mate='cut point channel 937 (282 c/c)', note='PSC-001 item 4: 30 | 282 | 30, rise 80, top 206.'),
     '830': dict(L=358, t=8, b=50, foot=60, rise=64, top=94, edge=30, pitch=170, dia=18, desc='CLAMP FOR FIXING STAIN INSULATOR (8M PSC) / STAY CLAMP-B', mate='stay insulator', note='PSC-001 item 5: 30 | 170 | 30, rise 64, top 94.'),
