@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Legacy daily operations → orders by GI challan
+- Once-fix once_20261221_dailyops_challan_link: lg_daily_operation rows take the app order of their GI challan (galv_challans or legacy GAL movement, one order only); the whole sheet line follows. Migration 20261228270000_lg_daily_operation_order (order_id, link_basis). Result on /admin/audit?table=app_maintenance.
+
 ## 2026-12-21 – Old order booking sheet + old supply history
 - Maintenance job LEGACY_ORDER_SHEETS: "Order booking sheet.csv" saves our Tally SO no. as an order ref alias on the app order of the client PO (sales map links SO-only vouchers); "Order history.csv" (POs 2004–2016) into lg_old_order_history, reference only. Migration 20261228260000_lg_old_order_history. Undo per run.
 
