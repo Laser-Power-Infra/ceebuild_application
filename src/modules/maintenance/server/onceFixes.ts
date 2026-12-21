@@ -495,6 +495,23 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261221_ua13_rework_report', 'Puja 21-12: UA25Y-00013 booked twice – which is the rework order and on what basis', async () => {
+    const o = await prisma.$queryRaw<{ id: number; po: string; t: string; par: number | null; cl: string | null; cs: string | null; cr: string | null; by: string | null; at: string; rem: string | null }[]>`
+      SELECT id, po_number AS po, order_type AS t, parent_order_id AS par, left(client, 25) AS cl, cancel_status AS cs, created_by_name AS by, created_at::text AS at, left(coalesce(remarks, ''), 150) AS rem, NULL AS cr
+      FROM orders WHERE po_number ILIKE '%UA25Y-00013%' OR po_number ILIKE '%UA25Y00013%' ORDER BY id`;
+    const out = o.map((x) => `ORDER #${x.id} "${x.po}" type ${x.t} parent ${x.par ?? '-'} [${x.cl}] ${x.cs ?? 'live'} by ${x.by} ${x.at.slice(0, 16)} rem: ${x.rem}`);
+    const ids = o.map((x) => x.id);
+    if (ids.length) {
+      const rw = await prisma.$queryRaw<{ id: number; oid: number; par: number; no: string; reason: string; kg: string | null; st: string; bk: string; bt: string | null; items: string; at: string; by: string | null }[]>`
+        SELECT id, order_id AS oid, parent_order_id AS par, rework_no AS no, left(reason, 250) AS reason, total_wt_kg::text AS kg, status AS st, basis_kind AS bk, basis_thread_id AS bt, left(items::text, 250) AS items, created_at::text AS at, created_by_name AS by
+        FROM rework_orders WHERE order_id = ANY(${ids}) OR parent_order_id = ANY(${ids})`.catch(() => []);
+      for (const r of rw) out.push(`REWORK ${r.no} order #${r.oid} parent #${r.par} status ${r.st} basis ${r.bk} ${r.bt ?? ''} kg ${r.kg} by ${r.by} ${r.at.slice(0, 16)} reason: ${r.reason} items: ${r.items}`);
+      const logs = await prisma.$queryRaw<{ rid: number; f: string; v: string | null; u: string | null; at: string }[]>`
+        SELECT record_id AS rid, field_name AS f, left(new_value, 120) AS v, user_name AS u, created_at::text AS at FROM "edit-logs" WHERE table_name = 'orders' AND record_id = ANY(${ids}) ORDER BY id LIMIT 8`.catch(() => []);
+      for (const l of logs) out.push(`LOG #${l.rid} ${l.f}: ${l.v} (${l.u} ${l.at.slice(0, 16)})`);
+    }
+    return out.length ? out : ['no order UA25Y-00013'];
+  }, { refId: null });
   await once('once_20261221_cpl81_count', 'Puja 21-12 14:45: factory count of CPL0000081 leftovers in store (rows #389-397)', async () => {
     const cnt: Record<string, number> = { '33 V': 19, '3K2': 144, '3K7': 87, '3K3': 15, '3K4': 3, '654DM': 82, 'EYE ROD': 8 };
     const rows = await prisma.cutPieceStock.findMany({ where: { id: { gte: 389, lte: 397 } } });
