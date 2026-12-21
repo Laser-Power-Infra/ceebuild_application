@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### New PO: "No docket for this order" (21-12-2026, Puja)
+- What: when a PO comes without an offer of ours in the app, both the PO intake review (Orders › PO intake, step 3) and the "New order from PO" dialog now offer "No docket for this order". The order is booked on one shared placeholder docket NO-DOCKET ("No docket – PO without our offer", made on first use, logged in edit_logs; `src/modules/orders/server/noDocket.ts`); no quotation lines / BOM are copied and the PO lines carry no quoted rate. An Admin moves the order to its real docket later from the order's PO tab (change docket, with reason).
+- Test: open a PO intake, pick "No docket for this order", Confirm – the order is made on NO-DOCKET; same from Orders › New order.
+
 ## 21-12-2026 – WhatsApp outbox: no double sends
 - `flushOutbox` (Puja: "Pandeyji ko reminder wale msgs double double ja rahe hain", #36 / #37 twice): the outbox is flushed by the 10-min scheduler and by the n8n hooks at the same time, so two runs sent the same row. Each row is now claimed (status SENDING, one atomic update) just before its send; a run that cannot claim it skips it; a claim older than 15 min goes back to QUEUED.
 - Puja ("app se bhejo, n8n band karo"): `/api/n8n/wa-outbox` no longer sends (answers 0) and `/api/n8n/whatsapp` only queues; only the app scheduler job wa-outbox (every 10 min) sends WhatsApp.

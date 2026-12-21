@@ -8,6 +8,7 @@ import { readAiServiceStatus } from '@/lib/ai/serviceStatusDb';
 import { mailboxConfigured, mailboxName, searchMailbox, threadMails } from '@/lib/mailbox';
 import { s3Configured } from '@/lib/s3';
 import type { PoFieldKey, PoLineDraft } from '@/lib/po/fields';
+import { noDocketId } from '@/modules/orders/server/noDocket';
 import {
   autoCreateOrders,
   checkDuplicate,
@@ -104,11 +105,12 @@ export async function confirmIntakeAction(id: unknown, input: unknown) {
   const i = obj(input);
   const hold = obj(i.hold);
   return write(
-    (user) =>
+    async (user) =>
       confirmIntake(
         toId(id, 'intake'),
         {
-          docketId: toId(i.docketId, 'docket'),
+          // "No docket for this order": the shared placeholder docket (an Admin moves it to the real docket later).
+          docketId: i.noDocket === true ? await noDocketId(user.name) : toId(i.docketId, 'docket'),
           fields: Object.fromEntries(Object.entries(obj(i.fields)).map(([k, v]) => [k, v === null || v === undefined ? null : String(v).slice(0, 4000)])) as Partial<Record<PoFieldKey, string | null>>,
           lines: (Array.isArray(i.lines) ? i.lines : []) as PoLineDraft[],
           hold: { on: hold.on === true, reason: String(hold.reason ?? '') },

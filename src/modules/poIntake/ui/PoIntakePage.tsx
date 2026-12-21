@@ -273,7 +273,13 @@ function ReviewStep({
   const initial = useMemo(() => Object.fromEntries(PO_FIELDS.map((f) => [f.key, ex.fields[f.key]?.value ?? ''])) as Record<PoFieldKey, string>, [ex]);
   const [values, setValues] = useState(initial);
   const [lines, setLines] = useState<(PoLineDraft & { id: number })[]>(() => ex.lines.map((l, i) => ({ ...l, id: -(i + 1) })));
-  const [docketId, setDocketId] = useState<number | null>(review.suggestedDocketId);
+  const [docketId, setDocketIdRaw] = useState<number | null>(review.suggestedDocketId);
+  // "No docket for this order": the PO came without an offer of ours in the app.
+  const [noDocket, setNoDocket] = useState(false);
+  const setDocketId = (id: number | null) => {
+    setDocketIdRaw(id);
+    if (id) setNoDocket(false);
+  };
   const [otherDocket, setOtherDocket] = useState<DocketHit | null>(null);
   const [dq, setDq] = useState('');
   const [dHits, setDHits] = useState<DocketHit[]>([]);
@@ -319,15 +325,15 @@ function ReviewStep({
       }),
     [values, priced, review.today, review.leadTimeDays, dup, chosen],
   );
-  const blocked = checks.some((c) => c.level === 'block') || !docketId;
+  const blocked = checks.some((c) => c.level === 'block') || (!docketId && !noDocket);
   const toReview = PO_FIELDS.filter((f) => needsReview(ex.fields[f.key]) && values[f.key] === initial[f.key]).length;
 
   const confirm = async () => {
-    if (!docketId) return setError('Choose the docket (offer) this PO is for.');
+    if (!docketId && !noDocket) return setError('Choose the docket (offer) this PO is for, or tick "No docket for this order".');
     setSaving(true);
     setError('');
     const r = await confirmIntakeAction(review.intakeId, {
-      docketId,
+      ...(noDocket ? { noDocket: true } : { docketId }),
       fields: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.trim() || null])),
       lines: lines.filter((l) => l.description.trim()),
       hold,
@@ -388,7 +394,7 @@ function ReviewStep({
 
         <section aria-label="Docket" className="flex flex-col gap-2">
           <h2 className="text-sm font-semibold text-slate-900">Docket (our offer) this PO is for</h2>
-          {review.dockets.length === 0 && !otherDocket && <p className="text-xs text-amber-800">No matching docket found automatically. Search below.</p>}
+          {review.dockets.length === 0 && !otherDocket && <p className="text-xs text-amber-800">No matching docket found automatically. Search below, or choose &ldquo;No docket for this order&rdquo;.</p>}
           {(
             [
               { key: 'SAME_PARTY', title: `Offers to ${values.customerName || 'this customer'} – latest revision first`, list: review.dockets.filter((d) => d.group === 'SAME_PARTY') },
@@ -447,6 +453,24 @@ function ReviewStep({
               ))}
             </ul>
           )}
+          <label
+            className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-xs ${noDocket ? 'border-amber-400 bg-amber-50' : 'border-dashed border-slate-300 text-slate-600'}`}
+          >
+            <input
+              type="radio"
+              name="docket"
+              checked={noDocket}
+              onChange={() => {
+                setNoDocket(true);
+                setDocketIdRaw(null);
+              }}
+              className="mt-0.5"
+            />
+            <span>
+              <strong>No docket for this order</strong>
+              <span className="block text-[11px] text-slate-500">The PO came without an offer of ours in the app. The order is booked on &ldquo;NO-DOCKET&rdquo; with the PO lines only (no quoted rates); an Admin can move it to the right docket later from the order&apos;s PO tab.</span>
+            </span>
+          </label>
         </section>
 
         {(['header', 'commercial', 'references'] as const).map((g) => (

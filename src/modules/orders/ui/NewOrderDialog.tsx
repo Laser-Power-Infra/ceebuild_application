@@ -11,6 +11,8 @@ export function NewOrderDialog({ onClose, onCreated }: { onClose: () => void; on
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<DocketHit[]>([]);
   const [docket, setDocket] = useState<DocketHit | null>(null);
+  // "No docket for this order": the PO came without an offer of ours in the app.
+  const [noDocket, setNoDocket] = useState(false);
   const [poNumber, setPoNumber] = useState('');
   const [poDate, setPoDate] = useState('');
   const [client, setClient] = useState('');
@@ -19,20 +21,20 @@ export function NewOrderDialog({ onClose, onCreated }: { onClose: () => void; on
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (docket) return;
+    if (docket || noDocket) return;
     const t = setTimeout(async () => {
       const r = await searchDocketsAction(q);
       if (r.success) setHits(r.data);
     }, 250);
     return () => clearTimeout(t);
-  }, [q, docket]);
+  }, [q, docket, noDocket]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!docket) return setError('Choose the docket (offer) this PO is for.');
+    if (!docket && !noDocket) return setError('Choose the docket (offer) this PO is for, or choose "No docket for this order".');
     setSaving(true);
     setError('');
-    const r = await createOrderAction({ docketId: docket.id, poNumber, poDate, client, remarks });
+    const r = await createOrderAction({ ...(noDocket || !docket ? { noDocket: true } : { docketId: docket.id }), poNumber, poDate, client, remarks });
     setSaving(false);
     if (r.success) onCreated(r.data.id);
     else setError(r.error);
@@ -43,7 +45,17 @@ export function NewOrderDialog({ onClose, onCreated }: { onClose: () => void; on
       <form onSubmit={submit} className="flex flex-col gap-3">
         <div>
           <label className={labelCls} htmlFor="docket-q">Docket (offer)</label>
-          {docket ? (
+          {noDocket ? (
+            <div className="flex items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm">
+              <span>
+                <strong>No docket for this order</strong>
+                <span className="block text-[11px] text-slate-600">Booked on &ldquo;NO-DOCKET&rdquo; (no quotation lines); an Admin can move it to the right docket later.</span>
+              </span>
+              <button type="button" className="text-xs font-bold text-blue-700 hover:underline" onClick={() => setNoDocket(false)}>
+                Change
+              </button>
+            </div>
+          ) : docket ? (
             <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm">
               <span>
                 <strong>{docket.docketNo}</strong> · {docket.party} {docket.utility ? `· ${docket.utility}` : ''}
@@ -73,6 +85,16 @@ export function NewOrderDialog({ onClose, onCreated }: { onClose: () => void; on
                   </li>
                 ))}
               </ul>
+              <button
+                type="button"
+                onClick={() => {
+                  setNoDocket(true);
+                  setError('');
+                }}
+                className="mt-1 w-full rounded-lg border border-dashed border-slate-300 px-3 py-2 text-left text-xs font-semibold text-slate-600 hover:bg-amber-50"
+              >
+                No docket for this order (PO without our offer)
+              </button>
             </>
           )}
         </div>

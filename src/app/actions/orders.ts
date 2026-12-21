@@ -9,6 +9,7 @@ import { isFactoryLogin, ordersScopeFor } from '@/lib/auth/permissions';
 import { factoryOrderView } from '@/lib/orders/worksOrder';
 import { orderSectionCounts } from '@/modules/orders/server/sectionCounts';
 import { getOrder, listOrders, listOrdersFacet, searchDockets } from '@/modules/orders/server/query';
+import { noDocketId } from '@/modules/orders/server/noDocket';
 import { createOrder, changeOrderDocket, deleteOrder, updateOrderTerms, cancelOrder, reopenOrder, setCancelledMt } from '@/modules/orders/server/mutations';
 
 // Production sees only "his" orders (production activity), ordersScopeFor() in permissions.ts.
@@ -42,10 +43,11 @@ export async function searchDocketsAction(q: unknown) {
 
 export async function createOrderAction(input: unknown) {
   const i = (input ?? {}) as Record<string, unknown>;
-  return write((user) =>
+  return write(async (user) =>
     createOrder(
       {
-        docketId: toId(i.docketId, 'docket'),
+        // "No docket for this order": the shared placeholder docket (an Admin moves it to the real docket later).
+        docketId: i.noDocket === true ? await noDocketId(user.name) : toId(i.docketId, 'docket'),
         poNumber: String(i.poNumber ?? ''),
         poDate: String(i.poDate ?? ''),
         client: i.client ? String(i.client) : undefined,
