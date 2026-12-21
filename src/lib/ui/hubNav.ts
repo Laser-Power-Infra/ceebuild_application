@@ -32,6 +32,13 @@ export const PAGE_TABS: Record<string, NavLeaf[]> = {
     T('RM receipt & cutting plan', '/factory/production-plan?tab=rm'),
     T('6 am cutting review', '/factory/production-plan?tab=review'),
   ],
+  // Puja 21-12-2026: WhatsApp Follow-up – one tab, four views.
+  '/admin/whatsapp-followup': [
+    T('Log', '/admin/whatsapp-followup'),
+    T('Dry run (preview)', '/admin/whatsapp-followup?tab=preview'),
+    T('Types and instructions', '/admin/whatsapp-followup?tab=types'),
+    T('Puja\'s number log', '/admin/whatsapp-followup?tab=inbox'),
+  ],
   '/accounts/lc-bg': [
     T('LCs', '/accounts/lc-bg'),
     T('LC bills', '/accounts/lc-bg?tab=bills'),
@@ -393,6 +400,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Scheduler (server jobs)', '/admin/scheduler', ['Scheduler']),
       // Puja 20-12-2026: one outbox for every WhatsApp trigger of the app.
       L('WhatsApp outbox', '/admin/whatsapp', ['WhatsApp', 'WhatsApp triggers', 'Messages sent']),
+      // Puja 21-12-2026: numbered WhatsApp follow-ups to Puja (C-0001 ...), one message per item; waiting ones re-sent with a new number.
+      L('WhatsApp Follow-up', '/admin/whatsapp-followup', ['Follow-up numbers', 'Puja replies', 'C-0001', 'Scheduled tasks moved to app']),
       L('Integrations', '/admin/integrations'),
       L('Admin settings', '/admin/settings'),
       L('Terms & conditions', '/?tab=terms', ['Terms & Conditions'], { adminOnly: true }),

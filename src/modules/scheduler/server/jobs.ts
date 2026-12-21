@@ -27,6 +27,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'approved-drawing-followup': async () => (await import('@/modules/factory/server/drawingFollowup')).runDrawingFollowup(),
   // Puja 21-12-2026 (LCC PO 42008150): pending client points re-sent to the client's WhatsApp group every N h (staff hours).
   'client-query-followup': async () => (await import('@/modules/orders/server/clientFollowups')).runClientFollowups(),
+  // Puja 21-12-2026 (WhatsApp Follow-up tab): numbered C-0001 ... messages to Puja, one per item; waiting ones re-sent with a NEW number by type. Auto-send OFF = preview only.
+  'wa-followup': async () => (await import('@/modules/waFollowup/server/service')).runFollowups(),
   'hourly-check': async () => (await import('@/modules/factory/server/hourly')).runHourlyCheck({ slot: null, dryRun: false }),
   'hourly-escalation': async () => (await import('@/modules/tmpl/server/hourlyEscalation')).runHourlyEscalation(), // r3 template partials
   'wc-snapshot': async () => (await import('@/modules/tmpl/server/wc')).captureWcSnapshot(BY), // r3 template partials

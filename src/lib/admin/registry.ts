@@ -66,6 +66,7 @@ export const ADMIN_REGISTRY: AdminEntry[] = [
   { key: 'digital-assets', label: 'Digital assets & access (vault)', group: 'Access & usage', href: '/admin/digital-assets', live: true, vault: true, note: 'Puja only' },
   { key: 'integrations', label: 'Integrations (API keys, monthly caps)', group: 'Access & usage', href: '/admin/integrations', live: true, cap: 'users.manage' },
   { key: 'scheduler', label: 'Scheduler (app jobs, replaces n8n schedules)', group: 'Access & usage', href: '/admin/scheduler', live: true, cap: 'users.manage' },
+  { key: 'wa-followup', label: 'WhatsApp Follow-up (numbered messages to Puja, replies, types)', group: 'Access & usage', href: '/admin/whatsapp-followup', live: true, cap: 'users.manage' },
   { key: 'ai-guard', label: 'AI spend guard (budget, ledger, alerts)', group: 'Access & usage', href: '/admin/ai-guard', live: true, cap: 'users.manage' },
   { key: 'two-step', label: 'My 2-step login', group: 'Access & usage', href: '/account/two-step', live: true },
   // logs & legacy

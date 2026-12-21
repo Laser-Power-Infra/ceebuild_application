@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – WhatsApp Follow-up tab (numbered messages to Puja, rule 297, Puja)
+- What: Admin › WhatsApp Follow-up. One query = one number (No. C-0001) = one WhatsApp message to Puja from the AI Team number. Types registry with Puja's instruction per type; her reply (number first, or quoting the message) saved on the record; Waiting / Replied / Superseded; waiting records re-sent with a NEW number by type; LCC PO 42008150 approval-register rows still "Sent" raised one message each; dry-run view; log of her number. Job `wa-followup` (auto-send OFF = preview only). `POST /api/n8n/wa-followup` lets a task outside the app raise a numbered record.
+- Screens: Admin › WhatsApp Follow-up (Log, Dry run, Types and instructions, Puja's number log). Additive migration 20261231200000_wa_followup_tab (not applied by this branch). Details, per-task verdicts, trial checklist: docs/WHATSAPP_FOLLOWUP.md.
+- Test: tests/waFollowup.test.ts; then the checklist in the doc after the DB backup.
+
 ## 2026-12-21 – Lanarsy clamps: Part No. = mark-top x height
 - Once fix once_20261221_lanarsy_clamp_part_nos: 96 clamp BOM lines of order 2 get Part No. like 925-104x85 / 925-207x40 (shown in front of the mark on shop, inspection and dispatch screens), so same-code clamps of another shape are never mixed. Check: /admin/audit?q=lanarsy_clamp_part_nos.
 

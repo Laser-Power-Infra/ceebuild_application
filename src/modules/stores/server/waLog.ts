@@ -25,6 +25,11 @@ export async function recordWebhook(body: unknown): Promise<{ stored: number; re
       )
       .catch(() => 0);
     stored += n;
+    // WhatsApp Follow-up (Puja 21-12-2026): her reply to a numbered message ("C-0003 approved", or quoting it) is saved on that record.
+    if (n && !m.fromMe && m.body) {
+      const f = await import('@/modules/waFollowup/server/service').then((x) => x.recordReply(m.sender ?? '', m.body ?? '', m.quotedId, m.messageId)).catch(() => ({ matched: null, closed: 0 }));
+      replies += f.closed;
+    }
     if (n && !m.fromMe && m.body && (m.quotedId || /#\d+/.test(m.body))) {
       const r = await recordWaReply(m.sender ?? '', m.body, m.quotedId).catch(() => ({ closed: 0 }));
       replies += r.closed;
