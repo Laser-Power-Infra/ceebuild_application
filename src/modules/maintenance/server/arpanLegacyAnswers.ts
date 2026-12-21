@@ -82,3 +82,23 @@ export async function arpanLegacyV2(byName: string): Promise<string[]> {
   }
   return out;
 }
+
+/** Puja 21-12-2026 13:53: "Planning No. 97 Sasaram ka pending supply hai, GI complete, ready 4.155 MT excluding V cross arm,
+ *  ready for inspection – isko bhi Sasaram wala order pe mapping karo". The legacy order holding CPL0000097
+ *  ('PLANING 67 68 IS10%_STOCK') is linked to the Sasaram app order (UA26Y-00011). */
+export async function planning97ToSasaram(byName: string): Promise<string[]> {
+  const o = await prisma.$queryRaw<{ id: number; po: string }[]>(sql`SELECT id, po_number AS po FROM orders WHERE ${Prisma.raw(poNoKeySql('po_number'))} = 'UA26Y00011'`);
+  if (o.length !== 1) return [`Sasaram order: ${o.length} found – nothing done`];
+  const ls = await prisma.$queryRaw<{ id: number; po_no: string; order_id: number | null; plans: string[] }[]>(sql`SELECT id, po_no, order_id, planning_nos AS plans FROM lg_order WHERE 'CPL0000097' = ANY(planning_nos)`);
+  const out: string[] = [];
+  for (const l of ls) {
+    if (l.order_id === o[0].id) { out.push(`#${l.id} already on ${o[0].po}`); continue; }
+    await prisma.$executeRaw(sql`UPDATE lg_order SET order_id = ${o[0].id}, link_status = 'LINKED_APP_ORDER', project = coalesce(project, 'Sasaram'),
+      flags = CASE WHEN 'PUJA_2112_P97' = ANY(flags) THEN flags ELSE array_append(flags, 'PUJA_2112_P97') END, updated_at = now() WHERE id = ${l.id}`);
+    await prisma.editLog.create({ data: { tableName: 'lg_order', recordId: l.id, fieldName: 'order_id', oldValue: l.order_id == null ? null : String(l.order_id), newValue: `${o[0].id} (${o[0].po}) – Puja 21-12: planning 97 = Sasaram pending supply, GI complete, 4.155 MT ready excl. V cross arm, ready for inspection`, userId: null, userName: byName } });
+    out.push(`#${l.id} "${l.po_no.slice(0, 40)}" (${l.plans.join(' ')}) -> ${o[0].po}`);
+  }
+  const kg = await prisma.$queryRaw<{ n: number; kg: number }[]>(sql`SELECT count(*)::int AS n, coalesce(sum(req_kg_std), 0)::float AS kg FROM lg_planning_line WHERE lg_order_id IN (SELECT id FROM lg_order WHERE 'CPL0000097' = ANY(planning_nos))`).catch(() => []);
+  out.push(`planning lines ${kg[0]?.n ?? '?'}, ${Math.round(kg[0]?.kg ?? 0)} kg`);
+  return out.length ? out : ['CPL0000097 not found'];
+}
