@@ -37,14 +37,16 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
            to_char(CASE WHEN i.status = 'LEGACY' OR i.indent_no LIKE 'LG-%' THEN o.po_date ELSE coalesce(i.issued_at, i.created_at) END, 'YYYY-MM-DD') AS d,
            l.section_key AS sec, l.wt_kg::float AS kg, i.order_id AS ord, l.order_ref AS ref, i.id
       FROM rm_indents i JOIN rm_indent_lines l ON l.indent_id = i.id JOIN orders o ON o.id = i.order_id
-     WHERE i.status NOT IN ('DRAFT', 'CANCELLED') AND coalesce(l.wt_kg, 0) > 0`).catch(() => []);
+     WHERE i.status NOT IN ('DRAFT', 'CANCELLED') AND coalesce(l.wt_kg, 0) > 0
+       AND NOT coalesce(o.direct_dispatch, false)`).catch(() => []); // OBND = direct dispatch: never indented / bought for
   const lg = await prisma.$queryRaw<{ ino: string | null; sec: string | null; kg: number | null; ord: number | null; lgo: number | null; d: string | null; rd: string | null }[]>(sql`
     SELECT coalesce(i.indent_no, li.indent_raw) AS ino, li.section_key AS sec, li.rm_order_kg::float AS kg, lo.order_id AS ord, pl.lg_order_id AS lgo,
            to_char(p.planning_date, 'YYYY-MM-DD') AS d, to_char(pl.required_date, 'YYYY-MM-DD') AS rd
       FROM lg_indent_line li LEFT JOIN lg_indent i ON i.id = li.indent_id
       JOIN lg_planning_line pl ON pl.lg_row_id = li.planning_lg_row_id
       LEFT JOIN lg_order lo ON lo.id = pl.lg_order_id LEFT JOIN lg_planning p ON p.id = pl.planning_id
-     WHERE li.stock_category = 'INDENT' AND coalesce(li.rm_order_kg, 0) > 0`).catch(() => []);
+     WHERE li.stock_category = 'INDENT' AND coalesce(li.rm_order_kg, 0) > 0
+       AND NOT EXISTS (SELECT 1 FROM orders od WHERE od.id = lo.order_id AND coalesce(od.direct_dispatch, false))`).catch(() => []);
   const s5 = await prisma.$queryRaw<{ ino: string | null; sec: string | null; po: string | null }[]>(sql`
     SELECT coalesce(i.indent_no, li.indent_raw) AS ino, li.section_key AS sec, li.po_no AS po
       FROM lg_indent_line li LEFT JOIN lg_indent i ON i.id = li.indent_id WHERE li.s5_lg_row_id IS NOT NULL AND li.po_no IS NOT NULL`).catch(() => []);
