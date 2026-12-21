@@ -1,9 +1,9 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
-import { sendWhatsApp } from '@/lib/whatsapp';
+import { sendWhatsApp, sendWhatsAppDocument } from '@/lib/whatsapp';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { cuttingSheet, deadOrderIds } from '@/modules/production/server/cuttingSheet';
-import { cuttingPlanMessages, hourlyQuestion, stagePlanMessages, type StagePlan } from '@/lib/factory/stagePlanText';
+import { hourlyQuestion, type StagePlan } from '@/lib/factory/stagePlanText';
 
 // Daily stage plans (08:00) and the hourly cutting question (09–19), Mon–Sat, Puja 20-12-2026. Sent through the office
 // Evolution WhatsApp (both of Puja's numbers are linked there) to a group named on the scheduled job
@@ -71,13 +71,40 @@ export async function stagePlans(): Promise<StagePlan[]> {
   return out;
 }
 
-/** 08:00 Mon–Sat: today's cutting plan (section / bar wise) + every stage's active plan, "only valid for today". */
+/**
+ * 08:00 Mon–Sat: today's cutting plan (section / bar wise) + every stage's active plan, "only valid for today".
+ * Puja 21-12-2026 ("print bhi ni ho paega – ek pdf bhejo portrait view mein, aise ni"): ONE portrait A4 PDF
+ * (src/lib/factory/stagePlanPdf.ts) with a short caption, instead of the long text messages.
+ */
 export async function runDailyStagePlans(opts: { dryRun?: boolean } = {}) {
   const day = todayIst();
+  const dd = day.split('-').reverse().join('-');
   const { sections } = await cuttingSheet();
-  const base = (process.env.APP_BASE_URL || process.env.NEXTAUTH_URL || '').replace(/\/+$/, '');
-  const messages = [...cuttingPlanMessages(sections, day, base ? `${base}/cutting-sheet` : null), ...stagePlanMessages(await stagePlans(), day)];
-  return send('stage-plans-whatsapp', messages, !!opts.dryRun);
+  const plans = await stagePlans();
+  const { stagePlanPdf } = await import('@/lib/factory/stagePlanPdf');
+  const pdf = await stagePlanPdf(sections, plans, dd);
+  const fileName = `Ceebuild_Daily_Plan_${dd}.pdf`;
+  const readyPcs = plans.map((p) => `${p.stage}: ${p.lines.filter((l) => l.ready > 0).reduce((s, l) => s + l.ready, 0)} pcs`).join(' | ');
+  const caption = [`*Ceebuild – Daily plan ${dd}* (PDF, print on A4 portrait)`, `Cutting: ${sections.reduce((s, x) => s + x.barsLeft, 0)} bar(s) in ${sections.length} section(s)`, readyPcs, '*NOTE: This plan is only valid for today.*'].join('\n');
+  const t = await jobTarget('stage-plans-whatsapp');
+  if (opts.dryRun || !t.autoSend || !t.to.length) return { sent: 0, wouldSend: 1, to: t.to, autoSend: t.autoSend, fileName, pages: null, caption };
+  const { ids, missing } = await resolve(t.to);
+  let sent = 0;
+  const errors: string[] = missing.map((m) => `${m}: group not found on the WhatsApp instance`);
+  const base64 = Buffer.from(pdf).toString('base64');
+  for (const id of ids) {
+    const r = await sendWhatsAppDocument(id, { base64, fileName, mimetype: 'application/pdf' }, caption);
+    r.ok ? sent++ : errors.push(`${r.to}: ${r.error}`);
+  }
+  return { sent, files: 1, fileName, to: t.to, errors };
+}
+
+/** The same PDF for download / preview (Factory, Admin). */
+export async function dailyPlanPdf(): Promise<{ bytes: Uint8Array; fileName: string }> {
+  const dd = todayIst().split('-').reverse().join('-');
+  const { sections } = await cuttingSheet();
+  const { stagePlanPdf } = await import('@/lib/factory/stagePlanPdf');
+  return { bytes: await stagePlanPdf(sections, await stagePlans(), dd), fileName: `Ceebuild_Daily_Plan_${dd}.pdf` };
 }
 
 /** 09:00–19:00 hourly Mon–Sat: the question to the factory group. */

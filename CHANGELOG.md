@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 21-12-2026 – 08:00 daily plan WhatsApp as one portrait PDF
+- `stage-plans-whatsapp` (Puja: "print bhi ni ho paega – ek pdf bhejo portrait view mein"): the cutting plan + stage plans now go as ONE A4 portrait PDF (`src/lib/factory/stagePlanPdf.ts`: tables per section / stage, "only valid for today" on every page, a blank Done column) with a short caption, instead of long text messages. Preview: /api/production/daily-plan-pdf. Hourly question unchanged.
+
 ## 2026-12-21 – Purchases → orders through the indent; contractor bills RM_AFTER
 - Maintenance job PURCHASE_ORDER_MAP (no file): Tally steel purchases → indent (our PO > CIND > oldest open indent of the section) → orders, into purchase_order_map (migration 20261228280000_purchase_order_map). Report tabs Summary / Orders (indented vs purchased kg per order) / Map / Skipped.
 - Contractor bills: new tile "Steel came after the mark went out" (stock_state RM_AFTER) – no contractor work for that line.
