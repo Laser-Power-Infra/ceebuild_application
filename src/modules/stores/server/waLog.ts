@@ -75,9 +75,24 @@ export async function connectWebhook(appBase: string): Promise<string> {
   if (!token) throw new Error('WA_WEBHOOK_TOKEN (or N8N_API_KEY) is not on the server.');
   const base = (clean(process.env.EVOLUTION_URL) || 'http://192.168.1.190:6026').replace(/\/+$/, '');
   const inst = clean(process.env.EVOLUTION_INSTANCE) || 'reminder-bot';
-  const url = `${appBase.replace(/\/+$/, '')}/api/n8n/wa-webhook?token=${encodeURIComponent(token)}`;
-  const body = { webhook: { enabled: true, url, byEvents: false, base64: false, events: ['MESSAGES_UPSERT'] }, enabled: true, url, webhook_by_events: false, events: ['MESSAGES_UPSERT'] };
+  // The public address sits behind Cloudflare Access (blocks the WhatsApp server's posts) – the WhatsApp server runs on the
+  // same machine as the app, so it posts to the app's own port (WA_WEBHOOK_BASE, default http://192.168.1.190:6011).
+  const local = clean(process.env.WA_WEBHOOK_BASE) || 'http://192.168.1.190:6011';
+  const url = `${(local || appBase).replace(/\/+$/, '')}/api/n8n/wa-webhook?token=${encodeURIComponent(token)}`;
+  const body = { webhook: { enabled: true, url, byEvents: false, base64: false, events: ['MESSAGES_UPSERT', 'SEND_MESSAGE'] }, enabled: true, url, webhook_by_events: false, events: ['MESSAGES_UPSERT', 'SEND_MESSAGE'] };
   const res = await fetch(`${base}/webhook/set/${encodeURIComponent(inst)}`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: key }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`WhatsApp server answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
   return 'WhatsApp message record connected – every new message in and out is kept from now.';
+}
+
+/** Every message the app itself sends is kept in the record at send time too (the webhook may not echo own sends). */
+export async function recordOwnSend(o: { messageId: string | null | undefined; chatJid: string; chatName?: string | null; body: string; outboxId?: number | null }) {
+  if (!o.messageId) return;
+  await prisma
+    .$executeRaw(
+      Prisma.sql`INSERT INTO wa_messages (message_id, chat_jid, chat_name, from_me, sender, sender_name, body, kind, outbox_id, sent_at)
+        VALUES (${o.messageId}, ${o.chatJid}, ${o.chatName ?? null}, true, null, 'App (AI Team)', ${o.body.slice(0, 4000)}, 'text', ${o.outboxId ?? null}, now())
+        ON CONFLICT (message_id, chat_jid) DO NOTHING`,
+    )
+    .catch(() => null);
 }

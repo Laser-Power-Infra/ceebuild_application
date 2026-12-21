@@ -247,6 +247,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
           ? await sendWhatsAppDocument(gid ?? tags[0], { base64: Buffer.from(att.body).toString('base64'), fileName: x!.attachmentName ?? 'document.pdf', mimetype: att.contentType || 'application/pdf' }, text, gid ? tags : [], key)
           : gid ? await sendWhatsAppMention(gid, text, tags, key) : (await sendWhatsApp(tags.length ? tags : [d.to], text, key))[0];
         await prisma.waOutbox.update({ where: { id: r.id }, data: res?.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: gid ? `in group ${gName}` : gName ? `group ${gName} not found – sent personally` : null } : { status: 'FAILED', error: res?.error ?? 'not sent' } });
+        if (res?.ok) await (await import('./waLog')).recordOwnSend({ messageId: res.id, chatJid: gid ?? `${(tags[0] ?? d.to).replace(/^(\d{10})$/, '91$1')}@s.whatsapp.net`, chatName: gName, body: text, outboxId: r.id });
         await waEvent([r.id], res?.ok ? (sentBeforeIds.has(r.id) ? 'REMINDER' : 'SENT') : 'FAILED', { detail: res?.ok ? text : (res?.error ?? 'not sent'), sentTo: gid ? `${gName} (${tags.join(', ')})` : tags.join(', '), providerId: res?.id ?? null });
         out.push({ id: r.id, ok: !!res?.ok, error: res?.error });
       } catch (e) {

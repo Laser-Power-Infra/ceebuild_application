@@ -56,7 +56,7 @@ export function parseEvolutionMessage(item: unknown): WaMsg | null {
 export function webhookItems(body: unknown): unknown[] {
   const b = o(body);
   const ev = String(b.event ?? '').toLowerCase();
-  if (ev && !/messages[._]upsert|messages[._]set/.test(ev)) return [];
+  if (ev && !/messages[._]upsert|messages[._]set|send[._]message/.test(ev)) return [];
   const d = b.data;
   if (Array.isArray(d)) return d;
   const dd = o(d);
