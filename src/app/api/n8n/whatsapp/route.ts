@@ -18,7 +18,7 @@ export async function POST(req: Request) {
     if (!to.length || !text) return Response.json({ error: 'to and text are required' }, { status: 400 });
     // Puja 20-12-2026: n8n alerts go through the app's one WhatsApp outbox (staff hours, one message per person, never to self).
     const results = await waQueue(to, text, { kind: String(b.kind ?? 'N8N').slice(0, 40), by: 'n8n', urgent: b.urgent === true });
-    await (await import('@/modules/stores/server/common')).flushOutbox(200, req.headers.get('x-evolution-key')).catch(() => null);
+    // Puja 21-12-2026: queued only – the app scheduler (wa-outbox, every 10 min) sends; n8n never flushes the outbox.
     return Response.json({ sent: results.filter((r) => r.ok).length, results }, { status: results.some((r) => r.ok) ? 200 : 502 });
   } catch (e) {
     console.error('[n8n whatsapp]', e);
