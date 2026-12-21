@@ -22,6 +22,9 @@ import { lpAggregate, lpBlocks, lpRows, lpSnapshots, type LpFilter, type LpRow, 
 import { laserSyncStatus, type LaserSyncStatus } from '@/modules/legacy/server/laserPurchaseSync';
 import { LASER_PURCHASE_SYNC_MIGRATION, noAccessText, shareWith } from '@/lib/legacy/laserPurchaseSync';
 import { LaserSyncButton } from '@/modules/legacy/ui/LaserSyncButton';
+import { grnCheck, priceGap } from '@/modules/legacy/server/laserPriceGap';
+import { GrnCheckView, PriceGapView } from '@/modules/legacy/ui/LaserGapViews';
+import { GAP_CATS, GRN_VERDICT_LABEL, type GapCat, type GrnVerdict } from '@/lib/legacy/laserPriceGap';
 
 export const metadata = { title: 'Project purchase history (Laser) · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -153,6 +156,53 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
     );
   }
 
+  // Rule 63 (Puja 21-12-2026): price gap + GRN check as sub-tabs of this page (?view=gap / ?view=grn), not new pages.
+  const view = get('view') === 'gap' || get('view') === 'grn' ? get('view') : null;
+  const snapParam = snap === snapshots[0] ? null : snap.id;
+  const tabRow = (
+    <div className="mb-3 flex flex-wrap gap-1 text-xs">
+      {(
+        [
+          ['gap', 'Price gap – target items'],
+          ['grn', 'GRN check – Ceebuild POs'],
+        ] as const
+      ).map(([k, label]) => (
+        <Link key={k} href={filterHref(LASER_PURCHASE_HREF, { snap: snapParam, view: k })} className={`rounded-full border px-3 py-1 ${view === k ? 'border-emerald-700 bg-emerald-600 font-semibold text-white' : 'border-emerald-300 bg-emerald-50 text-emerald-800'}`}>
+          {label}
+        </Link>
+      ))}
+      <span className="mx-1 self-center text-slate-300">|</span>
+      {tabs.map(([k, m]) => (
+        <Link key={k} href={filterHref(LASER_PURCHASE_HREF, { snap: snapParam, t: k })} className={`rounded-full border px-3 py-1 ${!view && k === tab ? 'border-blue-700 bg-blue-600 font-semibold text-white' : 'border-slate-300 bg-white text-slate-700'}`} title={m.sheet}>
+          {m.label} · {n(snap.rowCounts[k] ?? m.rows)}
+        </Link>
+      ))}
+    </div>
+  );
+  if (view) {
+    const cat = (GAP_CATS.find((c) => c.key === get('cat'))?.key ?? null) as GapCat | null;
+    const who = get('who') === 'ceebuild' || get('who') === 'all' ? (get('who') as 'ceebuild' | 'all') : 'market';
+    const v = (get('v') in GRN_VERDICT_LABEL ? get('v') : null) as GrnVerdict | null;
+    const body =
+      view === 'gap' ? (
+        <PriceGapView d={await priceGap(snap.id)} snap={snapParam} asOf={snap.snapshotDate} cat={cat} who={who} />
+      ) : (
+        <GrnCheckView d={await grnCheck(snap.id)} snap={snapParam} asOf={snap.snapshotDate} v={v} />
+      );
+    return (
+      <Screen>
+        <PageHead eyebrow="Sales" title="Project purchase history (Laser)" />
+        {sourceLine}
+        {syncBox}
+        <p className="mb-2 text-xs text-slate-600">
+          Snapshot {dmy(snap.snapshotDate)} · loaded {dmy(snap.loadedAt.slice(0, 10))} by {snap.loadedBy ?? '–'}
+        </p>
+        {tabRow}
+        {body}
+      </Screen>
+    );
+  }
+
   const fields = meta.fields ?? {};
   const isRaw = !!meta.raw;
   const valueCol = filter.f?.startsWith('v:') ? meta.cols.find((c) => c.value && c.letter === filter.f!.slice(2)) ?? null : null;
@@ -224,14 +274,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       </p>
       {snap.note && <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">{snap.note}</p>}
 
-      {/* Inner tabs = the sheet's tables. */}
-      <div className="mb-3 flex flex-wrap gap-1 text-xs">
-        {tabs.map(([k, m]) => (
-          <Link key={k} href={filterHref(LASER_PURCHASE_HREF, { snap: snap === snapshots[0] ? null : snap.id, t: k })} className={`rounded-full border px-3 py-1 ${k === tab ? 'border-blue-700 bg-blue-600 font-semibold text-white' : 'border-slate-300 bg-white text-slate-700'}`} title={m.sheet}>
-            {m.label} · {n(snap.rowCounts[k] ?? m.rows)}
-          </Link>
-        ))}
-      </div>
+      {/* Inner tabs = the sheet's tables, after the rule 63 views. */}
+      {tabRow}
 
       {/* Summary strip of the tab: each tile filters the list below (list total = tile). */}
       <div className="tiles">
@@ -382,7 +426,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         )}
       </Card>
       <p className="mt-2 text-xs text-slate-500">
-        Columns carry the sheet&apos;s own names (a name used twice – e.g. NET ORD QTY in PO detail – stays apart by its column, hover the heading for the letter). “Ceebuild order” = exactly one app order with that PO no. or a saved order ref alias, mapped when the snapshot was loaded; several orders fitting are left unmapped, never guessed. Next (rule 63): Laser&apos;s purchase price per item against our cost to make.
+        Columns carry the sheet&apos;s own names (a name used twice – e.g. NET ORD QTY in PO detail – stays apart by its column, hover the heading for the letter). “Ceebuild order” = exactly one app order with that PO no. or a saved order ref alias, mapped when the snapshot was loaded; several orders fitting are left unmapped, never guessed. Rule 63: “Price gap – target items” and “GRN check – Ceebuild POs” above.
       </p>
     </Screen>
   );

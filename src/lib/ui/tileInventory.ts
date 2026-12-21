@@ -262,6 +262,9 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Rows / POs / Items / Parties', '#lp-rows', 'filter', 'the whole tab below; heading = tile + rows, list = tile check (distinct POs / rows)'],
     ['Value columns (ORDER VALUE, BAL … VALUE, Investment in Pipeline – Rs Cr)', '?f=v:<column>#lp-rows', 'filter', 'rows with a value in that column; total line = tile (sum as exported, crore)'],
     ['Ceebuild orders', '?f=ceebuild#lp-rows', 'filter', 'rows of POs mapped to exactly one app order; distinct POs = tile; order value under it'],
+    // Rule 63 (Puja 21-12-2026): sub-tabs ?view=gap / ?view=grn of the same page.
+    ['Price gap: Market purchases – target items / one tile per target item', '?view=gap&who=market&cat=…#gap-rows', 'filter', 'market PO lines of the target items; list total (order value) = tile'],
+    ['GRN check: Ceebuild POs in Power BI / one tile per result', '?view=grn&v=…#grn-rows', 'filter', 'Ceebuild orders with that GRN result; count = tile'],
   ]),
   ...T('/admin/legacy/dispatch-po', 'Legacy dispatch PO confirm', 'src/modules/legacy/ui/LegacyPoConfirmPage.tsx', [['Lines without PO / Confirmed / Still to confirm', '?show=…', 'filter']]),
   // Record pages: figures of one record (order, vendor, challan …); the record's own tabs hold the detail.

@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Laser market purchases vs our cost + GRN check (rule 63, Puja)
+- Sales › Project purchase history (Laser) gets two sub-tabs before the sheet tabs (no new page): **Price gap – target items** (`?view=gap`) and **GRN check – Ceebuild POs** (`?view=grn`).
+- Price gap: target items stay sets, clamps, X-arms, transformer bed, gantry, T/F fencing (insulated / aluminium / concrete items left out). Laser PO lines not mapped to a Ceebuild order = bought from the market; Laser rate = ORDER VALUE (Rs Cr) ÷ NET ORD QTY in the PO unit (line repeated with blank unit counted once) vs our cost = latest applied Ceebuild costing of the same item type (per billed kg / per set); no costing = "No Ceebuild costing yet". Tiles per item filter the line list (list total = tile).
+- GRN check: Laser POs that are Ceebuild orders – Laser NET DI / GRN qty (PO detail, else Pending GRN vs DI) in kg vs our dispatched kg (ORDER_STATS); results GRN = dispatch / GRN pending / GRN more than our dispatch / not kg / not in Power BI, tolerance recon_settings.qty_tol_pct.
+- Test: open /sales/laser-purchases → Price gap – target items → click X-arms tile; GRN check → click "Laser GRN more than our dispatch".
 ## 22-12-2026 – Factory group: entry questions and part drawing approvals paused
 - Puja: hourly cutting-entry question to CEEBUILD FACTORY switched off (scheduled job hourly-cut-question disabled, re-enable on Admin › Scheduler); outbox kinds in exec_settings WA_PAUSED_KINDS (default HOURLY, PART_DRAWING, FACTORY_APPROVAL) are set PAUSED – not sent, no reminders. Empty the setting to resume.
 
