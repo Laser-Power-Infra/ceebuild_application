@@ -128,3 +128,33 @@ export async function runLccR3(by: AuthUser): Promise<string[]> {
   out.push('Indent (for Purchase): ISMC 200 bar 6,400 × 8 (R2 6,950 request cancelled); no ISMC 125 × 8,635; new FLAT 80x8 / 55x8 splice plates, FLAT 50x6 templates (29.4 m), BO-17 M16 bolt sets');
   return out;
 }
+
+/** Second pass (21-12-2026): the R3 set and the 8P end detail as PRODUCTION drawings of the order (no marks) –
+ *  'ASSEMBLY' is not a drawing_files kind, so the first pass could not file them. Existing rows are left alone. */
+export async function fileLccR3Sheets(by: AuthUser): Promise<string[]> {
+  const { poNoKey } = await import('@/lib/orders/poNumber');
+  const orders = (await prisma.order.findMany({ where: { poNumber: { contains: PO } }, select: { id: true, poNumber: true } })).filter((o) => poNoKey(o.poNumber).includes(PO));
+  if (orders.length !== 1) return [`stopped: order PO ${PO} found ${orders.length} times`];
+  const orderId = orders[0].id;
+  const { putObject } = await import('@/lib/s3');
+  const { saveDrawingFile } = await import('@/modules/drawingmap/server/files');
+  const out: string[] = [];
+  const stamp = Date.now().toString(36);
+  for (const f of [
+    { key: 'set' as const, drawingNo: `CB/${DOCKET}/PD-R3`, rev: '3', name: `CB_${DOCKET}_PD-R3_changes_foundation_4P_8P_splice.pdf` },
+    { key: 'end8p' as const, drawingNo: `CB/${DOCKET}/PD/END-8P-SPLICE`, rev: '3', name: `CB_${DOCKET}_8P_beam_end_detail_R3.pdf` },
+  ]) {
+    const have = await prisma.drawingFile.findFirst({ where: { orderId, drawingNo: f.drawingNo, status: 'CURRENT', kind: 'PRODUCTION' } });
+    if (have) { out.push(`${f.drawingNo}: already filed (#${have.id})`); continue; }
+    try {
+      const bytes = Buffer.from(LCC_R3_PDF[f.key], 'base64');
+      const key = `drawing-files/order-${orderId}/${stamp}${f.key}_${f.name}`;
+      await putObject(key, bytes, 'application/pdf');
+      await saveDrawingFile({ kind: 'PRODUCTION' as never, orderId, approvedDrawingId: null, drawingNo: f.drawingNo, basisDrawingNo: 'CV-23-2/7-2026', revision: f.rev, sheet: null, marks: [], fileName: f.name, s3Key: key, mimeType: 'application/pdf', sizeBytes: bytes.length, source: 'UPLOAD', orderDocumentId: null }, by);
+      out.push(`${f.drawingNo}: filed`);
+    } catch (e) {
+      out.push(`${f.drawingNo}: NOT filed – ${(e as Error).message.slice(0, 200)}`);
+    }
+  }
+  return out;
+}
