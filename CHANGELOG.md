@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Order legacy summary (read-only JSON)
+- New `/api/orders/<id>/legacy-summary` (Admin / Management): migrated planning register (lots, marks, process done, old indent nos.) + app indents (all statuses) + production per mark / operation + dispatched per mark. Nothing written.
+- Test: open `/api/orders/1/legacy-summary` signed in as Admin.
+
 ## 21-12-2026 – Arpan's answers on legacy orders without app order
 - `arpanLegacyAnswers.ts` + once job: Arpan's WhatsApp answers (117/118 = 123/PR/NBPDCL/2025; BW26Y-00001 = RDSS Nadia pk-29; Lanarsy 072 supplied / closed; OZ25120-001 = Cachar PKG-2; PT25Y-00006 = internal Laser MFG order; UMPESL = PVVNL Noida 8100008312 / JBVNL Jamshedpur 8100007997; Planing 67-68 stock and Shortlisted Assam = no information) stored on the legacy orders (PO spelling, project, flag ARPAN_2112, edit_logs); linked only to exactly one app order with that PO / project.
 
