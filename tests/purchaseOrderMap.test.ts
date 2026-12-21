@@ -58,3 +58,12 @@ test('no size: item type + indent raised around the date with the same open kg w
   assert.deepEqual(r.map((x) => [x.orderId, x.section, x.kg]), [[5, '50x50x6', 1200], [5, '65x65x6', 800]]);
   assert.match(r[0].basis, /same open kg/);
 });
+
+import { parseSizeText } from '../src/lib/rm/purchaseOrderMap';
+test('size text: section, length, pieces – single and several', () => {
+  assert.deepEqual(parseSizeText('100x50x6.2x6600x397'), [{ section: '100x50', lengthMm: 6600, pcs: 397 }]);
+  assert.deepEqual(parseSizeText('50x50x6x7113x164x50x50x6x7124x235'), [{ section: '50x50x6', lengthMm: 7113, pcs: 164 }, { section: '50x50x6', lengthMm: 7124, pcs: 235 }]);
+  assert.deepEqual(parseSizeText('100x50x6600x6.2x242x100x50x6240x6.2x70'), [{ section: '100x50', lengthMm: 6600, pcs: 242 }, { section: '100x50', lengthMm: 6240, pcs: 70 }]);
+  assert.deepEqual(parseSizeText('75x40x5600x350x75x40x6600x125'), [{ section: '75x40', lengthMm: 5600, pcs: 350 }, { section: '75x40', lengthMm: 6600, pcs: 125 }]);
+  assert.deepEqual(parseSizeText('MS FLAT 50X6'), [{ section: '50x6', lengthMm: null, pcs: null }]);
+});

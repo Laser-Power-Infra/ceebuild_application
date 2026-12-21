@@ -120,3 +120,36 @@ export function rmArrivedAfter(section: string, outDate: string, purchases: { se
   if (first <= outDate) return null;
   return { firstDate: first, kg: Math.round(mine.reduce((s, p) => s + p.kg, 0)) };
 }
+
+/** Puja 21-12-2026: "100x50x6.2 section, 6600 length, x397 pcs". A size text can carry section, length and pieces,
+ *  several in a row ("50x50x6x7113x164x50x50x6x7124x235", "100x50x6600x6.2x242x100x50x6240x6.2x70"). Section = 3
+ *  figures for an angle (first two equal), else 2; a thickness (< 20 with a decimal, or a small figure right before a
+ *  length) is skipped; a figure >= 1000 is the length; the next whole figure is the pieces. */
+export function parseSizeText(text: string | null | undefined): { section: string; lengthMm: number | null; pcs: number | null }[] {
+  const n = (String(text ?? '').toUpperCase().match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  const out: { section: string; lengthMm: number | null; pcs: number | null }[] = [];
+  let i = 0;
+  while (i < n.length) {
+    if (n[i] >= 1000) { i += 1; continue; } // stray length without a section
+    let sec: number[];
+    if (i + 2 < n.length && n[i] === n[i + 1] && n[i + 2] < 1000) { sec = n.slice(i, i + 3); i += 3; }
+    else if (i + 1 < n.length && n[i + 1] < 1000) { sec = n.slice(i, i + 2); i += 2; }
+    else { sec = [n[i]]; i += 1; }
+    // thickness of a channel / beam right after the section ("100x50x6.2") when a length follows
+    if (sec.length === 2 && i + 1 < n.length && n[i] < 20 && n[i + 1] >= 1000) i += 1;
+    let len: number | null = null;
+    let pcs: number | null = null;
+    if (i < n.length && n[i] >= 1000) {
+      len = n[i];
+      i += 1;
+      if (i < n.length && n[i] < 20 && !Number.isInteger(n[i])) i += 1; // thickness written after the length
+      if (i < n.length && Number.isInteger(n[i]) && n[i] < 1000) {
+        // pieces only when what follows is not the start of the next section of the same shape
+        pcs = n[i];
+        i += 1;
+      }
+    }
+    out.push({ section: sec.join('x'), lengthMm: len, pcs });
+  }
+  return out;
+}

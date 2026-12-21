@@ -6,7 +6,7 @@
 // Apply replaces the earlier map (rows of earlier runs are deleted first) and re-runs the contractor bill checks.
 import { Prisma } from '@prisma/client';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
-import { mapPurchases, indentKeyOf, type IndentLine, type Purchase } from '@/lib/rm/purchaseOrderMap';
+import { mapPurchases, indentKeyOf, parseSizeText, type IndentLine, type Purchase } from '@/lib/rm/purchaseOrderMap';
 import { poNoKey } from '@/lib/orders/poNumber';
 
 const sql = Prisma.sql;
@@ -90,6 +90,24 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
   // and app RM receipts (same bill no.) give the sizes of that bill, the Tally kg is split in their proportion.
   const invKey = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/^(INV|BILL|NO)[^0-9A-Z]*/g, '').replace(/[^0-9A-Z]/g, '');
   const firstWord = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/^M\/?S\.?\s*/, '').split(/[^A-Z0-9]+/).filter(Boolean)[0] ?? '';
+  // kg/m of each section (section master) – to split one text naming several sections / lengths / pieces by weight
+  const kgmOf = new Map<string, number>();
+  for (const m of await prisma.$queryRaw<{ k: string; v: number }[]>(sql`SELECT section_key AS k, kg_per_m::float AS v FROM section_master WHERE kg_per_m > 0`).catch(() => []))
+    if (!kgmOf.has(secKey(m.k))) kgmOf.set(secKey(m.k), m.v);
+  /** "100x50x6.2x6600x397" = one section; "50x50x6x7113x164x50x50x6x7124x235" = parts weighed by kg/m × length × pcs
+   *  (Puja 21-12-2026). Several sections without lengths / pieces or kg/m = no size from this text. */
+  const splitBySize = (text: string | null, kg: number): { sec: string; kg: number }[] => {
+    const parts = parseSizeText(text).filter((p) => p.section.includes('x') || /ROUND|SQ/i.test(String(text)));
+    const secs = new Set(parts.map((p) => p.section));
+    if (!parts.length || !(kg > 0)) return [];
+    if (secs.size === 1) return [{ sec: parts[0].section, kg }];
+    const w = parts.map((p) => (p.lengthMm && p.pcs && kgmOf.get(p.section) ? (kgmOf.get(p.section)! * p.lengthMm * p.pcs) / 1000 : null));
+    if (w.some((x) => x === null)) return [];
+    const tot = (w as number[]).reduce((a, b) => a + b, 0);
+    const by = new Map<string, number>();
+    parts.forEach((p, i) => by.set(p.section, (by.get(p.section) ?? 0) + (kg * (w[i] as number)) / tot));
+    return [...by.entries()].map(([sec, k]) => ({ sec, kg: Math.round(k * 1000) / 1000 }));
+  };
   const billSizes = new Map<string, { sec: string; kg: number; party: string | null; d: string; src: string }[]>();
   const addBill = (inv: string | null, r: { sec: string; kg: number; party: string | null; d: string; src: string }) => {
     const k = invKey(inv);
@@ -98,7 +116,7 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
   };
   for (const g of await prisma.$queryRaw<{ inv: string | null; sec: string | null; kg: number | null; party: string | null; d: string }[]>(sql`
     SELECT invoice_no AS inv, coalesce(description, size_key) AS sec, kg::float AS kg, party, to_char(received_date, 'YYYY-MM-DD') AS d FROM gate_inward_lines WHERE direction = 'IN' AND kind = 'RM' AND received_date IS NOT NULL`).catch(() => []))
-    if (!multiSection(g.sec)) addBill(g.inv, { sec: secKey(g.sec), kg: g.kg ?? 0, party: g.party, d: g.d, src: 'gate register' });
+    for (const part of splitBySize(g.sec, g.kg ?? 0)) addBill(g.inv, { sec: part.sec, kg: part.kg, party: g.party, d: g.d, src: 'gate register' });
   for (const g of await prisma.$queryRaw<{ inv: string | null; sec: string; kg: number | null; party: string | null; d: string }[]>(sql`
     SELECT r.invoice_no AS inv, l.section_key AS sec, l.wt_kg::float AS kg, r.supplier AS party, to_char(r.receipt_date, 'YYYY-MM-DD') AS d FROM rm_receipts r JOIN rm_receipt_lots l ON l.receipt_id = r.id`).catch(() => []))
     addBill(g.inv, { sec: secKey(g.sec), kg: g.kg ?? 0, party: g.party, d: g.d, src: 'app RM receipt' });
@@ -130,6 +148,11 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
     const known = sizeOf.get(id);
     if (known?.length) {
       for (const s of known) if (s.sec && s.kg > 0) purchases.push({ id, date: r.d, section: s.sec, kg: s.kg, poKey, indentKey, supplier: r.party });
+      continue;
+    }
+    const itemParts = splitBySize(item, r.qty && /^(KG|KGS)$/i.test(r.uom ?? '') ? r.qty : r.qty && /^(MT|TON|TONNE)/i.test(r.uom ?? '') ? r.qty * 1000 : 0);
+    if (itemParts.length > 1) {
+      for (const pp of itemParts) purchases.push({ id, date: r.d, section: pp.sec, kg: pp.kg, poKey, indentKey, supplier: r.party });
       continue;
     }
     const sec = multiSection(item) ? '' : secKey(item);
