@@ -220,7 +220,8 @@ export async function mappingInputs(markNames: string[]) {
   const keys = [...new Set(markNames.map(markKey))];
   const norm = (col: Prisma.Sql) =>
     sql`regexp_replace(regexp_replace(upper(regexp_replace(replace(replace(${col}, '_', '-'), '–', '-'), '\\s', '', 'g')), '\\.+$', ''), '(^|[^0-9])0+([0-9])', '\\1\\2', 'g')`;
-  const live = sql`coalesce(o.cancel_status, '') NOT IN ('CANCELLED', 'SUPERSEDED')`;
+  // OBND orders (direct dispatch, no fabrication – Puja 21-12-2026 "uske against koi bill nahi hoga kisi ka") are never a contractor bill order.
+  const live = sql`coalesce(o.cancel_status, '') NOT IN ('CANCELLED', 'SUPERSEDED') AND NOT coalesce(o.direct_dispatch, false)`;
   const bom = await prisma.$queryRaw<{ order_id: number; label: string; mark: string; sk: string | null; len: number | null; d1: string | null; d2: string | null }[]>(sql`
     SELECT bp.order_id, o.po_number AS label, bp.mark_no AS mark, bp.section_key AS sk, bp.length_mm::float AS len, NULL::text AS d1, NULL::text AS d2
       FROM bom_pieces bp JOIN orders o ON o.id = bp.order_id

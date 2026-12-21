@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-21 – Dispatch check: scrap / linked delivery notes cleared; OBND out of contractor bills
+- Tally ↔ app flow check "Dispatches (delivery notes)": scrap delivery notes and delivery notes linked to an order (tl_order_links) are no longer "Dispatch not entered".
+- Contractor bill mapping skips OBND / direct-dispatch orders.
+
 ## 21-12-2026 – 08:00 daily plan WhatsApp as one portrait PDF
 - `stage-plans-whatsapp` (Puja: "print bhi ni ho paega – ek pdf bhejo portrait view mein"): the cutting plan + stage plans now go as ONE A4 portrait PDF (`src/lib/factory/stagePlanPdf.ts`: tables per section / stage, "only valid for today" on every page, a blank Done column) with a short caption, instead of long text messages. Preview: /api/production/daily-plan-pdf. Hourly question unchanged.
 

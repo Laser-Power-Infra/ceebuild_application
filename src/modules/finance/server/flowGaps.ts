@@ -166,7 +166,12 @@ async function tallySide(key: FlowKey, since: string): Promise<{ rows: GapSide[]
     case 'jwbill':
       return q('tl_jobwork', prisma.$queryRaw<R[]>(sql`SELECT guid, voucher_no, voucher_date AS d, party_name, challan_no AS a, supplier_invoice_no AS b, item_name, qty_kg::float AS qty, 'KG' AS uom, NULL::float AS wkg FROM tl_jobwork WHERE voucher_date >= ${from}`), 'Job-work bill');
     case 'dn':
-      return q('tl_delivery_note', prisma.$queryRaw<R[]>(sql`SELECT guid, voucher_no, voucher_date AS d, party_name, order_ref AS a, vehicle_no AS b, item_name, qty::float AS qty, uom, weight_kg::float AS wkg FROM tl_delivery_note WHERE voucher_date >= ${from}`), 'Delivery note');
+      // Puja 21-12-2026 ("ye bhi dekhna"): a scrap delivery note is a scrap sale, not a dispatch of an order; a delivery
+      // note already linked to its order (Accounts › Delivery notes → orders, tl_order_links) is the dispatch record of
+      // that order (backward) – neither waits for an app dispatch entry. Only unlinked order material stays pending.
+      return q('tl_delivery_note', prisma.$queryRaw<R[]>(sql`SELECT dn.guid, dn.voucher_no, dn.voucher_date AS d, dn.party_name, dn.order_ref AS a, dn.vehicle_no AS b, dn.item_name, dn.qty::float AS qty, dn.uom, dn.weight_kg::float AS wkg
+        FROM tl_delivery_note dn WHERE dn.voucher_date >= ${from} AND coalesce(dn.item_name, '') !~* 'scrap'
+          AND NOT EXISTS (SELECT 1 FROM tl_delivery_note d2 JOIN tl_order_links l ON l.tl_table = 'tl_delivery_note' AND l.tl_row_id = d2.id WHERE d2.guid = dn.guid)`), 'Delivery note');
     case 'eway':
       return q('tl_eway', prisma.$queryRaw<R[]>(sql`SELECT guid, voucher_no, voucher_date AS d, party_name, eway_bill_no AS a, vehicle_no AS b, NULL AS item_name, NULL::float AS qty, NULL AS uom, NULL::float AS wkg FROM tl_eway WHERE voucher_date >= ${from}`), 'E-way');
     case 'inv':
