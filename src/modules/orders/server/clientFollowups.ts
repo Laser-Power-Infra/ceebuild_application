@@ -68,7 +68,7 @@ export async function createClientFollowup(input: Record<string, unknown>, u: Au
   if (!title) throw new UserError('Give the follow-up a title (e.g. client + PO).');
   if (!groupName) throw new UserError('Name the WhatsApp group (exactly as on WhatsApp; the app number must be in it).');
   if (!items.length) throw new UserError('Type at least one point, one per line.');
-  const hrs = Math.round(Number(input.intervalHours ?? 3));
+  const hrs = Math.round(Number(input.intervalHours ?? 6)); // Puja 21-12-2026: clients get irritated – 6 h default
   if (!Number.isFinite(hrs) || hrs < 1 || hrs > 72) throw new UserError('Interval must be 1–72 hours.');
   let orderId: number | null = null;
   const po = str(input.po, 100);

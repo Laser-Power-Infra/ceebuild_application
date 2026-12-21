@@ -492,6 +492,32 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261221_no_meghdoot', 'Puja 21-12: Meghdoot was a temporary intermediary – out of client follow-ups; report where else named', async () => {
+    const out: string[] = [];
+    const fs = await prisma.$queryRaw<{ id: number; title: string; group_name: string; mention_numbers: string | null; greeting: string | null; closing_note: string | null; items: string }[]>`
+      SELECT id, title, group_name, mention_numbers, greeting, closing_note, items::text AS items FROM client_query_followups
+      WHERE concat_ws(' ', title, group_name, mention_numbers, greeting, closing_note, items::text) ~* 'megh'`;
+    const strip = (t: string | null) => t == null ? t : t.split(/\n/).map((ln) => ln.split(/([,;])/).filter((p) => !/megh/i.test(p)).join('').replace(/^[,;\s]+|[,;\s]+$/g, '')).filter((ln, k, a) => ln.trim() || a.length === 1).join('\n').replace(/@?\s*Meghdoot\w*\s*(ji|sir)?/gi, '').trim();
+    for (const f of fs) {
+      const items = JSON.parse(f.items) as Array<Record<string, unknown>>;
+      const items2 = Array.isArray(items) ? items.map((it) => (typeof it.askedTo === 'string' && /megh/i.test(it.askedTo) ? { ...it, askedTo: strip(it.askedTo as string) || null } : it)) : items;
+      await prisma.$executeRaw`UPDATE client_query_followups SET mention_numbers = ${strip(f.mention_numbers) || null}, greeting = ${strip(f.greeting) || null}, closing_note = ${strip(f.closing_note) || null}, items = ${JSON.stringify(items2)}::jsonb, updated_at = now() WHERE id = ${f.id}`;
+      await prisma.editLog.create({ data: { tableName: 'client_query_followups', recordId: f.id, fieldName: 'meghdoot_removed', oldValue: JSON.stringify({ m: f.mention_numbers, g: f.greeting, c: f.closing_note }).slice(0, 1000), newValue: 'Meghdoot removed – temporary intermediary (Puja 21-12)', userId: null, userName: 'system:once' } });
+      out.push(`FU #${f.id} ${f.title.slice(0, 40)} [${f.group_name}] cleaned`);
+    }
+    const os = await prisma.$queryRaw<{ id: number; po: string; hit: string }[]>`
+      SELECT id, po_number AS po, left(regexp_replace(concat_ws(' | ', contact_person, contact_email, contact_phone, inspection_to, inspection_cc, inspection_addressee, remarks, end_client), '\s+', ' ', 'g'), 200) AS hit
+      FROM orders WHERE concat_ws(' ', contact_person, contact_email, contact_phone, inspection_to, inspection_cc, inspection_addressee, remarks, end_client) ~* 'megh'`;
+    for (const o of os) out.push(`ORDER ${o.po}: ${o.hit}`);
+    return out.length ? out : ['Meghdoot not found in follow-ups / orders'];
+  }, { refId: null });
+  await once('once_20261221_client_followup_6h', 'Puja 21-12: client reminders at least 6 hours apart (clients getting irritated)', async () => {
+    const r = await prisma.$queryRaw<{ id: number; title: string; h: number }[]>`SELECT id, title, interval_hours AS h FROM client_query_followups WHERE interval_hours < 6`;
+    const n = await prisma.$executeRaw`UPDATE client_query_followups SET interval_hours = 6 WHERE interval_hours < 6`;
+    await prisma.$executeRaw`ALTER TABLE client_query_followups ALTER COLUMN interval_hours SET DEFAULT 6`;
+    for (const x of r) await prisma.editLog.create({ data: { tableName: 'client_query_followups', recordId: x.id, fieldName: 'interval_hours', oldValue: String(x.h), newValue: '6', userId: null, userName: 'system:once (Puja 21-12)' } });
+    return [`${n} follow-ups set to 6 h: ${r.map((x) => `#${x.id} ${x.title.slice(0, 40)} (${x.h}h)`).join('; ').slice(0, 800)}`];
+  }, { refId: null });
   await once('once_20261221_planning97_sasaram', 'Puja 21-12: planning 97 (GI complete, 4.155 MT ready) -> Sasaram order UA26Y-00011', async () => (await import('./arpanLegacyAnswers')).planning97ToSasaram('system:once'), { refId: null });
   await once('once_20261221_arpan_legacy_v2', 'Arpan 21-12 v2: undo BW26Y-00001 link to another PO; UMPESL PO nos.', async () => (await import('./arpanLegacyAnswers')).arpanLegacyV2('system:once'), { refId: null });
   await once('once_20261221_arpan_legacy_answers', 'Arpan 21-12: answers on legacy orders without app order – store, link where one app order', async () => (await import('./arpanLegacyAnswers')).applyArpanLegacyAnswers('system:once'), { refId: null });

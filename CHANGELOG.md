@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 21-12-2026 – Client reminders 6 h apart, Meghdoot out
+- Client query follow-ups: default and minimum used interval 6 h (open ones under 6 h set to 6, logged) – clients were getting irritated.
+- Meghdoot (temporary intermediary) removed from client follow-up mentions / greeting / asked-to; orders naming Meghdoot are reported.
+- Planning 97 (PLANING 67&68) linked to Sasaram UA26Y-00011.
+
 ## 2026-12-21 – Order legacy summary (read-only JSON)
 - New `/api/orders/<id>/legacy-summary` (Admin / Management): migrated planning register (lots, marks, process done, old indent nos.) + app indents (all statuses) + production per mark / operation + dispatched per mark. Nothing written.
 - Test: open `/api/orders/1/legacy-summary` signed in as Admin.
