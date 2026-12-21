@@ -20,9 +20,11 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
 
   // ---- indents
   const app = await prisma.$queryRaw<{ ino: string; erp: string | null; d: string | null; sec: string; kg: number | null; ord: number; ref: string | null; id: number }[]>(sql`
-    SELECT i.indent_no AS ino, i.erp_indent_no AS erp, to_char(coalesce(i.issued_at, i.created_at), 'YYYY-MM-DD') AS d, l.section_key AS sec,
-           l.wt_kg::float AS kg, i.order_id AS ord, l.order_ref AS ref, i.id
-      FROM rm_indents i JOIN rm_indent_lines l ON l.indent_id = i.id
+    SELECT i.indent_no AS ino, i.erp_indent_no AS erp,
+           -- a LEGACY indent was recorded long after the purchase (backward mapping): it counts from the order's PO date
+           to_char(CASE WHEN i.status = 'LEGACY' OR i.indent_no LIKE 'LG-%' THEN o.po_date ELSE coalesce(i.issued_at, i.created_at) END, 'YYYY-MM-DD') AS d,
+           l.section_key AS sec, l.wt_kg::float AS kg, i.order_id AS ord, l.order_ref AS ref, i.id
+      FROM rm_indents i JOIN rm_indent_lines l ON l.indent_id = i.id JOIN orders o ON o.id = i.order_id
      WHERE i.status NOT IN ('DRAFT', 'CANCELLED') AND coalesce(l.wt_kg, 0) > 0`).catch(() => []);
   const lg = await prisma.$queryRaw<{ ino: string | null; sec: string | null; kg: number | null; ord: number | null; lgo: number | null; d: string | null; rd: string | null }[]>(sql`
     SELECT coalesce(i.indent_no, li.indent_raw) AS ino, li.section_key AS sec, li.rm_order_kg::float AS kg, lo.order_id AS ord, pl.lg_order_id AS lgo,
@@ -66,12 +68,38 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
   indents.forEach((l, i) => (l.seq = i));
 
   // ---- purchases
-  const rows = await prisma.$queryRaw<{ id: bigint; d: string; party: string | null; vno: string | null; ref: string | null; item: string | null; qty: number | null; uom: string | null; narr: string | null; vt: string | null }[]>(sql`
-    SELECT id, to_char(voucher_date, 'YYYY-MM-DD') AS d, party_name AS party, voucher_no AS vno, order_ref AS ref, item_name AS item, qty::float AS qty, uom, narration AS narr, voucher_type AS vt
+  const rows = await prisma.$queryRaw<{ id: bigint; d: string; party: string | null; vno: string | null; ref: string | null; item: string | null; qty: number | null; uom: string | null; narr: string | null; vt: string | null; inv: string | null }[]>(sql`
+    SELECT id, to_char(voucher_date, 'YYYY-MM-DD') AS d, party_name AS party, voucher_no AS vno, order_ref AS ref, item_name AS item, qty::float AS qty, uom, narration AS narr, voucher_type AS vt, supplier_invoice_no AS inv
       FROM tl_purchase WHERE coalesce(voucher_type, '') !~* '(debit|credit)'`).catch(() => []);
   const sizes = await prisma.$queryRaw<{ pid: bigint; sec: string; kg: number }[]>(sql`SELECT tl_purchase_id AS pid, section_key AS sec, kg::float AS kg FROM tally_voucher_size`).catch(() => []);
   const sizeOf = new Map<string, { sec: string; kg: number }[]>();
   for (const s of sizes) sizeOf.set(String(s.pid), [...(sizeOf.get(String(s.pid)) ?? []), { sec: secKey(s.sec), kg: s.kg }]);
+  // Generic Tally items ("MS Angle", "MS FLAT") carry no size: the gate register (AD Report IN-OUT, same supplier bill no.)
+  // and app RM receipts (same bill no.) give the sizes of that bill, the Tally kg is split in their proportion.
+  const invKey = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/^(INV|BILL|NO)[^0-9A-Z]*/g, '').replace(/[^0-9A-Z]/g, '');
+  const firstWord = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/^M\/?S\.?\s*/, '').split(/[^A-Z0-9]+/).filter(Boolean)[0] ?? '';
+  const billSizes = new Map<string, { sec: string; kg: number; party: string | null; d: string; src: string }[]>();
+  const addBill = (inv: string | null, r: { sec: string; kg: number; party: string | null; d: string; src: string }) => {
+    const k = invKey(inv);
+    if (!k || !r.sec || !(r.kg > 0)) return;
+    billSizes.set(k, [...(billSizes.get(k) ?? []), r]);
+  };
+  for (const g of await prisma.$queryRaw<{ inv: string | null; sec: string | null; kg: number | null; party: string | null; d: string }[]>(sql`
+    SELECT invoice_no AS inv, size_key AS sec, kg::float AS kg, party, to_char(received_date, 'YYYY-MM-DD') AS d FROM gate_inward_lines WHERE direction = 'IN' AND kind = 'RM' AND received_date IS NOT NULL`).catch(() => []))
+    addBill(g.inv, { sec: secKey(g.sec), kg: g.kg ?? 0, party: g.party, d: g.d, src: 'gate register' });
+  for (const g of await prisma.$queryRaw<{ inv: string | null; sec: string; kg: number | null; party: string | null; d: string }[]>(sql`
+    SELECT r.invoice_no AS inv, l.section_key AS sec, l.wt_kg::float AS kg, r.supplier AS party, to_char(r.receipt_date, 'YYYY-MM-DD') AS d FROM rm_receipts r JOIN rm_receipt_lots l ON l.receipt_id = r.id`).catch(() => []))
+    addBill(g.inv, { sec: secKey(g.sec), kg: g.kg ?? 0, party: g.party, d: g.d, src: 'app RM receipt' });
+  const cat = (item: string, sec: string) => {
+    const n = sec.split('x').map(Number);
+    if (/ANGLE/i.test(item)) return n.length >= 3 || (n.length === 2 && n[0] === n[1]);
+    if (/FLAT/i.test(item)) return n.length === 2 && n[1] <= 25 && n[0] > n[1];
+    if (/CHANNEL|ISMC/i.test(item)) return n.length >= 2 && n[1] >= 25 && n[0] > n[1];
+    if (/SQ/i.test(item)) return n.length <= 2 && (n.length === 1 || n[0] === n[1]);
+    if (/ROUND|ROD/i.test(item)) return n.length === 1;
+    return true;
+  };
+  let fromBill = 0;
   const purchases: Purchase[] = [];
   const meta = new Map<string, { party: string | null; vno: string | null; d: string }>();
   const skipped: Record<string, unknown>[] = [];
@@ -89,6 +117,18 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
     }
     const sec = secKey(item);
     const kg = r.qty && /^(KG|KGS)$/i.test(r.uom ?? '') ? r.qty : r.qty && /^(MT|TON|TONNE)/i.test(r.uom ?? '') ? r.qty * 1000 : null;
+    if (kg && (!sec || sec.split('x').length < 2)) {
+      const fw = firstWord(r.party);
+      const all = (billSizes.get(invKey(r.inv)) ?? []).filter((b) => !fw || firstWord(b.party) === fw || Math.abs(Date.parse(b.d) - Date.parse(r.d)) <= 15 * 864e5);
+      const fit = all.filter((b) => cat(item, b.sec));
+      const use = fit.length ? fit : [];
+      const tot = use.reduce((a, b) => a + b.kg, 0);
+      if (tot > 0) {
+        fromBill += 1;
+        for (const b of use) purchases.push({ id, date: r.d, section: b.sec, kg: Math.round((kg * b.kg) / tot * 1000) / 1000, poKey, indentKey, supplier: r.party });
+        continue;
+      }
+    }
     if (!sec || sec.split('x').length < 2 || !kg) {
       skipped.push({ voucher: r.vno, date: r.d, supplier: r.party, item, qty: r.qty, uom: r.uom, why: !kg ? 'qty not in kg / MT' : 'size not in the item name and not set (Steel – size pending)' });
       continue;
@@ -138,7 +178,8 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
   return {
     Summary: [
       { item: 'Indent lines (app / legacy; legacy replaced by app)', value: `${indents.filter((l) => l.source === 'APP').length} / ${indents.filter((l) => l.source === 'LEGACY').length}; ${lgSkipped}` },
-      { item: 'Steel purchase lines mapped / skipped', value: `${purchases.length} / ${skipped.length}` },
+      { item: 'Steel purchase lines mapped / skipped', value: `${new Set(purchases.map((p) => p.id)).size} / ${skipped.length}` },
+      { item: 'Generic items sized from the same bill (gate register / app receipt)', value: fromBill },
       { item: 'Kg by basis', value: Object.entries(bases).map(([k, v]) => `${k}: ${Math.round(v)}`).join(' · ') },
       { item: ctx.apply ? 'Map rows written' : 'Map rows that would be written', value: map.length },
     ],
