@@ -29,26 +29,54 @@ export const indentKeyOf = (s: string | null | undefined) => {
   return m ? `CIND${Number(m[1])}${m[2] ?? ''}${m[3] ?? ''}` : null;
 };
 
-export function mapPurchases(purchases: Purchase[], indents: IndentLine[]): MapRow[] {
+export type MapOpts = { typeMatch?: (type: string) => (section: string) => boolean; qtyTolPct?: number; aroundDays?: number };
+
+/** A purchase without a size (section "*ANGLE"): the indent lines of that item type. First the indent raised within
+ *  aroundDays before the purchase whose open kg of the type equals the purchase kg (qty tolerance), nearest date first;
+ *  else the oldest open indent of the type ("Assumed"). */
+function typeCands<T extends IndentLine & { left: number }>(p: Purchase, open: T[], o: MapOpts): { cands: T[]; basis: string | null } {
+  const t = p.section.slice(1);
+  const m = o.typeMatch?.(t);
+  if (!m) return { cands: [], basis: null };
+  const lines = open.filter((l) => m(l.section) && l.left > 0.0005 && (!l.date || l.date <= p.date));
+  const by = new Map<string, T[]>();
+  for (const l of lines) by.set(l.indentKey, [...(by.get(l.indentKey) ?? []), l]);
+  const tol = (p.kg * (o.qtyTolPct ?? 1)) / 100 + 0.5;
+  const day = (d: string | null) => (d ? (Date.parse(p.date) - Date.parse(d)) / 864e5 : 9999);
+  const near = [...by.values()]
+    .filter((g) => day(g[0].date) <= (o.aroundDays ?? 15) && Math.abs(g.reduce((a, l) => a + l.left, 0) - p.kg) <= tol)
+    .sort((a, b) => day(a[0].date) - day(b[0].date));
+  if (near.length) return { cands: near[0], basis: `Item type ${t} – indent ${near[0][0].indentNo} raised ${near[0][0].date ?? ''} with the same open kg` };
+  return { cands: lines.sort((a, b) => a.seq - b.seq), basis: null };
+}
+
+export function mapPurchases(purchases: Purchase[], indents: IndentLine[], o: MapOpts = {}): MapRow[] {
   const open = indents.map((l) => ({ ...l, left: Math.max(0, l.kg) }));
   const bySection = new Map<string, typeof open>();
   for (const l of open) bySection.set(l.section, [...(bySection.get(l.section) ?? []), l]);
   for (const arr of bySection.values()) arr.sort((a, b) => a.seq - b.seq);
   const out: MapRow[] = [];
   for (const p of [...purchases].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1))) {
-    const sec = bySection.get(p.section) ?? [];
+    const typed = p.section.startsWith('*');
+    const sec = typed ? open.filter((l) => o.typeMatch?.(p.section.slice(1))(l.section)) : bySection.get(p.section) ?? [];
     let cands: typeof open = [];
     let basis = '';
-    if (p.poKey) {
+    if (typed) {
+      const pos = p.poKey ? sec.filter((l) => l.poKeys.includes(p.poKey!)) : [];
+      const tc = pos.length ? { cands: pos, basis: `Our PO on the purchase = PO of indent ${[...new Set(pos.map((c) => c.indentNo))].join(', ')} (item type ${p.section.slice(1)})` } : typeCands(p, open, o);
+      cands = tc.cands;
+      basis = tc.basis ?? '';
+    }
+    if (!typed && p.poKey) {
       cands = sec.filter((l) => l.poKeys.includes(p.poKey!));
       if (cands.length) basis = `Our PO on the purchase = PO of indent ${[...new Set(cands.map((c) => c.indentNo))].join(', ')}`;
     }
-    if (!cands.length && p.indentKey) {
+    if (!typed && !cands.length && p.indentKey) {
       cands = sec.filter((l) => l.indentKey === p.indentKey);
       if (cands.length) basis = `Indent no. ${cands[0].indentNo} written on the purchase`;
     }
-    let assumed = false;
-    if (!cands.length) {
+    let assumed = typed && !basis;
+    if (!typed && !cands.length) {
       cands = sec.filter((l) => l.left > 0.0005 && (!l.date || l.date <= p.date));
       assumed = true;
     }
@@ -60,7 +88,7 @@ export function mapPurchases(purchases: Purchase[], indents: IndentLine[]): MapR
       const take = Math.min(left, l.left);
       l.left -= take;
       left -= take;
-      out.push({ purchaseId: p.id, section: p.section, kg: round(take), indentNo: l.indentNo, orderId: l.orderId, lgOrderId: l.lgOrderId, basis: assumed ? `Assumed – oldest open indent of the section (${l.indentNo})` : basis });
+      out.push({ purchaseId: p.id, section: typed ? l.section : p.section, kg: round(take), indentNo: l.indentNo, orderId: l.orderId, lgOrderId: l.lgOrderId, basis: assumed ? `Assumed – oldest open indent of the ${typed ? `item type ${p.section.slice(1)}` : 'section'} (${l.indentNo})` : basis });
     }
     if (left > 0.0005) {
       // matched indent(s) already full: anything left goes to the next open indent of the section, else stock

@@ -47,3 +47,14 @@ test('RM that came after the pieces went out = no contractor work', () => {
   assert.equal(rmArrivedAfter('75x40', '2026-06-01', p), null);
   assert.equal(rmArrivedAfter('100x50', '2026-06-01', p), null);
 });
+
+test('no size: item type + indent raised around the date with the same open kg wins over an older indent', () => {
+  const ang = (s: string) => s.split('x').length === 3;
+  const r = mapPurchases([{ id: 'p1', date: '2025-05-10', section: '*ANGLE', kg: 2000, poKey: null, indentKey: null, supplier: 'X' }], [
+    L({ indentNo: 'CIND1', indentKey: 'CIND1', seq: 1, date: '2025-03-01', section: '50x50x6', kg: 900, orderId: 1 }),
+    L({ indentNo: 'CIND5', indentKey: 'CIND5', seq: 2, date: '2025-05-05', section: '50x50x6', kg: 1200, orderId: 5 }),
+    L({ indentNo: 'CIND5', indentKey: 'CIND5', seq: 3, date: '2025-05-05', section: '65x65x6', kg: 800, orderId: 5 }),
+  ], { typeMatch: () => ang, qtyTolPct: 1, aroundDays: 15 });
+  assert.deepEqual(r.map((x) => [x.orderId, x.section, x.kg]), [[5, '50x50x6', 1200], [5, '65x65x6', 800]]);
+  assert.match(r[0].basis, /same open kg/);
+});

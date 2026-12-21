@@ -100,6 +100,11 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
     return true;
   };
   let fromBill = 0;
+  let byQty = 0;
+  let byType = 0;
+  const rs = (await prisma.$queryRaw<{ t: number | null; d: number | null }[]>(sql`SELECT qty_tol_pct::float AS t, po_wait_days AS d FROM recon_settings WHERE id = 1`).catch(() => []))[0];
+  const qtyTol = rs?.t ?? 1;
+  const qtyDays = rs?.d ?? 15;
   const purchases: Purchase[] = [];
   const meta = new Map<string, { party: string | null; vno: string | null; d: string }>();
   const skipped: Record<string, unknown>[] = [];
@@ -120,14 +125,37 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
     if (kg && (!sec || sec.split('x').length < 2)) {
       const fw = firstWord(r.party);
       const all = (billSizes.get(invKey(r.inv)) ?? []).filter((b) => !fw || firstWord(b.party) === fw || Math.abs(Date.parse(b.d) - Date.parse(r.d)) <= 15 * 864e5);
-      const fit = all.filter((b) => cat(item, b.sec));
-      const use = fit.length ? fit : [];
+      let fit = all.filter((b) => cat(item, b.sec));
+      // Puja 21-12-2026 "qty se match karo": no bill no. match -> a gate / receipt bill of the same supplier within
+      // PO_QTY_DAYS whose kg of this item type equals the Tally kg (recon qty tolerance); only one such bill.
+      if (!fit.length && fw) {
+        const groups = new Map<string, { sec: string; kg: number; party: string | null; d: string; src: string }[]>();
+        for (const [bk, arr] of billSizes) for (const b of arr) {
+          if (firstWord(b.party) !== fw || Math.abs(Date.parse(b.d) - Date.parse(r.d)) > qtyDays * 864e5 || !cat(item, b.sec)) continue;
+          const g = `${bk}|${b.d}`;
+          groups.set(g, [...(groups.get(g) ?? []), b]);
+        }
+        const same = [...groups.values()].filter((g) => Math.abs(g.reduce((a, b) => a + b.kg, 0) - kg) <= (kg * qtyTol) / 100 + 0.5);
+        if (same.length === 1) {
+          fit = same[0];
+          byQty += 1;
+        }
+      }
+      const use = fit;
       const tot = use.reduce((a, b) => a + b.kg, 0);
       if (tot > 0) {
         fromBill += 1;
         for (const b of use) purchases.push({ id, date: r.d, section: b.sec, kg: Math.round((kg * b.kg) / tot * 1000) / 1000, poKey, indentKey, supplier: r.party });
         continue;
       }
+    }
+    // still no size: the item type (angle / flat / channel …) goes to the indent of that type raised around the purchase
+    // date whose open kg equals the purchase kg (Puja 21-12-2026 "indent date and qty around that date"), see lib
+    const type = /ANGLE/i.test(item) ? 'ANGLE' : /FLAT/i.test(item) ? 'FLAT' : /CHANNEL|ISMC/i.test(item) ? 'CHANNEL' : /SQ/i.test(item) ? 'SQ' : /ROUND|ROD/i.test(item) ? 'ROUND' : null;
+    if (kg && type && (!sec || sec.split('x').length < 2)) {
+      purchases.push({ id, date: r.d, section: `*${type}`, kg, poKey, indentKey, supplier: r.party });
+      byType += 1;
+      continue;
     }
     if (!sec || sec.split('x').length < 2 || !kg) {
       skipped.push({ voucher: r.vno, date: r.d, supplier: r.party, item, qty: r.qty, uom: r.uom, why: !kg ? 'qty not in kg / MT' : 'size not in the item name and not set (Steel – size pending)' });
@@ -136,7 +164,8 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
     purchases.push({ id, date: r.d, section: sec, kg, poKey, indentKey, supplier: r.party });
   }
 
-  const map = mapPurchases(purchases, indents);
+  const typeOf = (t: string) => (sec: string) => cat(t === 'SQ' ? 'SQ' : t === 'ROUND' ? 'ROUND' : t, sec);
+  const map = mapPurchases(purchases, indents, { typeMatch: typeOf, qtyTolPct: qtyTol, aroundDays: qtyDays });
   if (ctx.apply) {
     await prisma.$executeRaw(sql`DELETE FROM purchase_order_map`);
     for (const m of map) {
@@ -179,7 +208,7 @@ export async function runPurchaseOrderMap(ctx: JobCtx): Promise<JobReport> {
     Summary: [
       { item: 'Indent lines (app / legacy; legacy replaced by app)', value: `${indents.filter((l) => l.source === 'APP').length} / ${indents.filter((l) => l.source === 'LEGACY').length}; ${lgSkipped}` },
       { item: 'Steel purchase lines mapped / skipped', value: `${new Set(purchases.map((p) => p.id)).size} / ${skipped.length}` },
-      { item: 'Generic items sized from the same bill (gate register / app receipt)', value: fromBill },
+      { item: 'Generic items sized from the same bill no. / by same supplier + kg / only the item type (indent date + qty)', value: `${fromBill - byQty} / ${byQty} / ${byType}` },
       { item: 'Kg by basis', value: Object.entries(bases).map(([k, v]) => `${k}: ${Math.round(v)}`).join(' · ') },
       { item: ctx.apply ? 'Map rows written' : 'Map rows that would be written', value: map.length },
     ],
