@@ -1,0 +1,130 @@
+// LCC R3 (Puja 21-12-2026): LCC PO 42008150 (CEE-000523, Chheligada MSDSS) brought to R3.
+// Puja's decisions 21-12-2026 (chat): drawing figures as printed govern; 4P grid A–B 5,303; column height 6,400 (original
+// ISMC 200 × 6,400 indent, R2 change to 6,950 cancelled) -> 4P-5 cut 6,369; 4P-21 back to 3 nos (grid B LA beam only);
+// 8P beams stay as the LCC BOM (11,003 / 8,060 / 10,937), continuous with two bolted splices per run (no 8,635 bar);
+// 8P pedestals 10; templates FT-475 × 14 (pitch 375) and FT-400 × 4 (pitch 300).
+//  BOM    = changed in place (row ids kept): 4P-5 length, 4P-21 qty; new marks 8P-SP1, 8P-SP2, FT-475, FT-400 and the
+//           bought-out BO-17 (M16 splice bolt sets). Every change in edit_logs; BOM re-checked.
+//  Drawings = R3 set (5 sheets) filed as assembly drawing CB/CEE-000523/PD-R3 rev 3; part drawings P-4P-5 rev 3 (r2
+//           superseded), P-8P-SP1 / P-8P-SP2 / P-FT-475 / P-FT-400 rev 0, and the 8P splice end detail as rev 3 of the
+//           six 8P beam marks' end-detail sheet.
+//  Indent = not changed here (IND-5-1 issued); the R3 indent effect is reported for Purchase.
+// Run once at app start (onceFixes once_20261221_lcc_r3).
+import 'server-only';
+import { prisma } from '@/lib/prisma';
+import type { AuthUser } from '@/lib/auth/server';
+import { LCC_R3_PDF } from './lccR3Files';
+
+const PO = '42008150';
+const DOCKET = 'CEE-000523';
+const TAG = 'LCC_R3_2112';
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const up = (s: string | null | undefined) => String(s ?? '').trim().toUpperCase();
+const num = (d: { toNumber(): number } | null) => (d === null ? null : d.toNumber());
+
+interface NewMark { markNo: string; section: string; description: string; lengthMm: number | null; qty: number; kgm: number | null; prefix: string; boughtOut?: boolean }
+
+export async function runLccR3(by: AuthUser): Promise<string[]> {
+  const out: string[] = [];
+  const { poNoKey } = await import('@/lib/orders/poNumber');
+  const orders = (await prisma.order.findMany({ where: { poNumber: { contains: PO } }, select: { id: true, poNumber: true } })).filter((o) => poNoKey(o.poNumber).includes(PO));
+  if (orders.length !== 1) return [`stopped: order PO ${PO} found ${orders.length} times`];
+  const order = orders[0];
+  const upload = await prisma.bomUpload.findFirst({ where: { orderId: order.id }, orderBy: { id: 'desc' } });
+  if (!upload) return ['stopped: no BOM on the order'];
+  const pieces = await prisma.bomPiece.findMany({ where: { uploadId: upload.id }, orderBy: { rowNo: 'asc' } });
+  const byMark = new Map(pieces.filter((p) => p.markNo).map((p) => [up(p.markNo), p]));
+
+  const q8a = num(byMark.get('8P-8A')?.totalQty ?? null) ?? 0;
+  const q10a = num(byMark.get('8P-10A')?.totalQty ?? null) ?? 0;
+  const joints = 2 * (q8a + q10a);
+  out.push(`8P-8A ${q8a} + 8P-10A ${q10a} -> ${joints} splice joints${joints !== 16 ? ' (drawing sheet says 16 – BOM count used)' : ''}`);
+
+  const updates: { id: number; mark: string; field: string; from: string; to: string; data: Record<string, unknown>; why: string }[] = [];
+  const p5 = byMark.get('4P-5');
+  if (!p5) out.push('4P-5 not on the BOM – skipped');
+  else if (p5.lengthMm !== 6369) {
+    const kgm = num(p5.kgPerM) ?? (num(p5.unitWtKg) !== null && p5.lengthMm ? num(p5.unitWtKg)! / (p5.lengthMm / 1000) : null);
+    const unit = kgm !== null ? r3(kgm * 6.369) : null;
+    updates.push({ id: p5.id, mark: '4P-5', field: 'lengthMm', from: String(p5.lengthMm), to: '6369', data: { lengthMm: 6369, ...(unit !== null ? { unitWtKg: unit, totalWtKg: r3(unit * (num(p5.totalQty) ?? 0)) } : {}) }, why: 'R3: column 6,400 (top of cap from underside of base plate) − 25 base − 6 cap; bar ISMC 200 × 6,400 (R2 6,914 / 6,950 cancelled)' });
+  }
+  const p21 = byMark.get('4P-21');
+  if (p21 && num(p21.totalQty) !== 3) {
+    const unit = num(p21.unitWtKg);
+    updates.push({ id: p21.id, mark: '4P-21', field: 'totalQty', from: String(num(p21.totalQty)), to: '3', data: { totalQty: 3, ...(unit !== null ? { totalWtKg: r3(unit * 3) } : {}) }, why: 'R3: LA plates on the grid B LA beam only, 3 nos (R2 9 cancelled)' });
+  }
+
+  const flat = (w: number, t: number) => r3((w / 1000) * t * 7.85);
+  const news: NewMark[] = [
+    { markNo: '8P-SP1', section: 'FLAT 80x8', description: '8P beam splice web plate PL 8 x 80 x 300, 4 x 18 dia (R3 sheet 5)', lengthMm: 300, qty: joints, kgm: flat(80, 8), prefix: '8P' },
+    { markNo: '8P-SP2', section: 'FLAT 55x8', description: '8P beam splice flange plate PL 8 x 55 x 300, 4 x 18 dia (R3 sheet 5)', lengthMm: 300, qty: 2 * joints, kgm: flat(55, 8), prefix: '8P' },
+    { markNo: 'FT-475', section: 'FLAT 50x6', description: 'Foundation bolt template FT-475 flat (4 per template, 14 templates, pitch 375) – black + primer', lengthMm: 425, qty: 56, kgm: flat(50, 6), prefix: 'FB' },
+    { markNo: 'FT-400', section: 'FLAT 50x6', description: 'Foundation bolt template FT-400 flat (4 per template, 4 templates, pitch 300) – black + primer', lengthMm: 350, qty: 16, kgm: flat(50, 6), prefix: 'FB' },
+    { markNo: 'BO-17', section: '', description: 'M16 x 40 bolt Gr 4.6 HDG + nut + 2 washers – 8P beam splice (12 per joint)', lengthMm: null, qty: 12 * joints, kgm: null, prefix: '8P', boughtOut: true },
+  ].filter((m) => !byMark.has(m.markNo));
+
+  const { sectionKeyWithMaster, sectionMasterIndex } = await import('@/lib/bom/parse');
+  await prisma.$transaction(async (tx) => {
+    for (const c of updates) {
+      await tx.bomPiece.update({ where: { id: c.id }, data: c.data });
+      await tx.editLog.create({ data: { tableName: 'bom_pieces', recordId: c.id, fieldName: c.field, oldValue: c.from, newValue: `${c.to} – ${c.why} (${TAG})`, userId: null, userName: by.name } });
+    }
+    const idx = sectionMasterIndex(await tx.sectionMaster.findMany({ select: { sectionKey: true, sectionType: true } }));
+    let rowNo = pieces.reduce((a, p) => Math.max(a, p.rowNo), 0);
+    const tmplRaw = (byMark.get('8P-8A')?.raw ?? {}) as Record<string, unknown>;
+    for (const m of news) {
+      const unit = m.kgm !== null && m.lengthMm ? r3((m.kgm * m.lengthMm) / 1000) : null;
+      const raw: Record<string, unknown> = { ...tmplRaw, 'Mark No': m.markNo, Description: m.description, Section: m.section, 'Length (mm)': m.lengthMm, 'Total Qty': m.qty, source: `${TAG} – R3 drawings 21-12-2026` };
+      if (m.boughtOut) raw.Category = 'Bought-out';
+      const row = await tx.bomPiece.create({
+        data: {
+          uploadId: upload.id, orderId: order.id, rowNo: ++rowNo, markNo: m.markNo, description: m.description, section: m.section || null,
+          sectionKey: m.section ? sectionKeyWithMaster(m.section, idx) : null, lengthMm: m.lengthMm, totalQty: m.qty,
+          kgPerM: m.kgm, unitWtKg: unit, totalWtKg: unit !== null ? r3(unit * m.qty) : null, raw: raw as never, assemblyPrefix: m.prefix, partNo: m.markNo,
+        },
+      });
+      await tx.editLog.create({ data: { tableName: 'bom_pieces', recordId: row.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ ...m, job: TAG }), userId: null, userName: by.name } });
+    }
+    const { recheckUpload } = await import('@/modules/bom/server/mutations');
+    await recheckUpload(tx, upload.id);
+    await tx.bomUpload.update({ where: { id: upload.id }, data: { overrideNote: `${upload.overrideNote ?? ''} · R3 21-12-2026 applied (${TAG}): 4P-5 6369, 4P-21 ×3, 8P splices, templates`.slice(0, 1000) } });
+  }, { timeout: 60_000 });
+  out.push(`BOM: ${updates.map((u) => `${u.mark} ${u.field} ${u.from} -> ${u.to}`).join(', ') || 'no changes'}; added ${news.map((m) => `${m.markNo} ×${m.qty}`).join(', ') || 'none'}`);
+
+  // Drawings.
+  const { putObject } = await import('@/lib/s3');
+  const { saveDrawingFile } = await import('@/modules/drawingmap/server/files');
+  const stamp = Date.now().toString(36);
+  const files: { key: keyof typeof LCC_R3_PDF; kind: 'PRODUCTION' | 'ASSEMBLY'; drawingNo: string; rev: string; marks: string[]; name: string }[] = [
+    { key: 'set', kind: 'ASSEMBLY', drawingNo: `CB/${DOCKET}/PD-R3`, rev: '3', marks: [], name: `CB_${DOCKET}_PD-R3_changes_foundation_4P_8P_splice.pdf` },
+    { key: 'p4p5', kind: 'PRODUCTION', drawingNo: `CB/${DOCKET}/PD/P-4P-5`, rev: '3', marks: ['4P-5'], name: `CB_${DOCKET}_PD_P-4P-5_R3.pdf` },
+    { key: 'sp1', kind: 'PRODUCTION', drawingNo: `CB/${DOCKET}/PD/P-8P-SP1`, rev: '0', marks: ['8P-SP1'], name: `CB_${DOCKET}_PD_P-8P-SP1_R0.pdf` },
+    { key: 'sp2', kind: 'PRODUCTION', drawingNo: `CB/${DOCKET}/PD/P-8P-SP2`, rev: '0', marks: ['8P-SP2'], name: `CB_${DOCKET}_PD_P-8P-SP2_R0.pdf` },
+    { key: 'ft475', kind: 'PRODUCTION', drawingNo: `CB/${DOCKET}/PD/P-FT-475`, rev: '0', marks: ['FT-475'], name: `CB_${DOCKET}_PD_P-FT-475_R0.pdf` },
+    { key: 'ft400', kind: 'PRODUCTION', drawingNo: `CB/${DOCKET}/PD/P-FT-400`, rev: '0', marks: ['FT-400'], name: `CB_${DOCKET}_PD_P-FT-400_R0.pdf` },
+    { key: 'end8p', kind: 'ASSEMBLY', drawingNo: `CB/${DOCKET}/PD/END-8P-SPLICE`, rev: '3', marks: [], name: `CB_${DOCKET}_8P_beam_end_detail_R3.pdf` },
+  ];
+  let filed = 0;
+  for (const f of files) {
+    try {
+      const bytes = Buffer.from(LCC_R3_PDF[f.key], 'base64');
+      const key = `drawing-files/order-${order.id}/${stamp}${f.key}_${f.name}`;
+      await putObject(key, bytes, 'application/pdf');
+      await saveDrawingFile({ kind: f.kind as never, orderId: order.id, approvedDrawingId: null, drawingNo: f.drawingNo, basisDrawingNo: 'CV-23-2/7-2026', revision: f.rev, sheet: null, marks: f.marks, fileName: f.name, s3Key: key, mimeType: 'application/pdf', sizeBytes: bytes.length, source: 'UPLOAD', orderDocumentId: null }, by);
+      filed++;
+    } catch (e) {
+      out.push(`drawing ${f.drawingNo} NOT filed: ${(e as Error).message.slice(0, 200)}`);
+    }
+  }
+  out.push(`drawings filed: ${filed} of ${files.length}`);
+
+  try {
+    const { generateProductionPlan } = await import('@/modules/production/server/jobs');
+    await generateProductionPlan(order.id, by as never, 'INCREMENTAL');
+    out.push('production plan re-run (jobs with cards / bookings kept)');
+  } catch (e) {
+    out.push(`production plan NOT re-run: ${(e as Error).message.slice(0, 200)}`);
+  }
+  out.push('Indent (for Purchase): ISMC 200 bar 6,400 × 8 (R2 6,950 request cancelled); no ISMC 125 × 8,635; new FLAT 80x8 / 55x8 splice plates, FLAT 50x6 templates (29.4 m), BO-17 M16 bolt sets');
+  return out;
+}

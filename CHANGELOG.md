@@ -4658,3 +4658,8 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - Puja 21-12-2026: the daily "enquiries needing action" WhatsApp (one long list, one #number) now goes as ONE message per enquiry / unread mail, each with its own #number from the outbox, starting with the company in bold (`*Ceebuild*`). The mail digest stays one mail.
 - Code: `enquiryReminders()` returns `items`; `planDelivery` / `executeDelivery` (`src/lib/scheduler/delivery.ts`) send `whatsappItems` one by one (each its own outbox row); jobs without items are unchanged.
 - Test: `tests/aiGuardScheduler.test.ts`. Auto-send of the job stays as set on Admin > Scheduler (default OFF = "would send").
+
+## 21-12-2026 – LCC PO 42008150 R3: BOM + drawings (Puja)
+- Once fix `once_20261221_lcc_r3` (`src/modules/maintenance/server/jobLccR3.ts`): 4P-5 cut 6,914 -> 6,369 (column 6,400 from underside of base plate; ISMC 200 bar 6,400, R2 6,950 cancelled); 4P-21 9 -> 3; new marks 8P-SP1 (FLAT 80x8 × 300), 8P-SP2 (FLAT 55x8 × 300), FT-475 (FLAT 50x6 × 425 ×56), FT-400 (FLAT 50x6 × 350 ×16), BO-17 M16 splice bolt sets; qty of splice items from the BOM (2 joints per 8P-8A / 8P-10A run). BOM re-checked, edit_logs, production plan re-run.
+- R3 drawings filed: CB/CEE-000523/PD-R3 rev 3 (changes, foundation layout + templates, 4P plan A–B 5,303, 8P continuous beams with joints, splice detail), P-4P-5 rev 3, P-8P-SP1 / P-8P-SP2 / P-FT-475 / P-FT-400 rev 0, 8P beam end detail rev 3.
+- Test: order 5 (PO 42008150) › BOM and Drawings & mapping.
