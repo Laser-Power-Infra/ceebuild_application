@@ -193,6 +193,9 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 20-12-2026 – Sasaram legacy order linked
 - `once_20261220_sasaram_lg_order_link`: the legacy order written "UA26Y-00011" (planning CPL0000104 / 105, ~54 t of movement) had no app order; it is linked to Sasaram (order #162, edit_logs), then the 104 / 105 bill rule and the backward mapping re-run. Report jobs `once_20261220_sasaram_planning_list(2)`.
 
+### 21-12-2026 – Zinc TC message to the right Avirup
+- The 09:30 message went to a wrong contact matched by name ("Avirup Da", 9038597447): unsent (deleted for everyone) and sent to Avirup Bhattacherjee 9147412674 (mail signature).
+
 ### 21-12-2026 – One-time messages from the app (Puja 21-12-2026)
 - Scheduler job `puja-msgs-2112` (09:30 IST 21-12-2026 only): Minmoy (Tally from 17-12 + GI pipe bill), Pandeyji (lab instruments + thermometer least count), Abhijit (why galvanisers give no TC), Avirup (zinc ingot TCs) queued in the WhatsApp outbox (app's linked number, outbox rules); mobiles looked up by contact name (one clear match only). Log: edit_logs wa_outbox / puja_msgs_2112.
 

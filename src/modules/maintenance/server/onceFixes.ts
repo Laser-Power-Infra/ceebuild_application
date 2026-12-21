@@ -347,6 +347,22 @@ export async function runOnceFixes() {
   await once('once_20261220_validate_checked_cards_2', 'Cards re-checked after merge + approved substitutions (20-12-2026)', () => validateCheckedCards({ ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (system check)' } as AuthUser), { by: { ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (system check)' } as AuthUser, refId: null });
   await once('once_20261220_lab_locate', 'Lab instruments to locate in the factory (Puja 20-12-2026)', () => labLocateInstruments(), { by: { ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (entered by system)' } as AuthUser, refId: null });
   await once('once_20261220_upcl_lot1_inspection', 'UPCL Lot 1 joint inspection 02-12 + DA 1583 recorded on NC26Y-00008 (Puja 20-12-2026)', () => upclLot1Inspection({ ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (entered by system)' } as AuthUser), { by: { ...BY_PUJA, name: 'Puja Agarwal instruction 20-12-2026 (entered by system)' } as AuthUser, refId: null });
+  await once('once_20261221_avirup_zinc_tc_fix', 'Zinc TC message: wrong Avirup (9038597447) unsent, sent to Avirup Bhattacherjee 9147412674 (Puja 21-12-2026)', async () => {
+    const out: string[] = [];
+    const wrong = await prisma.waOutbox.findFirst({ where: { refTable: 'puja_msgs_2112', kind: 'PURCHASE_ZINC_TC', toNumber: { contains: '9038597447' } }, select: { id: true, body: true } });
+    let body = 'Avirup, zinc ingot purchase ke TC (IS 209, 99.95% Zn) – purani saari zinc purchases ke TC app mein upload / update kar do (jaise steel mill TC), aur aage har zinc purchase ke saath. – Puja';
+    if (wrong) {
+      body = wrong.body;
+      const { outboxAction } = await import('@/modules/stores/server/common');
+      out.push(await outboxAction(wrong.id, 'UNSEND', 'Puja Agarwal instruction 21-12-2026 (wrong contact)').catch((e: Error) => `unsend #${wrong.id} failed: ${e.message}`));
+    }
+    const { waQueue } = await import('@/lib/wa/outbox');
+    const r = await waQueue(['919147412674'], body, { kind: 'PURCHASE_ZINC_TC', toName: 'Avirup Bhattacherjee', refTable: 'puja_msgs_2112', refId: 2, by: 'Puja Agarwal instruction 21-12-2026', urgent: true });
+    out.push(`queued to 919147412674: ${r.map((x) => (x.ok ? x.id : x.error)).join(', ')}`);
+    const { flushOutbox } = await import('@/modules/stores/server/common');
+    await flushOutbox().catch((e: Error) => out.push(`flush: ${e.message}`));
+    return out;
+  }, { by: { ...BY_PUJA, name: 'Puja Agarwal instruction 21-12-2026 (entered by system)' } as AuthUser, refId: null });
   await once('once_20261219_lanarsy_cut_count', 'Lanarsy L50x50x6 cut pieces: Satya\'s count of 18-12-2026 (2296 x 36, 1940 x 36, 1737 x 69)', async () => {
     const out = await lanarsyCutCount();
     const gaps = out.filter((l) => /less|short|Head Office/.test(l));
