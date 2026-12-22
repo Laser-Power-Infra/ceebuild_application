@@ -29,8 +29,8 @@ export function PriceGapView({ d, snap, asOf, cat, who }: { d: PriceGapData; sna
     <>
       <p className="mb-2 text-xs text-slate-600">
         Target items (Puja 21-12-2026): {GAP_CATS.map((c) => c.label).join(', ')}. Laser PO lines of these items that are <b>not</b> a Ceebuild order = bought from the market. Laser&apos;s rate = ORDER VALUE ÷ NET ORD QTY in the PO unit
-        (tab “{d.tab === 'bal-mc' ? 'Bal MC vs contract' : 'PO detail'}”; a line repeated with the unit blank is counted once). Our cost = Ceebuild&apos;s latest applied costing of the same item type (cost incl. freight ÷ billed kg, or ÷ sets);
-        no costing of that type = “No Ceebuild costing yet”, never an estimate. Gap = Laser&apos;s rate − our cost, × qty. <RuleTag n={63} />
+        (tab “{d.tab === 'bal-mc' ? 'Bal MC vs contract' : 'PO detail'}”; a line repeated with the unit blank is counted once). Our cost = Ceebuild&apos;s latest applied costing of the same item type (cost ÷ billed kg, or ÷ sets); an item type with no costing takes its latest approved drawing (Approved Drawing Library) costed for one set today at Costing Master rates, ex-works;
+        neither = “No Ceebuild costing yet”, never an estimate. Gap = Laser&apos;s rate − our cost, × qty. <RuleTag n={63} />
       </p>
       <div className="tiles">
         <Tile label="Market purchases – target items" value={fmtRs(totalMarket)} href={href({ who: 'market' })} src="Laser POs not mapped to a Ceebuild order" info="Order value of the target-item PO lines bought from other vendors; opens the lines (list total = tile)." asOf={asOf}>
@@ -92,7 +92,7 @@ export function PriceGapView({ d, snap, asOf, cat, who }: { d: PriceGapData; sna
                         <span className="block max-w-[260px] truncate text-[10px] text-slate-500">{t.cost.source}</span>
                       </>
                     ) : (
-                      <Chip s="amber">No Ceebuild costing yet</Chip>
+                      <><Chip s="amber">No Ceebuild costing yet</Chip><span className="block text-[10px] text-slate-500">add its approved drawing to the library</span></>
                     )}
                   </td>
                   <td className={`${tdr} ${t.gapRs > 0 ? 'font-semibold text-emerald-700' : ''}`}>{t.compared ? `${fmtRs(t.gapRs)} (${t.compared})` : '–'}</td>
@@ -101,6 +101,11 @@ export function PriceGapView({ d, snap, asOf, cat, who }: { d: PriceGapData; sna
             </tbody>
           </table>
         </div>
+        {d.skipped.length > 0 && (
+          <p className="mt-1 text-[11px] text-amber-700">
+            Approved drawings not costed: {d.skipped.map((x) => `${x.drawingNo} (${x.itemType}) – ${x.why}`).join('; ')}.
+          </p>
+        )}
         <p className="mt-1 text-[11px] text-slate-500">Gap above 0 = Laser paid the market more than it costs us to make – order these from Ceebuild. A per-set comparison assumes the same size of set: check the item name against our costing&apos;s kg / set.</p>
       </Card>
 

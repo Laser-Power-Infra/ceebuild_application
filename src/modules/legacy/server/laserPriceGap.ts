@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ORDER_STATS } from '@/modules/orders/server/query';
 import { DEFAULT_RECON } from '@/lib/finance/reconcile';
+import { referenceCosts, referenceFinishLabel, type ReferenceSkip } from '@/modules/costing/server/referenceCost';
 import {
   checkGrn,
   compareLine,
@@ -55,8 +56,30 @@ async function rowsOf(snapshotId: number, tabs: string[], onlyCeebuild = false):
     ${onlyCeebuild ? sql`AND order_id IS NOT NULL` : sql``} ORDER BY tab, row_no`);
 }
 
+/**
+ * Our cost per target item type: the latest applied Ceebuild costing (a real offer) first; an item type without one takes
+ * its latest approved drawing from the Approved Drawing Library costed for one set today (Puja 22-12-2026, referenceCost.ts).
+ */
+export async function ourCosts(): Promise<{ costs: Map<GapCat, OurCost>; skipped: ReferenceSkip[] }> {
+  const out = await appliedCosts();
+  const ref = await referenceCosts((t) => gapCatOf(t));
+  for (const [k, r] of ref.costs) {
+    const cat = k as GapCat;
+    if (out.has(cat)) continue;
+    out.set(cat, {
+      cat,
+      perKg: r.costPerKg,
+      perUnit: r.costPerSet,
+      kgPerUnit: r.kgPerSet,
+      source: `approved drawing ${r.drawingNo} R${r.revision} (${r.utility}, ${r.itemType}) costed for 1 set today · ${referenceFinishLabel(r.finish)} · ex-works${r.blankLines.length ? ` · ${r.blankLines.length} line(s) not costed` : ''}`,
+      quoteDate: null,
+    });
+  }
+  return { costs: out, skipped: ref.skipped };
+}
+
 /** Latest applied Ceebuild costing per target item type (cost total / billed kg, / sets). */
-export async function ourCosts(): Promise<Map<GapCat, OurCost>> {
+async function appliedCosts(): Promise<Map<GapCat, OurCost>> {
   const r = await prisma.$queryRaw<
     { quote_date: Date | null; cost_total: string | null; sets: string | null; black: string | null; galv: string | null; basis: string | null; party_name: string | null; our_name: string | null; docket: string | null }[]
   >(sql`SELECT ic.quote_date, ic.cost_total::text, ic.sets::text, ic.black_wt_kg::text AS black, ic.galv_wt_kg::text AS galv, ic.billing_basis AS basis,
@@ -90,6 +113,8 @@ export interface PriceGapData {
   lines: GapLine[];
   totals: ReturnType<typeof totalsByCat>;
   costs: Map<GapCat, OurCost>;
+  /** Approved drawings of a target type that could not be costed (reason shown on the page). */
+  skipped: ReferenceSkip[];
 }
 
 /** Target-item PO lines of the snapshot (Bal MC vs contract = every PO line with qty + value; else PO detail). */
@@ -116,9 +141,9 @@ export async function priceGap(snapshotId: number): Promise<PriceGapData> {
       orderId: r.order_id === null ? null : Number(r.order_id),
     });
   }
-  const costs = await ourCosts();
+  const { costs, skipped } = await ourCosts();
   const lines = dedupeLines(ins).map((l) => compareLine(l, l.cat, costs.get(l.cat) ?? null));
-  return { tab, lines, totals: totalsByCat(lines, costs), costs };
+  return { tab, lines, totals: totalsByCat(lines, costs), costs, skipped };
 }
 
 export interface GrnCheckData {

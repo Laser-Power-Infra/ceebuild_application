@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+
+## 22-12-2026 – Rule 63: our cost from the approved drawing when no costing exists (Puja)
+- Price gap – target items: an item type with no applied Ceebuild costing now takes its latest APPROVED drawing in the Approved Drawing Library (its BOM lines = standard BOM) costed for one set today with the Costing Master (`src/modules/costing/server/referenceCost.ts`, same `computeCosting`), finish from the drawing (none stated = not costed), ex-works. Read-only: nothing saved. Drawings that could not be costed are listed under the table; an item with neither shows "No Ceebuild costing yet – add its approved drawing to the library".
+- Test: Sales › Project purchase history (Laser) › Price gap – target items: "Our cost" column shows "approved drawing … costed for 1 set today" for items without an offer.
+
 ## 22-12-2026 – Client reminders once a day, none to LCC
 - Client query follow-ups: never twice on the same day (interval 24 h, default 24); exec_settings CLIENT_REMIND_SKIP (default LCC, Chelligada) gets no reminder; open LCC query and drawing follow-ups put on HELD (logged).
 
