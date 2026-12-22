@@ -222,3 +222,37 @@ export async function lccApprovedAndBolts(by: AuthUser): Promise<string[]> {
   out.push(`splice bolts added as ${mark} × ${12 * joints} (BO-17 untouched – M8 fixing bolt)`);
   return out;
 }
+
+/**
+ * Second pass 22-12-2026: the first pass skipped the CIP file because its kind was already APPROVED (file-name fallback,
+ * still "to confirm"). Confirm it now whatever its kind, and take the order documents that are not client drawings
+ * (QAPs, TC photo, WhatsApp images, screenshot, our own R1 / R2 drawing sets) out of "approved drawing to confirm" –
+ * kind DOCUMENT, files kept, each change in edit_logs. Stamped SMU Foundation stays to confirm (its no. is not on record).
+ */
+export async function lccApprovedPass2(by: AuthUser): Promise<string[]> {
+  const out: string[] = [];
+  const { poNoKey } = await import('@/lib/orders/poNumber');
+  const orders = (await prisma.order.findMany({ where: { poNumber: { contains: PO } }, select: { id: true, poNumber: true } })).filter((o) => poNoKey(o.poNumber).includes(PO));
+  if (orders.length !== 1) return [`stopped: order PO ${PO} found ${orders.length} times`];
+  const orderId = orders[0].id;
+  const { toConfirmFiles, confirmApprovedFile } = await import('@/modules/drawingmap/server/approvedLink');
+  const tc = await toConfirmFiles(orderId);
+  out.push(`to confirm before: ${tc.length} files`);
+  const notDrawing = /QAP|TC not Available|WhatsApp Image|Screenshot|^LCC_PO42008150_/i;
+  for (const f of tc.filter((x) => notDrawing.test(x.fileName))) {
+    const row = await prisma.drawingFile.findUnique({ where: { id: f.fileId }, select: { kind: true } });
+    await prisma.drawingFile.update({ where: { id: f.fileId }, data: { kind: 'DOCUMENT' } });
+    await prisma.editLog.create({ data: { tableName: 'drawing_files', recordId: f.fileId, fieldName: 'kind', oldValue: row?.kind ?? '', newValue: `DOCUMENT – not a client approved drawing (${f.fileName}); file kept (${TAG}, Puja 22-12-2026)`, userId: null, userName: by.name } });
+    out.push(`#${f.fileId} ${f.fileName.slice(0, 60)} -> DOCUMENT`);
+  }
+  for (const f of tc.filter((x) => /CIP Approved MSDSS Supporting Structures Drawings/i.test(x.fileName))) {
+    try {
+      const r = await confirmApprovedFile(f.fileId, { drawingNo: 'CV-23-2/7-2026', revision: '0', sheet: '', reason: 'LCC approved drawing CV-23-2/7-2026 dt 11-05-2026 (title block read for the part drawings R1/R2/R3) – Puja 22-12-2026' }, by);
+      out.push(`#${f.fileId} confirmed as CV-23-2/7-2026 rev 0: ${r.linked.length} marks linked, ${r.kept.length} kept`);
+    } catch (e) {
+      out.push(`#${f.fileId} NOT confirmed: ${(e as Error).message.slice(0, 200)}`);
+    }
+  }
+  out.push(`to confirm after: ${(await toConfirmFiles(orderId)).map((x) => x.fileName).join(', ') || 'none'}`);
+  return out;
+}
