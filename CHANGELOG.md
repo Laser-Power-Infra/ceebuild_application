@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-22 – Cutting entry by bars (rule 301)
+- Stage entry › Cutting › + Add entry: pick the section → its bar cards with cutting pattern and bars left → enter bars cut → pieces per cut length / order · mark worked out from the card → tick OK → Save (saveCardEntryForm, split by the card).
+- Test: /receive?home=production&stage=cut → + Add entry → section → card → bars → check pieces → OK → Save.
+
 ## 2026-12-22 – Stage entry: section first in Add entry; bar cards no longer hidden under the filter
 - Add entry (every stage): the first select lists only the sections – or the bar card that was cut – with the count of ready lines; the second lists only those lines (SectionLinePicker; posted `line` value unchanged).
 - Stage entry: the collapsed "Where every mark stands" panel is kept out of the auto tabs (rule 279), so the bar cards show right under the Section / Cut length filter instead of in a second tab (the screen looked blank).

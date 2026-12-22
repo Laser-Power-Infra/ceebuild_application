@@ -49,6 +49,7 @@ import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
 import { ENTRY_STAGES, emptyStageHelp, pickStage, stageHrefOfOp } from '@/lib/factory/stageEntry';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
 import { CardEntryTable } from '@/modules/factory/ui/CardEntryTable';
+import { BarCutEntry, type BarCutCard } from '@/modules/factory/ui/BarCutEntry';
 import { LineItemTable } from '@/modules/factory/ui/LineItemTable';
 import { GalvReadyTable } from '@/modules/factory/ui/GalvReadyTable';
 import { galvReadyView, stageCheckLines } from '@/modules/factory/server/stageFlow';
@@ -137,6 +138,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   // Cutting: section + cut-length filter (Puja 10-12-2026) – in memory on the cards / lines above, no extra query. The
   // forms' _back keeps fsec / flen so the filter stays on after Save.
   const isCut = home === 'production' && stage.key === 'cut';
+  // Bar cards of the cutting stage for the bar-wise entry (section → card → bars cut).
+  const barCutCards: BarCutCard[] = isCut
+    ? sCards.cards.filter((c) => !c.completed).map((c) => ({
+        cardId: c.cardId, cardNo: c.cardNo, section: c.section, barLengthMm: c.barLengthMm, bars: c.bars, operation: c.operation,
+        machineId: c.machineId, machineCode: c.machineCode,
+        pattern: c.barRows.map((g) => `${g.head}: ${g.cuts.map((x) => `${x.lengthMm} × ${x.qty}`).join(' + ')}`),
+        lines: c.lineItems.map((l) => ({ id: l.id, orderId: l.orderId, markNo: l.markNo, cutLengthMm: l.cutLengthMm, planned: l.planned, balance: l.balance })),
+      }))
+    : [];
   const todayLines = stageLines.filter((l) => l.balance > 0 || (!!l.lastAt && istDay(l.lastAt) === todayIst));
   const cutRows = isCut ? [...todayLines.map((l) => ({ section: l.sectionLabel, lengthMm: l.cutLengthMm })), ...sCards.cards.flatMap(cardCutRows)] : [];
   const cutF = isCut ? resolveCutFilter(readCutFilter(sp), cutRows) : { sec: null, len: null };
@@ -463,6 +473,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           {stage.ops.length > 0 && canEntry && view === 'lines' && (
             <div style={{ marginBottom: 10 }}>
               <AddEntryDialog title={`${tr(lang, stage.en, stage.hi)} – ${tr(lang, 'add entry', 'एंट्री जोड़ें')}`} label={`+ ${tr(lang, 'Add entry', 'एंट्री जोड़ें')} – ${tr(lang, stage.en, stage.hi)}`}>
+                {/* Cutting (Puja 22-12-2026): section → bar card lengths → bars cut → pieces worked out → OK → saved. */}
+                {isCut && <BarCutEntry cards={barCutCards} machines={sCards.machines} back={stageBack} field={field} btn={btn} />}
+                {isCut && <p className="small muted" style={{ margin: '10px 0 4px' }}>{tr(lang, 'Or enter by order · mark line:', 'या ऑर्डर · मार्क लाइन से:')}</p>}
                 {stageLines.some((l) => l.ready > 0) ? (
                   <form action={saveStageEntryForm} className="grid gap-3">
                     <input type="hidden" name="_back" value={stageBack} />
