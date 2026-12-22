@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-22 – Stage entry: section first in Add entry; bar cards no longer hidden under the filter
+- Add entry (every stage): the first select lists only the sections – or the bar card that was cut – with the count of ready lines; the second lists only those lines (SectionLinePicker; posted `line` value unchanged).
+- Stage entry: the collapsed "Where every mark stands" panel is kept out of the auto tabs (rule 279), so the bar cards show right under the Section / Cut length filter instead of in a second tab (the screen looked blank).
+- Test: Factory › Stage entry › Cutting → filter ISMC 75x40 / 2210 → cards listed below; + Add entry → pick section, then line.
+
 ## 22-12-2026 – Galvanising OUT documents: mark no., qty, kanta weight only
 - Puja: the galvanising OUT challan print shows only mark no. and qty with the kanta weight (no section / length, no BOM or black weight, no zinc calculation; zinc sent shown only when sent). Packing lists made for a galvanising OUT lot carry mark + pcs only; remarks give the kanta weight. Internal records (RM trail, zinc norms) are unchanged.
 

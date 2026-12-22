@@ -60,6 +60,7 @@ import { KantaRecordCell, KantaSlipsFormField } from '@/modules/factory/ui/Kanta
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 import { NO_CUT_FILTER, cardCutRows, cardMatchesCut, cutFilterOn, cutFilterOptions, cutFilterQs, cutMatch, readCutFilter, resolveCutFilter, shownOf } from '@/lib/factory/cutFilter';
 import { CutFilterBar } from '@/modules/factory/ui/CutFilterBar';
+import { SectionLinePicker } from '@/modules/factory/ui/SectionLinePicker';
 import { comingLines, type ComingRow } from '@/modules/production/server/stageComing';
 import { comingPcs, nothingYetNote, pickStageView } from '@/lib/factory/stageComing';
 
@@ -259,7 +260,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
     <Screen>
       <PageHead eyebrow={tr(lang, 'Factory entry', 'फैक्ट्री एंट्री')} title={tr(lang, TITLE[home][0], TITLE[home][1])} />
       {home === 'production' && (await markStages().then((rows) => (rows.length ? (
-        <details className="mb-3 rounded-lg border border-slate-200 bg-white p-3">
+        // Puja 22-12-2026 ("ye blank kyu arha h"): this collapsed panel holds a table, so the auto tabs (rule 279) made it
+        // the first tab and the bar cards under the Section / Cut length filter were hidden in another tab – kept out of the tabs.
+        <details data-no-autotab className="mb-3 rounded-lg border border-slate-200 bg-white p-3">
           <summary className="cursor-pointer text-sm font-semibold">{tr(lang, 'Where every mark stands – all stages, all orders', 'हर मार्क कहाँ है – सभी स्टेज')} · {rows.length}</summary>
           <div className="mt-2"><MarkStagesPanel rows={rows} /></div>
         </details>
@@ -463,16 +466,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 {stageLines.some((l) => l.ready > 0) ? (
                   <form action={saveStageEntryForm} className="grid gap-3">
                     <input type="hidden" name="_back" value={stageBack} />
-                    <label className="text-sm">{tr(lang, 'Order · mark · section × length (pieces ready)', 'ऑर्डर · मार्क · सेक्शन (तैयार पीस)')}
-                      <select name="line" required defaultValue="" className={`${field} w-full`}>
-                        <option value="" disabled>{tr(lang, 'Pick the line', 'लाइन चुनें')}</option>
-                        {stageLines.filter((l) => l.ready > 0).map((l) => (
-                          <option key={`${l.cardLineId}-${l.operation}`} value={`${l.cardLineId}|${l.machineId ?? ''}|${l.operation}`}>
-                            {l.markPriority ? `[P${l.markPriority}] ` : ''}{worksOrderNo(l.orderId)} · {l.partCode ? `${l.partCode} ` : ''}{l.markNo} · {l.sectionLabel} × {l.cutLengthMm} · {tr(lang, 'ready', 'तैयार')} {l.ready} ({l.cardNo})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <SectionLinePicker
+                      fieldClass={field}
+                      options={stageLines.filter((l) => l.ready > 0).map((l) => ({
+                        value: `${l.cardLineId}|${l.machineId ?? ''}|${l.operation}`,
+                        section: l.sectionLabel ?? '–',
+                        bar: l.cardNo ? `${l.cardNo} · ${l.sectionLabel ?? ''}` : null,
+                        label: `${l.markPriority ? `[P${l.markPriority}] ` : ''}${worksOrderNo(l.orderId)} · ${l.partCode ? `${l.partCode} ` : ''}${l.markNo} · ${l.cutLengthMm} mm · ${tr(lang, 'ready', 'तैयार')} ${l.ready} (${l.cardNo})`,
+                      }))}
+                      t={{ first: tr(lang, 'Section – or the bar card that was cut', 'सेक्शन – या जो बार कटा उसका कार्ड'), pickFirst: tr(lang, 'Pick the section or bar', 'सेक्शन या बार चुनें'), sections: tr(lang, 'Sections', 'सेक्शन'), bars: tr(lang, 'Bar cards', 'बार कार्ड'), line: tr(lang, 'Order · mark · length (pieces ready)', 'ऑर्डर · मार्क · लंबाई (तैयार पीस)'), pickLine: tr(lang, 'Pick the line', 'लाइन चुनें'), firstFirst: tr(lang, 'Section or bar first', 'पहले सेक्शन या बार') }}
+                    />
                     {/* A card operation without a machine cannot be booked: pick the machine that did it. */}
                     <label className="text-sm">{tr(lang, 'Machine (only when the card has none)', 'मशीन (कार्ड में न हो तो)')}
                       <select name="machinePick" defaultValue="" className={`${field} w-full`}>
