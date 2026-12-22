@@ -138,6 +138,18 @@ export async function flushOutbox(limit = 200, key?: string | null) {
     const old = stuck.filter((r) => { const t = Date.parse(String(r.error ?? '').replace(/^sending since /, '')); return !Number.isFinite(t) || Date.now() - t > 15 * 60_000; }).map((r) => r.id);
     if (old.length) await prisma.waOutbox.updateMany({ where: { id: { in: old }, status: 'SENDING' }, data: { status: 'QUEUED', error: 'claim expired – queued again' } });
   }
+  // Puja 22-12-2026 ("factory group mein entry aur part drawing approval messages stop karo abhi ke liye"): kinds in
+  // exec_settings WA_PAUSED_KINDS (regex parts, comma list) are not sent and get no reminders – status PAUSED.
+  {
+    const exP = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
+    const parts = String(exP.WA_PAUSED_KINDS ?? '').split(/[\s,;]+/).filter(Boolean);
+    if (parts.length) {
+      const re = new RegExp(parts.map((x) => x.replace(/[^A-Z0-9_]/gi, '')).filter(Boolean).join('|'), 'i');
+      const cand = await prisma.waOutbox.findMany({ where: { status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS', 'SENT'] } }, select: { id: true, kind: true, status: true } });
+      const ids = cand.filter((r) => re.test(r.kind)).map((r) => r.id);
+      if (ids.length) await prisma.waOutbox.updateMany({ where: { id: { in: ids } }, data: { status: 'PAUSED', error: 'paused – exec_settings WA_PAUSED_KINDS (Puja 22-12-2026)' } });
+    }
+  }
   const rows = await prisma.waOutbox.findMany({ where: { status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS'] }, kind: { not: 'SCRAP_VOICE' } }, orderBy: { id: 'asc' }, take: limit });
   if (!rows.length) return [];
   const claim = async (id: number) => (await prisma.waOutbox.updateMany({ where: { id, status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS'] } }, data: { status: 'SENDING', error: `sending since ${new Date().toISOString()}` } })).count === 1;

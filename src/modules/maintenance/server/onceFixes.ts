@@ -495,6 +495,13 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261222_pause_factory_msgs', 'Puja 22-12: stop factory-group entry questions and part drawing approval messages for now', async () => {
+    const j = await prisma.$executeRaw`UPDATE scheduled_jobs SET enabled = FALSE, updated_by_name = 'Puja 22-12-2026: stop for now' WHERE job_key = 'hourly-cut-question' AND enabled`;
+    await prisma.editLog.create({ data: { tableName: 'scheduled_jobs', recordId: 0, fieldName: 'hourly-cut-question.enabled', oldValue: 'true', newValue: 'false – Puja 22-12-2026', userId: null, userName: 'system:once' } });
+    const r = await prisma.$queryRaw<{ kind: string; n: number }[]>`SELECT kind, count(*)::int AS n FROM wa_outbox WHERE status IN ('QUEUED','QUEUED_URGENT','HELD_HOURS','SENT') AND kind ~* '(HOURLY|PART_DRAWING|FACTORY_APPROVAL)' GROUP BY kind`;
+    await prisma.$executeRaw`UPDATE wa_outbox SET status = 'PAUSED', error = 'paused – Puja 22-12-2026' WHERE status IN ('QUEUED','QUEUED_URGENT','HELD_HOURS','SENT') AND kind ~* '(HOURLY|PART_DRAWING|FACTORY_APPROVAL)'`;
+    return [`hourly-cut-question disabled: ${j}`, `paused: ${r.map((x) => `${x.kind} ${x.n}`).join(', ') || 'none open'}`];
+  }, { refId: null });
   await once('once_20261221_ua13_rework_report', 'Puja 21-12: UA25Y-00013 booked twice – which is the rework order and on what basis', async () => {
     const o = await prisma.$queryRaw<{ id: number; po: string; t: string; par: number | null; cl: string | null; cs: string | null; cr: string | null; by: string | null; at: string; rem: string | null }[]>`
       SELECT id, po_number AS po, order_type AS t, parent_order_id AS par, left(client, 25) AS cl, cancel_status AS cs, created_by_name AS by, created_at::text AS at, left(coalesce(remarks, ''), 150) AS rem, NULL AS cr

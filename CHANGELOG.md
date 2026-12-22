@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 22-12-2026 – Factory group: entry questions and part drawing approvals paused
+- Puja: hourly cutting-entry question to CEEBUILD FACTORY switched off (scheduled job hourly-cut-question disabled, re-enable on Admin › Scheduler); outbox kinds in exec_settings WA_PAUSED_KINDS (default HOURLY, PART_DRAWING, FACTORY_APPROVAL) are set PAUSED – not sent, no reminders. Empty the setting to resume.
+
 ### AI: no cap, no pause; tolerance read 400 fixed; challan no. clash fixed (21-12-2026, Minmoy)
 - AI guard (`src/lib/ai/guard.ts`): calls are never paused or refused any more – not at the monthly budget, not by a stored pause flag (cleared on the next call); `aiPausedNow()` is always false so the n8n PO / enquiry / order mail feeds never stop. Spend is still logged with cost and the warning / anomaly WhatsApp alerts still go. Google's own Gemini spend cap (429) is set in AI Studio, not in the app.
 - Drawing tolerance read: Gemini refused the request (400 "enum[2]: cannot be empty") – "not stated" is now NONE; test `tests/aiSchemaEnums.test.ts` keeps empty enum values out of every AI schema.

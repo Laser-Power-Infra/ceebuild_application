@@ -107,6 +107,8 @@ export const EXEC_DEFAULTS: SettingsMap = {
   WA_REMIND_HOURS: '24',
   // Puja 21-12-2026: she validates part drawings herself – no WhatsApp for them unless switched on.
   WA_PART_DRAWING_ON: 'false',
+  // Puja 22-12-2026: factory-group entry questions and part drawing / factory approval messages paused (kinds, comma list; empty = none).
+  WA_PAUSED_KINDS: 'HOURLY,PART_DRAWING,FACTORY_APPROVAL',
   WA_DONE_NOTE_TAG: '8820044755',
   // Doer via coordinator, tagged together: "Name:mobile | Name:mobile".
   WA_ROUTE_STOCK_CHECK: 'Abhijit: | Pandeyji:6394349347',
