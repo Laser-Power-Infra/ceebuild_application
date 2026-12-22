@@ -21,7 +21,7 @@ import { stagePriorityCtx } from '@/modules/production/server/stagePriority';
 // Stage priority (backlog 3.9, Puja 08/09-12-2026): rows in galvanising OUT priority – the mark's priority for
 // galvanising OUT, else its all-stages priority (marks offered to the client = P1), else the order priority (Admin's,
 // else the delivery forecast) – with a "P1" badge (sortStageRows, src/lib/planning/stagePriority.ts).
-export interface GalvReadyRow { orderId: number; poNumber: string; markNo: string; section: string | null; unitWtKg: number | null; readyOut: number; pendingIn: number; with: string | null; outsideReady?: number; reasons?: BlockReason[]; markPriority?: number | null; priorityWhy?: string }
+export interface GalvReadyRow { orderId: number; poNumber: string; markNo: string; section: string | null; unitWtKg: number | null; readyOut: number; pendingIn: number; with: string | null; outsideReady?: number; reasons?: BlockReason[]; markPriority?: number | null; priorityWhy?: string; partNo?: string | null; bomQty?: number | null }
 
 export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id: number; name: string }[] }> {
   const [orders, vendors] = await Promise.all([
@@ -87,6 +87,16 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
   }
   rows.sort((a, b) => a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
   const ctx = await stagePriorityCtx<GalvReadyRow>(rows.map((r) => r.orderId), 'GALVANISING');
+  // Puja 22-12-2026: the factory galvanising form shows each mark's part no. + BOM qty, like the order page form (latest BOM of the order).
+  const ids = [...new Set(rows.map((r) => r.orderId))];
+  const bomInfo = ids.length
+    ? await prisma.$queryRaw<{ orderId: number; mark: string; qty: number; partNo: string | null }[]>(Prisma.sql`
+        SELECT p.order_id AS "orderId", p.mark_no AS mark, coalesce(sum(p.total_qty), 0)::float AS qty, max(nullif(btrim(p.part_no), '')) AS "partNo"
+        FROM bom_pieces p WHERE p.order_id = ANY(${ids}) AND p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = p.order_id)
+          AND coalesce(p.mark_no, '') <> '' AND NOT p.scope_removed GROUP BY p.order_id, p.mark_no`).catch(() => [])
+    : [];
+  const bi = new Map(bomInfo.map((b) => [`${b.orderId}|${b.mark.toUpperCase()}`, b]));
+  for (const r of rows) { const b = bi.get(`${r.orderId}|${r.markNo.toUpperCase()}`); r.partNo = b?.partNo ?? null; r.bomQty = b?.qty ?? null; }
   return { rows: rankStageRows(rows, ctx).map(({ row, priority }) => ({ ...row, markPriority: priority.markPriority, priorityWhy: priority.why })), vendors };
 }
 

@@ -9,6 +9,7 @@ import { ProvisionalTag } from '@/modules/orders/ui/ProvisionalTag';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { galvOutPreviewAction } from '@/app/actions/kantaSlips';
 import { KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
+import { CopyUpload, type CopyResult } from './CopyUpload';
 import type { MovementView } from '@/modules/factory/server/kantaSlips';
 import type { GalvOutPreview } from '@/modules/registers/server/galvOutLots';
 import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
@@ -54,6 +55,8 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
     // Rows come in galvanising OUT priority (P1 marks first, backlog 3.9) with the badge; PO-awaited orders tagged (3.10).
     label: <>{r.markPriority ? <><PriorityBadge p={r.markPriority} title={r.priorityWhy} />{' '}</> : null}<b>{worksOrderNo(r.orderId)}</b><ProvisionalTag po={r.poNumber /* party-ok: tag only, the PO is not shown */} /> · {r.markNo}</>,
     detail: [
+      r.partNo ? `Part ${r.partNo}` : null,
+      r.bomQty !== null && r.bomQty !== undefined ? `BOM qty ${r.bomQty}` : null,
       r.section,
       r.unitWtKg ? `${r.unitWtKg} kg/pc` : null,
       direction === 'IN' && r.with ? `with ${r.with}` : null,
@@ -61,7 +64,7 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
       // Backlog 3.10: the reason pieces cannot all go, on the row itself (never a silent refusal on save).
       direction === 'OUT' && r.reasons?.length ? `⚠ ${r.reasons.map((x) => x.text.split(' – ')[0]).join('; ')}` : null,
     ].filter(Boolean).join(' · '),
-    search: `${worksOrderNo(r.orderId)} ${r.markNo} ${r.section ?? ''} ${r.with ?? ''}`,
+    search: `${worksOrderNo(r.orderId)} ${r.markNo} ${r.partNo ?? ''} ${r.section ?? ''} ${r.with ?? ''}`,
     available: direction === 'OUT' ? r.readyOut : r.pendingIn,
   }));
   // Puja 09-12-2026: OUT = kanta slips (empty / loaded) instead of a challan no.; black kg by RM inward backward mapping.
@@ -108,6 +111,24 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
         <label><input type="radio" checked={direction === 'OUT'} onChange={() => (setDirection('OUT'), setPick({}), setMoveKey(newMoveKey()))} /> Send OUT (ready)</label>
         <label><input type="radio" checked={direction === 'IN'} onChange={() => (setDirection('IN'), setPick({}), setMoveKey(newMoveKey()))} /> Receive IN (sent, not back)</label>
       </div>
+      {/* Puja 22-12-2026: same as the order page form – attach the challan copy, OCR fills challan no. / date / galvaniser / weights and the marks (check before saving). */}
+      {!readOnly && (
+        <CopyUpload
+          register="galv"
+          orderId={null}
+          onRead={(c: CopyResult) => {
+            const f = c.fields ?? {};
+            setH((x) => ({ ...x, challanNo: f.challanNo ?? x.challanNo, date: f.date ?? x.date, vendorId: f.vendorId ?? x.vendorId, blackWtKg: f.blackWtKg ?? x.blackWtKg, galvWtKg: f.galvWtKg ?? x.galvWtKg }));
+            if (f.direction === 'IN' || f.direction === 'OUT') setDirection(f.direction);
+            const next: Record<string, string> = {};
+            for (const l of c.lines.filter((x) => x.markNo && x.pcs)) {
+              const hit = pickRows.filter((r) => r.key.split('|').slice(1).join('|').toUpperCase() === String(l.markNo).toUpperCase());
+              if (hit.length === 1) next[hit[0].key] = String(Math.min(l.pcs ?? 0, hit[0].available));
+            }
+            if (Object.keys(next).length) setPick((p) => ({ ...p, ...next }));
+          }}
+        />
+      )}
       <MaterialPicker rows={pickRows} value={pick} onChange={setPick} availableLabel={direction === 'OUT' ? 'Ready to send' : 'With galvaniser'} />
       {direction === 'OUT' && held.length > 0 && (
         <details className="rounded border border-amber-200 bg-amber-50 p-2 text-xs" open={held.length <= 5}>

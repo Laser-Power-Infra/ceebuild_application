@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 22-12-2026 – Factory galvanising entry like the order page form
+- Puja: Factory › Galvanising job work entry now has "Attach copy – OCR fills the fields" (challan no., date, galvaniser, weights, marks matched to the ready / with-galvaniser rows; check before saving) and each mark row shows its part no. + BOM qty (latest BOM). Kanta slips were already there.
+
 ## 2026-12-22 – Sasaram CPL0000105: Abhijit's physical count added (Puja 22-12-2026)
 - Count (WhatsApp 21-12 + job cards 22-12): 8DCL-1 654 mm 3500 · 8ACL-2 409 mm 7000 · 8ACL-1 391 mm 6874 · STP-8ACL-1 282 mm 2000 (all 30x3). The three 8ACL marks = app → physically verified; 8DCL-1 (not in the app) loaded as galvanised ready stock and allocated to UA26Y-00011 by the rule. STP-8DCL-1 (384 mm, 500) not counted yet. One-time fix once_20261222_sasaram_105_count (`sasaram105Count.ts`).
 
