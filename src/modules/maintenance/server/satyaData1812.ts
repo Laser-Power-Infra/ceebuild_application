@@ -269,14 +269,14 @@ export async function closeDeadOrderCardLines(by: AuthUser): Promise<string[]> {
 }
 
 /** Puja 20-12-2026: check every not-validated card of a draft plan; validate (system, for Puja) only the cards with no FAIL. */
-export async function validateCheckedCards(by: AuthUser): Promise<string[]> {
+export async function validateCheckedCards(by: AuthUser, planId?: number): Promise<string[]> {
   const { checkCard } = await import('@/lib/planning/cardCheck');
   const { DEAD_ORDER_STATUSES } = await import('@/modules/production/server/cuttingSheet');
   const { validateCard } = await import('@/modules/production/server/dailyPlan');
   const { cardDrawingGaps } = await import('@/modules/drawingmap/server/approvedRefs');
   const { getPlanSettings } = await import('@/modules/settings/server');
   const s = await getPlanSettings();
-  const cards = await prisma.planCard.findMany({ where: { status: { not: 'CLOSED' }, validatedAt: null, plan: { status: 'DRAFT' } }, include: { lines: { where: { status: 'OPEN' } } }, orderBy: { cardNo: 'asc' } });
+  const cards = await prisma.planCard.findMany({ where: { status: { not: 'CLOSED' }, validatedAt: null, plan: { status: 'DRAFT' }, ...(planId ? { planId } : {}) }, include: { lines: { where: { status: 'OPEN' } } }, orderBy: { cardNo: 'asc' } });
   const allOpen = await prisma.planCardLine.findMany({ where: { status: 'OPEN', card: { status: { not: 'CLOSED' } } }, select: { orderId: true, markNo: true, cutLengthMm: true, plannedPcs: true } });
   const sumKey = (o: number, m: string, l: number) => `${o}|${m.toUpperCase()}|${l}`;
   const planned = new Map<string, number>();

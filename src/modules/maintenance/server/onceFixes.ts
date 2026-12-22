@@ -717,6 +717,11 @@ export async function runOnceFixes() {
     const r = await setHold(26, false, '', { id: 0, username: 'system', name: 'Puja Agarwal instruction 21-12-2026 (entered by system)', role: 'Admin' } as AuthUser);
     return [`hold released (was: ${(o.holdReason ?? '').slice(0, 120)})`, `indent job: ${JSON.stringify(r).slice(0, 300)}`];
   }, { by: { id: 0, username: 'system', name: 'Puja Agarwal instruction 21-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: 26 });
+  // Puja 22-12-2026 ("ok final … kal ka cutting plan usi hisab se", "please abhi update krdo").
+  await once('once_20261222_cutting_plan_2312', 'Cutting plan 23-12-2026: Lanarsy angle / channel balance planned again on the uncut bars', async () => {
+    const { cuttingPlan2312 } = await import('./cuttingPlan2312');
+    return cuttingPlan2312({ id: 0, username: 'system', name: 'Puja Agarwal instruction 22-12-2026 (entered by system)', role: 'Admin' } as AuthUser);
+  }, { by: { id: 0, username: 'system', name: 'Puja Agarwal instruction 22-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: 2 });
 }
 
 const orderOk = async () => {

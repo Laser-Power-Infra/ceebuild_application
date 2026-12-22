@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 22-12-2026 – Cutting plan 23-12-2026 on the uncut bars (Puja)
+- Lanarsy WO-2: uncut balance of the 09/17-12 cards of Angle 50x50x6 and ISMC 75x40 planned again on the received bars not cut yet (4720/4710 = 2x2344, 4620/4615 = 2x2296, 4500 = 2x2234, 5240 = 3x1737, 5940 = 4x1476). Pieces already cut stay on their old card. Flats are added only where the first-off sample is verified; the rest is listed in the result.
+- One-time fix `once_20261222_cutting_plan_2312` (all or nothing, edit_logs per line). Test: /cutting-sheet.
+
 ## 22-12-2026 – Factory galvanising entry like the order page form
 - Puja: Factory › Galvanising job work entry now has "Attach copy – OCR fills the fields" (challan no., date, galvaniser, weights, marks matched to the ready / with-galvaniser rows; check before saving) and each mark row shows its part no. + BOM qty (latest BOM). Kanta slips were already there.
 
