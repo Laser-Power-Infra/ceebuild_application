@@ -682,6 +682,12 @@ export async function runOnceFixes() {
     return [JSON.stringify(r)];
   }, { refId: null });
 
+  // Puja 22-12-2026: Abhijit's physical count of Sasaram planning CPL0000105 matched with the app and added.
+  await once('once_20261222_sasaram_105_count', 'Sasaram CPL0000105: Abhijit count – 8ACL marks verified, 8DCL-1 3500 pcs added', async () => {
+    const { runSasaram105Count } = await import('./sasaram105Count');
+    return runSasaram105Count({ id: BY_PUJA.id ?? 0, name: `${BY_PUJA.name} 22-12-2026`, username: 'maintenance', role: 'Admin' } as never);
+  }, { refId: null });
+
   // Puja 21-12-2026: material / location / received-from column on cards – filled on the cards still open.
   await once('once_20261221_card_material_backfill', 'Production cards: material / location / received from filled on open cards', async () => {
     const { cardMaterial } = await import('@/modules/production/server/dailyPlan');
