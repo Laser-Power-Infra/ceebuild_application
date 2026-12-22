@@ -495,6 +495,27 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261222_rod16_indent_mc', 'Puja 22-12: 16 mm rod – open indent lines of orders with MC received (bar lengths, bars)', async () => {
+    const re = '(^|[^0-9])(RB|ROD|RD|ROUND|RND|DIA|M)\\s*-?\\s*16([^0-9]|$)|(^|[^0-9.])16\\s*(MM)?\\s*(DIA|ROD|RB|ROUND|RD)';
+    const r = await prisma.$queryRaw<{ po: string; ino: string; st: string; sk: string; bar: number; lt: string; mark: string | null; ppb: number | null; bars: number; buf: number; ob: number | null; to: string; mc: string }[]>`
+      SELECT o.po_number AS po, i.indent_no AS ino, i.status AS st, l.section_key AS sk, l.bar_length_mm AS bar, l.line_type AS lt, l.for_mark AS mark, l.pieces_per_bar AS ppb, l.bars, l.buffer_bars AS buf, l.ordered_bars AS ob, coalesce(l.ordered_to_name, l.ordered_to_kind) AS to,
+        (SELECT string_agg(coalesce(c.mc_no, '?') || ' ' || coalesce(to_char(c.mc_date, 'DD-MM'), ''), ', ') FROM order_mfg_clearances c WHERE c.order_id = o.id AND c.status = 'RECORDED') AS mc
+      FROM rm_indent_lines l JOIN rm_indents i ON i.id = l.indent_id JOIN orders o ON o.id = i.order_id
+      WHERE l.section_key ~* ${re} AND i.status NOT IN ('CLOSED', 'CANCELLED', 'LEGACY', 'SUPERSEDED')
+        AND coalesce(o.cancel_status, '') NOT IN ('CANCELLED', 'SUPERSEDED', 'SHORT_CLOSED', 'SUPPLY_HISTORY', 'CLOSED')
+        AND EXISTS (SELECT 1 FROM order_mfg_clearances c WHERE c.order_id = o.id AND c.status = 'RECORDED')
+      ORDER BY o.po_number, l.bar_length_mm DESC`;
+    const out = r.map((x) => `${x.po} [MC ${x.mc}] ${x.ino} ${x.st} · ${x.sk} bar ${x.bar} mm × ${x.bars}${x.buf ? `+${x.buf}` : ''} bars${x.mark ? ` · ${x.mark}` : ''}${x.ppb ? ` (${x.ppb}/bar)` : ''} · ${x.lt}${x.ob ? ` · ordered ${x.ob} to ${x.to}` : ''}`);
+    const tot = new Map<number, number>();
+    for (const x of r) tot.set(x.bar, (tot.get(x.bar) ?? 0) + x.bars + x.buf);
+    out.unshift(`TOTAL by bar length: ${[...tot].sort((a, b) => b[0] - a[0]).map(([b, n]) => `${b} mm × ${n}`).join(', ') || 'none'}`);
+    const nomc = await prisma.$queryRaw<{ po: string; n: number }[]>`
+      SELECT o.po_number AS po, count(*)::int AS n FROM rm_indent_lines l JOIN rm_indents i ON i.id = l.indent_id JOIN orders o ON o.id = i.order_id
+      WHERE l.section_key ~* ${re} AND i.status NOT IN ('CLOSED', 'CANCELLED', 'LEGACY', 'SUPERSEDED') AND coalesce(o.cancel_status, '') NOT IN ('CANCELLED', 'SUPERSEDED', 'SHORT_CLOSED', 'SUPPLY_HISTORY', 'CLOSED')
+        AND NOT EXISTS (SELECT 1 FROM order_mfg_clearances c WHERE c.order_id = o.id AND c.status = 'RECORDED') GROUP BY 1`;
+    out.push(`(left out – no MC: ${nomc.map((x) => `${x.po} ${x.n} lines`).join('; ') || 'none'})`);
+    return out;
+  }, { refId: null });
   await once('once_20261222_rod16_report', 'Puja 22-12: where is the 16 mm rod used (live orders BOM, open indent, stock)', async () => {
     const re = '(^|[^0-9])(RB|ROD|RD|ROUND|RND|DIA|Ø|M)\\s*-?\\s*16([^0-9]|$)|(^|[^0-9.])16\\s*(MM)?\\s*(DIA|Ø|ROD|RB|ROUND|RD)';
     const out: string[] = [];
