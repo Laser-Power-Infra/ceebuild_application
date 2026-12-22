@@ -173,7 +173,7 @@ type LotHead = { galvaniser: string; vehicle: string | null; date: string; net: 
 /** Packing list remarks of a galvanising OUT lot: galvaniser, vehicle, kanta empty / loaded / net + slip nos. */
 export function packingRemarks(h: LotHead) {
   const slipText = kantaText(h.net);
-  return `Galvanising OUT ${h.challanNo}${/^TP-G/i.test(h.challanNo) ? ' (challan pending – from Tally)' : ''} to ${h.galvaniser}${h.vehicle ? `, vehicle ${h.vehicle}` : ''}. ${slipText}. Black kg = RM inward trail (std where no trail).`.slice(0, 1000);
+  return `Galvanising OUT ${h.challanNo}${/^TP-G/i.test(h.challanNo) ? ' (challan pending – from Tally)' : ''} to ${h.galvaniser}${h.vehicle ? `, vehicle ${h.vehicle}` : ''}. Kanta weight: ${h.net?.state === 'COMPLETE' ? `${h.net.netKg} kg` : 'pending'}. ${slipText}.`.slice(0, 1000);
 }
 
 /** After a slip is confirmed: lots of that movement take the kanta net (challan weighbridge fields + packing list remarks). */
@@ -215,7 +215,8 @@ async function galvOutPackingLists(lotId: number, w: TrailTotal, h: LotHead, use
         createdById: user.id,
         createdByName: user.name,
         lines: {
-          create: ms.map((m, i) => ({ slNo: i + 1, markNo: m.markNo, section: null, lengthMm: m.lengthMm, pieces: m.pieces, unitWtKg: m.kg !== null && m.pieces ? r3(m.kg / m.pieces) : null, blackKg: m.kg, galvKg: null, bundleNo: `B-${i + 1}` })),
+          // Puja 22-12-2026: only mark no. + qty go with the material; the weight is the kanta weight (remarks), never a BOM / trail weight.
+          create: ms.map((m, i) => ({ slNo: i + 1, markNo: m.markNo, section: null, lengthMm: null, pieces: m.pieces, unitWtKg: null, blackKg: null, galvKg: null, bundleNo: `B-${i + 1}` })),
         },
       },
     });

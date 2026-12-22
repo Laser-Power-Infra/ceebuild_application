@@ -23,7 +23,8 @@ const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&
 export function challanHtml(d: ChallanPrintData): string {
   const pcs = d.items.reduce((t, i) => t + i.pieces, 0);
   const rows = d.items
-    .map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.sectionType)}</td><td>${esc(i.size)}</td><td>${esc(i.lengthMm ?? '')}</td><td>${esc(i.markNo ?? '')}</td><td class="r">${i.pieces}</td><td class="r">${esc(i.weightKg ?? '')}</td></tr>`)
+    // Puja 22-12-2026: the challan going with the material shows only mark no. and qty, plus the kanta weight – never a BOM weight.
+    .map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.markNo ?? '')}</td><td class="r">${i.pieces}</td></tr>`)
     .join('');
   return `<!doctype html><html><head><meta charset="utf-8"><title>Challan ${esc(d.challanNo)}</title><style>
 body{font-family:Arial,sans-serif;font-size:12px;margin:24px;color:#111}h1{font-size:18px;margin:0}h2{font-size:14px;margin:16px 0 4px}
@@ -32,10 +33,10 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #444;padding:4p
 <h1>Ceebuild Company (P) Ltd.</h1><div>Delivery challan – material for galvanising (job work) with zinc</div>
 <table class="meta"><tr><td>Challan no.: <b>${esc(d.challanNo)}</b></td><td>Date: ${esc(d.date)}</td></tr>
 <tr><td>To (galvaniser): ${esc(d.galvaniser ?? '')}</td><td>Vehicle: ${esc(d.vehicleNo ?? '')}${d.ownVehicle ? ' (own)' : ''}</td></tr>
-<tr><td>Weighbridge: ${esc(d.weighbridgeKg ?? '')} kg ${d.weighbridgeSlip ? `(slip ${esc(d.weighbridgeSlip)})` : ''}</td><td>Black weight: ${esc(d.blackKg ?? '')} kg</td></tr></table>
-<h2>A. Material (black)</h2><table><tr><th>#</th><th>Section type</th><th>Size</th><th>Length mm</th><th>Mark</th><th class="r">Pcs</th><th class="r">Kg</th></tr>${rows || '<tr><td colspan="7">No items entered</td></tr>'}
-<tr><td colspan="5"><b>Total</b></td><td class="r"><b>${pcs}</b></td><td class="r"><b>${esc(d.blackKg ?? '')}</b></td></tr></table>
-<h2>B. Zinc – calculation (approved norm on the dispatch date) and zinc sent</h2>${d.zincCalc ? `<table><tr><th>Part / section</th><th class="r">Thickness mm</th><th class="r">Pcs</th><th class="r">Steel kg</th><th class="r">Zinc %</th><th class="r">Zinc kg</th></tr>${d.zincCalc.lines.map((l) => `<tr><td>${esc(l.part)}</td><td class="r">${esc(l.thicknessMm ?? '–')}</td><td class="r">${l.pcs}</td><td class="r">${l.steelKg}</td><td class="r">${esc(l.zincPct ?? '–')}</td><td class="r">${esc(l.zincKg ?? '–')}</td></tr>`).join('')}<tr><td colspan="5"><b>Zinc required</b></td><td class="r"><b>${d.zincCalc.zincKg}</b></td></tr></table>${d.zincCalc.warning ? `<p>${esc(d.zincCalc.warning)}</p>` : ''}` : ''}<table style="margin-top:6px"><tr><th>Item</th><th class="r">Kg</th></tr><tr><td>Zinc sent on this challan</td><td class="r">${esc(d.zincKg ?? '')}</td></tr>${d.zincCalc?.withGalvaniserKg ? `<tr><td>Zinc already lying with the galvaniser (unadjusted)</td><td class="r">${esc(d.zincCalc.withGalvaniserKg)}</td></tr>` : ''}</table>
+<tr><td>Kanta weight: <b>${esc(d.weighbridgeKg ?? '')}</b> kg ${d.weighbridgeSlip ? `(slip ${esc(d.weighbridgeSlip)})` : ''}</td><td></td></tr></table>
+<h2>Material (black)</h2><table><tr><th>#</th><th>Mark no.</th><th class="r">Qty (pcs)</th></tr>${rows || '<tr><td colspan="3">No items entered</td></tr>'}
+<tr><td colspan="2"><b>Total</b></td><td class="r"><b>${pcs}</b></td></tr></table>
+${d.zincKg ? `<table style="margin-top:6px"><tr><th>Item</th><th class="r">Kg</th></tr><tr><td>Zinc sent on this challan</td><td class="r">${esc(d.zincKg)}</td></tr></table>` : ''}
 <div class="sign"><div>Received by (galvaniser)</div><div>For Ceebuild Company (P) Ltd.</div></div>
 <script>window.onload=function(){window.print()}</script></body></html>`;
 }

@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 22-12-2026 – Galvanising OUT documents: mark no., qty, kanta weight only
+- Puja: the galvanising OUT challan print shows only mark no. and qty with the kanta weight (no section / length, no BOM or black weight, no zinc calculation; zinc sent shown only when sent). Packing lists made for a galvanising OUT lot carry mark + pcs only; remarks give the kanta weight. Internal records (RM trail, zinc norms) are unchanged.
+
 
 ## 22-12-2026 – Rule 63: our cost from the approved drawing when no costing exists (Puja)
 - Price gap – target items: an item type with no applied Ceebuild costing now takes its latest APPROVED drawing in the Approved Drawing Library (its BOM lines = standard BOM) costed for one set today with the Costing Master (`src/modules/costing/server/referenceCost.ts`, same `computeCosting`), finish from the drawing (none stated = not costed), ex-works. Read-only: nothing saved. Drawings that could not be costed are listed under the table; an item with neither shows "No Ceebuild costing yet – add its approved drawing to the library".
