@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 22-12-2026 – Re-accept lines after a drawing no. confirm, indent already issued (AKS PO 14(A), Puja)
+- Order › Documents › Drawings & mapping: confirming a client approved drawing's no. / rev after the indent was issued put validated lines on "Re-check (changed)" and Accept was refused ("Indent … is already issued"). Now a line whose section, length and qty are unchanged (only the drawing refs moved) can be re-accepted; any other line still needs a cancellation / new indent (`acceptLines`, `src/modules/drawingmap/server/validation.ts`).
+- Test: order 1 (AKS) → Drawings & mapping → Table 4 → tick the Re-check lines → Accept selected → Validated goes back up.
 ## 2026-12-21 – Laser market purchases vs our cost + GRN check (rule 63, Puja)
 - Sales › Project purchase history (Laser) gets two sub-tabs before the sheet tabs (no new page): **Price gap – target items** (`?view=gap`) and **GRN check – Ceebuild POs** (`?view=grn`).
 - Price gap: target items stay sets, clamps, X-arms, transformer bed, gantry, T/F fencing (insulated / aluminium / concrete items left out). Laser PO lines not mapped to a Ceebuild order = bought from the market; Laser rate = ORDER VALUE (Rs Cr) ÷ NET ORD QTY in the PO unit (line repeated with blank unit counted once) vs our cost = latest applied Ceebuild costing of the same item type (per billed kg / per set); no costing = "No Ceebuild costing yet". Tiles per item filter the line list (list total = tile).

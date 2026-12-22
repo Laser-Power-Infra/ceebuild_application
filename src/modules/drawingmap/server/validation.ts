@@ -33,7 +33,19 @@ export async function acceptLines(orderId: number, pieceIdsIn: unknown, user: Au
   // (the client is mailed for the drawing by the drawing follow-ups).
   const flagNote = (r: (typeof rows)[number]) => (r.blocking ? `Accepted with drawing flag (rule 265): ${r.flags.filter((f) => f.blocking).map((f) => f.text).join('; ')}`.slice(0, 1000) : null);
   const issued = await issuedIndentOn(m.bomUploadId);
-  if (issued) throw new UserError(`Indent ${issued.indentNo} is already issued on this BOM.`);
+  if (issued) {
+    // Fix 22-12-2026 (AKS PO 14(A)): confirming a client approved drawing's no. / rev after the indent changes only the
+    // drawing refs, which puts already validated lines on "Re-check (changed)". Re-accepting such a line changes nothing
+    // the indent was made from (section, length, qty stay the same), so it is allowed; any other line still needs a
+    // cancellation / new indent.
+    const onlyRefsChanged = (r: (typeof rows)[number]) =>
+      !!r.validation &&
+      r.validation.lengthMm === r.lengthMm &&
+      (r.validation.totalQty ?? null) === (r.totalQty ?? null) &&
+      (r.validation.sectionKey ?? null) === (r.sectionKey ?? null);
+    const blocked = rows.filter((r) => !onlyRefsChanged(r));
+    if (blocked.length) throw new UserError(`Indent ${issued.indentNo} is already issued on this BOM (${blocked.map((r) => r.markNo).join(', ')}).`);
+  }
   // Bulk accept (fix 05-12-2026 "bulk accept hangs without saving"): two writes per line, one after another, inside
   // one transaction ran past the 5 s transaction limit on a large BOM. Now new validations go in one insert, the
   // edit_logs in one insert; only lines accepted before (re-accept) are updated one by one. Same records, same logs.
