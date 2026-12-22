@@ -495,6 +495,25 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261222_client_daily_no_lcc', 'Puja 22-12: client reminders once a day; no reminder to LCC', async () => {
+    const a = await prisma.$executeRaw`UPDATE client_query_followups SET interval_hours = 24, updated_at = now() WHERE interval_hours < 24`;
+    await prisma.$executeRaw`ALTER TABLE client_query_followups ALTER COLUMN interval_hours SET DEFAULT 24`;
+    const lcc = await prisma.$queryRaw<{ id: number; title: string; status: string }[]>`
+      SELECT f.id, f.title, f.status FROM client_query_followups f LEFT JOIN orders o ON o.id = f.order_id
+      WHERE f.status IN ('OPEN', 'ANSWERED') AND (f.title ~* 'LCC|Chelligada' OR f.group_name ~* 'LCC|Chelligada' OR o.po_number ~* '42008150' OR o.client ~* 'LCC')`;
+    for (const f of lcc) {
+      await prisma.$executeRaw`UPDATE client_query_followups SET status = 'HELD', hold_reason = 'Puja 22-12-2026: no reminders to LCC', updated_at = now() WHERE id = ${f.id}`;
+      await prisma.editLog.create({ data: { tableName: 'client_query_followups', recordId: f.id, fieldName: 'status', oldValue: f.status, newValue: 'HELD – Puja 22-12-2026: no reminders to LCC', userId: null, userName: 'system:once' } });
+    }
+    const df = await prisma.$queryRaw<{ id: number; kind: string; status: string }[]>`
+      SELECT d.id, d.kind, d.status FROM drawing_followups d JOIN orders o ON o.id = d.order_id
+      WHERE d.status NOT IN ('CLOSED', 'HELD') AND (o.po_number ~* '42008150' OR o.client ~* 'LCC')`.catch(() => []);
+    for (const d of df) {
+      await prisma.$executeRaw`UPDATE drawing_followups SET status = 'HELD', hold_reason = 'Puja 22-12-2026: no reminders to LCC', held_by_name = 'system:once', held_at = now(), updated_at = now() WHERE id = ${d.id}`;
+      await prisma.editLog.create({ data: { tableName: 'drawing_followups', recordId: d.id, fieldName: 'status', oldValue: d.status, newValue: 'HELD – Puja 22-12-2026: no reminders to LCC', userId: null, userName: 'system:once' } });
+    }
+    return [`interval 24 h: ${a}`, `LCC query follow-ups held: ${lcc.map((f) => `#${f.id} ${f.title.slice(0, 40)}`).join('; ') || 'none'}`, `LCC drawing follow-ups held: ${df.map((d) => `#${d.id} ${d.kind}`).join('; ') || 'none'}`];
+  }, { refId: null });
   await once('once_20261222_pause_factory_msgs', 'Puja 22-12: stop factory-group entry questions and part drawing approval messages for now', async () => {
     const j = await prisma.$executeRaw`UPDATE scheduled_jobs SET enabled = FALSE, updated_by_name = 'Puja 22-12-2026: stop for now' WHERE job_key = 'hourly-cut-question' AND enabled`;
     await prisma.editLog.create({ data: { tableName: 'scheduled_jobs', recordId: 0, fieldName: 'hourly-cut-question.enabled', oldValue: 'true', newValue: 'false – Puja 22-12-2026', userId: null, userName: 'system:once' } });

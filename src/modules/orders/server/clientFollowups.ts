@@ -68,7 +68,7 @@ export async function createClientFollowup(input: Record<string, unknown>, u: Au
   if (!title) throw new UserError('Give the follow-up a title (e.g. client + PO).');
   if (!groupName) throw new UserError('Name the WhatsApp group (exactly as on WhatsApp; the app number must be in it).');
   if (!items.length) throw new UserError('Type at least one point, one per line.');
-  const hrs = Math.round(Number(input.intervalHours ?? 6)); // Puja 21-12-2026: clients get irritated – 6 h default
+  const hrs = Math.round(Number(input.intervalHours ?? 24)); // Puja 22-12-2026: client reminder once a day
   if (!Number.isFinite(hrs) || hrs < 1 || hrs > 72) throw new UserError('Interval must be 1–72 hours.');
   let orderId: number | null = null;
   const po = str(input.po, 100);
@@ -178,7 +178,11 @@ export async function runClientFollowups(opts: { dryRun?: boolean } = {}) {
   const ex = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
   if (!inStaffHours(now, ex.CUTTING_REVIEW_HOLIDAYS ?? '')) return { sent: 0, note: 'outside staff hours (9–19 Mon–Sat, holidays off)' };
   const job = await prisma.scheduledJob.findUnique({ where: { jobKey: 'client-query-followup' }, select: { autoSend: true } });
-  const rows = (await prisma.clientQueryFollowup.findMany({ where: { status: 'OPEN' }, orderBy: { id: 'asc' } })).filter((r) => isDue({ ...r, items: parseItems(r.items) }, now));
+  // Puja 22-12-2026 ("client ko reminder din mein ek baar hi"): never twice on the same IST day, whatever the interval.
+  // Puja 22-12-2026: "LCC ko koi reminder nahi jaega" – exec_settings CLIENT_REMIND_SKIP (words in title / group).
+  const skip = String(ex.CLIENT_REMIND_SKIP ?? 'LCC,Chelligada').split(/[,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const ist = (d: Date) => new Date(d.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  const rows = (await prisma.clientQueryFollowup.findMany({ where: { status: 'OPEN' }, orderBy: { id: 'asc' } })).filter((r) => isDue({ ...r, items: parseItems(r.items) }, now) && !(r.lastSentAt && ist(r.lastSentAt) === ist(now)) && !skip.some((w) => `${r.title} ${r.groupName}`.toLowerCase().includes(w)));
   if (!rows.length) return { sent: 0, note: 'nothing due' };
   const dry = opts.dryRun || !job?.autoSend;
   const results = [];

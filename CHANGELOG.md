@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 22-12-2026 – Client reminders once a day, none to LCC
+- Client query follow-ups: never twice on the same day (interval 24 h, default 24); exec_settings CLIENT_REMIND_SKIP (default LCC, Chelligada) gets no reminder; open LCC query and drawing follow-ups put on HELD (logged).
+
 ## 22-12-2026 – Re-accept lines after a drawing no. confirm, indent already issued (AKS PO 14(A), Puja)
 - Order › Documents › Drawings & mapping: confirming a client approved drawing's no. / rev after the indent was issued put validated lines on "Re-check (changed)" and Accept was refused ("Indent … is already issued"). Now a line whose section, length and qty are unchanged (only the drawing refs moved) can be re-accepted; any other line still needs a cancellation / new indent (`acceptLines`, `src/modules/drawingmap/server/validation.ts`).
 - Test: order 1 (AKS) → Drawings & mapping → Table 4 → tick the Re-check lines → Accept selected → Validated goes back up.

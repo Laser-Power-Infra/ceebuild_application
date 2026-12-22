@@ -108,6 +108,8 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // Puja 21-12-2026: she validates part drawings herself – no WhatsApp for them unless switched on.
   WA_PART_DRAWING_ON: 'false',
   // Puja 22-12-2026: factory-group entry questions and part drawing / factory approval messages paused (kinds, comma list; empty = none).
+  // Puja 22-12-2026: client query reminders – no reminder to these clients (words in follow-up title / group).
+  CLIENT_REMIND_SKIP: 'LCC,Chelligada',
   WA_PAUSED_KINDS: 'HOURLY,PART_DRAWING,FACTORY_APPROVAL',
   WA_DONE_NOTE_TAG: '8820044755',
   // Doer via coordinator, tagged together: "Name:mobile | Name:mobile".
