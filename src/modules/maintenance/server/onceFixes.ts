@@ -495,6 +495,20 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261222_rod16_report', 'Puja 22-12: where is the 16 mm rod used (live orders BOM, open indent, stock)', async () => {
+    const re = '(^|[^0-9])(RB|ROD|RD|ROUND|RND|DIA|Ø|M)\\s*-?\\s*16([^0-9]|$)|(^|[^0-9.])16\\s*(MM)?\\s*(DIA|Ø|ROD|RB|ROUND|RD)';
+    const out: string[] = [];
+    const b = await prisma.$queryRaw<{ po: string; mark: string; sk: string; len: number; qty: number; cs: string | null }[]>`
+      SELECT o.po_number AS po, p.mark_no AS mark, p.section_key AS sk, p.length_mm::float AS len, p.total_qty::float AS qty, o.cancel_status AS cs
+      FROM bom_pieces p JOIN orders o ON o.id = p.order_id
+      WHERE p.section_key ~* ${re} AND coalesce(o.cancel_status, '') NOT IN ('CANCELLED', 'SUPERSEDED', 'SHORT_CLOSED', 'SUPPLY_HISTORY', 'CLOSED')
+      ORDER BY o.po_number, p.mark_no LIMIT 40`;
+    for (const x of b) out.push(`BOM ${x.po} · ${x.mark} · ${x.sk} · ${x.len} mm · ${x.qty} pcs`);
+    const st = await prisma.$queryRaw<{ sk: string; len: number; pcs: number; mark: string | null }[]>`
+      SELECT section_key AS sk, length_mm::float AS len, pcs::float AS pcs, mark_no AS mark FROM cut_piece_stock WHERE section_key ~* ${re} AND pcs > 0 LIMIT 15`.catch(() => []);
+    for (const x of st) out.push(`STOCK ${x.sk} ${x.len} mm × ${x.pcs}${x.mark ? ` (${x.mark})` : ''}`);
+    return out.length ? out : ['No 16 mm rod in live BOMs or stock'];
+  }, { refId: null });
   await once('once_20261222_client_daily_no_lcc', 'Puja 22-12: client reminders once a day; no reminder to LCC', async () => {
     const a = await prisma.$executeRaw`UPDATE client_query_followups SET interval_hours = 24, updated_at = now() WHERE interval_hours < 24`;
     await prisma.$executeRaw`ALTER TABLE client_query_followups ALTER COLUMN interval_hours SET DEFAULT 24`;
