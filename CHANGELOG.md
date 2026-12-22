@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 22-12-2026 – Cut name master with pictures (Puja)
+- Admin › Drawing Standards has two sub-tabs (no new page): Drawing rules (as before) and **Cut names** (`?tab=cuts`): 36 cuts in 5 groups, each with a picture, plain Hindi line, other names, sections, how to write the size and where it is used. Names and pictures in `src/lib/fabdrawing/cutTypes.ts`; pictures carry letters, never sizes. Reference only: stored marks and features are unchanged.
+- Test: open Admin › Drawing Standards → Cut names.
+
 ## 22-12-2026 – Galvanising OUT documents: mark no., qty, kanta weight only
 - Puja: the galvanising OUT challan print shows only mark no. and qty with the kanta weight (no section / length, no BOM or black weight, no zinc calculation; zinc sent shown only when sent). Packing lists made for a galvanising OUT lot carry mark + pcs only; remarks give the kanta weight. Internal records (RM trail, zinc norms) are unchanged.
 
