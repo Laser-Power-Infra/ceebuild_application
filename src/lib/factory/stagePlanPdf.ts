@@ -15,6 +15,37 @@ function fit(text: string, font: PDFFont, size: number, width: number): string {
   return `${t}..`;
 }
 
+/** Text broken into lines that fit the column – nothing is cut off (Puja 22-12-2026: mark nos. ended in ".."). */
+export function wrapCell(text: string, font: PDFFont, size: number, width: number): string[] {
+  const out: string[] = [];
+  let line = '';
+  // Break after a space, "/", "-" or "+"; a longer piece is broken by letters.
+  for (const part of safe(text).split(/(?<=[ /+-])/)) {
+    let w = part;
+    if (font.widthOfTextAtSize((line + w).trimEnd(), size) <= width) { line += w; continue; }
+    if (line) out.push(line.trimEnd());
+    line = '';
+    while (font.widthOfTextAtSize(w.trimEnd(), size) > width && w.length > 1) {
+      let k = w.length - 1;
+      while (k > 1 && font.widthOfTextAtSize(w.slice(0, k), size) > width) k--;
+      out.push(w.slice(0, k));
+      w = w.slice(k);
+    }
+    line = w;
+  }
+  if (line.trim() || !out.length) out.push(line.trimEnd());
+  return out;
+}
+
+/** "263 × (1476+1476+1476+1476)" -> "263 bars: 4x1476". */
+export function shortPattern(text: string): string {
+  return text.replace(/(\d+) [×x] \(([\d+]+)\)/g, (_, bars: string, cuts: string) => {
+    const by = new Map<string, number>();
+    for (const c of cuts.split('+')) by.set(c, (by.get(c) ?? 0) + 1);
+    return `${bars} ${bars === '1' ? 'bar' : 'bars'}: ${[...by].map(([l, n]) => `${n}x${l}`).join(' + ')}`;
+  }).replace(/ · /g, '; ');
+}
+
 export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[], dayDdMmYyyy: string): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const f = await doc.embedFont(StandardFonts.Helvetica);
@@ -46,11 +77,13 @@ export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[],
     };
     hdr();
     rows.forEach((r, ri) => {
-      if (y - 13 < M) { newPage(); hdr(); }
-      if (ri % 2) page.drawRectangle({ x: M, y: y - 13, width: W - 2 * M, height: 13, color: rgb(0.96, 0.96, 0.96) });
+      const cells = r.map((v, i) => wrapCell(v, f, 8, ws[i] - 4));
+      const h = 4 + 9 * Math.max(...cells.map((c) => c.length));
+      if (y - h < M) { newPage(); hdr(); }
+      if (ri % 2) page.drawRectangle({ x: M, y: y - h, width: W - 2 * M, height: h, color: rgb(0.96, 0.96, 0.96) });
       let x = M;
-      r.forEach((v, i) => { page.drawText(fit(v, f, 8, ws[i] - 4), { x: x + 2, y: y - 9.5, size: 8, font: f }); x += ws[i]; });
-      y -= 13;
+      cells.forEach((c, i) => { c.forEach((t, k) => page.drawText(t, { x: x + 2, y: y - 9.5 - 9 * k, size: 8, font: f })); x += ws[i]; });
+      y -= h;
     });
     y -= 6;
   };
@@ -62,8 +95,8 @@ export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[],
     const rows: string[][] = [];
     for (const bar of s.bars)
       for (const c of bar.cards)
-        for (const l of c.lines) rows.push([`${bar.barLengthMm} (${bar.barType})`, `${c.cardNo}${c.approved ? '' : ' *'}`, c.pattern, String(c.barsLeft), l.order, l.markNo, String(l.cutLengthMm), String(l.balance)]);
-    table([{ h: 'Bar mm', w: 70 }, { h: 'Card', w: 70 }, { h: 'Pattern', w: 120 }, { h: 'Bars left', w: 40 }, { h: 'Order', w: 70 }, { h: 'Mark', w: 70 }, { h: 'Cut mm', w: 45 }, { h: 'Pcs', w: 35 }], rows);
+        for (const [k, l] of c.lines.entries()) rows.push([...(k ? ['', '', '', ''] : [`${bar.barLengthMm} (${bar.barType})`, `${c.cardNo}${c.approved ? '' : ' *'}`, shortPattern(c.pattern), String(c.barsLeft)]), l.order, l.markNo, String(l.cutLengthMm), String(l.balance)]);
+    table([{ h: 'Bar mm', w: 62 }, { h: 'Card', w: 66 }, { h: 'Pattern', w: 122 }, { h: 'Bars left', w: 38 }, { h: 'Order', w: 36 }, { h: 'Mark', w: 132 }, { h: 'Cut mm', w: 36 }, { h: 'Pcs', w: 30 }], rows);
   }
   if (sections.some((s) => s.bars.some((bar) => bar.cards.some((c) => !c.approved)))) { need(14); page.drawText('* card approval pending', { x: M, y: y - 8, size: 7, font: f }); y -= 14; }
 
@@ -71,7 +104,7 @@ export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[],
     const ready = p.lines.filter((l) => l.ready > 0).sort((a, c) => a.order.localeCompare(c.order) || a.markNo.localeCompare(c.markNo));
     title(`${i + 2}. ${p.stage} - ${ready.length} line(s), ${ready.reduce((s, l) => s + l.ready, 0)} pcs ready`);
     if (!ready.length) { need(16); page.drawText('Nothing ready at this stage.', { x: M, y: y - 10, size: 9, font: f }); y -= 16; return; }
-    table([{ h: 'Order', w: 70 }, { h: 'Mark', w: 75 }, { h: 'Section', w: 110 }, { h: 'Length mm', w: 50 }, { h: 'Ready pcs', w: 45 }, { h: 'Balance', w: 45 }, { h: 'Card', w: 75 }, { h: 'Done', w: 40 }],
+    table([{ h: 'Order', w: 40 }, { h: 'Mark', w: 135 }, { h: 'Section', w: 90 }, { h: 'Length mm', w: 48 }, { h: 'Ready pcs', w: 45 }, { h: 'Balance', w: 42 }, { h: 'Card', w: 68 }, { h: 'Done', w: 42 }],
       ready.map((l) => [l.order, l.markNo, l.section, String(l.cutLengthMm), String(l.ready), String(l.balance), l.cardNo, '']));
   });
   return doc.save();

@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 22-12-2026 – Daily plan PDF: full mark no. and pattern
+- The 08:00 stage-plan PDF (same format) no longer cuts long mark nos. / patterns with ".."; cells wrap, the pattern reads "263 bars: 4x1476", and bar / card / pattern print once per card. Test: /api/production/daily-plan-pdf, tests/stagePlanPdfWrap.test.ts.
+
+## 22-12-2026 – Lanarsy flat cards wait for the first-off sample (Puja)
+- Cards PC-261209-013 to 016 (Flat 50x8 / 50x6, made before the sample gate) leave the cutting plan; planned pcs and bars are kept, entries untouched. One-time fix `once_20261222_flat_cards_wait_sample`. Test: /cutting-sheet no longer lists them.
+
 ## 22-12-2026 – Cutting plan 23-12-2026 on the uncut bars (Puja)
 - Lanarsy WO-2: uncut balance of the 09/17-12 cards of Angle 50x50x6 and ISMC 75x40 planned again on the received bars not cut yet (4720/4710 = 2x2344, 4620/4615 = 2x2296, 4500 = 2x2234, 5240 = 3x1737, 5940 = 4x1476). Pieces already cut stay on their old card. Flats are added only where the first-off sample is verified; the rest is listed in the result.
 - One-time fix `once_20261222_cutting_plan_2312` (all or nothing, edit_logs per line). Test: /cutting-sheet.

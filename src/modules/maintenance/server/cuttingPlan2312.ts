@@ -128,3 +128,41 @@ export async function cuttingPlan2312(by: AuthUser): Promise<string[]> {
   res.out.push(...(await validateCheckedCards(by, res.planId).catch((e: Error) => [`card check: ${e.message.slice(0, 200)}`])));
   return [res.planNo, ...res.out];
 }
+
+const WAIT_SAMPLE = ['PC-261209-013', 'PC-261209-014', 'PC-261209-015', 'PC-261209-016'];
+
+/**
+ * Puja 22-12-2026 ("ok"): the four Lanarsy flat cards of 09-12 (made before the first-off sample gate) leave the cutting
+ * plan until the samples are verified. Uncut lines are closed with their planned pcs kept (reopen = status OPEN again);
+ * the bars stay counted on their plan line, so no other plan takes them. A card whose marks are all verified is left alone.
+ */
+export async function flatCardsWaitSample(by: AuthUser): Promise<string[]> {
+  const { firstOffFor } = await import('@/modules/drawingmap/server/approvedRefs');
+  const why = 'waits for the verified first-off sample length (Puja 22-12-2026)';
+  return prisma.$transaction(async (tx) => {
+    const out: string[] = [];
+    const now = new Date();
+    for (const cardNo of WAIT_SAMPLE) {
+      const c = await tx.planCard.findUnique({ where: { cardNo }, include: { lines: { where: { status: 'OPEN' } } } });
+      if (!c) throw new Error(`card ${cardNo} not found`);
+      if (c.status === 'CLOSED' || !c.lines.length) { out.push(`${cardNo}: already closed`); continue; }
+      const fo = await firstOffFor(c.lines.map((l) => ({ orderId: l.orderId, markNo: l.markNo, sectionKey: c.sectionKey, description: l.member })), tx);
+      const waits = c.lines.filter((l) => { const f = fo.get(`${l.orderId}|${up(l.markNo)}`); return !!f?.needsForming && !f.verifiedBlankMm; });
+      if (!waits.length) { out.push(`${cardNo}: every sample is verified – left on the plan`); continue; }
+      const made = new Map((await tx.cardEntry.groupBy({ by: ['cardLineId'], where: { cardLineId: { in: waits.map((l) => l.id) }, operation: { in: CUT } }, _sum: { qtyMade: true } })).map((r) => [r.cardLineId!, r._sum.qtyMade ?? 0]));
+      for (const l of waits) {
+        const m = made.get(l.id) ?? 0;
+        if (m >= l.plannedPcs) continue;
+        await tx.planCardLine.update({ where: { id: l.id }, data: m > 0 ? { plannedPcs: m } : { status: 'CLOSED', closedAt: now } });
+        await tx.editLog.create({ data: { tableName: 'production_card_line', recordId: l.id, fieldName: m > 0 ? 'planned_pcs' : 'status', oldValue: `OPEN, planned ${l.plannedPcs}, cut ${m}`, newValue: `${m > 0 ? `planned ${m}` : 'CLOSED'} – ${l.plannedPcs - m} pcs, ${why}`, ...auditUser(by) } });
+      }
+      const open = await tx.planCardLine.count({ where: { cardId: c.id, status: 'OPEN' } });
+      if (!open) {
+        await tx.planCard.update({ where: { id: c.id }, data: { status: 'CLOSED', closedAt: now, validationNote: `Off the cutting plan: ${why}` } });
+        await tx.editLog.create({ data: { tableName: 'production_card', recordId: c.id, fieldName: 'status', oldValue: c.status, newValue: `CLOSED – ${why}`, ...auditUser(by) } });
+      }
+      out.push(`${cardNo} ${c.sectionKey} ${c.barLengthMm} mm: ${waits.length} line(s) off the plan${open ? `, ${open} left open` : ', card closed'}`);
+    }
+    return out;
+  }, { timeout: 60_000, maxWait: 10_000 });
+}
