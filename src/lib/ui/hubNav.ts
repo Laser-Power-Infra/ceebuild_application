@@ -251,7 +251,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       // Material inwards pending: under Purchase › Inward follow-up (Puja 06-12-2026, one head per page).
     ], ['RM inward']),
     G('Stock', [
-      L('Stock', '/factory/stock', ['Assigned', 'Unassigned (free)', 'Unassigned', 'Offcuts', 'Ready', 'Semi-finished', 'Offcut stock (store)', 'Offcut Stock']),
+      L('Stock', '/factory/stock', ['Assigned', 'Unassigned (free)', 'Unassigned', 'Offcuts', 'Ready', 'Semi-finished', 'Offcut stock (store)', 'Offcut Stock', 'Old stock – work done', 'Stock taking', 'Clamp stock']),
       L('Stock count', '/receive?home=stock', ['Physical stock check', 'Stock take']),
       L('Start from stock', '/factory/from-stock', ['Start from Stock']),
       L('Deleted stock entries', '/factory/stock/deleted', ['Restore stock entry', 'Deleted entries']),

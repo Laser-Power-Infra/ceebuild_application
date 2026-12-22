@@ -31,6 +31,10 @@ export const STOCK_FILTERS: StockFilter[] = [
 /** The store register's own list (?f=store), opened by a link. */
 export const STORE_REGISTER: StockFilter = { key: 'store', en: 'Store register (add / edit offcuts)', hi: 'स्टोर रजिस्टर', groups: null, color: '#92400e' };
 
+/** Offcuts (plain, no work on them) assigned / unassigned, and old stock with work done (rule 301, Puja 22-12-2026). */
+export const OFFCUT_VIEW: StockFilter = { key: 'offcut', en: 'Offcuts', hi: 'ऑफकट', groups: null, color: '#475569' };
+export const MADE_VIEW: StockFilter = { key: 'made', en: 'Old stock – work done', hi: 'पुराना स्टॉक – काम हो चुका', groups: null, color: '#7e22ce' };
+
 /** Old link values that are part of a box now. */
 const OLD_KEYS: Record<string, string> = { rd: 'sf' };
 
@@ -39,7 +43,7 @@ export const STOCK_PAGE = '/factory/stock';
 /** The filter of a URL value (unknown = none, i.e. all section-list rows). */
 export const stockFilterOf = (key: string | null | undefined): StockFilter | null => {
   const k = OLD_KEYS[key ?? ''] ?? key;
-  return [...STOCK_FILTERS, STORE_REGISTER].find((f) => f.key === k) ?? null;
+  return [...STOCK_FILTERS, STORE_REGISTER, OFFCUT_VIEW, MADE_VIEW].find((f) => f.key === k) ?? null;
 };
 
 /** Link of a filter chip (none = all) + the list anchor. */

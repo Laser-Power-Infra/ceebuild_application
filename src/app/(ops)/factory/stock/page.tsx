@@ -22,7 +22,8 @@ import { mt } from '@/lib/ui/format';
 import { FilterHead } from '@/components/hub/FilterHead';
 import { Screen, PageHead, Card, Chip, Tbl, Lnk } from '@/components/hub/ui';
 import { fixHref } from '@/lib/ui/fixHref';
-import { STOCK_FILTERS, STOCK_PAGE, STORE_REGISTER, rowsOfFilter, stockFilterHref, stockFilterOf, stockTotals } from '@/lib/factory/stockFilter';
+import { MadeView, OffcutView } from '@/modules/stores/ui/StockTakeViews';
+import { MADE_VIEW, OFFCUT_VIEW, STOCK_FILTERS, STOCK_PAGE, STORE_REGISTER, rowsOfFilter, stockFilterHref, stockFilterOf, stockTotals } from '@/lib/factory/stockFilter';
 import { dayRangeText, filterStockList, hasStockListFilter, parseStockListQuery, stockListFilterText, stockListOptions } from '@/lib/factory/stockListFilter';
 import { ddmmyyyy } from '@/lib/ui/drill';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
@@ -109,15 +110,21 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
 
   return (
     <Screen>
-      <PageHead eyebrow={tr(lang, 'Factory · Stock', 'फैक्ट्री · स्टॉक')} title={tr(lang, 'Stock', 'स्टॉक')} action={<span className="flex gap-2"><Link className="secondary" href="/stock/assign?auto=1">{tr(lang, 'Auto-assign free stock', 'फ्री स्टॉक ऑटो-असाइन')}</Link><Link className="secondary" href={stockFilterHref(STORE_REGISTER.key)}>{tr(lang, STORE_REGISTER.en, STORE_REGISTER.hi)}</Link><Link className="secondary" href="/factory/stock/deleted">{tr(lang, 'Deleted entries', 'हटाई गई एंट्री')}</Link></span>} />
+      <PageHead eyebrow={tr(lang, 'Factory · Stock', 'फैक्ट्री · स्टॉक')} title={tr(lang, 'Stock', 'स्टॉक')} action={<span className="flex flex-wrap gap-2"><Link className="secondary" href={stockFilterHref(OFFCUT_VIEW.key)}>{tr(lang, OFFCUT_VIEW.en, OFFCUT_VIEW.hi)}</Link><Link className="secondary" href={stockFilterHref(MADE_VIEW.key)}>{tr(lang, MADE_VIEW.en, MADE_VIEW.hi)}</Link><Link className="secondary" href="/stock/assign?auto=1">{tr(lang, 'Auto-assign free stock', 'फ्री स्टॉक ऑटो-असाइन')}</Link><Link className="secondary" href={stockFilterHref(STORE_REGISTER.key)}>{tr(lang, STORE_REGISTER.en, STORE_REGISTER.hi)}</Link><Link className="secondary" href="/factory/stock/deleted">{tr(lang, 'Deleted entries', 'हटाई गई एंट्री')}</Link></span>} />
       <Msg msg={sp.msg} />
-      {pop && <StorePopups sections={pop.sections} lines={pop.lines} back={back} />}
+      {/* The table inside the closed pop-up is no table of the page: without this the list sat behind a "Table 1" tab. */}
+      {pop && <div data-no-autotab><StorePopups sections={pop.sections} lines={pop.lines} back={back} /></div>}
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(170px,1fr))', gap: 10, marginBottom: 14 }}>
         {chip(null, tr(lang, 'All stock', 'पूरा स्टॉक'), '#0f172a', stockTotals(rows))}
         {STOCK_FILTERS.map((f) => chip(f.key, tr(lang, f.en, f.hi), f.color, stockTotals(rowsOfFilter(rows, f))))}
       </div>
       {!sel && (await workInHand().then((w) => (w.length ? <Card title={tr(lang, 'Work in hand · cut, made and balance', 'काम बाकी')}><ViewByPanel rows={w} initial="section" /></Card> : null)).catch(() => null))}
-      {sel && !sel.groups ? (
+      {/* Rule 301 (Puja 22-12-2026): offcuts assigned / unassigned, and old stock with work done, matched mark-wise. */}
+      {sel?.key === OFFCUT_VIEW.key ? (
+        <OffcutView lang={lang} t={String(sp.t ?? 'as')} rows={rows} canEdit={can(role, 'stock.edit')} />
+      ) : sel?.key === MADE_VIEW.key ? (
+        <MadeView lang={lang} shape={String(sp.t ?? '')} m={Number(sp.m) || null} canEdit={can(role, 'stock.edit')} />
+      ) : sel && !sel.groups ? (
         <Card id="stock-list" title={tr(lang, sel.en, sel.hi)} icon="stock" right={<Link className="lnk small" href={STOCK_PAGE}>{tr(lang, 'All stock', 'पूरा स्टॉक')}</Link>}>
           <FilterHead back={STOCK_PAGE} tile={tr(lang, sel.en, sel.hi)} n={list.length} noun={['row', 'rows']} filter={tr(lang, 'store register (add / edit offcuts below)', 'स्टोर रजिस्टर')} />
           <div className="flex flex-col gap-2 pt-2">

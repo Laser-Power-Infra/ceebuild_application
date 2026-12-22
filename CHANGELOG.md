@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 22-12-2026 – Rule 301: offcuts and old stock with work done (stock taking)
+- Factory › Stock has two more views (no new page). **Offcuts** = plain pieces, tabs Assigned / Unassigned; an assigned offcut without a mark shows "Mark no. missing" with the cutting plan worked out from its order's open marks, "Put this mark" fixes it (rm_store_stock note tag + piece length).
+- **Old stock – work done**: stock-take entry by shape; holes / slots in one line (`H18 @ 50, S18/36 @ 65`, every distance from end A, `50+15` is added up). "Match with drawing" compares with all live marks of the section; the mark is settled only when it agrees or the open points are checked by hand. Unsettled pieces ([MADE]) are never matched to an order; settled ones ([MADE OK]) only to the same mark and length.
+- Migration 20261231130000_made_stock_details (new table only).
+- Test: Stock › Old stock – work done, enter a clamp, open "Match with drawing", put the mark; Stock › Offcuts › Assigned.
+
 ## 22-12-2026 – Galvanising OUT documents: mark no., qty, kanta weight only
 - Puja: the galvanising OUT challan print shows only mark no. and qty with the kanta weight (no section / length, no BOM or black weight, no zinc calculation; zinc sent shown only when sent). Packing lists made for a galvanising OUT lot carry mark + pcs only; remarks give the kanta weight. Internal records (RM trail, zinc norms) are unchanged.
 
