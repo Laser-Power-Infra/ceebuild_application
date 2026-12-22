@@ -175,3 +175,50 @@ export async function fixLccR3Desc(by: AuthUser): Promise<string[]> {
   await prisma.editLog.create({ data: { tableName: 'bom_pieces', recordId: p.id, fieldName: 'description', oldValue: p.description ?? '', newValue: `${text} (${TAG})`, userId: null, userName: by.name } });
   return [`4P-5 description: "${p.description}" -> "${text}"`];
 }
+
+/**
+ * Puja 22-12-2026 ("approved drawing ki copy bhi ni lagi h – app m fix kro"): the LCC approved drawing file
+ * (CIP Approved MSDSS Supporting Structures Drawings.pdf = CV-23-2/7-2026 dt 11-05-2026, rev 0) was still "to confirm",
+ * so no mark showed its approved copy – confirmed here through the normal confirm path (library row + all marks linked).
+ * Also: the splice bolts were not added on 21-12 because BO-17 already exists (M8 fixing bolt) – added as the next free BO no.
+ */
+export async function lccApprovedAndBolts(by: AuthUser): Promise<string[]> {
+  const out: string[] = [];
+  const { poNoKey } = await import('@/lib/orders/poNumber');
+  const orders = (await prisma.order.findMany({ where: { poNumber: { contains: PO } }, select: { id: true, poNumber: true } })).filter((o) => poNoKey(o.poNumber).includes(PO));
+  if (orders.length !== 1) return [`stopped: order PO ${PO} found ${orders.length} times`];
+  const orderId = orders[0].id;
+  // 1. Approved drawing.
+  const files = await prisma.drawingFile.findMany({ where: { orderId, status: 'CURRENT' }, select: { id: true, fileName: true, kind: true } });
+  const appr = files.filter((f) => /CIP Approved MSDSS Supporting Structures Drawings/i.test(f.fileName));
+  if (!appr.length) out.push('approved drawing file not found on the order');
+  for (const f of appr) {
+    if (f.kind === 'APPROVED') { out.push(`#${f.id} already approved`); continue; }
+    try {
+      const { confirmApprovedFile } = await import('@/modules/drawingmap/server/approvedLink');
+      const r = await confirmApprovedFile(f.id, { drawingNo: 'CV-23-2/7-2026', revision: '0', sheet: '', reason: 'LCC approved drawing CV-23-2/7-2026 dt 11-05-2026 (title block read for the part drawings R1/R2/R3) – Puja 22-12-2026' }, by);
+      out.push(`#${f.id} confirmed as CV-23-2/7-2026 rev 0: ${r.linked.length} marks linked, ${r.kept.length} kept`);
+    } catch (e) {
+      out.push(`#${f.id} NOT confirmed: ${(e as Error).message.slice(0, 200)}`);
+    }
+  }
+  // 2. Splice bolts under the next free BO no.
+  const upload = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' } });
+  if (!upload) return [...out, 'no BOM'];
+  const pieces = await prisma.bomPiece.findMany({ where: { uploadId: upload.id } });
+  if (pieces.some((p) => /M16 x 40 bolt .*8P beam splice/i.test(p.description ?? ''))) return [...out, 'splice bolts already on the BOM'];
+  const marks = new Map(pieces.map((p) => [up(p.markNo), p]));
+  const joints = 2 * ((num(marks.get('8P-8A')?.totalQty ?? null) ?? 0) + (num(marks.get('8P-10A')?.totalQty ?? null) ?? 0));
+  const maxBo = pieces.reduce((a, p) => { const m = /^BO-(\d+)$/.exec(up(p.markNo)); return m ? Math.max(a, Number(m[1])) : a; }, 0);
+  const mark = `BO-${maxBo + 1}`;
+  const description = 'M16 x 40 bolt Gr 4.6 HDG + nut + 2 washers – 8P beam splice (12 per joint, R3 sheet 5)';
+  const raw = { 'Mark No': mark, Description: description, 'Total Qty': 12 * joints, Category: 'Bought-out', approvedDrawingNo: 'CV-23-2/7-2026', source: `${TAG} – R3 drawings 21-12-2026` };
+  await prisma.$transaction(async (tx) => {
+    const row = await tx.bomPiece.create({ data: { uploadId: upload.id, orderId, rowNo: pieces.reduce((a, p) => Math.max(a, p.rowNo), 0) + 1, markNo: mark, description, section: null, sectionKey: null, lengthMm: null, totalQty: 12 * joints, kgPerM: null, unitWtKg: null, totalWtKg: null, raw: raw as never, assemblyPrefix: '8P', partNo: mark } });
+    await tx.editLog.create({ data: { tableName: 'bom_pieces', recordId: row.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ mark, qty: 12 * joints, note: 'BO-17 was already the M8 fixing bolt – splice bolts under the next free BO no.', job: TAG }), userId: null, userName: by.name } });
+    const { recheckUpload } = await import('@/modules/bom/server/mutations');
+    await recheckUpload(tx, upload.id);
+  }, { timeout: 60_000 });
+  out.push(`splice bolts added as ${mark} × ${12 * joints} (BO-17 untouched – M8 fixing bolt)`);
+  return out;
+}

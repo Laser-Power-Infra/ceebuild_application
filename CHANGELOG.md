@@ -4727,3 +4727,4 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - Test: order 5 (PO 42008150) › BOM and Drawings & mapping.
 - 21-12-2026 (2nd pass, `once_20261221_lcc_r3_sheets`): R3 set and 8P end detail filed as PRODUCTION drawings of order 5 (no marks) – ASSEMBLY is not a drawing_files kind.
 - 21-12-2026 (`once_20261221_lcc_r3_desc`): 4P-5 BOM description changed from LCC "8650 mm" to the R3 cut 6,369 from 6,400 bar.
+- 22-12-2026 (`once_20261222_lcc_approved_bolts`): LCC approved drawing file (CIP Approved MSDSS … = CV-23-2/7-2026 rev 0) confirmed through confirmApprovedFile so every mark shows its approved copy; 8P splice bolts added under the next free BO no. (BO-17 was already the M8 fixing bolt, so the 21-12 job had skipped them).
