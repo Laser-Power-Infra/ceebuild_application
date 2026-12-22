@@ -1,5 +1,5 @@
 import 'server-only';
-import { waNumber, waText } from './whatsappText';
+import { waNumber, waText, mentionTags } from './whatsappText';
 
 export { waNumber, waText };
 
@@ -53,7 +53,7 @@ export async function sendWhatsAppMention(groupJid: string, text: string, mentio
     const res = await fetch(`${baseUrl()}/message/sendText/${encodeURIComponent(instance())}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', apikey: apiKey },
-      body: JSON.stringify({ number: groupJid, text: waText(text), mentioned: nums, options: { mentions: { mentioned: nums } } }),
+      body: JSON.stringify({ number: groupJid, text: waText(text), ...mentionTags(nums) }),
       signal: AbortSignal.timeout(30_000),
     });
     const body = (await res.json().catch(() => ({}))) as { key?: { id?: string } };
@@ -77,7 +77,7 @@ export async function sendWhatsAppDocument(to: string, file: { base64: string; f
     const res = await fetch(`${baseUrl()}/message/sendMedia/${encodeURIComponent(instance())}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', apikey: apiKey },
-      body: JSON.stringify({ number, mediatype: 'document', mimetype: file.mimetype, media: file.base64, fileName: file.fileName, caption: waText(caption), mentioned: nums, options: { mentions: { mentioned: nums } } }),
+      body: JSON.stringify({ number, mediatype: 'document', mimetype: file.mimetype, media: file.base64, fileName: file.fileName, caption: waText(caption), ...mentionTags(nums) }),
       signal: AbortSignal.timeout(60_000),
     });
     const body = (await res.json().catch(() => ({}))) as { key?: { id?: string } };
@@ -113,7 +113,7 @@ export async function sendWhatsAppReply(remoteJid: string, text: string, quotedI
     const res = await fetch(`${baseUrl()}/message/sendText/${encodeURIComponent(instance())}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', apikey: apiKey },
-      body: JSON.stringify({ number: remoteJid, text: waText(text), mentioned: nums, quoted: { key: { id: quotedId, remoteJid, fromMe: true }, message: { conversation: '' } }, options: { mentions: { mentioned: nums }, quoted: { key: { id: quotedId, remoteJid, fromMe: true } } } }),
+      body: JSON.stringify({ number: remoteJid, text: waText(text), ...(nums.length ? { mentioned: nums } : {}), quoted: { key: { id: quotedId, remoteJid, fromMe: true }, message: { conversation: '' } }, options: { ...(nums.length ? { mentions: { mentioned: nums } } : {}), quoted: { key: { id: quotedId, remoteJid, fromMe: true } } } }),
       signal: AbortSignal.timeout(30_000),
     });
     const body = (await res.json().catch(() => ({}))) as { key?: { id?: string } };

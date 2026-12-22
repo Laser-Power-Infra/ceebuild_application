@@ -10,3 +10,9 @@ test('WhatsApp numbers: Indian mobiles get 91, groups kept, junk refused', async
   assert.equal(waNumber('12345'), null);
   assert.ok(waText('x'.repeat(5000)).length < 4000);
 });
+
+test('WhatsApp tags: nobody tagged = no empty mentioned list (Evolution refuses it with 400)', async () => {
+  const { mentionTags } = await import('../src/lib/whatsappText');
+  assert.deepEqual(mentionTags([]), {});
+  assert.deepEqual(mentionTags(['918820044755']), { mentioned: ['918820044755'], options: { mentions: { mentioned: ['918820044755'] } } });
+});

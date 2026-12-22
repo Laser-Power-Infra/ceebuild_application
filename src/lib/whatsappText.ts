@@ -13,3 +13,6 @@ export function waNumber(v: string): string | null {
 
 /** WhatsApp messages are cut at ~4,000 characters. */
 export const waText = (t: string) => (t.length > 3900 ? `${t.slice(0, 3880)}\n… (more on the dashboard)` : t);
+
+/** Tagged numbers of a message; none = the fields are left out (Evolution refuses an empty `mentioned` list with 400, 22-12-2026). */
+export const mentionTags = (nums: string[]) => (nums.length ? { mentioned: nums, options: { mentions: { mentioned: nums } } } : {});

@@ -96,6 +96,8 @@ export async function runDailyStagePlans(opts: { dryRun?: boolean } = {}) {
     const r = await sendWhatsAppDocument(id, { base64, fileName, mimetype: 'application/pdf' }, caption);
     r.ok ? sent++ : errors.push(`${r.to}: ${r.error}`);
   }
+  // Not sent to any group = the job shows as failed, never OK (22-12-2026: both groups refused the file unnoticed).
+  if (!sent && errors.length) throw new Error(`Daily plan PDF not sent: ${errors.join('; ').slice(0, 400)}`);
   return { sent, files: 1, fileName, to: t.to, errors };
 }
 

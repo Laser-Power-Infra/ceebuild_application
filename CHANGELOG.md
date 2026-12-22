@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 22-12-2026 – Daily plan PDF reaches the WhatsApp groups
+- The 08:00 PDF of 22-12 was refused by both groups (Evolution 400 "mentioned does not meet minimum length of 1"): a document / reply without a tagged person now leaves the tag fields out. When no group gets the PDF the job shows as failed. Test: tests/whatsapp.test.ts.
+
 ## 22-12-2026 – Daily plan PDF: full mark no. and pattern
 - The 08:00 stage-plan PDF (same format) no longer cuts long mark nos. / patterns with ".."; cells wrap, the pattern reads "263 bars: 4x1476", and bar / card / pattern print once per card. Test: /api/production/daily-plan-pdf, tests/stagePlanPdfWrap.test.ts.
 
