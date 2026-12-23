@@ -96,9 +96,9 @@ export const STAGES: FlowStage[] = [
     id: 'drawings',
     title: 'Drawings / BOM / approvals',
     who: [{ role: 'office' }, { role: 'production', person: 'Tanmay' }, { role: 'admin', person: 'Puja' }],
-    what: 'Uploaded drawings and GTPs are read automatically and the BOM, part drawings and assembly drawings are made. Satya validates; drawings and QAP go to the client for approval.',
+    what: 'Uploaded drawings and GTPs are read automatically and the BOM, part drawings and assembly drawings are made. The app checks them against the approved drawing; drawings and QAP go to the client for approval.',
     rules: [
-      'The BOM stays a draft until Satya validates it.',
+      'The BOM stays a draft until the app has checked it against the approved drawing.',
       'BOM check C1–C12 on every BOM change: all pass = "Approved – auto", any fail = "Pending – Puja".',
       'No indent for a BOM line without its drawing mapping.',
       'Pending client approvals over 3 working days are flagged.',

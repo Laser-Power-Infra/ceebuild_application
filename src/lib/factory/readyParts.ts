@@ -16,12 +16,19 @@ export const HOLD_TAG = '[ON HOLD]';
  */
 export const GALV_TAG = '[GALVANISED]';
 
+/**
+ * Old pieces with work on them, entered at the stock take (rule 303, Puja 22-12-2026, src/lib/factory/madeStock.ts):
+ * [MADE] = the mark is not settled yet, never matched to an order; [MADE OK] = drawing and piece agree, same mark only.
+ */
+export const MADE_TAG = '[MADE]';
+export const MADE_OK_TAG = '[MADE OK]';
+
 /** How a cut-piece stock row may be used by the open-stock match. */
 export type CutPieceUse = 'ANY' | 'SAME_MARK' | 'HOLD';
 export function cutPieceUse(note: string | null | undefined): CutPieceUse {
   const t = String(note ?? '').toUpperCase();
-  if (t.includes(HOLD_TAG)) return 'HOLD';
-  if (t.includes(FINISHED_TAG) || t.includes(GALV_TAG)) return 'SAME_MARK';
+  if (t.includes(HOLD_TAG) || t.includes(MADE_TAG)) return 'HOLD';
+  if (t.includes(FINISHED_TAG) || t.includes(GALV_TAG) || t.includes(MADE_OK_TAG)) return 'SAME_MARK';
   return 'ANY';
 }
 
@@ -32,7 +39,7 @@ export const isGalvanisedPiece = (note: string | null | undefined) => String(not
 export function holdReasonOf(note: string | null | undefined): string {
   const t = String(note ?? '');
   const i = t.toUpperCase().indexOf(HOLD_TAG);
-  if (i < 0) return 'not usable until decided';
+  if (i < 0) return t.toUpperCase().includes(MADE_TAG) ? 'Work done on it – mark to be matched' : 'not usable until decided';
   return t.slice(i + HOLD_TAG.length).split('|')[0].trim() || 'not usable until decided';
 }
 

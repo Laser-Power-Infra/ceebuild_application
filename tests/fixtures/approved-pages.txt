@@ -215,6 +215,7 @@
 (ops)/receive
 (ops)/review
 (ops)/rules
+(ops)/rules/process
 (ops)/sales/laser-purchases
 (ops)/search
 (ops)/stock/assign

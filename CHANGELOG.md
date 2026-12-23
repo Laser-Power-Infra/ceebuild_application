@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – New page: Rule book by process (Puja 23-12-2026, "app k code m ek aur page add kro rule book ka")
+- /rules/process (menu: Rule book by process, under the Rule book): 15 processes from Enquiry to Collections, Masters and Approvals / daily control. Each shows what comes in and from where, its main rules page by page with status, what goes out and to where; every process and rule is a link. New page approved by Puja in writing 23-12-2026 (approved-pages.txt).
+- Offcuts / old stock branch of 22-12-2026 merged (Factory › Stock views Offcuts and Old stock – work done); its rule number is 303 (301 = cutting entry by bars).
+- Test: /rules/process?p=production; Factory › Stock; tests/ruleProcess.test.ts, tests/madeStock.test.ts.
+
 ## 23-12-2026 – App WhatsApp only in its time slot; lab owner Abhijit; Abhijit's number; 20 NB pipe 1.56 kg/m (Puja)
 - WhatsApp from the app's (AI Team) number: only Mon–Sat 9 am – 7 pm, not on holidays (exec_settings WA_STAFF_HOURS_ONLY = true; any time since 20-12-2026). Outside it a message waits and goes in the next slot. Puja's own number, urgent alerts and the 8 am daily plan are as before.
 - Quality › Lab: "Lab owner: Abhijit" (exec_settings LAB_OWNER_NAME). Stock-check WhatsApp route has Abhijit Roy's number.
@@ -97,6 +102,12 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Add entry (every stage): the first select lists only the sections – or the bar card that was cut – with the count of ready lines; the second lists only those lines (SectionLinePicker; posted `line` value unchanged).
 - Stage entry: the collapsed "Where every mark stands" panel is kept out of the auto tabs (rule 279), so the bar cards show right under the Section / Cut length filter instead of in a second tab (the screen looked blank).
 - Test: Factory › Stage entry › Cutting → filter ISMC 75x40 / 2210 → cards listed below; + Add entry → pick section, then line.
+
+## 22-12-2026 – Rule 303: offcuts and old stock with work done (stock taking)
+- Factory › Stock has two more views (no new page). **Offcuts** = plain pieces, tabs Assigned / Unassigned; an assigned offcut without a mark shows "Mark no. missing" with the cutting plan worked out from its order's open marks, "Put this mark" fixes it (rm_store_stock note tag + piece length).
+- **Old stock – work done**: stock-take entry by shape; holes / slots in one line (`H18 @ 50, S18/36 @ 65`, every distance from end A, `50+15` is added up). "Match with drawing" compares with all live marks of the section; the mark is settled only when it agrees or the open points are checked by hand. Unsettled pieces ([MADE]) are never matched to an order; settled ones ([MADE OK]) only to the same mark and length.
+- Migration 20261231130000_made_stock_details (new table only).
+- Test: Stock › Old stock – work done, enter a clamp, open "Match with drawing", put the mark; Stock › Offcuts › Assigned.
 
 ## 22-12-2026 – Galvanising OUT documents: mark no., qty, kanta weight only
 - Puja: the galvanising OUT challan print shows only mark no. and qty with the kanta weight (no section / length, no BOM or black weight, no zinc calculation; zinc sent shown only when sent). Packing lists made for a galvanising OUT lot carry mark + pcs only; remarks give the kanta weight. Internal records (RM trail, zinc norms) are unchanged.
