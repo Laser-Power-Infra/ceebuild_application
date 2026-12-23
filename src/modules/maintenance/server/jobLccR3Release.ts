@@ -9,6 +9,7 @@ import 'server-only';
 import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/auth/server';
 import { LCC_R3_RELEASE_PDF } from './lccR3ReleaseFiles';
+import { LCC_R3_REV2_PDF } from './lccR3Rev2Files';
 
 const PO = '42008150';
 const DOCKET = 'CEE-000523';
@@ -27,7 +28,50 @@ export const LCC_R3_RELEASE: { key: string; no: string; rev: string; marks: stri
 ];
 export const LCC_R3_WITHDRAWN = ['PD-R3', 'PD/P-8P-SP1', 'PD/P-8P-SP2', 'PD/END-8P-SPLICE'].map((x) => `CB/${DOCKET}/${x}`);
 
-export async function fileLccR3Release(by: AuthUser): Promise<string[]> {
+/** Rev 2 of the same evening (Puja 23-12-2026 "review and do as per mom", "mila lo"): the four gussets checked, own tolerances removed. */
+export const LCC_R3_REV2: typeof LCC_R3_RELEASE = [
+  ...LCC_R3_RELEASE.map((f) => ({ ...f, rev: String(Number(f.rev) + 1) })),
+  { key: 'p4p2', no: `CB/${DOCKET}/PD/P-4P-2`, rev: '3', marks: ['4P-2'] },
+  { key: 'p8p2', no: `CB/${DOCKET}/PD/P-8P-2`, rev: '3', marks: ['8P-2'] },
+  { key: 'p8p3', no: `CB/${DOCKET}/PD/P-8P-3`, rev: '3', marks: ['8P-3'] },
+  { key: 'p4p37', no: `CB/${DOCKET}/PD/P-4P-37`, rev: '3', marks: ['4P-37'] },
+];
+
+/** Puja 23-12-2026: factory work of this order is Tanmay's (open tasks still on Satya move); no reminder goes to LCC (open follow-ups held). */
+export async function lccOwnerAndReminders(by: AuthUser): Promise<string[]> {
+  const { poNoKey } = await import('@/lib/orders/poNumber');
+  const { bomOwnerUser } = await import('@/modules/satya/server/bomValidatedRematch');
+  const orders = (await prisma.order.findMany({ where: { poNumber: { contains: PO } }, select: { id: true, poNumber: true } })).filter((o) => poNoKey(o.poNumber).includes(PO));
+  if (orders.length !== 1) return [`stopped: order PO ${PO} found ${orders.length} times`];
+  const orderId = orders[0].id;
+  const out: string[] = [];
+  const owner = await bomOwnerUser();
+  if (!owner) out.push('Tanmay login not found – tasks not moved');
+  else {
+    const tasks = (await prisma.adminTask.findMany({ where: { status: 'OPEN', assignedToName: { contains: 'satya', mode: 'insensitive' } }, select: { id: true, title: true, details: true, assignedToName: true, refTable: true, refId: true } }))
+      .filter((t) => (t.refTable === 'orders' && t.refId === orderId) || `${t.title} ${t.details ?? ''}`.includes(PO));
+    for (const t of tasks) {
+      await prisma.$transaction([
+        prisma.adminTask.update({ where: { id: t.id }, data: { assignedToUserId: owner.id, assignedToName: owner.name } }),
+        prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: t.id, fieldName: 'assigned_to', oldValue: t.assignedToName, newValue: `${owner.name} – LCC factory work is Tanmay's (Puja 23-12-2026)`, userId: null, userName: by.name } }),
+      ]);
+    }
+    out.push(`open tasks moved from Satya to ${owner.name}: ${tasks.map((t) => `#${t.id} ${t.title.slice(0, 60)}`).join(', ') || 'none open'}`);
+  }
+  const rows = await prisma.clientQueryFollowup.findMany({ where: { status: 'OPEN', OR: [{ orderId }, { title: { contains: PO } }] }, select: { id: true, title: true } });
+  for (const r of rows) {
+    await prisma.$transaction([
+      prisma.clientQueryFollowup.update({ where: { id: r.id }, data: { status: 'HELD', holdReason: 'No reminder to LCC (Puja 22 / 23-12-2026)' } }),
+      prisma.editLog.create({ data: { tableName: 'client_query_followups', recordId: r.id, fieldName: 'status', oldValue: 'OPEN', newValue: 'HELD – no reminder to LCC (Puja 23-12-2026)', userId: null, userName: by.name } }),
+    ]);
+  }
+  out.push(`LCC follow-ups held: ${rows.map((r) => `#${r.id} ${r.title}`).join(', ') || 'none open'}`);
+  return out;
+}
+
+export const fileLccR3Rev2 = (by: AuthUser) => fileLccR3Release(by, LCC_R3_REV2, LCC_R3_REV2_PDF);
+
+export async function fileLccR3Release(by: AuthUser, set = LCC_R3_RELEASE, pdf: Record<string, string> = LCC_R3_RELEASE_PDF): Promise<string[]> {
   const { poNoKey } = await import('@/lib/orders/poNumber');
   const orders = (await prisma.order.findMany({ where: { poNumber: { contains: PO } }, select: { id: true, poNumber: true } })).filter((o) => poNoKey(o.poNumber).includes(PO));
   if (orders.length !== 1) return [`stopped: order PO ${PO} found ${orders.length} times`];
@@ -37,11 +81,11 @@ export async function fileLccR3Release(by: AuthUser): Promise<string[]> {
   const out: string[] = [];
   const stamp = Date.now().toString(36);
   let filed = 0;
-  for (const f of LCC_R3_RELEASE) {
+  for (const f of set) {
     const have = await prisma.drawingFile.findFirst({ where: { orderId, kind: 'PRODUCTION', drawingNo: f.no, revision: f.rev, status: 'CURRENT' }, select: { id: true } });
     if (have) { out.push(`${f.no} rev ${f.rev}: already filed (#${have.id})`); continue; }
     try {
-      const bytes = Buffer.from(LCC_R3_RELEASE_PDF[f.key], 'base64');
+      const bytes = Buffer.from(pdf[f.key], 'base64');
       const name = `${f.no.replace(/\//g, '_')}_R${f.rev}_23-12-2026.pdf`;
       const key = `drawing-files/order-${orderId}/${stamp}${f.key}_${name}`;
       await putObject(key, bytes, 'application/pdf');
@@ -60,6 +104,6 @@ export async function fileLccR3Release(by: AuthUser): Promise<string[]> {
     ]);
     out.push(`${o.drawingNo} rev ${o.revision} (#${o.id}): withdrawn`);
   }
-  out.unshift(`filed ${filed} of ${LCC_R3_RELEASE.length}, withdrawn ${old.length}`);
+  out.unshift(`filed ${filed} of ${set.length}, withdrawn ${old.length}`);
   return out;
 }
