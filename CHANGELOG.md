@@ -3,7 +3,7 @@
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
 ## 23-12-2026 – Two AI readers: enquiry items, BOM + cost of offers, client drawing files (Puja, rule 305)
-- Enquiry items are named by two separate AI readers before a BOM is taken; not agreed = the offer waits with the reason. A name typed by a person is not changed.
+- Enquiry items are named by two separate AI readers before a BOM is taken; not agreed = the offer waits with the reason. Only a blank item name is filled; a name already on the item is never changed (corrected the same evening after CEE-000550, once_20261223_item_name_back).
 - Offers: BOM + cost read by both readers. Passed BOM check + both agree = goes on; not agreed = comes to Puja on Approvals. Held on soft checks only + both agree = "Approved – auto (double check)". Never passed by AI: hard fails, finish, unit, drawing match, minimum VA / rate band, unread drawing. OFFER_AUTO_SEND is unchanged (OFF = "would send").
 - Client drawing files waiting for a drawing no.: mapped to marks by mark, else section + length with qty / weight; confirmed only when both give the same no., revision and approval. QAP / GTP / photos / our own drawings without a client approval leave the list (file kept); a file named as approved is never taken off by AI (corrected the same evening, once_20261223_ai_own_drawings_back).
 - Hourly job "ai-double-checks" catches up (cap exec_settings AI_DOUBLE_CHECK_MAX). Migration 20261231140000_ai_double_checks (additive).

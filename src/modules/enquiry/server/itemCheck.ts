@@ -2,13 +2,14 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { normalizeDocketNo } from '@/lib/dockets';
+import { detectFinish } from '@/lib/finish';
 import { decideItems, itemPrompt, ITEM_SCHEMA, type ItemReading } from '@/lib/ai/doubleValidate';
 import { doubleChecksReady, inputHash, NONE, readerA, readerB, readerC, saveCheck, storedCheck, type Reading } from '@/modules/aiGuard/server/twoReaders';
 
 // Enquiry items identified by two AI readers (Puja 23-12-2026: "enquiry m item identification bhi double ai validation rule
 // use kro"). The mail reading gave a first answer; two separate readers now name each line again from its wording only
 // (our item, the approved drawing it is, the section). Agreed = used for the BOM; not agreed = no drawing BOM is taken
-// for the line and the offer waits. A name typed by a person is never changed.
+// for the line and the offer waits. A name already on the item is never changed.
 
 const BY = 'Auto – double check (two AI readers)';
 type RawItem = { description?: string | null; ourItem?: string | null; libraryType?: string | null };
@@ -19,7 +20,7 @@ export async function checkEnquiryItems(intakeId: number): Promise<{ result: str
   const intake = await prisma.enquiryIntake.findUnique({ where: { id: intakeId } });
   const docket = intake?.docketId ? await prisma.dockerPartyName.findUnique({ where: { id: intake.docketId }, select: { docketNoQtnNo: true } }) : null;
   if (!intake || !docket?.docketNoQtnNo) return null;
-  const items = await prisma.itemTable.findMany({ where: { docketNoQtnNo: normalizeDocketNo(docket.docketNoQtnNo) }, orderBy: { id: 'asc' }, select: { id: true, itemNameParty: true, uom: true, qty: true, ourItemName: true } });
+  const items = await prisma.itemTable.findMany({ where: { docketNoQtnNo: normalizeDocketNo(docket.docketNoQtnNo) }, orderBy: { id: 'asc' }, select: { id: true, itemNameParty: true, uom: true, qty: true, ourItemName: true, finish: true } });
   const lines = items.filter((i) => i.itemNameParty?.trim()).slice(0, 60).map((i) => ({ itemId: i.id, text: i.itemNameParty!.trim().slice(0, 600), unit: i.uom, qty: i.qty }));
   if (!lines.length) return null;
   const hash = inputHash(lines);
@@ -45,8 +46,10 @@ export async function checkEnquiryItems(intakeId: number): Promise<{ result: str
       // The mail line of this item (same place in the list and the item still carries its wording).
       const idx = items.indexOf(it);
       const src = rawItems[idx]?.description && String(it.itemNameParty).startsWith(String(rawItems[idx].description).trim().slice(0, 60)) ? rawItems[idx] : null;
-      const typed = !!it.ourItemName && !same(it.ourItemName, src?.ourItem);
-      if (x.ourItem && !typed && !same(x.ourItem, it.ourItemName)) {
+      // Only a blank name is filled – a name already on the item is never replaced (CEE-000550, 23-12-2026: "Fabricated
+      // Structures" became "MS Sections" and the finish check read it as black); nor one whose wording names another finish.
+      const finishOf = x.ourItem ? detectFinish(x.ourItem) : null;
+      if (x.ourItem && !it.ourItemName?.trim() && !(finishOf && it.finish && finishOf !== it.finish)) {
         await prisma.itemTable.update({ where: { id: it.id }, data: { ourItemName: x.ourItem } });
         await prisma.editLog.create({ data: { tableName: 'item-table', recordId: it.id, fieldName: 'our_item_name', oldValue: it.ourItemName, newValue: `${x.ourItem} – ${BY}`, userName: BY } });
         changed.push(`${it.itemNameParty?.slice(0, 40)}: ${it.ourItemName ?? '–'} -> ${x.ourItem}`);

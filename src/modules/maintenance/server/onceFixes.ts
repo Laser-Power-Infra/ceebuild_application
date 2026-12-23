@@ -853,6 +853,21 @@ export async function runOnceFixes() {
     }
     return out.length ? out : ['none to put back'];
   }, { refId: null });
+  // 23-12-2026: item names the two AI readers replaced on their first run (CEE-000550) put back; the BOM check runs again.
+  await once('once_20261223_item_name_back', 'Item names replaced by the AI readers on 23-12-2026 put back', async () => {
+    const logs = await prisma.editLog.findMany({ where: { tableName: 'item-table', fieldName: 'our_item_name', userName: 'Auto – double check (two AI readers)', oldValue: { not: null } }, orderBy: { id: 'asc' } });
+    const out: string[] = [];
+    for (const l of logs) {
+      const it = await prisma.itemTable.findUnique({ where: { id: l.recordId }, select: { id: true, ourItemName: true, docketNoQtnNo: true } });
+      if (!it || !l.oldValue || !String(l.newValue ?? '').startsWith(`${it.ourItemName} – `)) continue;
+      await prisma.itemTable.update({ where: { id: it.id }, data: { ourItemName: l.oldValue } });
+      await prisma.editLog.create({ data: { tableName: 'item-table', recordId: it.id, fieldName: 'our_item_name', oldValue: it.ourItemName, newValue: `${l.oldValue} – put back`, userName: 'system (AI rule corrected 23-12-2026)' } });
+      const { requestBomCheck } = await import('@/modules/bomCheck/server/trigger');
+      requestBomCheck({ itemId: it.id }, 'ITEM_CHANGED', 'item name put back (23-12-2026)', { name: 'system' });
+      out.push(`${it.docketNoQtnNo ?? ''} item #${it.id}: ${it.ourItemName} -> ${l.oldValue}`);
+    }
+    return out.length ? out : ['none to put back'];
+  }, { refId: null });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
     const o = await prisma.order.findUnique({ where: { id: 26 }, select: { poNumber: true, onHold: true, holdReason: true } });
     if (!o || o.poNumber !== 'N926Y-00023') return [`skipped: order 26 is ${o?.poNumber ?? 'missing'}`];
