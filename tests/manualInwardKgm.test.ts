@@ -23,7 +23,7 @@ const master: Record<string, number> = { FLAT100X6: 4.71, 'Flat / plate 100x6': 
   test('round / square bar and pipe with class by formula / IS 1239', () => {
     assert.equal(kgmOf('RD 16', master), 1.58);
     assert.equal(kgmOf('SQ 12', master), 1.13);
-    assert.equal(kgmOf('Pipe 20 NB (B)', master), 1.58);
+    assert.equal(kgmOf('Pipe 20 NB (B)', master), 1.56);
   });
   test('angle / channel not in the master: IS 808 table; odd angle approx', () => {
     assert.equal(kgmOf('ISA 65x65x6', master), 5.8);

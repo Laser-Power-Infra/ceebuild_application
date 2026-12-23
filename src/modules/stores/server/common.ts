@@ -214,7 +214,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
   const plan = planFlush(
     viaPlan.map((r) => ({ id: r.id, kind: r.kind, toNumber: r.toNumber, toName: r.toName, body: r.body, urgent: r.status === 'QUEUED_URGENT' })),
     new Map(),
-    { now: new Date(), holidays: ex.CUTTING_REVIEW_HOLIDAYS ?? '', fromNumbers, bossNumbers, anyTime: String(ex.WA_STAFF_HOURS_ONLY ?? 'false') !== 'true' },
+    { now: new Date(), holidays: ex.CUTTING_REVIEW_HOLIDAYS ?? '', fromNumbers, bossNumbers, anyTime: String(ex.WA_STAFF_HOURS_ONLY ?? 'true') === 'false' },
   );
   const { itemText, groupFor, parseRoute } = await import('@/lib/wa/outboxRules');
   const { waEvent } = await import('@/lib/wa/events');

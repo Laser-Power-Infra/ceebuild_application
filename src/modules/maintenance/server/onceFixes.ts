@@ -755,6 +755,48 @@ export async function runOnceFixes() {
   await once('once_20261222_lcc_approved_pass2', 'LCC PO 42008150: approved drawing CV-23-2/7-2026 confirmed (2nd pass); non-drawing documents taken out of to-confirm', async () => (await import('./jobLccR3')).lccApprovedPass2({ id: 0, username: 'system', name: 'Puja Agarwal decision 22-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: null });
   // Puja 23-12-2026: LCC R3 production release (validated marks only, paint instruction for the templates).
   await once('once_20261223_lcc_r3_release', 'LCC PO 42008150: R3 production drawings of 23-12-2026 filed (released marks); 21-12 splice sheets withdrawn', async () => (await import('./jobLccR3Release')).fileLccR3Release({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
+  // Puja 23-12-2026: app number (AI Team) sends only in the set slot; lab marking is with Abhijit (was Satya / Pandeyji).
+  await once('once_20261223_wa_slot_lab_owner', 'App WhatsApp only Mon–Sat 9 am – 7 pm; lab instruments to be marked by Abhijit', async () => {
+    const by = { id: 0, username: 'system', name: 'Puja Agarwal instruction 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+    const out: string[] = [];
+    const cur = await prisma.execSetting.findUnique({ where: { key: 'WA_STAFF_HOURS_ONLY' } });
+    if (cur && cur.value !== 'true') {
+      await prisma.execSetting.update({ where: { key: 'WA_STAFF_HOURS_ONLY' }, data: { value: 'true', updatedByName: by.name, updatedAt: new Date() } });
+      await prisma.editLog.create({ data: { tableName: 'exec_settings', recordId: 0, fieldName: 'WA_STAFF_HOURS_ONLY', oldValue: cur.value, newValue: 'true', ...auditUser(by) } });
+      out.push(`WA_STAFF_HOURS_ONLY ${cur.value} -> true`);
+    } else out.push(`WA_STAFF_HOURS_ONLY ${cur ? 'already true' : 'default true'}`);
+    const note = 'Puja 23-12-2026: Abhijit dekh kar available / not available mark karein.';
+    const n = await prisma.$executeRaw(Prisma.sql`UPDATE lab_instrument_needs SET remarks = left(concat_ws(' | ', ${note}::text, remarks), 500), updated_by_name = ${by.name}, updated_at = now()
+      WHERE active AND (availability <> 'AVAILABLE' OR spec_approval = 'PENDING') AND coalesce(remarks, '') NOT LIKE ${`${note}%`}`);
+    await prisma.editLog.create({ data: { tableName: 'lab_instrument_needs', recordId: 0, fieldName: 'remarks', oldValue: null, newValue: `${n} open row(s): ${note}`, ...auditUser(by) } });
+    const rows = await prisma.$queryRaw<{ label: string; availability: string; spec_approval: string | null }[]>(Prisma.sql`SELECT label, availability, spec_approval FROM lab_instrument_needs WHERE active ORDER BY sort_order`);
+    out.push(`lab rows noted for Abhijit: ${n}`, ...rows.map((r) => `${r.label}: ${r.availability}${r.spec_approval ? ` / spec ${r.spec_approval}` : ''}`));
+    const people = await prisma.user.findMany({ where: { OR: [{ name: { contains: 'abhijit', mode: 'insensitive' } }, { username: { contains: 'abhijit', mode: 'insensitive' } }] }, select: { name: true, role: true, isActive: true } });
+    out.push(`Abhijit login: ${people.map((x) => `${x.name} (${x.role}${x.isActive ? '' : ', inactive'})`).join(', ') || 'none found'}`);
+    return out;
+  }, { by: { id: 0, username: 'system', name: 'Puja Agarwal instruction 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: null });
+  // Puja 23-12-2026: Abhijit Roy (Supervisor) – WhatsApp no. for the stock-check route.
+  await once('once_20261223_abhijit_no', 'Stock-check WhatsApp route: Abhijit Roy (Supervisor) number added', async () => {
+    const by = { id: 0, username: 'system', name: 'Puja Agarwal instruction 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+    const cur = await prisma.execSetting.findUnique({ where: { key: 'WA_ROUTE_STOCK_CHECK' } });
+    if (!cur) return ['no saved setting – the default already carries the number'];
+    const next = cur.value.replace(/Abhijit(?: Roy)?\s*:\s*\d*/i, 'Abhijit:6291116483');
+    if (next === cur.value) return [/6291116483/.test(cur.value) ? 'already set' : 'Abhijit is not in the saved route – not changed'];
+    await prisma.execSetting.update({ where: { key: 'WA_ROUTE_STOCK_CHECK' }, data: { value: next, updatedByName: by.name, updatedAt: new Date() } });
+    await prisma.editLog.create({ data: { tableName: 'exec_settings', recordId: 0, fieldName: 'WA_ROUTE_STOCK_CHECK', oldValue: cur.value, newValue: next, ...auditUser(by) } });
+    return ['Abhijit number set'];
+  }, { refId: null });
+  // Puja 23-12-2026: 20 NB pipe (medium) = 1.56 kg/m (1.58 since 11-12-2026). Draft BOM lines re-weighed, ✓ Correct ones listed.
+  await once('once_20261223_pipe20nb_156', '20 NB pipe standard 1.56 kg/m', async () => {
+    const by = { id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+    const row = await prisma.sectionMaster.findUnique({ where: { sectionKey: 'PIPE20NB' }, select: { id: true, kgPerM: true, kgLocked: true } });
+    if (!row) return ['PIPE20NB is not in the section master'];
+    if (Math.abs(Number(row.kgPerM) - 1.56) < 1e-6) return ['already 1.56'];
+    if (!row.kgLocked) return [`PIPE20NB is ${row.kgPerM} and not locked – not changed`];
+    const { changeLockedSectionKg } = await import('@/modules/sections/server');
+    const r = await changeLockedSectionKg(row.id, { kgPerM: 1.56, reason: 'Puja confirmed 1.56 on 23-12-2026', standardRef: 'IS 1239 Pt 1 medium 20 NB (2.6 mm wall)' }, by);
+    return [`PIPE20NB ${row.kgPerM} -> 1.56`, JSON.stringify(r).slice(0, 3000)];
+  }, { refId: null });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
     const o = await prisma.order.findUnique({ where: { id: 26 }, select: { poNumber: true, onHold: true, holdReason: true } });
     if (!o || o.poNumber !== 'N926Y-00023') return [`skipped: order 26 is ${o?.poNumber ?? 'missing'}`];

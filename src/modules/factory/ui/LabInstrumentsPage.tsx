@@ -63,6 +63,7 @@ export function LabInstrumentsPage({
   initialTile = null,
   backHref = null,
   approvalsHref = null,
+  labOwner = null,
   initial,
 }: {
   role: string;
@@ -70,6 +71,8 @@ export function LabInstrumentsPage({
   backHref?: string | null;
   /** Approval requests page when this login can open it (Puja approves new instruments / calibrations). */
   approvalsHref?: string | null;
+  /** Who marks the instruments / chemicals available or not (exec_settings LAB_OWNER_NAME). */
+  labOwner?: string | null;
   initial?: { rows: Awaited<ReturnType<typeof labInstrumentsAction>>; types: Awaited<ReturnType<typeof instrumentTypesAction>>; needs: Awaited<ReturnType<typeof instrumentNeedsAction>> };
 }) {
   const canEdit = can(role, 'qa.edit');
@@ -215,7 +218,8 @@ export function LabInstrumentsPage({
       )}
       {note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{note}</p>}
       <FormError error={error && !edit ? error : ''} />
-      {/* Fix 22: required instruments from the QA check lines + post-galvanising tests, marked by Satya. */}
+      {/* Fix 22: required instruments from the QA check lines + post-galvanising tests, marked by the lab owner (exec_settings LAB_OWNER_NAME). */}
+      {labOwner && <p className="text-xs text-slate-700">Lab owner: <b>{labOwner}</b> – marks each instrument / chemical available or not available.</p>}
       <InstrumentNeedsCard initial={initial?.needs} canEdit={canEdit} isAdmin={isAdminRole(role)} instruments={rows} onChanged={() => void load()} />
       <TemplateTable
         exportName="lab-instruments"

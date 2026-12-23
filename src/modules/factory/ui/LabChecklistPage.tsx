@@ -45,7 +45,7 @@ export function LabChecklistPage({ role, initial }: { role: string; initial?: Aw
     <div className="space-y-4 p-4">
       <div>
         <h1 className="text-lg font-bold text-slate-900">Lab basics checklist</h1>
-        <p className="text-xs text-slate-500">{done} of {active.length} items in place. The list is a master: edit an item&apos;s text, add one, or switch it off. Items seeded from the 31-point list – confirm against the list sent to Satya on 01-12.</p>
+        <p className="text-xs text-slate-500">{done} of {active.length} items in place. The list is a master: edit an item&apos;s text, add one, or switch it off. Items seeded from the 31-point list.</p>
       </div>
       <FormError error={error} />
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">

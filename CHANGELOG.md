@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – App WhatsApp only in its time slot; lab owner Abhijit; Abhijit's number; 20 NB pipe 1.56 kg/m (Puja)
+- WhatsApp from the app's (AI Team) number: only Mon–Sat 9 am – 7 pm, not on holidays (exec_settings WA_STAFF_HOURS_ONLY = true; any time since 20-12-2026). Outside it a message waits and goes in the next slot. Puja's own number, urgent alerts and the 8 am daily plan are as before.
+- Quality › Lab: "Lab owner: Abhijit" (exec_settings LAB_OWNER_NAME). Stock-check WhatsApp route has Abhijit Roy's number.
+- 20 NB pipe (IS 1239 medium) = 1.56 kg/m (was 1.58 since 11-12-2026): section master + DTR fencing template; draft BOM lines re-weighed, ✓ Correct BOMs only listed.
+- Test: /quality/lab; /admin/audit?q=once_20261223; tests/waSlotMaintenance.test.ts, tests/lockedSectionKg.test.ts.
+
 ## 2026-12-23 – Kg-guessed job-work links put through the rules again
 - Once-fix once_20261223_jw_guess_recheck: galvaniser / job-work bills the app linked from a similar kg (Sales after the bill / Running orders) are checked by Tally ref > challan > material movement; a stronger rule naming other orders moves the link (edit_logs); unclear = Fix; no evidence = kept. Hand links and trading orders untouched.
 - Screens: Accounts › Job-work bills → orders. Result: /admin/audit?q=once_20261223_jw_guess_recheck.

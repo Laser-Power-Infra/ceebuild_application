@@ -13,13 +13,12 @@ export type PipeClass = 'LIGHT' | 'MEDIUM' | 'HEAVY';
 /**
  * IS 1239 (Part 1) mass of black pipe, kg/m, by nominal bore and class. Only rows checked against the standard are
  * listed; a bore not listed = no value (the section master / a person decides).
- * 20 NB: light 1.38 (2.3 mm wall, plain end), medium 1.58 (Puja 11-12-2026, was 1.56 from the GTP section
- * "Pipe 20 NB (B)" of BOM CPL0000108; the published chart's 2.6 mm wall gives 1.56 plain end / 1.57 screwed &
- * socketed, 1.58 = 2.65 mm wall), heavy 1.87 (3.2 mm wall, plain end).
+ * 20 NB: light 1.38 (2.3 mm wall, plain end), medium 1.56 (Puja 23-12-2026; it was 1.58 from 11-12-2026; 2.6 mm wall
+ * plain end = 1.56, as BOM CPL0000108), heavy 1.87 (3.2 mm wall, plain end).
  */
 export const IS1239_PT1_KGM: Readonly<Record<number, Readonly<Record<PipeClass, number>>>> = {
-  // IS 1239 Pt 1 medium 20 NB – Puja 11-12-2026
-  20: { LIGHT: 1.38, MEDIUM: 1.58, HEAVY: 1.87 },
+  // IS 1239 Pt 1 medium 20 NB – Puja 23-12-2026
+  20: { LIGHT: 1.38, MEDIUM: 1.56, HEAVY: 1.87 },
 };
 
 /** Pipe class written in any of the texts: "(B)" after NB / "class B" / "medium" … ; several different = null. */

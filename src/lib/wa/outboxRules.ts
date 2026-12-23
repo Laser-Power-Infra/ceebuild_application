@@ -38,7 +38,7 @@ export function planFlush(
   earlier: Map<string, string[]>,
   o: { now: Date; holidays: string; fromNumbers: string[]; bossNumbers: string[]; maxItems?: number; anyTime?: boolean },
 ): Decision[] {
-  // Puja 20-12-2026 (22:12): "any time until it is closed / reply received" – staff hours apply only when switched on.
+  // Puja 23-12-2026: the app's (AI Team) number sends only in the set slot; anyTime only when WA_STAFF_HOURS_ONLY = false.
   const staffOk = o.anyTime ? true : inStaffHours(o.now, o.holidays);
   const from = new Set(o.fromNumbers.map(digits).filter(Boolean));
   const boss = new Set(o.bossNumbers.map(digits).filter(Boolean));
