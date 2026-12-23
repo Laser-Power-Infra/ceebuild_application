@@ -10,6 +10,31 @@ import { PBI_FILES, runPbiImport } from './jobPbi';
 import { runLegacyIndents } from './jobLegacyIndents';
 import { runSuppliedBackfill } from './jobBackfill';
 import { matchMaintFile } from '@/lib/maintenance/fileName';
+import { getObject, putObject, s3Configured } from '@/lib/s3';
+
+/**
+ * Maintenance files on Google Drive (Puja 23-12-2026: files in Drive, links in the database, no file bytes in Neon):
+ * uploaded inputs, run files and run reports are saved under a fixed key and the bytea column keeps 0 bytes. When no
+ * file store is reachable the bytes stay in the row, so a run never fails for it.
+ */
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const maintKey = { file: (name: string) => `maintenance/files/${name}`, run: (id: number, name: string) => `maintenance/runs/${id}/${name}`, report: (id: number) => `maintenance/runs/${id}/report.xlsx` };
+async function offload(key: string, bytes: Buffer, type: string): Promise<Buffer> {
+  if (!s3Configured) return bytes;
+  try {
+    await putObject(key, bytes, type);
+    return Buffer.alloc(0);
+  } catch (e) {
+    console.error('[maintenance] file not stored on Drive / MinIO, kept in the row:', key, (e as Error).message);
+    return bytes;
+  }
+}
+async function onload(key: string, bytes: Buffer | null): Promise<Buffer | null> {
+  if (bytes?.length) return bytes;
+  const o = await getObject(key).catch(() => null);
+  return o ? Buffer.from(o.body) : null;
+}
+const mimeOf = (name: string) => (/\.xlsx$/i.test(name) ? XLSX : /\.pdf$/i.test(name) ? 'application/pdf' : /\.csv$/i.test(name) ? 'text/csv' : 'application/octet-stream');
 import { GALV_FILES, runGalvMasters } from './jobGalvMasters';
 import { runTallyHistory } from '@/modules/finance/server/tallyHistoryOrders';
 import { runRoles7 } from './jobRoles7';
@@ -493,7 +518,8 @@ export async function saveMaintFile(uploaded: string, bytes: Buffer, user: AuthU
   const name = slot && ALL_FILES.includes(slot) ? slot : matchMaintFile(uploaded, ALL_FILES);
   if (!name) throw new UserError(`${uploaded}: not one of the expected files (${ALL_FILES.join(', ')}). Use the upload box next to the file.`);
   if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new UserError(`${name}: empty or larger than 20 MB.`);
-  await withPg((c) => c.query(`INSERT INTO app_maintenance_files (name, bytes, size, uploaded_by) VALUES ($1, $2, $3, $4) ON CONFLICT (name) DO UPDATE SET bytes = EXCLUDED.bytes, size = EXCLUDED.size, uploaded_at = now(), uploaded_by = EXCLUDED.uploaded_by`, [name, bytes, bytes.length, user.name]));
+  const stored = await offload(maintKey.file(name), bytes, mimeOf(name));
+  await withPg((c) => c.query(`INSERT INTO app_maintenance_files (name, bytes, size, uploaded_by) VALUES ($1, $2, $3, $4) ON CONFLICT (name) DO UPDATE SET bytes = EXCLUDED.bytes, size = EXCLUDED.size, uploaded_at = now(), uploaded_by = EXCLUDED.uploaded_by`, [name, stored, bytes.length, user.name]));
   await log(user, `file ${name}`, null, { uploaded: name, bytes: bytes.length });
   return `${name} uploaded${name === uploaded ? '' : ` (from ${uploaded})`} (${Math.round(bytes.length / 1024)} KB).`;
 }
@@ -506,14 +532,15 @@ export async function listMaintFiles(): Promise<{ name: string; size: number; at
 /** Files of a job; optional = any one of them is enough (the job reads what is there). */
 async function loadFiles(names: readonly string[], optional = false): Promise<Record<string, Buffer>> {
   if (!names.length) return {};
-  return withPg(async (c) => {
-    const rows = (await c.query<{ name: string; bytes: Buffer }>('SELECT name, bytes FROM app_maintenance_files WHERE name = ANY($1)', [names])).rows;
-    const out: Record<string, Buffer> = {};
-    for (const r of rows) out[r.name] = r.bytes;
-    const missing = names.filter((n) => !out[n]);
-    if (optional ? missing.length === names.length : missing.length) throw new UserError(`Upload first: ${missing.join(optional ? ' or ' : ', ')}`);
-    return out;
-  });
+  const rows = await withPg(async (c) => (await c.query<{ name: string; bytes: Buffer }>('SELECT name, bytes FROM app_maintenance_files WHERE name = ANY($1)', [names])).rows);
+  const out: Record<string, Buffer> = {};
+  for (const r of rows) {
+    const b = await onload(maintKey.file(r.name), r.bytes);
+    if (b) out[r.name] = b;
+  }
+  const missing = names.filter((n) => !out[n]);
+  if (optional ? missing.length === names.length : missing.length) throw new UserError(`Upload first: ${missing.join(optional ? ' or ' : ', ')}`);
+  return out;
 }
 
 // ------------------------------------------------------------------ runs
@@ -571,19 +598,18 @@ export async function listRuns(limit = 30): Promise<RunRow[]> {
 /** One file a run stored for review (Admin download). */
 export async function runFile(id: number, name: string): Promise<{ name: string; bytes: Buffer } | null> {
   await ensureMaintTables();
-  return withPg(async (c) => {
-    const r = (await c.query<{ name: string; bytes: Buffer }>('SELECT name, bytes FROM app_maintenance_run_files WHERE run_id = $1 AND name = $2', [id, name])).rows[0];
-    return r ? { name: r.name, bytes: r.bytes } : null;
-  });
+  const r = await withPg(async (c) => (await c.query<{ name: string; bytes: Buffer }>('SELECT name, bytes FROM app_maintenance_run_files WHERE run_id = $1 AND name = $2', [id, name])).rows[0]);
+  const bytes = r ? await onload(maintKey.run(id, r.name), r.bytes) : null;
+  return r && bytes ? { name: r.name, bytes } : null;
 }
 
 export async function runReport(id: number): Promise<{ name: string; bytes: Buffer } | null> {
   await ensureMaintTables();
-  return withPg(async (c) => {
-    const r = (await c.query<{ job: string; mode: string; started_at: Date; report: Buffer | null }>('SELECT job, mode, started_at, report FROM app_maintenance_runs WHERE id = $1', [id])).rows[0];
-    if (!r?.report) return null;
-    return { name: `maintenance-${id}-${r.job.toLowerCase()}-${r.mode.toLowerCase()}-${r.started_at.toISOString().slice(0, 10)}.xlsx`, bytes: r.report };
-  });
+  const r = await withPg(async (c) => (await c.query<{ job: string; mode: string; started_at: Date; report: Buffer | null }>('SELECT job, mode, started_at, report FROM app_maintenance_runs WHERE id = $1', [id])).rows[0]);
+  if (!r || r.report === null) return null;
+  const bytes = await onload(maintKey.report(id), r.report);
+  if (!bytes) return null;
+  return { name: `maintenance-${id}-${r.job.toLowerCase()}-${r.mode.toLowerCase()}-${r.started_at.toISOString().slice(0, 10)}.xlsx`, bytes };
 }
 
 /** Starts a job in the background (one at a time); the page shows its status. Apply copies the tables first. */
@@ -625,11 +651,13 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
       }
       const saveFile = async (name: string, bytes: Buffer) => {
         const n = name.replace(/[^\w.\-() ]+/g, '_').slice(0, 180);
-        await withPg((c) => c.query(`INSERT INTO app_maintenance_run_files (run_id, name, bytes, size) VALUES ($1, $2, $3, $4) ON CONFLICT (run_id, name) DO UPDATE SET bytes = EXCLUDED.bytes, size = EXCLUDED.size, created_at = now()`, [id, n, bytes, bytes.length]));
+        const stored = await offload(maintKey.run(id, n), bytes, mimeOf(n));
+        await withPg((c) => c.query(`INSERT INTO app_maintenance_run_files (run_id, name, bytes, size) VALUES ($1, $2, $3, $4) ON CONFLICT (run_id, name) DO UPDATE SET bytes = EXCLUDED.bytes, size = EXCLUDED.size, created_at = now()`, [id, n, stored, bytes.length]));
       };
       const ctx: JobCtx = { apply: mode === 'APPLY', user: runUser, files, from: from ?? undefined, input, inputText: raw ?? undefined, runId: id, saveFile };
       const report: JobReport = await def.run(ctx);
-      await withPg((c) => c.query(`UPDATE app_maintenance_runs SET status = 'OK', finished_at = now(), summary = $2, report = $3 WHERE id = $1`, [id, JSON.stringify(report.Summary ?? []), reportBuffer(report)]));
+      const rep = await offload(maintKey.report(id), reportBuffer(report), XLSX);
+      await withPg((c) => c.query(`UPDATE app_maintenance_runs SET status = 'OK', finished_at = now(), summary = $2, report = $3 WHERE id = $1`, [id, JSON.stringify(report.Summary ?? []), rep]));
     } catch (e) {
       console.error(`[maintenance] run #${id} failed:`, e);
       await withPg((c) => c.query(`UPDATE app_maintenance_runs SET status = 'FAILED', finished_at = now(), error = $2 WHERE id = $1`, [id, String((e as Error)?.message ?? e).slice(0, 4000)])).catch(() => undefined);

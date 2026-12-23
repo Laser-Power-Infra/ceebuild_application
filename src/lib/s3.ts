@@ -1,7 +1,7 @@
 import 'server-only';
 import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { driveConfigured, driveGet, drivePut } from '@/lib/driveStore';
-import { fileDbConfigured, fileDbDown, fileDbGet, fileDbPut } from '@/lib/fileDb';
+import { fileDbConfigured, fileDbDown, fileDbGet } from '@/lib/fileDb';
 
 // The app's file store. Credentials come from the environment only (no fallback secrets).
 //
@@ -22,7 +22,7 @@ export const useDrive = !useNeon && env.FILE_STORE === 'drive' && driveConfigure
 /** Old files on Drive are still opened (Drive link / read) when Neon is the upload store. */
 export const driveFiles = env.FILE_STORE === 'drive' && driveConfigured;
 /** True when uploads can be stored (Neon, Drive or S3). Name kept: 64 callers check it. */
-export const s3Configured = useNeon || useDrive || s3Ready;
+export const s3Configured = driveConfigured || useNeon || useDrive || s3Ready;
 
 const client = s3Ready
   ? new S3Client({
@@ -46,34 +46,16 @@ export async function archiveFile(prefix: string, fileName: string, body: Buffer
 
 /** Uploads under an exact key. Throws when no store is configured. */
 export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {
-  if (useNeon) {
+  // Puja 23-12-2026: every document goes to Google Drive; the database keeps only its link (file_links). The Neon file
+  // store (bytes in a table) is never written again. Drive down = MinIO on the server LAN, so an upload never fails.
+  if (driveConfigured) {
     try {
-      await fileDbPut(key, body, contentType);
+      await drivePut(key, body, contentType);
       return;
     } catch (e) {
-      // Puja 09-12-2026 (uploads failing "Could not store the drawing" while Neon is unreachable): the file goes to Google
-      // Drive (service account, anyone with the link), else MinIO, under the same key – reads look there too.
-      // 11-12-2026 (approved drawing uploads showing an error): MinIO on the server LAN first, then Drive; one failing
-      // fallback never stops the next one.
-      console.error('[file store] Neon write failed, falling back:', key, (e as Error)?.message);
-      if (client) {
-        try {
-          await client.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType || 'application/octet-stream' }));
-          return;
-        } catch (e2) {
-          console.error('[file store] MinIO write failed:', key, (e2 as Error)?.message);
-        }
-      }
-      if (driveConfigured) {
-        await drivePut(key, body, contentType);
-        return;
-      }
-      throw e;
+      console.error('[file store] Drive write failed, falling back to MinIO:', key, (e as Error)?.message);
+      if (!client) throw e;
     }
-  }
-  if (useDrive) {
-    await drivePut(key, body, contentType);
-    return;
   }
   if (!client) throw new Error(NOT_SET);
   await client.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType || 'application/octet-stream' }));
@@ -96,26 +78,18 @@ async function s3Get(key: string): Promise<{ body: Uint8Array; contentType: stri
 
 /** Reads a file; null when it is not stored. Neon (or Drive) first, then S3 for files not moved yet. */
 export async function getObject(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
-  if (useNeon) {
-    // Neon unreachable = look in Drive / MinIO (a fallback write may have put the file there), never a hard failure.
-    const f = fileDbDown() ? null : await fileDbGet(key).catch((e) => (fileDbDown() ? null : (console.error('[file store] Neon read failed:', key, (e as Error)?.message), null)));
-    if (f) return f;
-    // Files moved to Google Drive before Neon (Puja 06-12-2026) are still read from Drive (Minmoy 08-12-2026: docs not opening).
-    if (driveConfigured) {
-      const d = await driveGet(key).catch((e) => (console.error('drive read', key, e), null));
-      if (d) return d;
-    }
-    if (client) return s3Get(key).catch(() => null);
-    return null;
-  }
-  if (useDrive) {
-    const d = await driveGet(key);
+  // Drive first (all new files); then old copies: Neon file store (until the move job has copied it to Drive), MinIO.
+  if (driveConfigured) {
+    const d = await driveGet(key).catch((e) => (console.error('drive read', key, (e as Error)?.message), null));
     if (d) return d;
-    if (client) return s3Get(key);
-    return null;
   }
-  if (!client) throw new Error(NOT_SET);
-  return s3Get(key);
+  if (useNeon && !fileDbDown()) {
+    const f = await fileDbGet(key).catch((e) => (fileDbDown() ? null : (console.error('[file store] Neon read failed:', key, (e as Error)?.message), null)));
+    if (f) return f;
+  }
+  if (client) return s3Get(key).catch(() => null);
+  if (!driveConfigured && !useNeon) throw new Error(NOT_SET);
+  return null;
 }
 
 /** All S3 keys (for the move to Drive), page by page. */

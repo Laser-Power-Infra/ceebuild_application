@@ -1,50 +1,72 @@
 import 'server-only';
-import { fileDbConfigured, fileDbDown, fileDbKeys, fileDbPut, fileDbStats } from '@/lib/fileDb';
+import { prisma } from '@/lib/prisma';
+import { driveConfigured, drivePut } from '@/lib/driveStore';
+import { fileDbConfigured, fileDbDown, fileDbGet, fileDbKeys } from '@/lib/fileDb';
 import { getS3Object, listS3Keys } from '@/lib/s3';
+import { qapPdfKey } from '@/modules/qap/server/service';
 
 /**
- * Copy the old uploads from MinIO (S3) to Neon (Minmoy 08-12-2026: "no MinIO, all files on Neon"). Scheduler job
- * `neon-move`: every MinIO file not on Neon yet is copied under the same key, `limit` files per run. The app never
- * deletes from MinIO – once a run reports left 0 (and nothing failed), S3_* can be removed from the server
- * environment and the MinIO container stopped.
+ * Old uploads → Google Drive (Puja 23-12-2026: "all docs in Drive, the Drive link in Neon, no file bytes in Neon").
+ * Scheduler job `neon-move` (key kept; it copied MinIO → Neon before): every file of the Neon file store and of MinIO
+ * that has no Drive link yet (file_links) is copied to Drive under the same key, `limit` files per run; drivePut saves
+ * its link in file_links. Nothing is deleted anywhere – once a run reports left 0 and nothing failed, FILE_DB_URL and
+ * S3_* can be taken out of the server environment.
  */
-export async function runNeonMove(limit = 300): Promise<{ moved: number; already: number; failed: string[]; left: number; minioFiles: number; neon: { files: number; mb: number }; note?: string }> {
-  const empty = { moved: 0, already: 0, failed: [] as string[], left: 0, minioFiles: 0, neon: { files: 0, mb: 0 } };
-  if (!fileDbConfigured) return { ...empty, note: 'FILE_DB_URL is not set on the server.' };
-  if (fileDbDown()) return { ...empty, note: 'Neon not reachable from the server – skipped this run (files are read from MinIO meanwhile).' };
-  const have = await fileDbKeys().catch((e) => {
-    if (fileDbDown()) return null;
-    throw e;
-  });
-  if (!have) return { ...empty, note: 'Neon not reachable from the server – skipped this run (files are read from MinIO meanwhile).' };
-  let moved = 0;
-  let already = 0;
-  let left = 0;
-  let minioFiles = 0;
-  const failed: string[] = [];
+export async function runNeonMove(limit = 200): Promise<{ moved: number; already: number; failed: string[]; left: number; neonFiles: number; minioFiles: number; note?: string }> {
+  const out = { moved: 0, already: 0, failed: [] as string[], left: 0, neonFiles: 0, minioFiles: 0 };
+  if (!driveConfigured) return { ...out, note: 'Google Drive is not set up on the server (GOOGLE_DRIVE_SA_KEY / DRIVE_ROOT_FOLDER_ID).' };
+  const linked = new Set((await prisma.$queryRaw<{ key: string }[]>`SELECT key FROM file_links`).map((r) => r.key));
+  const copy = async (key: string, read: () => Promise<{ body: Uint8Array; contentType: string } | null>) => {
+    if (linked.has(key)) return void out.already++;
+    if (out.moved + out.failed.length >= limit) return void out.left++;
+    try {
+      const f = await read();
+      if (!f) throw new Error('empty / missing');
+      await drivePut(key, Buffer.from(f.body), f.contentType);
+      linked.add(key);
+      out.moved++;
+    } catch (e) {
+      out.failed.push(`${key}: ${(e as Error).message}`.slice(0, 300));
+    }
+  };
+  const notes: string[] = [];
+  if (fileDbConfigured) {
+    const keys = fileDbDown() ? null : await fileDbKeys().catch(() => null);
+    if (!keys) notes.push('Neon file store not reachable – its files are copied on a later run.');
+    for (const k of keys ?? []) {
+      out.neonFiles++;
+      await copy(k, () => fileDbGet(k));
+    }
+  }
   try {
     for await (const o of listS3Keys()) {
-      minioFiles++;
-      if (have.has(o.key)) {
-        already++;
-        continue;
-      }
-      if (moved + failed.length >= limit) {
-        left++;
-        continue;
-      }
-      try {
-        const f = await getS3Object(o.key);
-        if (!f) throw new Error('empty / missing in MinIO');
-        await fileDbPut(o.key, Buffer.from(f.body), f.contentType);
-        moved++;
-      } catch (e) {
-        failed.push(`${o.key}: ${(e as Error).message}`.slice(0, 300));
-      }
+      out.minioFiles++;
+      await copy(o.key, () => getS3Object(o.key));
     }
   } catch (e) {
-    return { ...empty, already, moved, failed, note: `MinIO not reachable: ${(e as Error).message}`.slice(0, 300) };
+    notes.push(`MinIO not reachable: ${(e as Error).message}`.slice(0, 200));
   }
-  const s = await fileDbStats();
-  return { moved, already, failed: failed.slice(0, 20), left, minioFiles, neon: { files: s.files, mb: Math.round(s.bytes / 1048576) } };
+  // File bytes still inside the app database (QAP PDFs, maintenance files / reports): copied to Drive first, the row's
+  // bytes emptied only after Drive has the file (the readers fetch it from Drive by the same key).
+  const inDb = async (rows: { key: string; bytes: Buffer; type: string; clear: () => Promise<unknown> }[]) => {
+    for (const r of rows) {
+      if (out.moved + out.failed.length >= limit) return void out.left++;
+      try {
+        await drivePut(r.key, r.bytes, r.type);
+        await r.clear();
+        out.moved++;
+      } catch (e) {
+        out.failed.push(`${r.key}: ${(e as Error).message}`.slice(0, 300));
+      }
+    }
+  };
+  const qaps = await prisma.$queryRaw<{ id: number; rev: number; qap_no: string; pdf: Buffer }[]>`SELECT r.id, r.rev, q.qap_no, r.pdf FROM order_qap_revisions r JOIN order_qaps q ON q.id = r.qap_id WHERE octet_length(r.pdf) > 0 LIMIT ${limit}`.catch(() => []);
+  await inDb(qaps.map((r) => ({ key: qapPdfKey(r.qap_no, r.rev), bytes: r.pdf, type: 'application/pdf', clear: () => prisma.$executeRaw`UPDATE order_qap_revisions SET pdf = ''::bytea WHERE id = ${r.id}` })));
+  const mf = await prisma.$queryRaw<{ name: string; bytes: Buffer }[]>`SELECT name, bytes FROM app_maintenance_files WHERE octet_length(bytes) > 0 LIMIT ${limit}`.catch(() => []);
+  await inDb(mf.map((r) => ({ key: `maintenance/files/${r.name}`, bytes: r.bytes, type: 'application/octet-stream', clear: () => prisma.$executeRaw`UPDATE app_maintenance_files SET bytes = ''::bytea WHERE name = ${r.name}` })));
+  const rf = await prisma.$queryRaw<{ run_id: number; name: string; bytes: Buffer }[]>`SELECT run_id, name, bytes FROM app_maintenance_run_files WHERE octet_length(bytes) > 0 LIMIT ${limit}`.catch(() => []);
+  await inDb(rf.map((r) => ({ key: `maintenance/runs/${r.run_id}/${r.name}`, bytes: r.bytes, type: 'application/octet-stream', clear: () => prisma.$executeRaw`UPDATE app_maintenance_run_files SET bytes = ''::bytea WHERE run_id = ${r.run_id} AND name = ${r.name}` })));
+  const rr = await prisma.$queryRaw<{ id: number; report: Buffer }[]>`SELECT id, report FROM app_maintenance_runs WHERE octet_length(report) > 0 LIMIT ${limit}`.catch(() => []);
+  await inDb(rr.map((r) => ({ key: `maintenance/runs/${r.id}/report.xlsx`, bytes: r.report, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', clear: () => prisma.$executeRaw`UPDATE app_maintenance_runs SET report = ''::bytea WHERE id = ${r.id}` })));
+  return { ...out, failed: out.failed.slice(0, 20), ...(notes.length ? { note: notes.join(' ') } : {}) };
 }

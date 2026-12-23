@@ -22,6 +22,24 @@ import { logSent, setStatusBySource } from '@/modules/approvals/server/register'
 import { latestTemplate } from './template';
 import { copyParamSetToOrder } from './params';
 import { ceebuildLogoPng } from '@/lib/ceebuildLogo';
+import { getObject, putObject, s3Configured } from '@/lib/s3';
+
+/**
+ * QAP PDFs on Google Drive (Puja 23-12-2026: documents in Drive, only links in the database – no file bytes in Neon).
+ * The PDF is saved under a fixed key per QAP no. + revision (its Drive link lands in file_links) and the database column
+ * keeps 0 bytes. Only when no file store at all is reachable the bytes stay in the row, so an issue never fails.
+ */
+export const qapPdfKey = (qapNo: string, rev: number) => `qap/${qapNo.replace(/[^A-Za-z0-9._-]+/g, '_')}/rev${rev}.pdf`;
+async function storeQapPdf<T extends Uint8Array>(qapNo: string, rev: number, pdf: T): Promise<T> {
+  if (!s3Configured) return pdf;
+  try {
+    await putObject(qapPdfKey(qapNo, rev), Buffer.from(pdf), 'application/pdf');
+    return new Uint8Array(0) as T;
+  } catch (e) {
+    console.error('[qap] PDF not stored on Drive / MinIO, kept in the row:', qapNo, rev, (e as Error).message);
+    return pdf;
+  }
+}
 
 const TABLE = 'order_qaps';
 const json = (v: unknown) => v as Prisma.InputJsonValue;
@@ -114,7 +132,7 @@ export async function generateQap(orderId: number, user: AuthUser) {
         const { missing } = fillQap(tpl.body, rec);
         const status = statusAfterGenerate(0, missing);
         rec.status = QAP_STATUS_LABEL[status];
-        const pdf = await render(tpl.body, rec);
+        const pdf = await storeQapPdf(qapNo, 0, await render(tpl.body, rec));
         const q = await tx.orderQap.create({
           data: {
             orderId,
@@ -148,7 +166,7 @@ export async function generateQap(orderId: number, user: AuthUser) {
       const { missing } = fillQap(tpl, rec);
       const status = statusAfterGenerate(q.rev, missing);
       rec.status = QAP_STATUS_LABEL[status];
-      const pdf = await render(tpl, rec);
+      const pdf = await storeQapPdf(q.qapNo, q.rev, await render(tpl, rec));
       await tx.orderQapRevision.update({ where: { id: cur.id }, data: { record: json(rec), pdf, pdfAt: new Date(), status } });
       await tx.orderQap.update({ where: { id: q.id }, data: { status, missing: json(missing) } });
       await syncCheckpoints(tx, q.id, tpl, rec, user);
@@ -163,7 +181,7 @@ export async function generateQap(orderId: number, user: AuthUser) {
 async function setRevisionStatus(tx: Tx, q: QapRow, status: QapStatus, data: Prisma.OrderQapRevisionUpdateInput) {
   const cur = q.revisions.find((r) => r.rev === q.rev)!;
   const rec = { ...(cur.record as unknown as QapRecord), status: QAP_STATUS_LABEL[status] };
-  const pdf = await render(q.template.body as unknown as QapTemplateBody, rec);
+  const pdf = await storeQapPdf(q.qapNo, q.rev, await render(q.template.body as unknown as QapTemplateBody, rec));
   await tx.orderQapRevision.update({ where: { id: cur.id }, data: { ...data, status, record: json(rec), pdf, pdfAt: new Date() } });
   await tx.orderQap.update({ where: { id: q.id }, data: { status } });
 }
@@ -235,7 +253,7 @@ export async function createQapRevision(orderId: number, note: unknown, user: Au
       const { missing } = fillQap(tpl, rec);
       const status = statusAfterGenerate(rev, missing);
       rec.status = QAP_STATUS_LABEL[status];
-      const pdf = await render(tpl, rec);
+      const pdf = await storeQapPdf(q.qapNo, rev, await render(tpl, rec));
       await tx.orderQapRevision.create({ data: { qapId: q.id, rev, status, changeNote, record: json(rec), pdf, createdByName: user.name } });
       await tx.orderQap.update({ where: { id: q.id }, data: { rev, status, missing: json(missing), templateRowId: latest.id } });
       await syncCheckpoints(tx, q.id, tpl, rec, user);
@@ -278,7 +296,7 @@ export async function recordIssuedRevision(
       if (issuedRef) rec.document_control = rec.document_control.map(([l, v]) => (l === 'QAP No. / Rev.' ? [l, `${v} (issued as ${issuedRef})`] : [l, v]));
       const { missing } = fillQap(latest.body, rec);
       rec.status = QAP_STATUS_LABEL.SENT;
-      const pdf = await render(latest.body, rec);
+      const pdf = await storeQapPdf(q.qapNo, rev, await render(latest.body, rec));
       await tx.orderQapRevision.create({
         data: { qapId: q.id, rev, status: 'SENT', changeNote, record: json(rec), pdf, sentDate, sentTo, issuedRef, createdByName: user.name, createdAt: sentDate },
       });
@@ -447,7 +465,10 @@ export async function getQapPdf(orderId: number, rev?: number) {
   if (!q) return null;
   const r = await prisma.orderQapRevision.findUnique({ where: { qapId_rev: { qapId: q.id, rev: rev ?? q.rev } }, select: { rev: true, pdf: true } });
   if (!r) return null;
-  return { fileName: `${q.qapNo.replace(/\//g, '_')}_Rev${r.rev}.pdf`, pdf: r.pdf };
+  // On Drive (0 bytes in the row, 23-12-2026) – older revisions still have their bytes in the row until moved.
+  const pdf = r.pdf.length ? r.pdf : ((await getObject(qapPdfKey(q.qapNo, r.rev)).catch(() => null))?.body ?? null);
+  if (!pdf) return null;
+  return { fileName: `${q.qapNo.replace(/\//g, '_')}_Rev${r.rev}.pdf`, pdf };
 }
 
 // ------------------------------------------------------------------ files on checkpoints and revisions

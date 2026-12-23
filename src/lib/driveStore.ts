@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { google, type drive_v3 } from 'googleapis';
 import { serviceAccountEmailOf } from '@/lib/legacy/laserPurchaseSync';
+import { prisma } from '@/lib/prisma';
 
 /**
  * Google Drive file store (Puja 06-12-2026: "whatever uploads are done … saved directly under the Google Drive";
@@ -107,10 +108,35 @@ function folderFor(key: string): Promise<string> {
 export async function driveIdOf(key: string): Promise<string | null> {
   const hit = idCache.get(key);
   if (hit) return hit;
+  // The link kept in the database (file_links, 23-12-2026) – no Drive search needed.
+  const saved = await savedDriveId(key);
+  if (saved) {
+    idCache.set(key, saved);
+    return saved;
+  }
   const r = await drive().files.list({ ...LIST, q: `appProperties has { key='cbk' and value='${keyHash(key)}' } and trashed = false`, fields: 'files(id)', pageSize: 1 });
   const id = r.data.files?.[0]?.id ?? null;
-  if (id) idCache.set(key, id);
+  if (id) {
+    idCache.set(key, id);
+    void saveDriveLink(key, id, null, null); // older file: its link goes into file_links too
+  }
   return id;
+}
+
+/** file_links: app file key → Drive file id + link (Puja 23-12-2026: the file on Drive, only its link in the database). */
+async function savedDriveId(key: string): Promise<string | null> {
+  const r = await prisma.$queryRaw<{ id: string }[]>`SELECT drive_file_id AS id FROM file_links WHERE key = ${key}`.catch(() => []);
+  return r[0]?.id ?? null;
+}
+
+export async function saveDriveLink(key: string, id: string, contentType: string | null, sizeBytes: number | null): Promise<void> {
+  const link = `https://drive.google.com/file/d/${id}/view`;
+  await prisma.$executeRaw`INSERT INTO file_links (key, drive_file_id, drive_link, content_type, size_bytes)
+    VALUES (${key}, ${id}, ${link}, ${contentType}, ${sizeBytes})
+    ON CONFLICT (key) DO UPDATE SET drive_file_id = EXCLUDED.drive_file_id, drive_link = EXCLUDED.drive_link,
+      content_type = COALESCE(EXCLUDED.content_type, file_links.content_type), size_bytes = COALESCE(EXCLUDED.size_bytes, file_links.size_bytes), updated_at = now()`
+    .then(() => undefined)
+    .catch((e) => console.warn('[drive] link not saved in file_links:', key, (e as Error).message));
 }
 
 /** Saves the file under its key (a second save of the same key replaces the content). */
@@ -120,6 +146,7 @@ export async function drivePut(key: string, body: Buffer | Uint8Array, contentTy
   const existing = await driveIdOf(key);
   if (existing) {
     await d.files.update({ ...ALL, fileId: existing, media });
+    await saveDriveLink(key, existing, contentType || null, body.length);
     return existing;
   }
   const parent = await folderFor(key);
@@ -128,6 +155,7 @@ export async function drivePut(key: string, body: Buffer | Uint8Array, contentTy
   const id = r.data.id as string;
   idCache.set(key, id);
   await shareAnyoneWithLink(id);
+  await saveDriveLink(key, id, contentType || null, body.length);
   return id;
 }
 
