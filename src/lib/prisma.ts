@@ -61,12 +61,12 @@ const pool = new RetryingPool({
   connectionString: process.env.DATABASE_URL,
   // pg waits forever by default; keep Prisma 6's 5s connect timeout (Neon over the internet: 20 s)
   connectionTimeoutMillis: neon ? 20_000 : 5_000,
-  // Speed + "Connection terminated unexpectedly" (server logs 23-12-2026): a new Neon connection costs ~0.7 s (TLS over
-  // the internet), so idle connections are kept 5 min (pg's default closed them after 10 s) and 2 stay open; TCP
-  // keep-alive stops the factory router / NAT from silently dropping an idle one. More connections on Neon (its
-  // pooler takes thousands) because the pages now read side by side.
-  idleTimeoutMillis: Number(process.env.DB_IDLE_MS) || (neon ? 300_000 : 30_000),
-  min: neon ? 2 : 0,
+  // TCP keep-alive helps the factory router / NAT keep a busy connection open. More connections on Neon (its pooler
+  // takes thousands) because the pages now read side by side.
+  // 23-12-2026 (logs full of "read retried after: Connection terminated unexpectedly" with 5 min): the factory router /
+  // Neon drop an idle connection well before 5 min, and a WRITE on such a connection fails. Idle ones close after 20 s.
+  idleTimeoutMillis: Number(process.env.DB_IDLE_MS) || 20_000,
+  min: 0,
   keepAlive: true,
   keepAliveInitialDelayMillis: 10_000,
   max: Number(process.env.DB_POOL_MAX) > 0 ? Number(process.env.DB_POOL_MAX) : neon ? 20 : 10,
