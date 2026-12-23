@@ -356,12 +356,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           </DrillTile>
         )}
         {money && (
-          <TileBox info={va?.hint} stale={vaAo?.stale}>
+          <TileBox info={<>{va?.hint ? <>{va.hint} · </> : null}<RuleTag n={39} /></>} stale={vaAo?.stale}>
             <Link href={drillHref('va-floor', H)} className="tile" style={{ alignItems: 'center', textAlign: 'center' }} title={va?.hint ?? ''}>
               <span className="lab">VA vs floor – open orders</span>
               <Ring pct={va?.value ?? null} floor={va?.floor ?? 0} label={`VA ${va?.value?.toFixed(1) ?? '–'}%`} />
               {vaAo && <span className="asof">{vaAo.text}</span>}
-              <span className="src">{va?.value == null ? va?.hint ?? 'Not loaded' : va.sub} <RuleTag n={39} /></span>
+              {/* Not a link: this sits inside the tile's link, and <a> in <a> broke hydration (React #418). R39 opens from the i box. */}
+              <span className="src">{va?.value == null ? va?.hint ?? 'Not loaded' : va.sub} <span className="rule" title="Rule 39 – open it from the i box">R39</span></span>
             </Link>
           </TileBox>
         )}
