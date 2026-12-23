@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { CLIENT_LABEL_SQL, ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
 import { ORDER_METRICS } from '@/modules/overview/server/query';
 import { executedOf } from '@/lib/dispatch/executed';
-import { creditNoteSum, unweighedLines } from '@/modules/finance/server/creditNotesSql';
+import { creditNetByOrder } from '@/modules/finance/server/creditNotesSql';
 import type { PendingOrderRow } from '../types';
 
 const sql = Prisma.sql;
@@ -47,7 +47,7 @@ export async function pendingOrders(asOn: string, includeCompleted = false): Pro
     prisma.$queryRaw<
       { id: number; po: string; client: string | null; project: string | null; po_date: Date; planned_kg: number | null; disp_kg: number | null; stage: string; due: Date | null; lg_planned_kg: number | null; lg_disp_kg: number | null; tally_kg: number | null; tally_value: number | null; pre_kg: number | null; unweighed: number; dup: number }[]
     >(sql`
-      WITH dl AS MATERIALIZED ${DEDUP_PLANNING_LINES}
+      WITH dl AS MATERIALIZED ${DEDUP_PLANNING_LINES}, cx AS MATERIALIZED ${creditNetByOrder(sql`${asOn}::date`)}
       SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, nullif(btrim(o.project), '') AS project, o.po_date,
         m.ordered_kg::float AS planned_kg,
         (SELECT sum(x.wt_kg) FROM dispatches x WHERE x.order_id = o.id AND x.dispatch_date <= ${asOn}::date)::float AS disp_kg,
@@ -62,10 +62,10 @@ export async function pendingOrders(asOn: string, includeCompleted = false): Pro
             WHEN upper(regexp_replace(coalesce(s.uom, ''), '[^A-Za-z]', '', 'g')) IN ('KG', 'KGS', 'KILOGRAM', 'KILOGRAMS') THEN s.qty
             WHEN upper(regexp_replace(coalesce(s.uom, ''), '[^A-Za-z]', '', 'g')) IN ('MT', 'MTS', 'TON', 'TONS', 'TONNE', 'TONNES') THEN s.qty * 1000 END)
            FROM tl_order_links l JOIN tl_sales s ON s.id = l.tl_row_id
-           WHERE l.tl_table = 'tl_sales' AND l.order_id = o.id AND s.voucher_date <= ${asOn}::date AND coalesce(s.voucher_type, '') NOT ILIKE '%credit%')::float - ${creditNoteSum('kg', sql`o.id`, sql`${asOn}::date`)}::float AS tally_kg,
+           WHERE l.tl_table = 'tl_sales' AND l.order_id = o.id AND s.voucher_date <= ${asOn}::date AND coalesce(s.voucher_type, '') NOT ILIKE '%credit%')::float - coalesce((SELECT cx.kg FROM cx WHERE cx.order_id = o.id), 0)::float AS tally_kg,
         (SELECT sum(l.share * s.taxable_value) FROM tl_order_links l JOIN tl_sales s ON s.id = l.tl_row_id
-           WHERE l.tl_table = 'tl_sales' AND l.order_id = o.id AND s.voucher_date <= ${asOn}::date AND coalesce(s.voucher_type, '') NOT ILIKE '%credit%')::float - ${creditNoteSum('value', sql`o.id`, sql`${asOn}::date`)}::float AS tally_value,
-        ${unweighedLines(sql`o.id`, sql`${asOn}::date`)} AS unweighed,
+           WHERE l.tl_table = 'tl_sales' AND l.order_id = o.id AND s.voucher_date <= ${asOn}::date AND coalesce(s.voucher_type, '') NOT ILIKE '%credit%')::float - coalesce((SELECT cx.value FROM cx WHERE cx.order_id = o.id), 0)::float AS tally_value,
+        coalesce((SELECT cx.unweighed FROM cx WHERE cx.order_id = o.id), 0)::int AS unweighed,
         -- material out before Tally data starts (no invoice in the app for it)
         greatest(
           (SELECT sum(x.wt_kg) FROM dispatches x WHERE x.order_id = o.id AND x.dispatch_date < ${pre}::date AND x.dispatch_date <= ${asOn}::date),
