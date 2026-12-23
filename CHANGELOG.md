@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – Enquiry mails: at least 10 per n8n run
+- /api/n8n/enquiry-mails hands over at least ENQUIRY_MAILS_MIN_PER_RUN (env, default 10) mails per call: the n8n workflow runs once a day with limit=3, so enquiries waited for days. Mails that failed on the Gemini spending cap (429, 17–20 Dec) are retried (service errors never count as a failed read).
+
 ## 23-12-2026 – QC page: record stage inspections for production entries in one go
 - Puja: Factory › QC lists every order · mark · stage (cutting; punch / drill / notch / bend) · day with production entries and no F-02 record; the QC person / Admin unticks marks with a deviation, ticks "measured at the shop and matched the drawing" and saves – one F-02 record per line in that person's name (actual = drawing, pcs made = checked, OK). Nothing is recorded without that confirmation.
 

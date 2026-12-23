@@ -16,7 +16,10 @@ export async function GET(req: Request) {
   if (!mailDbConfigured()) return Response.json({ error: 'MAIL_API_URL is not set on the dashboard (email portal API).' }, { status: 503 });
   const url = new URL(req.url);
   const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 7, 1), 120);
-  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 3, 1), 20);
+  // Puja 23-12-2026 ("enquiry entries automatic uthna tha"): the n8n workflow runs once a day with limit=3, so mails
+  // waited for days. At least ENQUIRY_MAILS_MIN_PER_RUN (plan_settings / env, default 10) are handed over per run.
+  const minPerRun = Math.max(1, Number(process.env.ENQUIRY_MAILS_MIN_PER_RUN) || 10);
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 3, minPerRun, 1), 20);
   // AI spend guard: while AI is paused (budget) n8n gets no mails to send to Gemini.
   if (await aiPausedNow()) return Response.json({ aiPaused: true, message: AI_PAUSED_MESSAGE, candidates: 0, mails: [] });
   try {
