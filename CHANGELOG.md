@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-23 – Admin: send a client document to a WhatsApp group from the app number (Puja)
+- New API `POST /api/admin/wa-group-send` (Admin only; multipart group, text, file): sends the text / PDF to the named WhatsApp group from the app's number (AI Team) at once, file kept in S3, recorded in wa_outbox (kind CLIENT_DOCUMENT), wa_outbox_events and edit_logs. No new page.
+- Test: as Admin, POST a small PDF to a test group; the outbox row shows SENT with "in group …".
+
 ## 23-12-2026 – Drawings: "File store not reachable" instead of "File missing – upload again" (Puja 23-12-2026)
 - Saved drawings opened as "File missing – Upload the sheet again" while the file store could not be reached, though the files were safe. Now, when a store (Drive / Neon file store / MinIO) could not be read and no other store has the file, the link says "The file store is not reachable just now – do not upload the sheet again" (try again in a few minutes). "File missing" with the upload link shows only when every store answered and none has the file.
 - A MinIO read error is now written to the server log ("[file store] MinIO read failed"); it was silent before, so an outage looked like a missing file. (23-12-2026: files kept only on MinIO did not open on the server though they were intact in MinIO – the reason on the server was not found yet; if the server has no MinIO keys at all, the page still says "File missing".)
