@@ -3,10 +3,9 @@ import Link from 'next/link';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
-import { cockpitData } from '@/modules/cockpit/server/cockpit';
-import { unbilledTile } from '@/modules/dispatch/server/unbilled';
+import { cachedCockpitData, cachedGapsTile, cachedStockTile, cachedUnbilledTile } from '@/modules/cockpit/server/homeCache';
 import { rollingTile } from '@/modules/purchase/server/rolling';
-import { activeAndPastHolds, approvalsTile, dataHealth, gapsTile, prodTile, stockTile, type ProdFigures } from '@/modules/cockpit/server/homeTiles';
+import { activeAndPastHolds, approvalsTile, dataHealth, prodTile, type ProdFigures } from '@/modules/cockpit/server/homeTiles';
 import type { CockpitKpi, OrderBoardRow } from '@/modules/cockpit/types';
 import { collectedTile } from '@/modules/finance/server/collections';
 import { GROUP_HINT, groupActions, homeActions, type HomeAction } from '@/lib/cockpit/homeGroups';
@@ -115,18 +114,18 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   const admin = isAdminRole(role);
   const sp = await searchParams;
   const warn: string[] = [];
-  const data = await cockpitData({ money, admin });
+  const data = await cachedCockpitData({ money, admin });
   const today = data.today;
   const office = hubRole === 'office';
   const staleDays = data.settings.dataStaleDays;
 
   const [stock, prod, gaps, appr, holds, unb, roll] = await Promise.all([
-    safe(stockTile(), 'Steel stock', warn),
+    safe(cachedStockTile(), 'Steel stock', warn),
     safe(prodTile(today), 'Production', warn),
-    money ? safe(gapsTile(warn), 'Gaps to fix', warn) : Promise.resolve(null),
+    money ? safe(cachedGapsTile(warn), 'Gaps to fix', warn) : Promise.resolve(null),
     admin ? safe(approvalsTile(), 'Approvals', warn) : Promise.resolve(null),
     activeAndPastHolds(),
-    money ? safe(unbilledTile(), 'Unbilled dispatch', warn) : Promise.resolve(null),
+    money ? safe(cachedUnbilledTile(), 'Unbilled dispatch', warn) : Promise.resolve(null),
     safe(rollingTile(), 'RM due this week', warn),
   ]);
   // Exceptions to clear (management 11-12-2026, HO / Admin): blocks with a resolution path, one list.

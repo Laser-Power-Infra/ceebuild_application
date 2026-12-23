@@ -1,4 +1,5 @@
 import 'server-only';
+import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -7,7 +8,7 @@ import type { MenuData } from './hubNav';
 import { LANG_COOKIE, VIEW_AS_COOKIE, hubRoleOf, hubRolesOf, isLang, ROLES, screensOfRoles, type HubRole, type HubScreen, type Lang } from './hub';
 
 /** The user's saved language (user_ui_prefs), null when not saved or the table is not there yet. */
-export async function savedLang(userId: number): Promise<Lang | null> {
+async function loadSavedLang(userId: number): Promise<Lang | null> {
   try {
     const rows = await prisma.$queryRaw<{ lang: string }[]>(Prisma.sql`SELECT lang FROM user_ui_prefs WHERE user_id = ${userId}`);
     return isLang(rows[0]?.lang) ? (rows[0].lang as Lang) : null;
@@ -15,6 +16,8 @@ export async function savedLang(userId: number): Promise<Lang | null> {
     return null; // migration 20261204120000_user_ui_prefs not applied yet
   }
 }
+/** Once per page request (speed 23-12-2026: layout and page both ask; each ask was a DB round trip to Neon). */
+export const savedLang = cache(loadSavedLang);
 export async function saveLang(userId: number, lang: Lang): Promise<boolean> {
   try {
     await prisma.$executeRaw(Prisma.sql`INSERT INTO user_ui_prefs (user_id, lang, updated_at) VALUES (${userId}, ${lang}, now())

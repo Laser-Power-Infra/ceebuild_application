@@ -16,7 +16,8 @@ import { steelStock as steelStockRows } from '@/modules/satya/server/steelStock'
 import { STOCK_GROUPS } from '@/lib/satya/stock';
 import { dayReport } from '@/modules/production/server/dailyPlan';
 import { CUT_OPS, activeAndPastHolds } from '@/modules/cockpit/server/homeTiles';
-import { cockpitData, istToday } from '@/modules/cockpit/server/cockpit';
+import { istToday } from '@/modules/cockpit/server/cockpit';
+import { cachedCockpitData } from '@/modules/cockpit/server/homeCache';
 import { groupActions, homeActions } from '@/lib/cockpit/homeGroups';
 import { AWAITING_APPROVAL_DAYS } from '@/lib/fabdrawing/approvalStatus';
 import { toBill } from '@/modules/accounts/server/dashboard';
@@ -469,7 +470,7 @@ async function productionToday(): Promise<DrillList> {
 
 /** Home "Approvals waiting": the "Approve" group of Needs you today (same count). */
 async function approveList(ctx: DrillCtx): Promise<DrillList> {
-  const [data, holds] = await Promise.all([cockpitData({ money: ctx.money, admin: ctx.admin }), activeAndPastHolds()]);
+  const [data, holds] = await Promise.all([cachedCockpitData({ money: ctx.money, admin: ctx.admin }), activeAndPastHolds()]);
   const acts = homeActions(data.actions, holds, data.today, data.settings.actionAmberDays);
   const items = groupActions(acts).find((g) => g.group === 'Approve')?.items ?? [];
   return {

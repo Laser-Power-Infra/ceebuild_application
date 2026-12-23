@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { pageRequires } from '@/lib/useCanEdit';
-import { gapsTile } from '@/modules/cockpit/server/homeTiles';
+import { cachedGapsTile } from '@/modules/cockpit/server/homeCache';
 import { istToday } from '@/modules/cockpit/server/cockpit';
 import { safeFrom, type DrillList } from '@/lib/ui/drill';
 import { Screen, Card } from '@/components/hub/ui';
@@ -17,7 +17,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   await pageRequires('money.view');
   const from = safeFrom((await searchParams).from);
   const warn: string[] = [];
-  const g = await gapsTile(warn);
+  const g = await cachedGapsTile(warn);
   const list: DrillList = {
     tile: 'Gaps to fix',
     filter: 'pending Fix rows',

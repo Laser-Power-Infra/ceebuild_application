@@ -5,6 +5,7 @@
  * handlers re-check the user in the database so that disabling a user, changing
  * their role or resetting their password takes effect immediately.
  */
+import { cache } from 'react';
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { prisma } from '@/lib/prisma';
@@ -23,7 +24,7 @@ export interface AuthUser {
   mustChangePassword?: boolean;
 }
 
-export async function getSessionUser(): Promise<AuthUser | null> {
+async function loadSessionUser(): Promise<AuthUser | null> {
   // LEGACY (custom cookie auth, replaced by NextAuth on 2026-11-17):
   // const cookieStore = await cookies();
   // const payload = await verifySessionToken(cookieStore.get(SESSION_COOKIE)?.value);
@@ -39,6 +40,13 @@ export async function getSessionUser(): Promise<AuthUser | null> {
 
   return { id: user.id, username: user.username, name: user.name, role: user.role, mustChangePassword: user.mustChangePassword };
 }
+
+/**
+ * Signed-in user, looked up once per page request (speed 23-12-2026): the layout, the page, currentRole() and the
+ * shell all ask, and each ask was a session decode + a users-table round trip to Neon. React's cache() keeps the
+ * answer for one server render only; route handlers and server actions still read it fresh on every call.
+ */
+export const getSessionUser = cache(loadSessionUser);
 
 type AuthResult = { user: AuthUser; error?: undefined } | { user?: undefined; error: NextResponse };
 

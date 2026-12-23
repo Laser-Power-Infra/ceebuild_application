@@ -1,7 +1,7 @@
 import { isAdminRole } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
-import { cockpitData } from '@/modules/cockpit/server/cockpit';
+import { cachedCockpitData } from '@/modules/cockpit/server/homeCache';
 import { CockpitPage } from '@/modules/cockpit/ui/CockpitPage';
 import { StatutoryExpiredStrip } from '@/modules/accounts/ui/StatutoryExpiredStrip';
 import { LcBgTile } from '@/modules/accounts/ui/LcBgTile';
@@ -16,7 +16,7 @@ export default async function Page() {
   const role = await pageRequires('overview.view');
   const money = can(role, 'money.view');
   const admin = isAdminRole(role);
-  const [data, startNow] = await Promise.all([cockpitData({ money, admin }), startNowTile()]);
+  const [data, startNow] = await Promise.all([cachedCockpitData({ money, admin }), startNowTile()]);
   return (
     <>
       {/* Statutory licences / insurance expired = red on Home (agreed 01-12-2026, Accounts area). */}
