@@ -495,6 +495,24 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261223_enquiry_offer_report', 'Puja 23-12: enquiries picked up and quotations sent – what is pending and why', async () => {
+    const out: string[] = [];
+    const set = await prisma.$queryRaw<{ v: string | null }[]>`SELECT offer_auto_send::text AS v FROM plan_settings LIMIT 1`.catch(() => []);
+    out.push(`OFFER_AUTO_SEND = ${set[0]?.v ?? '?'}`);
+    const st = await prisma.$queryRaw<{ s: string; n: number }[]>`SELECT status AS s, count(*)::int AS n FROM enquiry_intakes WHERE created_at > now() - interval '15 days' GROUP BY 1`;
+    out.push(`intakes 15d: ${st.map((x) => `${x.s} ${x.n}`).join(', ')}`);
+    const fl = await prisma.$queryRaw<{ id: number; subj: string | null; err: string | null; d: string }[]>`SELECT id, left(subject, 50) AS subj, left(error, 110) AS err, to_char(created_at, 'DD-MM') AS d FROM enquiry_intakes WHERE status = 'FAILED' AND created_at > now() - interval '15 days' ORDER BY id DESC LIMIT 8`;
+    for (const x of fl) out.push(`FAILED #${x.id} ${x.d} "${x.subj}": ${x.err}`);
+    const os = await prisma.$queryRaw<{ s: string; n: number }[]>`SELECT mode || '/' || status AS s, count(*)::int AS n FROM offer_sends WHERE created_at > now() - interval '15 days' GROUP BY 1`.catch(() => []);
+    out.push(`offer_sends 15d: ${os.map((x) => `${x.s} ${x.n}`).join(', ') || 'none'}`);
+    const dk = await prisma.$queryRaw<{ no: string; party: string | null; st: string | null; os: string | null; r: string | null }[]>`
+      SELECT d.docket_no_qtn_no AS no, left(d.party_name, 22) AS party, NULL::text AS st,
+        (SELECT s.mode || '/' || s.status FROM offer_sends s WHERE s.docket_id = d.id ORDER BY s.id DESC LIMIT 1) AS os,
+        (SELECT left(s.reason, 90) FROM offer_sends s WHERE s.docket_id = d.id ORDER BY s.id DESC LIMIT 1) AS r
+      FROM "docket-party-name" d WHERE d.created_at > now() - interval '15 days' ORDER BY d.id DESC LIMIT 14`.catch((e) => [{ no: 'ERR', party: String(e).slice(0, 80), st: null, os: null, r: null }]);
+    for (const x of dk) out.push(`${x.no} [${x.party}] ${x.st ?? ''} offer: ${x.os ?? 'none'} ${x.r ?? ''}`);
+    return out;
+  }, { refId: null });
   await once('once_20261222_rod16_indent_mc', 'Puja 22-12: 16 mm rod – open indent lines of orders with MC received (bar lengths, bars)', async () => {
     const re = '(^|[^0-9])(RB|ROD|RD|ROUND|RND|DIA|M)\\s*-?\\s*16([^0-9]|$)|(^|[^0-9.])16\\s*(MM)?\\s*(DIA|ROD|RB|ROUND|RD)';
     const r = await prisma.$queryRaw<{ po: string; ino: string; st: string; sk: string; bar: number; lt: string; mark: string | null; ppb: number | null; bars: number; buf: number; ob: number | null; to: string; mc: string }[]>`
