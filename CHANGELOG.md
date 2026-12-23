@@ -13,6 +13,11 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Old galvanising OUT packing lists: BOM weights removed (once_20261223_galv_pack_no_bom_wt, old values in edit_logs).
 - Test: Admin › Scheduler › ai-double-checks › Run now; /costing/enquiries; Orders › Drawing follow-ups; tests/doubleValidate.test.ts.
 
+## 23-12-2026 – LCC PO 42008150: drawing no., mounting bolts, 72 foundation bolts (Puja)
+- `once_20261223_lcc_fix`: approved drawing no. is LCC-IRP-GJM-CHHELIGADA-MSDSS-RC-01 R0 (title block); CV-23-2/7-2026 dt 11-05-2026 is kept as the approval no. Renamed on the library row, BOM rows, drawing files, card lines, validations and job lines of this order.
+- BO-13 24 -> 12 and BO-14 16 -> 8 (sheet 06: "total numbers"); 8-pole foundation bolts x 40 added, total 72, from GMD.
+- Test: /admin/audit?q=once_20261223_lcc_fix; /orders/5?tab=indent.
+
 ## 23-12-2026 – New page: Rule book by process (Puja 23-12-2026, "app k code m ek aur page add kro rule book ka")
 - /rules/process (menu: Rule book by process, under the Rule book): 15 processes from Enquiry to Collections, Masters and Approvals / daily control. Each shows what comes in and from where, its main rules page by page with status, what goes out and to where; every process and rule is a link. New page approved by Puja in writing 23-12-2026 (approved-pages.txt).
 - Offcuts / old stock branch of 22-12-2026 merged (Factory › Stock views Offcuts and Old stock – work done); its rule number is 303 (301 = cutting entry by bars).

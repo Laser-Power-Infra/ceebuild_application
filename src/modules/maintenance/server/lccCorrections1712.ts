@@ -78,7 +78,7 @@ async function notInPo(by: AuthUser): Promise<string[]> {
   return out.length ? out : ['JB-1 / JB-2 / BO-17: nothing left to remove'];
 }
 
-async function boltsFromGmd(by: AuthUser): Promise<string> {
+export async function boltsFromGmd(by: AuthUser): Promise<string> {
   const orderId = await lccOrder();
   const { syncBoLines } = await import('@/modules/purchase/server/section');
   await syncBoLines();
