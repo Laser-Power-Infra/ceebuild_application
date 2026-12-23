@@ -4,6 +4,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 
 ## 23-12-2026 – Order page opens at once (Puja: "ye link ni khula kyun", NC26Y-00016)
 - Order page took 27-34 s with nothing on screen (live DB on Neon). Now "Opening the order…" shows on the click; the order's tabs open first, and order progress, expected completion, PO checks / MC / priority fill in as each is read.
+- The head of the order page (progress, MC, priority) is left out of the automatic table tabs (rule 279), which hid the order's own tabs behind a "Mark priority" tab.
 - The completion forecast (worked out for all open orders) is shared for 60 s between order pages; the daily snapshot and client-inform checks still read live. getOrder reads run side by side.
 - Screens: /orders/<id>. No figure or rule changed. Test: search NC26Y-00016 and click the PO; tests/orderPageSpeed.test.ts.
 

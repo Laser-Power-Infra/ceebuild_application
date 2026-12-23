@@ -12,6 +12,7 @@ test('order page: loading screen on the click, slow boxes never hold the order b
     assert.ok(page.includes(slow), slow);
     assert.ok(!body.includes(slow), `${slow} must stay behind its own Suspense`);
   }
+  assert.match(page, /<div className="cb" data-no-autotab>/);
   assert.ok((page.match(/<Suspense /g) ?? []).length >= 3);
 });
 

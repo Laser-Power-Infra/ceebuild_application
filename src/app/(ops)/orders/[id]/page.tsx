@@ -80,7 +80,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const lang = await hubLang(user);
   return (
     <>
-      <div className="cb">
+      {/* The order's head (progress, MC, priority) always shows above the order's own tabs: never auto-tabbed (rule 279) against them. */}
+      <div className="cb" data-no-autotab>
         {/* Speed (Puja 23-12-2026): the order opens first; each box below fills in when its own figures are read. */}
         <Suspense fallback={<Waiting what="order progress" height={290} />}><Journey order={order} money={money} lang={lang} /></Suspense>
         <Suspense fallback={<Waiting what="PO checks, MC and priority" height={80} />}>
