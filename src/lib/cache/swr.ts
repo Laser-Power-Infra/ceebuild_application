@@ -26,7 +26,7 @@ function refresh<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return p;
 }
 
-export async function swr<T>(key: string, fn: () => Promise<T>, freshMs = 120_000, maxMs = 30 * 60_000): Promise<T> {
+export async function swr<T>(key: string, fn: () => Promise<T>, freshMs = 10 * 60_000, maxMs = 60 * 60_000): Promise<T> {
   const e = store.get(key);
   const age = e ? Date.now() - e.at : Infinity;
   if (e?.has && age <= maxMs) {

@@ -12,7 +12,8 @@ import { qapPdfKey } from '@/modules/qap/server/service';
  * its link in file_links. Nothing is deleted anywhere – once a run reports left 0 and nothing failed, FILE_DB_URL and
  * S3_* can be taken out of the server environment.
  */
-export async function runNeonMove(limit = 200): Promise<{ moved: number; already: number; failed: string[]; left: number; neonFiles: number; minioFiles: number; note?: string }> {
+// 25 files a run (every 10 min): the factory internet line stays free for the app (23-12-2026, app slow while copying).
+export async function runNeonMove(limit = 25): Promise<{ moved: number; already: number; failed: string[]; left: number; neonFiles: number; minioFiles: number; note?: string }> {
   const out = { moved: 0, already: 0, failed: [] as string[], left: 0, neonFiles: 0, minioFiles: 0 };
   if (!driveConfigured) return { ...out, note: 'Google Drive is not set up on the server (GOOGLE_DRIVE_SA_KEY / DRIVE_ROOT_FOLDER_ID).' };
   const linked = new Set((await prisma.$queryRaw<{ key: string }[]>`SELECT key FROM file_links`).map((r) => r.key));
