@@ -353,7 +353,7 @@ async function collected(ctx: DrillCtx): Promise<DrillList> {
       basis: 'App collections incl. on-account receipts; Tally T09 not loaded.',
     };
   }
-  const rows = await prisma.tlReceipt.findMany({ where: REAL_RECEIPT_LINE, orderBy: [{ voucherDate: 'desc' }, { id: 'desc' }] });
+  const rows = await prisma.tlReceipt.findMany({ omit: { raw: true }, where: REAL_RECEIPT_LINE, orderBy: [{ voucherDate: 'desc' }, { id: 'desc' }] });
   const amt = (x: { toNumber(): number } | null) => (x ? x.toNumber() : 0);
   return {
     tile: 'Collected (₹)',

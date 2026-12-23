@@ -548,6 +548,30 @@ export async function runOnceFixes() {
     for (const x of st) out.push(`STOCK ${x.sk} ${x.len} mm × ${x.pcs}${x.mark ? ` (${x.mark})` : ''}`);
     return out.length ? out : ['No 16 mm rod in live BOMs or stock'];
   }, { refId: null });
+  // Puja 23-12-2026: "Ceebuild m booking kro … koi production entry ni krna h direct dispatch hoga" – GI pipe to Laser MFG, Rs 56/kg.
+  await once('once_20261223_laser_mfg_pipe', 'Laser MFG: GI pipe 40 NB x 3.2 x 1200 mm, 243 pcs / 990 kg @ Rs 56/kg booked on the PO-awaited order, direct dispatch', async () => {
+    const PO = 'PO AWAITED – LASER-SCRAP-GI-PIPE-40NB';
+    const os = await prisma.order.findMany({ where: { poNumber: PO }, select: { id: true, remarks: true, poLines: { select: { id: true } } } });
+    if (os.length !== 1) return [`${PO}: ${os.length} orders found – nothing done`];
+    const o = os[0];
+    if (o.poLines.length) return [`order #${o.id} already has ${o.poLines.length} line(s) – nothing done`];
+    const line = { orderId: o.id, lineNo: 1, description: 'GI pipe 40 NB x 3.2 mm x 1200 mm – 243 pcs, on weight basis', unit: 'KG', qty: 990, unitRate: 56, lineValue: 55440 };
+    const note = 'Booking (Puja 23-12-2026): 243 pcs, 990 kg as per her sheet @ Rs 56/kg = Rs 55,440, GST not included. Supply to Laser MFG. No production entry – direct dispatch from stock. Bill on actual kanta weight. Laser PO no. awaited.';
+    const reason = 'Supply from stock to Laser MFG – no indent, no production (Puja 23-12-2026)';
+    await prisma.$transaction(async (tx) => {
+      const l = await tx.orderPoLine.create({ data: line });
+      await tx.order.update({ where: { id: o.id }, data: { remarks: [note, o.remarks].filter(Boolean).join(' | ').slice(0, 5000) } });
+      await tx.$executeRaw`UPDATE orders SET direct_dispatch = true, direct_dispatch_reason = ${reason} WHERE id = ${o.id}`;
+      await tx.editLog.createMany({
+        data: [
+          { tableName: 'order_po_lines', recordId: l.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify(line), ...auditUser(BY_PUJA) },
+          { tableName: 'orders', recordId: o.id, fieldName: 'remarks', oldValue: o.remarks, newValue: note, ...auditUser(BY_PUJA) },
+          { tableName: 'orders', recordId: o.id, fieldName: 'direct_dispatch', oldValue: 'false', newValue: `true – ${reason}`, ...auditUser(BY_PUJA) },
+        ],
+      });
+    });
+    return [`order #${o.id}: line 990 KG @ 56 = 55,440 added (243 pcs); direct dispatch set; PO no. still awaited`];
+  }, { by: BY_PUJA, refId: null });
   await once('once_20261222_client_daily_no_lcc', 'Puja 22-12: client reminders once a day; no reminder to LCC', async () => {
     const a = await prisma.$executeRaw`UPDATE client_query_followups SET interval_hours = 24, updated_at = now() WHERE interval_hours < 24`;
     await prisma.$executeRaw`ALTER TABLE client_query_followups ALTER COLUMN interval_hours SET DEFAULT 24`;

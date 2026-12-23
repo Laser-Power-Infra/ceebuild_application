@@ -162,10 +162,10 @@ export async function voucherTagView(filter: { state?: string | null; table?: st
   const from = asDate(tagFrom)!;
   const ctx = await matchContext();
   const [pur, jw, sales, rec] = await Promise.all([
-    prisma.tlPurchase.findMany({ where: { voucherDate: { gte: from } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
-    prisma.tlJobwork.findMany({ where: { voucherDate: { gte: from } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
-    prisma.tlSales.findMany({ where: { voucherDate: { gte: from } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
-    prisma.tlReceipt.findMany({ where: { voucherDate: { gte: from }, ...REAL_RECEIPT_LINE }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
+    prisma.tlPurchase.findMany({ omit: { raw: true }, where: { voucherDate: { gte: from } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
+    prisma.tlJobwork.findMany({ omit: { raw: true }, where: { voucherDate: { gte: from } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
+    prisma.tlSales.findMany({ omit: { raw: true }, where: { voucherDate: { gte: from } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
+    prisma.tlReceipt.findMany({ omit: { raw: true }, where: { voucherDate: { gte: from }, ...REAL_RECEIPT_LINE }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }], take: 1500 }),
   ]);
   const po = new Map(ctx.orders.map((o) => [o.id, o.poNumber]));
   const one = (id: number | null | undefined): Alloc[] => (id ? [{ orderId: id, share: 1 }] : []);

@@ -70,7 +70,7 @@ export async function billMatchView(filter: { status?: string | null; kind?: str
   const shortRate = sNum(s, 'GALV_SHORTAGE_RATE_PER_KG', null);
   const t = today();
   const [bills, galv, recon, outCh, actions] = await Promise.all([
-    prisma.tlJobwork.findMany({ orderBy: [{ voucherDate: 'desc' }, { id: 'asc' }], take: 3000 }),
+    prisma.tlJobwork.findMany({ omit: { raw: true }, orderBy: [{ voucherDate: 'desc' }, { id: 'asc' }], take: 3000 }),
     galvOverview(true),
     reconSettings(),
     prisma.outsideChallan.findMany({ where: { kind: 'JOB_WORK' }, include: { lines: { include: { card: { select: { unitWtKg: true } } } } } }),

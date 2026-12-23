@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – Speed: order page, Home, Accounts, Management (profit figures)
+- The Tally tables are read without the raw voucher copy, the Tally ref -> order match is worked out once per ref, and the match data is read once per page (it was read three times). Same rules, same figures. Test: /orders/17 (Rs 38.8 L billed), /home.
+
+## 23-12-2026 – Laser MFG GI pipe booked (Puja)
+- One-time fix `once_20261223_laser_mfg_pipe`: order "PO AWAITED – LASER-SCRAP-GI-PIPE-40NB" gets its line (GI pipe 40 NB x 3.2 x 1200 mm, 243 pcs, 990 kg @ Rs 56/kg) and the direct-dispatch flag (no indent, no production). Dispatch / invoice wait for the Laser PO no. Test: /admin/audit?q=once_20261223_laser_mfg_pipe.
+
 ## 23-12-2026 – Credit notes net the order's billing; SET / NOS bills carry weight (Puja, UA25Y-00013)
 - Order journey, Pending orders, Orders list and profit card: billed = Tally sales mapped to the order less the credit notes (T04) raised against those invoices. UA25Y-00013: 9,365 stay sets billed, credit notes 13 / 14 for 4,800, net 4,565 sets + 805 pipes = Rs 38,79,750 (was Rs 72,39,750).
 - An order billed in SET / NOS takes its executed weight from the dispatch records (app or legacy sheet) and says so; it showed 0.0 MT.

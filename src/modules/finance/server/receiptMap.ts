@@ -58,7 +58,7 @@ export async function loadReceiptData(): Promise<RcptData> {
   const settings = { amountTolRs: sNum(s, 'RCPT_AMOUNT_TOL_RS', 1) ?? 1, windowDays: sNum(s, 'RCPT_MATCH_DAYS', 180) ?? 180 };
   let migrationMissing = false;
   const [receipts, links, fixes, orders, lgOrders, aliases, sales, saleLinks, appInv, madeCols] = await Promise.all([
-    prisma.tlReceipt.findMany({ where: REAL_RECEIPT_LINE, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
+    prisma.tlReceipt.findMany({ omit: { raw: true }, where: REAL_RECEIPT_LINE, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
     prisma.$queryRaw<LinkRow[]>(sql`SELECT tl_row_id, state, order_id, invoice_id, collection_id, rule, note, linked_by_name FROM tl_receipt_links`).catch(() => {
       migrationMissing = true;
       return [] as LinkRow[];

@@ -69,7 +69,7 @@ export async function loadJwoData(): Promise<JwoData> {
   const s = await accSettings();
   const settings = { salesDays: sNum(s, 'JW_ORDER_SALES_DAYS', 30) ?? 30, windowDays: sNum(s, 'JW_LEGACY_WINDOW_DAYS', 60) ?? 60, kgTolPct: sNum(s, 'JW_ORDER_KG_TOL_PCT', 5) ?? 5 };
   const [bills, links, noOrders, orders, lgOrders, aliases, galv, gate, tjm, tdn, sales, saleLinks] = await Promise.all([
-    prisma.tlJobwork.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
+    prisma.tlJobwork.findMany({ omit: { raw: true }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
     prisma.tlOrderLink.findMany({ where: { tlTable: TL } }),
     prisma.fixRecord.findMany({ where: { listKey: JWO_LIST }, orderBy: [{ fixedAt: 'asc' }, { id: 'asc' }] }).catch(() => []),
     prisma.order.findMany({ select: { id: true, poNumber: true, poDate: true, client: true, endClient: true, project: true, cancelStatus: true, docket: { select: { partyName: true } } } }),

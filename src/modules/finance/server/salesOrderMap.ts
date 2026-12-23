@@ -31,7 +31,7 @@ import { orderClientLabel } from '@/lib/orders/clientRef';
 import { accSettings, sNum } from '@/modules/accounts/server/common';
 import { pendingOrders } from '@/modules/cockpit/server/pending';
 import { reconSettings } from './reconcile';
-import { matchContext, tallyHref } from './tally';
+import { matchContextFresh, tallyHref } from './tally';
 import { sameParty } from '@/lib/stores/tallyIncoming';
 import { HISTORY_DOCKET_LABEL, clientRefOf, defaultTallyDocket, hasOwnSoRef, isOwnSoOnly } from '@/lib/finance/tallyHistory';
 import { SALES_LINK_FIELDS, linkedByHand, linksToRestore } from '@/lib/finance/salesLinkRestore';
@@ -110,7 +110,7 @@ export async function salesMapDataFresh() {
       })
       .catch(() => []),
     prisma.tlOrderLink.findMany({ where: { tlTable: 'tl_sales' } }),
-    matchContext(),
+    matchContextFresh(),
     reconSettings(),
     accSettings(),
     prisma.order.findMany({

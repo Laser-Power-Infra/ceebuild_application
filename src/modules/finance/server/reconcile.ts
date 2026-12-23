@@ -96,7 +96,7 @@ export async function getReconciliation(): Promise<ReconView> {
         where: { orderedToKind: { in: ['SUPPLIER', 'LOCAL_PURCHASE'] }, indent: { status: { not: 'CANCELLED' } } },
         select: { id: true, sectionKey: true, sectionLabel: true, barLengthMm: true, bars: true, bufferBars: true, orderedBars: true, kgPerM: true, wtKg: true, orderedToName: true, orderRef: true, orderDate: true, orderedAt: true, orderRate: true, indent: { select: { indentNo: true, orderId: true, order: { select: { poNumber: true } } } } },
       }),
-      prisma.tlPurchase.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
+      prisma.tlPurchase.findMany({ omit: { raw: true }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
     ]);
     const app: AppPoLine[] = lines.map((l) => {
       const kgm = dec(l.kgPerM);
@@ -115,7 +115,7 @@ export async function getReconciliation(): Promise<ReconView> {
       // Rule 227: inspection-backfill galvanising lots (BF-IC…) record work billed in Tally long ago – never a movement to charge.
       prisma.galvChallan.findMany({ where: { NOT: { challanNo: { startsWith: BACKFILL_NO_PREFIX, mode: 'insensitive' } } }, select: { id: true, orderId: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, vendorId: true, blackWtKg: true, galvWtKg: true, order: { select: { poNumber: true } }, lines: { select: { pieces: true } } } }),
       prisma.outsideChallan.findMany({ where: { kind: 'JOB_WORK' }, select: { id: true, challanNo: true, direction: true, partyId: true, partyName: true, partyRef: true, challanDate: true, lines: { select: { qty: true, weightKg: true, card: { select: { orderId: true, poNumber: true, process: true } } } } } }),
-      prisma.tlJobwork.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
+      prisma.tlJobwork.findMany({ omit: { raw: true }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
       prisma.partyMaster.findMany({ select: { id: true, name: true } }),
       prisma.partyAlias.findMany({ select: { partyId: true, alias: true } }),
       prisma.vendorRateContract.findMany({ select: { partyId: true, process: true, rateBasis: true, rate: true, effectiveFrom: true, validTo: true, item: true } }),
