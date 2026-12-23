@@ -19,7 +19,7 @@ export async function pendingStageChecks(): Promise<PendingStageCheck[]> {
     SELECT l.order_id AS "orderId", max(l.po_number) AS "poNumber", l.mark_no AS "markNo", upper(e.operation) AS op,
       to_char(coalesce(e.entry_date, (e.entered_at AT TIME ZONE 'Asia/Kolkata')::date), 'YYYY-MM-DD') AS day,
       sum(e.qty_made)::int AS pcs, max(l.cut_length_mm) AS len, max(l.approved_drawing_no) AS drg, string_agg(DISTINCT e.machine_code, ', ') AS machine
-    FROM production_entry e JOIN production_card_line l ON l.id = e.card_line_id
+    FROM production_entry e JOIN production_card_line l ON l.card_line_id = e.card_line_id
     WHERE e.qty_made > 0 AND upper(e.operation) = ANY(${Object.keys(STAGE_OF)})
     GROUP BY l.order_id, l.mark_no, upper(e.operation), 5 ORDER BY 5 DESC, 1, 3`);
   const groups = new Map<string, PendingStageCheck>();

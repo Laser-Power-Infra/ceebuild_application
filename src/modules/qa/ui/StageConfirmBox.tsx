@@ -12,7 +12,7 @@ export function StageConfirmBox({ canEdit }: { canEdit: boolean }) {
   const [busy, setBusy] = useState(false);
   const load = () => void pendingStageChecksAction().then((r) => (r.success ? (setRows(r.data), setPick(new Set(r.data.map((x) => x.key)))) : setMsg(r.error)));
   useEffect(load, []);
-  if (!rows) return null;
+  if (!rows) return msg ? <p className="m-3 text-xs text-rose-700">Stage inspection list: {msg}</p> : null;
   const save = async () => {
     setBusy(true);
     const r = await confirmStageChecksAction({ keys: [...pick], confirmed: ok });
