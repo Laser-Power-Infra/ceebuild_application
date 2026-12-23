@@ -1,0 +1,35 @@
+/* Smooth UI (Minmoy 09-12-2026): same colours and layout as cb-ui.css â€“ only feedback and motion.
+   Page-loading placeholder, top progress bar, softer hovers in the left panel. */
+
+/* Top bar while the next page loads (NavProgress). */
+.cb-app .cb-navprog{position:fixed;top:0;left:0;height:3px;width:0;z-index:100;background:var(--accent);box-shadow:0 0 8px color-mix(in srgb,var(--accent) 50%,transparent);opacity:0;pointer-events:none}
+.cb-app .cb-navprog.busy{opacity:1;width:85%;transition:width 8s cubic-bezier(.08,.8,.2,1),opacity .15s}
+.cb-app .cb-navprog.done{opacity:0;width:100%;transition:width .2s ease-out,opacity .3s .15s}
+
+/* Placeholder while a page is built ((ops)/loading.tsx). Fades in after a moment so quick pages never flash it. */
+.cb-loading{display:flex;flex-direction:column;gap:14px;padding:6px 0;animation:cbfadein .2s .15s both}
+.cb-loading .sk{border-radius:10px;background:linear-gradient(90deg,#eceff4 25%,#f6f7fa 37%,#eceff4 63%);background-size:400% 100%;animation:cbshimmer 1.3s ease infinite}
+.cb-loading .sk-title{height:28px;width:min(340px,60%)}
+.cb-loading .sk-line{height:14px;width:min(520px,80%)}
+.cb-loading .sk-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.cb-loading .sk-tile{height:86px}
+.cb-loading .sk-table{height:320px}
+@keyframes cbshimmer{0%{background-position:100% 50%}100%{background-position:0 50%}}
+@keyframes cbfadein{from{opacity:0}to{opacity:1}}
+
+/* New page content fades in softly. */
+.cb-app main.cb-main > *{animation:cbfadein .18s ease-out}
+
+/* Left panel: soft hover, smooth open of a page's tabs, active item kept in view (HubShell). */
+.cb-app .cb-navbtn,.cb-app .cb-subnav a,.cb-app .cb-hbtn,.cb-app .cb-rolesel button{transition:background-color .15s,color .15s,box-shadow .15s}
+.cb-app .cb-navbtn:hover{background:var(--surface-2)}
+.cb-app .cb-subnav .tabs-nav{animation:cbslide .18s ease-out}
+@keyframes cbslide{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.cb-app nav.cb-rail{scroll-behavior:smooth;overscroll-behavior:contain}
+
+@media print{.cb-app .cb-navprog{display:none}}
+
+/* People who turn motion off in their system get no animation. */
+@media (prefers-reduced-motion:reduce){
+  .cb-app *,.cb-loading,.cb-loading .sk{animation:none!important;transition:none!important}
+}

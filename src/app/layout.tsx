@@ -1,5 +1,7 @@
 import './globals.css';
 import './cb-ui.css';
+// Loading feedback (23-12-2026): page placeholder and top progress bar while the next page is built.
+import './cb-smooth.css';
 import { ReactNode } from 'react';
 import CloudflareAutoLogin from '@/components/CloudflareAutoLogin';
 import ActivityTracker from '@/components/ActivityTracker';

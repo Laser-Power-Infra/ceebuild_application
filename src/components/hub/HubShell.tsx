@@ -14,6 +14,7 @@ import { Icon } from './Icon';
 import { TableSort } from './TableSort';
 import { TableSearch } from './TableSearch';
 import { FitView } from './FitView';
+import { NavProgress } from './NavProgress';
 import { GUIDE, type GuideStep } from '@/lib/ui/guide';
 import { activeSubHref, railLayout, SUB_NAV, type MenuData, type NavLeaf } from '@/lib/ui/hubNav';
 import {
@@ -145,6 +146,7 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
 
   return (
     <div className="cb-app" data-role={role}>
+      <NavProgress />
       <header className="cb-top print:hidden">
         <div className="cb-top-in">
           <button type="button" className="cb-menubtn" aria-label={railClosed ? 'Show the left panel' : 'Menu / hide the left panel'} title={railClosed ? 'Show the left panel' : 'Hide the left panel'} aria-expanded={menuOpen || !railClosed} onClick={toggleMenu}>
