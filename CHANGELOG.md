@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-23 – Admin: send a client document to a WhatsApp group from the app number (Puja)
+- New API `POST /api/admin/wa-group-send` (Admin only; multipart group, text, file): sends the text / PDF to the named WhatsApp group from the app's number (AI Team) at once, file kept in S3, recorded in wa_outbox (kind CLIENT_DOCUMENT), wa_outbox_events and edit_logs. No new page.
+- Test: as Admin, POST a small PDF to a test group; the outbox row shows SENT with "in group …".
+
 ## 23-12-2026 – LCC PO 42008150: R3 production drawings filed (Puja: "baki drawings ko validate krk code m push krdo")
 - One-time fix `once_20261223_lcc_r3_release` files the validated marks on order 5: P-4P-1, P-8P-1, P-LA-1, P-LS-10 rev 3 (375 / 300 pitch), P-FT-475, P-FT-400 rev 1 (with paint instruction: primer + black paint, not galvanised), P-4P-5 rev 4 (cut 6,369 + base + cap only), P-4P-21 rev 3 (cutting only) and the register with the hold list, CB/CEE-000523/PR-R3 rev 1. Older revisions become Superseded.
 - Withdrawn (Superseded, files kept): P-8P-SP1, P-8P-SP2, END-8P-SPLICE, PD-R3 of 21-12-2026 – the splice was drawn for ISMC 125, the beams are ISMC 100.
