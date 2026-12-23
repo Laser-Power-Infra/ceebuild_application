@@ -116,7 +116,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const legacy = await (await import('@/modules/accounts/server/billMatch')).runJwLegacyMatch(u);
     // Puja 06-12-2026: then link the job-work bills to their orders (one order by the rules only).
     const orders = await (await import('@/modules/accounts/server/jwOrders')).runJwOrderAutoLink(u).catch((e) => ({ error: String(e) }));
-    return { lgOrders, legacy, orders };
+    // Puja 23-12-2026: kg-guessed and unclear bills – AI twice, linked only when both agree (AI review list).
+    const ai = await (await import('@/modules/accounts/server/jwOrders')).runJwOrderAi(u).catch((e) => [String(e)]);
+    return { lgOrders, legacy, orders, ai: ai[0] };
   },
   // Puja 06-12-2026: every material OUT against a Tally invoice / return; rule matches recorded, the rest on the list.
   'unbilled-dispatch': async () => {

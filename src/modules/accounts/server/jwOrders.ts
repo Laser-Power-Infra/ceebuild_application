@@ -8,7 +8,7 @@ import { kgOfQty } from '@/lib/finance/takeover';
 import { buildRefIndex, orderRefKeys, type SmOrder } from '@/lib/finance/salesOrderMatch';
 import { sameParty } from '@/lib/stores/tallyIncoming';
 import { billChallanRefs } from '@/lib/accounts/jwLegacyMatch';
-import { JW_AUTO_LABEL, JW_RULE_LABEL, costPerOrder, gainBand, matchJwBill, perGalvaniser, type JwBill, type JwLinkedBill, type JwMatch, type JwOrderMove, type JwRule, type JwSale } from '@/lib/accounts/jwOrderMatch';
+import { JW_AUTO_LABEL, JW_RULE_LABEL, costPerOrder, jwAiAgree, type JwAiRead, gainBand, matchJwBill, perGalvaniser, type JwBill, type JwCandidate, type JwLinkedBill, type JwMatch, type JwOrderMove, type JwRule, type JwSale } from '@/lib/accounts/jwOrderMatch';
 import { assignDockets, billKey, receiptOf, receiptsByBill, type InwardRow, type MoveDocket, type Receipt } from '@/lib/accounts/movementMap';
 import { parseLegacyDate } from '@/lib/legacy/history';
 import { legacyAmount } from '@/lib/legacy/s6Map';
@@ -47,6 +47,8 @@ export interface JwoRow {
   match: JwMatch | null;
   /** Guessed link (sales / running kg): what the stronger rules (Tally ref, challan) say now – Puja 23-12-2026. */
   stronger?: JwMatch | null;
+  /** Guessed link: all the rules' candidates again (incl. sales / running), for the AI's double check. */
+  full?: JwMatch | null;
   /** Real receipt from the AD Report (the Tally date is the booking date). */
   receipt: Receipt | null;
 }
@@ -225,6 +227,7 @@ export async function loadJwoData(): Promise<JwoData> {
       if (g.state === 'AUTO' && (String(l.by).includes(JW_RULE_LABEL.SALES) || String(l.by).includes(JW_RULE_LABEL.RUNNING))) {
         const pid0 = g.partyId;
         g.stronger = matchJwBill({ key: g.key, party: g.party, partyId: g.partyId, date: g.date, refs, orderRef: g.orderRef, kg: null, items: [] }, moves, [], { ordersOfRef, partyOk: (m) => (pid0 && m.partyId ? m.partyId === pid0 : sameParty(m.party, g.party)), salesDays: settings.salesDays, windowDays: settings.windowDays, kgTolPct: settings.kgTolPct, runningAt: () => false });
+        g.full = matchJwBill({ key: g.key, party: g.party, partyId: g.partyId, date: g.date, refs, orderRef: g.orderRef, kg: g.hasKg ? g.kg : null, items: [g.process].filter(Boolean) }, moves, jwSales, { ordersOfRef, partyOk: (m) => (pid0 && m.partyId ? m.partyId === pid0 : sameParty(m.party, g.party)), salesDays: settings.salesDays, windowDays: settings.windowDays, kgTolPct: settings.kgTolPct, runningAt });
       }
     } else if (noOrder.has(g.key)) {
       g.state = 'NO_ORDER';
@@ -444,6 +447,109 @@ export async function recheckGuessedLinks(user: AuthUser): Promise<string[]> {
     `moved: ${moved.join(' | ') || 'none'}`,
     `to Fix (stronger rule names other orders, not one clear): ${unclear.join(' | ') || 'none'}`,
     `kept (no stronger evidence): ${kept.join(' | ') || 'none'}`,
+  ];
+}
+
+// ------------------------------------------------------------------ AI: assess, double check, justify, fix
+// Puja 23-12-2026 ("ise AI hi assess kare aur double validate aur justify karke fix kare"): bills linked from a similar
+// kg (Sales after the bill / Running orders) and unclear bills are put to the AI twice, independently (two prompts,
+// candidates in a different order). Only when both readings name the SAME order, that order is one of the rules'
+// candidates (party, dates, kg from the rules), it is not a trading order and its PO is not dated after the bill, the
+// bill is linked there – "Auto – AI double-checked – <both reasons>", in edit_logs and as an AI fix in Puja's AI review
+// list (Not OK = undone, the bill opens again). The AI never overrides a Tally ref and never moves a link made by a
+// person. Readings that differ or "cannot tell" = the bill stays as it is, listed for Fix. acc_settings JW_ORDER_AI_MAX
+// (default 30) bills a run; answers are cached per bill + facts, so an unchanged bill is never asked again.
+
+const AI_SCHEMA = { type: 'object', properties: { orderId: { type: 'integer', nullable: true }, why: { type: 'string', nullable: true } }, required: ['orderId', 'why'] };
+
+function aiFacts(r: JwoRow, d: JwoData, cands: JwCandidate[]) {
+  const dmy = (x: string | null) => (x ? x.split('-').reverse().join('-') : '–');
+  const line = (c: JwCandidate) => {
+    const o = d.orders.get(c.orderId);
+    return `#${c.orderId}: PO ${o?.po ?? '?'} · ${o?.client ?? '?'} · PO date ${dmy(o?.poDate ?? null)}${o?.closed ? ' · closed' : ''} · rule "${JW_RULE_LABEL[c.rule]}": ${c.why}${c.kg ? ` · ${Math.round(c.kg)} kg` : ''}`;
+  };
+  const bill = `Bill ${r.billNo} dated ${dmy(r.date)} from "${r.party}" (${r.galv ? 'galvanising' : 'job work'}${r.process ? `, ${r.process}` : ''}), ${r.kg ? `${Math.round(r.kg)} kg billed` : 'no kg on the bill'}, ₹${Math.round(r.amount)}; Tally order ref "${r.orderRef ?? ''}"; challan nos. on the bill: ${r.refs.join(', ') || 'none'}${r.receipt ? `; factory gate (AD Report) receipt ${dmy(r.receipt.date)}${r.receipt.kg ? ` ${Math.round(r.receipt.kg)} kg` : ''}${r.receipt.note ? ` – "${r.receipt.note}"` : ''}` : ''}.`;
+  return { bill, line };
+}
+
+async function aiReadings(r: JwoRow, d: JwoData, cands: JwCandidate[]): Promise<{ a: JwAiRead; b: JwAiRead; fresh: boolean } | null> {
+  const { geminiConfigured } = await import('@/lib/gemini');
+  if (!geminiConfigured() || !cands.length) return null;
+  const { accountsAiJson } = await import('@/lib/accounts/ai');
+  const { createHash } = await import('node:crypto');
+  const { bill, line } = aiFacts(r, d, cands);
+  const listA = cands.map(line);
+  const listB = [...cands].reverse().map(line);
+  const h = (tag: string, list: string[]) => createHash('sha256').update(`${tag}|${r.key}|${bill}|${list.join(';')}`).digest('hex');
+  try {
+    const [a, b] = await Promise.all([
+      accountsAiJson<JwAiRead>({
+        purpose: 'jw_order_ai_a', guardPurpose: 'fix_suggest', lite: true, hash: h('a', listA),
+        prompt: `A steel structure fabricator sends cut steel to galvanisers / job workers and gets their bills. This bill must be charged to the ONE customer order whose material it was.
+${bill}
+Candidate orders found by the rules:
+${listA.join('\n')}
+Pick the order id this bill belongs to. Weigh challan / docket evidence above kg; the kg sent should be close to the kg billed; the order must have been running on the bill date. Answer null when the evidence does not clearly point to one order. "why" = one short line with the facts you used.`,
+        schema: AI_SCHEMA,
+      }),
+      accountsAiJson<JwAiRead>({
+        purpose: 'jw_order_ai_b', guardPurpose: 'fix_suggest', lite: true, hash: h('b', listB),
+        prompt: `You are an accounts auditor checking a job-work (galvanising) bill against customer orders. Be strict: only name an order if the facts prove it.
+${bill}
+Orders that could fit:
+${listB.join('\n')}
+Which single order id is this bill for? Check: same job worker, our challan / docket numbers, kg sent vs kg billed, order running on the bill date. Reply null if two or more fit about equally or none fits. "why" = the deciding facts in one line.`,
+        schema: AI_SCHEMA,
+      }),
+    ]);
+    return { a: a.data, b: b.data, fresh: !a.cached || !b.cached };
+  } catch (e) {
+    console.error('[jw orders ai]', e);
+    return null;
+  }
+}
+
+export async function runJwOrderAi(user: AuthUser): Promise<string[]> {
+  const d = await loadJwoData();
+  const max = Math.max(0, sNum(await accSettings(), 'JW_ORDER_AI_MAX', 30) ?? 30);
+  const { saveFix } = await import('@/modules/fix/server/records');
+  const po = (id: number) => d.orders.get(id)?.po ?? `#${id}`;
+  const guessed = d.rows.filter((r) => r.state === 'AUTO' && (String(r.linkedBy).includes(JW_RULE_LABEL.SALES) || String(r.linkedBy).includes(JW_RULE_LABEL.RUNNING)));
+  const unclear = d.rows.filter((r) => r.state === 'PENDING' && r.match?.state === 'UNCLEAR' && r.match.candidates.length);
+  const moved: string[] = [];
+  const confirmed: string[] = [];
+  const linked: string[] = [];
+  const left: string[] = [];
+  let asked = 0;
+  // A bill whose AI fix Puja marked "Not OK" (or any fix undone) is never put to the AI again.
+  const undone = new Set((await prisma.fixRecord.findMany({ where: { listKey: JWO_LIST, status: 'UNDONE' }, select: { rowKey: true } }).catch(() => [])).map((x) => x.rowKey));
+  for (const [kind, r] of [...guessed.map((r) => ['g', r] as const), ...unclear.map((r) => ['u', r] as const)]) {
+    if (undone.has(r.key.slice(0, 300))) { left.push(`${r.party} ${r.billNo}: an earlier fix was undone – left for a person`); continue; }
+    if (asked >= max) { left.push(`${r.party} ${r.billNo}: not asked this run (limit ${max})`); continue; }
+    const base = kind === 'g' ? r.full?.candidates ?? [] : r.match!.candidates;
+    // A guessed link's own order is always one of the choices.
+    const cands = kind === 'g' && r.orderId && !base.some((c) => c.orderId === r.orderId) ? [...base, { orderId: r.orderId, rule: 'SALES' as JwRule, why: `linked now (${r.linkedBy})`, score: 0.5 }] : base;
+    const x = await aiReadings(r, d, cands);
+    if (!x) { left.push(`${r.party} ${r.billNo}: AI not available`); continue; }
+    if (x.fresh) asked++;
+    const no = jwAiAgree(r.date, cands, d.orders, x.a, x.b);
+    if (no) { left.push(`${r.party} ${r.billNo}: ${no}${kind === 'g' ? ` – stays on ${po(r.orderId!)}` : ''} (Fix)`); continue; }
+    const to = x.a.orderId!;
+    const why = `AI double-checked: ${x.a.why ?? ''} | check: ${x.b.why ?? ''}`.slice(0, 900);
+    if (kind === 'g' && r.orderId === to && r.parts.length <= 1) { confirmed.push(`${r.party} ${r.billNo} -> ${po(to)}`); continue; }
+    const before = kind === 'g' ? r.parts.map((p) => po(p.orderId)).join(' + ') : null;
+    if (kind === 'g') await unlinkJwBill(r.key, user, r);
+    r.match = { state: 'LINK', rule: null, orderId: to, candidates: [], why: `${why}${before ? ` (was ${before})` : ''}`, refNotInApp: null };
+    await writeLinks(r, to, `Auto – ${why}`.slice(0, 200), user);
+    await saveFix({ listKey: JWO_LIST, rowKey: r.key, action: 'LINK', ruleOk: true, ruleNote: `${why}${before ? ` (was ${before}, guessed from kg)` : ''}`, targetRef: String(to), targetLabel: `PO ${po(to)}`, owner: 'Accounts', ai: true }, user);
+    (kind === 'g' ? moved : linked).push(`${r.party} ${r.billNo}: ${before ? `${before} -> ` : ''}${po(to)} – ${why}`);
+  }
+  return [
+    `AI asked for ${asked} bill(s) (limit ${max}); kg-guessed links: ${guessed.length}, unclear bills: ${unclear.length}`,
+    `moved by AI (both readings agree, in Puja's AI review list): ${moved.join(' | ') || 'none'}`,
+    `unclear bills linked by AI (in Puja's AI review list): ${linked.join(' | ') || 'none'}`,
+    `guessed links confirmed by AI (unchanged): ${confirmed.join(' | ') || 'none'}`,
+    `left as they are (Fix): ${left.join(' | ') || 'none'}`,
   ];
 }
 

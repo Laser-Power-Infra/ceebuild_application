@@ -241,3 +241,20 @@ export function gainBand(gainsPct: number[]): { p10: number; p50: number; p90: n
   const at = (p: number) => g[Math.min(g.length - 1, Math.max(0, Math.round((g.length - 1) * p)))];
   return { p10: at(0.1), p50: at(0.5), p90: at(0.9), n: g.length };
 }
+
+/** One AI reading of a job-work bill: the order it names (null = cannot tell) and why. */
+export interface JwAiRead { orderId: number | null; why: string | null }
+
+/**
+ * Puja 23-12-2026: an AI pick is applied only when both independent readings name the same order, that order is one of
+ * the rules' candidates, is not a trading order and its PO is not dated after the bill. Returns why not, else null.
+ */
+export function jwAiAgree(billDate: string, cands: { orderId: number }[], orders: Map<number, { po: string; poDate: string | null; trading: boolean }>, a: JwAiRead, b: JwAiRead): string | null {
+  if (!a.orderId || !b.orderId) return 'AI cannot tell';
+  if (a.orderId !== b.orderId) return `the two AI readings differ (${orders.get(a.orderId)?.po ?? a.orderId} / ${orders.get(b.orderId)?.po ?? b.orderId})`;
+  const o = orders.get(a.orderId);
+  if (!o || !cands.some((c) => c.orderId === a.orderId)) return 'AI named an order the rules do not offer';
+  if (o.trading) return 'AI named a trading order';
+  if (o.poDate && o.poDate > billDate) return 'AI named an order with a PO dated after the bill';
+  return null;
+}

@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-23 – Job-work bill links: AI assesses twice, justifies and fixes (rule 303)
+- runJwOrderAi: kg-guessed links and unclear bills go to the AI in two independent readings; applied only when both name the same rules candidate (not trading, PO not after the bill), with both reasons on the link and in Puja's AI review list (Not OK = undone). Else left for Fix. Once-fix once_20261223_jw_ai_fix (after the rules recheck) + daily in jw-bill-legacy. Limit acc_settings JW_ORDER_AI_MAX (30).
+- Screens: Accounts › Job-work bills → orders; AI review list. Result: /admin/audit?q=once_20261223_jw_ai_fix.
+
 ## 23-12-2026 – Two AI readers: enquiry items, BOM + cost of offers, client drawing files (Puja, rule 305)
 - Enquiry items are named by two separate AI readers before a BOM is taken; not agreed = the offer waits with the reason. Only a blank item name is filled; a name already on the item is never changed (corrected the same evening after CEE-000550, once_20261223_item_name_back).
 - Offers: BOM + cost read by both readers. Passed BOM check + both agree = goes on; not agreed = comes to Puja on Approvals. Held on soft checks only + both agree = "Approved – auto (double check)". Never passed by AI: hard fails, finish, unit, drawing match, minimum VA / rate band, unread drawing. OFFER_AUTO_SEND is unchanged (OFF = "would send").
