@@ -36,6 +36,8 @@ export interface PartStageRow {
 /** The part fields the table reads (a PartDrawingModel fits). */
 export interface StagePartInput {
   mark: string;
+  /** Mark as hard-stamped (full BOM mark, drawing no. / code) when it differs from `mark`. */
+  stampMark?: string | null;
   member?: string | null;
   item?: string | null;
   section: string;
@@ -135,7 +137,7 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
   const notches = feats.filter((f) => f.kind === 'NOTCH' || f.kind === 'FISHTAIL');
   const welds = feats.filter((f) => f.kind === 'WELD');
   const bends = p.bends ?? [];
-  const mark = `${p.partCode && p.partCode !== p.mark ? `${p.partCode} / ` : ''}${p.mark}`;
+  const mark = `${p.partCode && p.partCode !== p.mark ? `${p.partCode} / ` : ''}${p.stampMark || p.mark}`;
 
   type Draft = { key: StageKey; stage: string; todo: string; check: string; hold?: boolean; geo: boolean; warn?: boolean; always?: boolean; finish?: boolean };
   const drafts: Draft[] = [];

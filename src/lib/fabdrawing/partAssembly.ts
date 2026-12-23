@@ -250,6 +250,19 @@ function titleBlock(s: Sheet, ref: DrawingRef, ctx: DrawingContext, title: strin
   if (ref.status === 'SUPERSEDED') s.text('SUPERSEDED', W / 2, H / 2, { size: 60, bold: true, color: RED, align: 'center' });
 }
 
+/**
+ * Mark as stamped on the piece = the full BOM mark (Puja 19-12-2026: "approved drawing no. / code", e.g.
+ * EPC-PD-2023-HT-014/R08, not R08 alone). The drawing's own number carries it ("CB/<docket>/PD/P-<BOM mark>"); a mark
+ * that has no drawing no. in front (LCC 4P-45) stays as it is.
+ */
+export function stampMarkOf(p: Pick<PartDrawingModel, 'mark'> & { ref?: Pick<DrawingRef, 'drawingNo'> }): string {
+  const full = p.ref?.drawingNo?.match(/\/PD\/P-(.+)$/)?.[1] ?? '';
+  const at = full.toUpperCase().lastIndexOf(`/${p.mark.replace(/\s+/g, '').toUpperCase()}`);
+  const rest = at > 0 ? full.slice(at + 1 + p.mark.replace(/\s+/g, '').length) : null;
+  // The code itself, or the code with its length ("R09-2344"); never another code that starts the same.
+  return rest !== null && (rest === '' || /^-\d+$/.test(rest)) ? full : p.mark;
+}
+
 function bullet(s: Sheet, title: string, items: string[], x: number, y: number, w: number, color?: typeof RED) {
   s.text(title, x, y, { size: 9, bold: true, color });
   y -= 5;
@@ -276,7 +289,8 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
   const basis = partBasis(p);
   const checks = checksLine(partChecks(p, p.bom ?? null, undefined, (a, b) => sameSection(a, b)));
   // Process stages (Puja 07-12-2026): every stage of the part on the same sheet, in the right column under the section.
-  const stages = partStages({ ...p, forApproval: basis.forApproval });
+  const stamp = stampMarkOf(p);
+  const stages = partStages({ ...p, forApproval: basis.forApproval, stampMark: stamp });
   // The bottom FINAL_H of the view is the final view (the part as finished); the right column keeps its full height.
   // A part with notches gets a band of enlarged true-shape views of the cut ends (Puja 23-12-2026) above the final view.
   const details = endDetails(p, faces);
@@ -291,7 +305,7 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
   s.rect(lay.view.x, lay.view.y, lay.view.w, lay.view.h, { w: 0.4 });
   s.rect(lay.notes.x, lay.notes.y, lay.notes.w, lay.notes.h, { w: 0.3 });
   const hy = lay.header.y + 2.6;
-  const head = `${partNo}MARK ${p.mark}`;
+  const head = `${partNo}MARK ${stamp}`;
   s.text(head, lay.header.x + 3, hy, { size: 13, bold: true, maxWidth: 70 });
   s.text(`${p.member} – ${p.item}`, lay.header.x + 6 + Math.min(70, s.textWidth(head, 13, true)), hy, { size: 8, maxWidth: 110 - Math.min(70, s.textWidth(head, 13, true)) });
   s.text(`${p.section} · L ${L ?? 'TO CONFIRM'} mm · ${p.totalQty} nos`, lay.header.x + lay.header.w - 3, hy, { size: 9, bold: true, align: 'right', maxWidth: 110 });
@@ -422,7 +436,7 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
     // Marking (hard-stamp): the part no. / mark in the clearest stretch of face A, kept off holes, slots and bends.
     if (st.face === 0) {
       const spot = markingSpot(L, [...(holes ?? []).map((h) => h.positionMm), ...(p.features ?? []).filter((f) => f.positionMm != null).map((f) => f.positionMm!), ...(p.bends ?? []).map((bd) => bd.positionMm)]);
-      const txt = `${p.partCode && p.partCode !== p.mark ? `${p.partCode} ` : ''}${p.mark}`;
+      const txt = `${p.partCode && p.partCode !== p.mark ? `${p.partCode} ` : ''}${stamp}`;
       const x = spot != null ? b.x + spot * fit.sx : b.x + b.w / 2;
       const tw = s.textWidth(txt, 7, true) + 3;
       const bh = Math.min(4.2, b.h * 0.7);
@@ -473,7 +487,7 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
     ['Slots / notches', (p.features ?? []).filter((f) => f.kind !== 'WELD').map(featureLabel).join(', ') || (p.features ? 'none' : '–')],
     ['Welds', (p.features ?? []).filter((f) => f.kind === 'WELD').map(featureLabel).join(', ') || (p.features ? 'none' : '–')],
     ['Production card', p.cards && p.cards.length ? p.cards.join(', ') : '– (shown when printed with the card)'],
-    ['Marking', `hard-stamp ${p.partCode && p.partCode !== p.mark ? `${p.partCode} / ` : ''}${p.mark} on face A (position on the view)`],
+    ['Marking', `hard-stamp ${p.partCode && p.partCode !== p.mark ? `${p.partCode} / ` : ''}${stamp} on face A (position on the view)`],
     ['Finish', p.ctx.finish],
   ];
   const d = lay.data;
@@ -656,7 +670,7 @@ function featureSchedule(p: PartDrawingModel): string[] {
 
 /** FINAL VIEW box: the finished part in elevation (finalView.ts), fitted with its aspect kept. */
 /** Exported for the drawing pack (rule 247, A4 part pages): same finished-part picture. */
-export function drawFinalView(s: Sheet, box: Box, p: Pick<PartDrawingModel, 'lengthMm' | 'bends' | 'holes' | 'features' | 'section' | 'partCode' | 'mark'> & { ctx: { finish: string } }) {
+export function drawFinalView(s: Sheet, box: Box, p: Pick<PartDrawingModel, 'lengthMm' | 'bends' | 'holes' | 'features' | 'section' | 'partCode' | 'mark'> & { ctx: { finish: string }; ref?: DrawingRef }) {
   s.text('FINAL VIEW – part as finished (after bending / welding / marking), not to scale', box.x, box.y + box.h + 1.5, { size: 7, bold: true, maxWidth: box.w });
   const slots = (p.features ?? []).filter((f) => f.kind === 'SLOT');
   const cuts = (p.features ?? []).filter((f) => f.kind === 'NOTCH').map((f) => notchOf(f, p.lengthMm));
@@ -728,7 +742,7 @@ export function drawFinalView(s: Sheet, box: Box, p: Pick<PartDrawingModel, 'len
   const [bx, by] = v.line[v.line.length - 1];
   s.text('A', X(ax) - 5, Y(ay) - 1.2, { size: 8, bold: true });
   s.text('B', X(bx) + 2.5, Y(by) - 1.2, { size: 8, bold: true });
-  s.text(`${v.caption} · mark ${p.partCode && p.partCode !== p.mark ? `${p.partCode} / ` : ''}${p.mark} stamped on face A · ${p.ctx.finish}`, box.x + box.w / 2, box.y + 0.5, { size: 6.5, align: 'center', color: GREY, maxWidth: box.w });
+  s.text(`${v.caption} · mark ${p.partCode && p.partCode !== p.mark ? `${p.partCode} / ` : ''}${stampMarkOf(p)} stamped on face A · ${p.ctx.finish}`, box.x + box.w / 2, box.y + 0.5, { size: 6.5, align: 'center', color: GREY, maxWidth: box.w });
 }
 
 /** Height the enlarged cross-section takes at the top of the right column (title + section + its dims). */

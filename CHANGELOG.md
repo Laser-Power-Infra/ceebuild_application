@@ -6,6 +6,8 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Order journey, Pending orders, Orders list and profit card: billed = Tally sales mapped to the order less the credit notes (T04) raised against those invoices. UA25Y-00013: 9,365 stay sets billed, credit notes 13 / 14 for 4,800, net 4,565 sets + 805 pipes = Rs 38,79,750 (was Rs 72,39,750).
 - An order billed in SET / NOS takes its executed weight from the dispatch records (app or legacy sheet) and says so; it showed 0.0 MT.
 - A credit note without "against" invoice is not netted. Test: tests/unbilledDispatch.test.ts; /orders/17.
+## 23-12-2026 – Part drawings: stamp text = full mark no. (Puja, rule of 19-12-2026)
+- Title, stamp box, marking stage and part data show the full BOM mark (EPC-PD-2023-HT-014/R08), not the code alone (R08). Marks without a drawing no. in front (LCC 4P-45) are unchanged. Taken from the drawing's own number, so stored sheets show it on opening. Test: Lanarsy HT-014/R08; tests/stampMark.test.ts.
 
 ## 23-12-2026 – Part drawings: notches in true shape, slots no longer over the notch (Puja)
 - Notch / end cut drawn in its true shape (slanting corner cut, V, square) inside the part, with an enlarged true-scale view of each notched end (size along, depth, hole from end, gauge). Before: always a rectangle, sizes swapped, half outside the end. Slots keep their real proportion; labels no longer print over each other; the final view shows cuts and slots.
