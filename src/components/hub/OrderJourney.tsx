@@ -27,8 +27,20 @@ export interface JourneyFacts {
   measured?: Record<number, number> | null;
 }
 
+/** Expected completion date + days spare / late against the due date. Streamed on its own on the order page. */
+export function JourneyExpected({ expected, due, lang }: { expected: string | null; due: string | null; lang: Lang }) {
+  const spare = expected && due ? daysTo(due, new Date(expected)) : null;
+  return (
+    <>
+      <span>{tr(lang, 'Expected completion', 'पूरा होने की तारीख़')}: <b>{expected ? dayDate(expected) : '–'}</b></span>
+      {spare != null && (spare >= 0 ? <Chip s={spare <= 3 ? 'amber' : 'green'}>{spare} days spare</Chip> : <Chip s="red">{-spare} days late (forecast)</Chip>)}
+      {!expected && <span className="small muted">Forecast needs the order's lots and output history.</span>}
+    </>
+  );
+}
+
 /** "Where this order is" (App Preview): 10 steps, % per step, expected completion vs due. Every step is a link. */
-export function OrderJourney({ f, lang, money, extra }: { f: JourneyFacts; lang: Lang; money: boolean; extra?: ReactNode }) {
+export function OrderJourney({ f, lang, money, extra, expectedSlot }: { f: JourneyFacts; lang: Lang; money: boolean; extra?: ReactNode; expectedSlot?: ReactNode }) {
   const done = stepsDone(f.status);
   const ratio = (a: number | null, b: number | null) => (a != null && b ? Math.max(0, Math.min(100, Math.round((100 * a) / b))) : null);
   const pct = (i: number): number | null => {
@@ -42,7 +54,6 @@ export function OrderJourney({ f, lang, money, extra }: { f: JourneyFacts; lang:
     return null; // current step without a measurable part
   };
   const total = Math.round((STAGES.reduce((t, _, i) => t + (pct(i) ?? 0), 0) / STAGES.length));
-  const spare = f.expected && f.due ? daysTo(f.due, new Date(f.expected)) : null;
   const href = STEP_HREF(f.id);
   return (
     <Card id="order-journey" title="Where this order is" right={<span className="small muted">Tap any step to open its record</span>} style={{ marginBottom: 14 }}>
@@ -51,10 +62,8 @@ export function OrderJourney({ f, lang, money, extra }: { f: JourneyFacts; lang:
         <span className="small muted">{tr(lang, 'of this order is done', 'ऑर्डर पूरा हुआ')}</span>
       </div>
       <div className="jexp">
-        <span>{tr(lang, 'Expected completion', 'पूरा होने की तारीख़')}: <b>{f.expected ? dayDate(f.expected) : '–'}</b></span>
         <span>{tr(lang, 'Due', 'डेडलाइन')}: <b>{f.due ? dayDate(f.due) : '– no contract date'}</b></span>
-        {spare != null && (spare >= 0 ? <Chip s={spare <= 3 ? 'amber' : 'green'}>{spare} days spare</Chip> : <Chip s="red">{-spare} days late (forecast)</Chip>)}
-        {!f.expected && <span className="small muted">Forecast needs the order's lots and output history.</span>}
+        {expectedSlot ?? <JourneyExpected expected={f.expected} due={f.due} lang={lang} />}
       </div>
       <div className="journey">
         {STAGES.map((st, i) => {

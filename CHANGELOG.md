@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – Order page opens at once (Puja: "ye link ni khula kyun", NC26Y-00016)
+- Order page took 27-34 s with nothing on screen (live DB on Neon). Now "Opening the order…" shows on the click; the order's tabs open first, and order progress, expected completion, PO checks / MC / priority fill in as each is read.
+- The completion forecast (worked out for all open orders) is shared for 60 s between order pages; the daily snapshot and client-inform checks still read live. getOrder reads run side by side.
+- Screens: /orders/<id>. No figure or rule changed. Test: search NC26Y-00016 and click the PO; tests/orderPageSpeed.test.ts.
+
 ## 23-12-2026 – Speed: order page, Home, Accounts, Management (profit figures)
 - The Tally tables are read without the raw voucher copy, the Tally ref -> order match is worked out once per ref, and the match data is read once per page (it was read three times). Same rules, same figures. Test: /orders/17 (Rs 38.8 L billed), /home.
 

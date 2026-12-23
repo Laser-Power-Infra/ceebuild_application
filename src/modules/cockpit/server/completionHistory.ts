@@ -86,6 +86,22 @@ export async function forecastLotsLive(today = istToday()): Promise<DeliveryRisk
   return risks;
 }
 
+/**
+ * The forecast is worked out for ALL open orders together (they share the machines), so opening one order page cost the
+ * whole run (order page 27-34 s, Puja 23-12-2026). One run is shared by the pages opened within 60 s; the daily snapshot
+ * and the "inform client" checks still read live.
+ */
+const FORECAST_TTL_MS = 60_000;
+let forecastRun: { day: string; at: number; run: Promise<DeliveryRisk[]> } | null = null;
+function forecastLotsShared(today: string): Promise<DeliveryRisk[]> {
+  if (forecastRun && forecastRun.day === today && Date.now() - forecastRun.at < FORECAST_TTL_MS) return forecastRun.run;
+  const mine = { day: today, at: Date.now(), run: forecastLotsLive(today) };
+  forecastRun = mine;
+  // a failed run is never kept; the 60 s start when the figures are ready
+  mine.run.then(() => { mine.at = Date.now(); }, () => { if (forecastRun === mine) forecastRun = null; });
+  return mine.run;
+}
+
 /** Scheduler job: one row per order / lot for today (re-runs the same day overwrite it). */
 export async function snapshotCompletionForecasts(): Promise<{ date: string; lots: number; orders: number; withReadiness: number }> {
   const today = istToday();
@@ -198,7 +214,7 @@ export async function orderCompletionView(orderId: number): Promise<OrderComplet
   const since = D(today);
   since.setUTCDate(since.getUTCDate() - Math.max(1, settings.historyDays));
   const [live, hist, revisedRows] = await Promise.all([
-    forecastLotsLive(today).then((all) => all.filter((r) => r.orderId === orderId)),
+    forecastLotsShared(today).then((all) => all.filter((r) => r.orderId === orderId)),
     prisma.orderForecastHistory.findMany({ where: { orderId, snapDate: { gte: since } }, orderBy: { snapDate: 'asc' } }),
     prisma.orderRevisedDate.findMany({ where: { orderId, deletedAt: null }, orderBy: [{ informedOn: 'desc' }, { id: 'desc' }] }),
   ]);

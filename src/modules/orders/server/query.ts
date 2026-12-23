@@ -288,23 +288,25 @@ export async function getOrder(id: number): Promise<OrderDetail | null> {
     FROM orders o JOIN "docket-party-name" d ON d.id = o.docket_id ${ORDER_STATS}
     WHERE o.id = ${id}`);
   if (!rows[0]) return null;
-  const lines = await prisma.orderLine.findMany({
-    where: { orderId: id },
-    orderBy: { id: 'asc' },
-    select: { id: true, itemName: true, ourItemName: true, uom: true, qty: true, price: true, weightPerPiece: true },
-  });
-  const reworks = await prisma.order.findMany({ where: { parentOrderId: id }, orderBy: { id: 'asc' }, select: { id: true, poNumber: true } });
-  // Latest PO copy attached to the order (opened via /api/orders/<id>/po-copy).
-  const po = await prisma.orderDocument.findFirst({
-    where: { orderId: id, kind: 'PO', s3Key: { not: null } },
-    orderBy: { id: 'desc' },
-    select: { s3Key: true, fileName: true, createdAt: true },
-  });
+  // Independent reads side by side (23-12-2026: live DB on Neon, every round trip crosses the internet).
+  const [lines, reworks, po, supplyHistory] = await Promise.all([
+    prisma.orderLine.findMany({
+      where: { orderId: id },
+      orderBy: { id: 'asc' },
+      select: { id: true, itemName: true, ourItemName: true, uom: true, qty: true, price: true, weightPerPiece: true },
+    }),
+    prisma.order.findMany({ where: { parentOrderId: id }, orderBy: { id: 'asc' }, select: { id: true, poNumber: true } }),
+    // Latest PO copy attached to the order (opened via /api/orders/<id>/po-copy).
+    prisma.orderDocument.findFirst({
+      where: { orderId: id, kind: 'PO', s3Key: { not: null } },
+      orderBy: { id: 'desc' },
+      select: { s3Key: true, fileName: true, createdAt: true },
+    }),
+    import('@/modules/finance/server/tallyHistoryOrders').then((m) => m.supplyHistoryOf(id)),
+  ]);
   const poCopy = po?.s3Key
     ? { fileName: po.fileName, attachedOn: new Date(po.createdAt.getTime() + 330 * 60_000).toISOString().slice(0, 10) /* IST */ }
     : null;
-  const { supplyHistoryOf } = await import('@/modules/finance/server/tallyHistoryOrders');
-  const supplyHistory = await supplyHistoryOf(id);
   return { ...plain(rows)[0], lines, reworks: reworks.map((r) => ({ orderId: r.id, poNumber: r.poNumber })), poCopy, supplyHistory };
 }
 
