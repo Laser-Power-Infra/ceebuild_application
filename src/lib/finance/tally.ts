@@ -492,6 +492,8 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
     table: 'tl_payments',
     label: 'Payments (bank / cash)',
     kind: 'VOUCHER',
+    // Rows loaded before 22-12-2026 have no party and some no mode (wrong sync columns were read): filled on the next load.
+    fillCols: ['party_name', 'mode'],
     cols: [
       ...VOUCHER_HEAD,
       c('party_name', 'text', ['party', 'party name', 'party ledger', 'particulars', 'paid to']),

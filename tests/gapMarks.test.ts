@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ageBucket, ageDays, ageGaps, gapLevel, gapMail, gapState, GK, markKey, summariseGaps, type GapItem } from '../src/lib/finance/gapMarks';
 import { isCashPayment, payMode, SYNC_MAP, mapSyncRows } from '../src/lib/finance/tallySyncMap';
-import { mapTallyRow } from '../src/lib/finance/tally';
+import { TALLY_REPORTS, mapTallyRow } from '../src/lib/finance/tally';
 import { DELIVERABLE_JOBS, planDelivery } from '../src/lib/scheduler/delivery';
 
 test('gap ageing: days, bucket, level', () => {
@@ -61,7 +61,7 @@ test('T19 payments: cash / bank mode without the ledger name, mapped from the sy
   assert.equal(isCashPayment('CASH', 'Payment'), true);
   assert.equal(isCashPayment('BANK NEFT', 'Payment'), false);
   const m = SYNC_MAP.find((x) => x.code === 'T19')!;
-  const [row] = mapSyncRows(m, [{ guid: 'g-9', line_no: 0, alter_id: 5, voucher_no: 'PV-1', voucher_date: '2026-11-03', voucher_type: 'Payment', party_ledger: 'Aanchal', paid_from_ledger: 'Axis Bank 91802001234', amount: 50000, payment_mode: 'RTGS', is_cancelled: 0 }]);
+  const [row] = mapSyncRows(m, [{ guid: 'g-9', line_no: 0, alter_id: 5, voucher_no: 'PV-1', voucher_date: '2026-11-03', voucher_type: 'Payment', paid_to_ledger: 'Aanchal', ledger_group: 'Sundry Creditors', bank_ledger: 'Axis Bank 91802001234', amount: 50000, payment_mode: 'RTGS', is_cancelled: 0 }]);
   const r = mapTallyRow('T19', row);
   assert.ok(r.ok);
   if (r.ok) {
@@ -69,4 +69,22 @@ test('T19 payments: cash / bank mode without the ledger name, mapped from the sy
     assert.equal(r.row.party_name, 'Aanchal');
     assert.ok(!JSON.stringify(r.row).includes('91802001234'), 'no account number stored');
   }
+  // The sync DB's own columns (22-12-2026): mode is a bare bank / cash, bill_type is not a mode, and the party is kept
+  // only for supplier payments – an expense / liability ledger (salaries) is never stored, not even in raw.
+  assert.equal(payMode('bank', 'HDFC Bank', 'Payment'), 'BANK');
+  assert.equal(payMode('cash', 'Factory Cash', 'FACTORY CASH'), 'CASH');
+  assert.equal(payMode('bank', null, 'Payment'), 'BANK');
+  assert.equal(payMode('bank', 'SBI Cash Credit A/c', 'Payment'), 'BANK', 'the sync tool says bank: a ledger named Cash Credit is not cash');
+  const src = { guid: 'g-10', line_no: 0, alter_id: 6, voucher_no: 'PV-2', voucher_date: '2026-12-03', voucher_type: 'Payment', bank_ledger: 'HDFC Bank', mode: 'bank', bill_type: 'Agst Ref', amount: 100, is_cancelled: 0 };
+  const [sup, exp] = mapSyncRows(m, [
+    { ...src, paid_to_ledger: 'Sanjay Steel Corporation', ledger_group: 'Sundry Creditors' },
+    { ...src, guid: 'g-11', paid_to_ledger: 'Salary A/c', ledger_group: 'Indirect Expenses', bill_type: null },
+  ]);
+  assert.equal(sup.party_name, 'Sanjay Steel Corporation');
+  assert.equal(sup.mode, 'BANK');
+  assert.equal(exp.party_name, null);
+  assert.equal(exp.mode, 'BANK', 'a bank payment without a bill type still has its mode');
+  const stored = mapTallyRow('T19', exp);
+  assert.ok(stored.ok && !JSON.stringify(stored.row).includes('Salary'), 'expense ledger name not stored');
+  assert.deepEqual(TALLY_REPORTS.T19.fillCols, ['party_name', 'mode']);
 });

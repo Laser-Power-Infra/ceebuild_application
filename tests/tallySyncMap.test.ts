@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TALLY_REPORTS, mapTallyRow, mapTallyRows, reportKeys } from '../src/lib/finance/tally';
-import { RAW_ONLY_KEYS, SYNC_MAP, lastSyncDate, mapSyncRows, tallySyncUrl } from '../src/lib/finance/tallySyncMap';
+import { RAW_ONLY_KEYS, SYNC_MAP, lastSyncDate, mapSyncRows, syncAge, tallySyncUrl } from '../src/lib/finance/tallySyncMap';
 import { coverageOf } from '../src/lib/finance/tallyCoverage';
 
 const by = (code: string) => SYNC_MAP.find((m) => m.code === code)!;
@@ -58,6 +58,15 @@ test('T02O / T08O outstanding: snapshot on the last sync date, keyed by order + 
   assert.ok(!one('T08O', { order_no: 'SO1', buyer_ledger: 'K.G.N. Trading', stock_item: 'ACSR' }).ok, 'needs the as-on date');
   assert.equal(lastSyncDate([{ status: 'ok', finished_at: '2026-12-02 14:22:39' }, { status: 'failed', finished_at: '2026-12-03 01:00:00' }, { status: 'ok', finished_at: '2026-12-01 23:10:00' }]), '2026-12-02');
   assert.equal(lastSyncDate([]), null);
+  // A "warning" run finished and wrote its data: it moves the as-on date (PO / SO outstanding were stuck at the last "ok" run).
+  const log = [{ status: 'ok', finished_at: '2026-12-21 10:00:07' }, { status: 'warning', finished_at: '2026-12-22 18:00:10' }, { status: 'error', finished_at: '2026-12-23 02:00:00' }];
+  assert.equal(lastSyncDate(log), '2026-12-22');
+  // Age of the sync copy (finished_at is IST): 19-12-2026 07:00 IST against a last run of 17-12 11:04 = 43.9 h = stale at 24 h.
+  const old = syncAge([{ status: 'ok', finished_at: '2026-12-17 11:04:00' }], new Date('2026-12-19T07:00:00+05:30'));
+  assert.equal(old?.at, '2026-12-17 11:04');
+  assert.ok(old && Math.abs(old.hours - 43.93) < 0.01);
+  assert.ok((syncAge(log, new Date('2026-12-23T07:00:00+05:30'))?.hours ?? 99) < 24);
+  assert.equal(syncAge([{ status: 'error', finished_at: '2026-12-23 02:00:00' }]), null);
 });
 
 test('T04 / T07 / T15 / T18 vouchers map to the app columns', () => {

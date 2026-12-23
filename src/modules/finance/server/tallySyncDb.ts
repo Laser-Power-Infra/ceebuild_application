@@ -1,6 +1,6 @@
 import 'server-only';
 import { Pool, types } from 'pg';
-import { SYNC_MAP, lastSyncDate, mapSyncRows, tallySyncUrl, type SyncRow } from '@/lib/finance/tallySyncMap';
+import { SYNC_MAP, lastSyncDate, mapSyncRows, syncAge, tallySyncUrl, type SyncRow } from '@/lib/finance/tallySyncMap';
 
 // Tally sync PostgreSQL (user 05-12-2026): the Tally sync tool now writes to the database `ceebuild_tally_data` on
 // 192.168.1.190 (same tables as its old SQLite file). This reads it READ-ONLY and loads every report into the app's
@@ -33,7 +33,20 @@ export async function loadFromTallySyncDb(opts: { apply: boolean; only?: Set<str
   try {
     await pool.query('SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY');
     const tables = new Set((await pool.query<{ name: string }>("SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public'")).rows.map((r) => r.name));
-    const syncDate = tables.has('tl_sync_log') ? lastSyncDate((await pool.query('SELECT status, finished_at FROM tl_sync_log')).rows as SyncRow[]) : null;
+    const log = tables.has('tl_sync_log') ? ((await pool.query('SELECT status, finished_at FROM tl_sync_log')).rows as SyncRow[]) : null;
+    const syncDate = log ? lastSyncDate(log) : null;
+    // A copy the sync tool no longer writes to is refused before anything is imported (19–21 Dec 2026 the app read the
+    // old copy and reported OK with 0 rows; its old ledgers / items would also overwrite newer ones). Limit: Accounts
+    // setting TALLY_SYNC_STALE_HOURS (the tool runs every 2 hours, Sundays too).
+    const age = log && opts.apply ? syncAge(log) : null;
+    if (age) {
+      const { prisma } = await import('@/lib/prisma');
+      const limit = Number((await prisma.accSetting.findUnique({ where: { key: 'TALLY_SYNC_STALE_HOURS' } }).catch(() => null))?.numValue ?? 24);
+      if (age.hours > limit)
+        throw new Error(
+          `Tally sync data is old: the sync tool last finished a run on ${age.at.slice(8, 10)}-${age.at.slice(5, 7)}-${age.at.slice(0, 4)} ${age.at.slice(11)} (${Math.floor(age.hours)} h ago, limit ${limit} h) – nothing loaded. Check that the sync tool is running and that TALLY_SYNC_DB_URL is the database it writes to.`,
+        );
+    }
     for (const m of SYNC_MAP) {
       if (opts.only && !opts.only.has(m.code)) continue;
       if (!tables.has(m.table)) {

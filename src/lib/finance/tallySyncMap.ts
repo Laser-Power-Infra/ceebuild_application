@@ -312,24 +312,33 @@ export const SYNC_MAP: SyncMap[] = [
     kind: 'VOUCHER',
     row: (r) => ({
       ...head(r, r.voucher_no),
-      party_name: r.party_ledger,
+      // Party only for supplier payments (ledger group Sundry Creditors): expense / liability / loan ledgers can be
+      // salaries, which are never loaded (22-12-2026: the sync column is paid_to_ledger; the name was blank on every row).
+      party_name: isCreditorGroup(r.ledger_group) ? r.paid_to_ledger : null,
       bill_ref: r.against_bill_no ?? r.bill_ref,
       order_ref: r.cost_centre,
       amount: r.amount,
       tds_amount: r.tds_deducted,
-      mode: payMode(r.payment_mode ?? r.bill_type, r.paid_from_ledger ?? r.cash_bank_ledger, r.voucher_type),
+      // bill_type (Agst Ref / Advance …) is the bill allocation, not the payment mode.
+      mode: payMode(r.payment_mode ?? r.mode, r.bank_ledger ?? r.paid_from_ledger ?? r.cash_bank_ledger, r.voucher_type),
     }),
   },
 ];
 
 /** CASH / BANK (+ the instrument word when given) from a payment voucher – the ledger name itself is never kept. */
 export function payMode(mode: unknown, ledger: unknown, vtype: unknown): string | null {
-  const isCash = /\bcash\b/i.test(`${ledger ?? ''} ${vtype ?? ''} ${mode ?? ''}`);
-  const m = typeof mode === 'string' && mode.trim() ? mode.trim().replace(/\d{4,}/g, '').trim().slice(0, 40) : null;
+  const raw = typeof mode === 'string' ? mode.trim() : '';
+  // A bare "bank" / "cash" (sync DB) is the type itself and decides: a bank ledger named "… Cash Credit" stays BANK.
+  if (/^(bank|cash)$/i.test(raw)) return raw.toUpperCase();
+  const isCash = /\bcash\b/i.test(`${ledger ?? ''} ${vtype ?? ''} ${raw}`);
+  const m = raw ? raw.replace(/\d{4,}/g, '').trim().slice(0, 40) : null;
   if (isCash) return m && /cash/i.test(m) ? m : 'CASH';
   if (ledger || m) return m ? (/^bank\b/i.test(m) ? m : `BANK ${m}`) : 'BANK';
   return null;
 }
+
+/** A payment to a supplier: the paid-to ledger sits under Sundry Creditors in Tally. */
+export const isCreditorGroup = (group: unknown) => /^sundry creditors\b/i.test(String(group ?? '').trim());
 
 /** A payment / cash line is cash when its mode or voucher type says so. */
 export const isCashPayment = (mode: string | null | undefined, vtype: string | null | undefined) => /\bcash\b/i.test(`${mode ?? ''} ${vtype ?? ''}`);
@@ -339,10 +348,25 @@ export function mapSyncRows(m: SyncMap, src: SyncRow[]): SyncRow[] {
   return src.filter((r) => m.kind !== 'VOUCHER' || !Number(r.is_cancelled ?? 0)).map(m.row);
 }
 
-/** As-on date for the outstanding views: the date of the last successful sync run (tl_sync_log.finished_at). */
-export function lastSyncDate(log: { status?: unknown; finished_at?: unknown }[]): string | null {
-  const ok = log.filter((l) => String(l.status ?? '').toLowerCase() === 'ok' && l.finished_at).map((l) => String(l.finished_at).slice(0, 10));
-  return ok.length ? ok.sort().at(-1)! : null;
+type SyncLog = { status?: unknown; finished_at?: unknown }[];
+// "warning" runs finished too and wrote their data (since 18-12-2026 every run warns that old vouchers were left alone);
+// counting only "ok" froze the PO / SO outstanding date at the last "ok" run (22-12-2026).
+const finishedRuns = (log: SyncLog) =>
+  log
+    .filter((l) => ['ok', 'warning'].includes(String(l.status ?? '').toLowerCase()) && l.finished_at)
+    .map((l) => String(l.finished_at))
+    .sort();
+
+/** As-on date for the outstanding views: the date of the last sync run that finished (tl_sync_log.finished_at). */
+export function lastSyncDate(log: SyncLog): string | null {
+  return finishedRuns(log).at(-1)?.slice(0, 10) ?? null;
+}
+
+/** When the sync tool last finished a run (tl_sync_log.finished_at is IST wall time) and how many hours ago; null = no run logged. */
+export function syncAge(log: SyncLog, now: Date = new Date()): { at: string; hours: number } | null {
+  const last = finishedRuns(log).at(-1);
+  const t = last ? Date.parse(`${last.slice(0, 19).replace(' ', 'T')}+05:30`) : NaN;
+  return Number.isNaN(t) ? null : { at: last!.slice(0, 16), hours: (now.getTime() - t) / 3_600_000 };
 }
 
 const clean = (s: string | undefined) => (s || '').replace(/^["']|["']$/g, '').trim().replace(/^postgresql\+psycopg2:/, 'postgresql:');
