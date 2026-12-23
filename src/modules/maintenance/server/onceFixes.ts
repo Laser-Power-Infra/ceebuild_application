@@ -797,6 +797,9 @@ export async function runOnceFixes() {
     const r = await changeLockedSectionKg(row.id, { kgPerM: 1.56, reason: 'Puja confirmed 1.56 on 23-12-2026', standardRef: 'IS 1239 Pt 1 medium 20 NB (2.6 mm wall)' }, by);
     return [`PIPE20NB ${row.kgPerM} -> 1.56`, JSON.stringify(r).slice(0, 3000)];
   }, { refId: null });
+  // Puja 23-12-2026 evening: plates re-checked, tolerance rule, Tanmay instead of Satya, no reminder to LCC.
+  await once('once_20261223_lcc_r3_rev2', 'LCC PO 42008150: R3 production drawings rev 2 filed (gussets 4P-2, 4P-37, 8P-2, 8P-3 added; tolerances only from the approved drawing / QAP)', async () => (await import('./jobLccR3Release')).fileLccR3Rev2({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
+  await once('once_20261223_lcc_owner_reminders', 'LCC PO 42008150: factory tasks from Satya to Tanmay; LCC reminders held', async () => (await import('./jobLccR3Release')).lccOwnerAndReminders({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
     const o = await prisma.order.findUnique({ where: { id: 26 }, select: { poNumber: true, onHold: true, holdReason: true } });
     if (!o || o.poNumber !== 'N926Y-00023') return [`skipped: order 26 is ${o?.poNumber ?? 'missing'}`];

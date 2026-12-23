@@ -20,6 +20,10 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 23-12-2026 – Maintenance page removed (Puja)
 - Maintenance page (/admin/maintenance) and its API are gone ("hatado"). Migrations and one-time data jobs run by code when the app starts; the old job code, backup copies and undo stay in src/modules/maintenance. No data deleted. Machine maintenance job cards (Factory) are not touched.
 - Test: /admin/maintenance = not found; the app starts and pending migrations are applied as before.
+## 23-12-2026 – LCC PO 42008150: R3 production drawings rev 2, Tanmay as owner, no LCC reminders (Puja)
+- `once_20261223_lcc_r3_rev2`: the released marks filed again one revision up without our own ± figures (tolerance only as printed on the approved drawing, else IS 7215 per the approved QAP cl. 2.3); new P-4P-2, P-8P-2, P-8P-3, P-4P-37 rev 3 (shape read from the approved views and taken to the BOM size; cutting only).
+- `once_20261223_lcc_owner_reminders`: open tasks of the order still on Satya move to Tanmay; open client follow-ups of LCC are HELD.
+- Not changed: BOM, indent, cards. Test: /admin/audit?q=once_20261223_lcc.
 
 ## 2026-12-23 – Admin: send a client document to a WhatsApp group from the app number (Puja)
 - New API `POST /api/admin/wa-group-send` (Admin only; multipart group, text, file): sends the text / PDF to the named WhatsApp group from the app's number (AI Team) at once, file kept in S3, recorded in wa_outbox (kind CLIENT_DOCUMENT), wa_outbox_events and edit_logs. No new page.
