@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-23 – Kg-guessed job-work links put through the rules again
+- Once-fix once_20261223_jw_guess_recheck: galvaniser / job-work bills the app linked from a similar kg (Sales after the bill / Running orders) are checked by Tally ref > challan > material movement; a stronger rule naming other orders moves the link (edit_logs); unclear = Fix; no evidence = kept. Hand links and trading orders untouched.
+- Screens: Accounts › Job-work bills → orders. Result: /admin/audit?q=once_20261223_jw_guess_recheck.
+
 ## 23-12-2026 – Maintenance page removed (Puja)
 - Maintenance page (/admin/maintenance) and its API are gone ("hatado"). Migrations and one-time data jobs run by code when the app starts; the old job code, backup copies and undo stay in src/modules/maintenance. No data deleted. Machine maintenance job cards (Factory) are not touched.
 - Test: /admin/maintenance = not found; the app starts and pending migrations are applied as before.

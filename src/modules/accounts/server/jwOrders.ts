@@ -8,7 +8,7 @@ import { kgOfQty } from '@/lib/finance/takeover';
 import { buildRefIndex, orderRefKeys, type SmOrder } from '@/lib/finance/salesOrderMatch';
 import { sameParty } from '@/lib/stores/tallyIncoming';
 import { billChallanRefs } from '@/lib/accounts/jwLegacyMatch';
-import { JW_AUTO_LABEL, JW_RULE_LABEL, costPerOrder, gainBand, matchJwBill, perGalvaniser, type JwBill, type JwLinkedBill, type JwMatch, type JwOrderMove, type JwSale } from '@/lib/accounts/jwOrderMatch';
+import { JW_AUTO_LABEL, JW_RULE_LABEL, costPerOrder, gainBand, matchJwBill, perGalvaniser, type JwBill, type JwLinkedBill, type JwMatch, type JwOrderMove, type JwRule, type JwSale } from '@/lib/accounts/jwOrderMatch';
 import { assignDockets, billKey, receiptOf, receiptsByBill, type InwardRow, type MoveDocket, type Receipt } from '@/lib/accounts/movementMap';
 import { parseLegacyDate } from '@/lib/legacy/history';
 import { legacyAmount } from '@/lib/legacy/s6Map';
@@ -45,6 +45,8 @@ export interface JwoRow {
   parts: { orderId: number; share: number }[];
   noOrderReason: string | null;
   match: JwMatch | null;
+  /** Guessed link (sales / running kg): what the stronger rules (Tally ref, challan) say now – Puja 23-12-2026. */
+  stronger?: JwMatch | null;
   /** Real receipt from the AD Report (the Tally date is the booking date). */
   receipt: Receipt | null;
 }
@@ -218,6 +220,12 @@ export async function loadJwoData(): Promise<JwoData> {
       g.linkedBy = l.by;
       g.parts = l.parts;
       g.state = String(l.by ?? '').startsWith('Auto') ? 'AUTO' : 'LINKED';
+      // A link the app guessed from kg (sales after the bill / orders running then) is checked against the stronger
+      // rules: Tally ref and challan only (no kg, no sales, no running orders).
+      if (g.state === 'AUTO' && (String(l.by).includes(JW_RULE_LABEL.SALES) || String(l.by).includes(JW_RULE_LABEL.RUNNING))) {
+        const pid0 = g.partyId;
+        g.stronger = matchJwBill({ key: g.key, party: g.party, partyId: g.partyId, date: g.date, refs, orderRef: g.orderRef, kg: null, items: [] }, moves, [], { ordersOfRef, partyOk: (m) => (pid0 && m.partyId ? m.partyId === pid0 : sameParty(m.party, g.party)), salesDays: settings.salesDays, windowDays: settings.windowDays, kgTolPct: settings.kgTolPct, runningAt: () => false });
+      }
     } else if (noOrder.has(g.key)) {
       g.state = 'NO_ORDER';
       g.noOrderReason = noOrder.get(g.key) ?? null;
@@ -374,6 +382,69 @@ export async function relinkToMovement(billNo: string, docket: string, why: stri
   row.match = { state: 'LINK', rule: 'MOVEMENT', orderId: hit[0].parts[0].orderId, candidates: [], why, refNotInApp: null, parts: hit[0].parts };
   await writeLinks(row, hit[0].parts[0].orderId, user.name, user, hit[0].parts);
   return `${row.party} ${billNo}: ${before} -> ${name(hit[0].parts)} (${why})`;
+}
+
+/**
+ * Puja 23-12-2026 ("code ke through mapping fix karo, according to the rules"): links the app made from a similar kg
+ * (rule SALES / RUNNING – four checked by hand on 17-12 were all wrong) are put through the rules again in their order:
+ * Tally order ref > challan / DC no. = our OUT challan > material movement sheet. A stronger rule that names other
+ * orders moves the link there (unlink + link, both in edit_logs, reason kept). No stronger evidence = the link stays as
+ * it is and is only listed (a saved link is never taken off by a rule run). Links made by a person are never touched,
+ * nor trading (KGN) orders.
+ */
+export async function recheckGuessedLinks(user: AuthUser): Promise<string[]> {
+  const d = await loadJwoData();
+  const guessed = d.rows.filter((r) => r.state === 'AUTO' && (String(r.linkedBy).includes(JW_RULE_LABEL.SALES) || String(r.linkedBy).includes(JW_RULE_LABEL.RUNNING)));
+  const po = (id: number) => d.orders.get(id)?.po ?? `#${id}`;
+  const name = (ps: { orderId: number; share: number }[]) => ps.map((p) => `${po(p.orderId)}${p.share < 1 ? ` ${Math.round(p.share * 100)} %` : ''}`).join(' + ');
+  const moved: string[] = [];
+  const kept: string[] = [];
+  const unclear: string[] = [];
+  for (const r of guessed) {
+    const linked = r.parts.map((p) => p.orderId);
+    const st = r.stronger;
+    let to: { orderId: number; share: number }[] | null = null;
+    let rule: JwRule | null = null;
+    let why = '';
+    if (st?.state === 'LINK' && st.orderId && (st.rule === 'REF' || st.rule === 'CHALLAN')) {
+      to = st.parts?.length ? st.parts : [{ orderId: st.orderId, share: 1 }];
+      rule = st.rule;
+      why = st.why;
+    } else if (st?.state === 'UNCLEAR' && (st.rule === 'REF' || st.rule === 'CHALLAN') && st.candidates.length && !st.candidates.some((c) => linked.includes(c.orderId))) {
+      unclear.push(`${r.party} ${r.billNo}: linked ${name(r.parts)}; ${st.why} (${st.candidates.map((c) => po(c.orderId)).join(', ')}) – Fix`);
+      continue;
+    } else {
+      const df = d.differs.find((x) => x.key === r.key);
+      if (df) {
+        to = df.parts;
+        rule = 'MOVEMENT';
+        why = `Material movement ${df.docket}`;
+      }
+    }
+    if (!to || !rule) {
+      kept.push(`${r.party} ${r.billNo} -> ${name(r.parts)}`);
+      continue;
+    }
+    if (to.some((p) => linked.includes(p.orderId)) && to.length === r.parts.length) {
+      kept.push(`${r.party} ${r.billNo} -> ${name(r.parts)} (agrees with ${JW_RULE_LABEL[rule]})`);
+      continue;
+    }
+    if (to.some((p) => d.orders.get(p.orderId)?.trading)) {
+      unclear.push(`${r.party} ${r.billNo}: ${JW_RULE_LABEL[rule]} names a trading order – not moved`);
+      continue;
+    }
+    const before = name(r.parts);
+    await unlinkJwBill(r.key, user, r);
+    r.match = { state: 'LINK', rule, orderId: to[0].orderId, candidates: [], why: `${why} (was ${before}, guessed from kg)`, refNotInApp: null, parts: to };
+    await writeLinks(r, to[0].orderId, JW_AUTO_LABEL(rule), user, to.length > 1 || to[0].share < 1 ? to : undefined);
+    moved.push(`${r.party} ${r.billNo}: ${before} -> ${name(to)} (${JW_RULE_LABEL[rule]})`);
+  }
+  return [
+    `guessed links checked: ${guessed.length}; moved ${moved.length}, kept ${kept.length}, to Fix ${unclear.length}`,
+    `moved: ${moved.join(' | ') || 'none'}`,
+    `to Fix (stronger rule names other orders, not one clear): ${unclear.join(' | ') || 'none'}`,
+    `kept (no stronger evidence): ${kept.join(' | ') || 'none'}`,
+  ];
 }
 
 export async function unlinkJwBill(key: string, user: AuthUser, row?: JwoRow | null): Promise<void> {

@@ -477,6 +477,8 @@ export async function runOnceFixes() {
     return [`${r.changed} of ${r.lines} rule-mapped lines changed; trail and checks re-run`];
   }, { refId: null, by: BY_SYS_CB });
   // Puja 21-12-2026 "k": old daily operation sheet rows -> orders through their GI challans.
+  // Puja 23-12-2026 "code ke through mapping fix karo, according to the rules": kg-guessed job-work links through the rules again.
+  await once('once_20261223_jw_guess_recheck', 'Job-work bill links guessed from kg (sales / running) checked again by Tally ref > challan > material movement', async () => (await import('@/modules/accounts/server/jwOrders')).recheckGuessedLinks({ id: 0, username: 'system', name: 'Rules recheck 23-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser), { by: { id: 0, username: 'system', name: 'Rules recheck 23-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
   // Puja 21-12-2026 "ok": PO series O2nnY = OBND (direct dispatch) – flag those orders.
   await once('once_20261221_obnd_series', 'OBND PO series O2nnY → orders flagged direct dispatch (no indent / purchase / contractor bill)', async () => (await import('@/modules/orders/server/directDispatch')).flagObndSeriesOrders(), { refId: null });
   // v2: also the SALE BILL NO column -> Tally sales invoice -> its mapped order (the GI challans are in no order record).
