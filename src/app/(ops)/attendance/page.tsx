@@ -33,7 +33,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
       </form>
       <Card icon="scan" title={tr(lang, 'Biometric punches – check against this register', 'बायोमेट्रिक पंच – रजिस्टर से मिलान')}>
         {!bio?.setUp ? (
-          <p className="small" style={{ color: 'var(--bad)' }}>Biometric is not set up on the server yet – apply migration 20261227100000_biometric_cash_vouchers on Admin › Maintenance.</p>
+          <p className="small" style={{ color: 'var(--bad)' }}>Biometric is not set up on the server yet – migration 20261227100000_biometric_cash_vouchers is applied by itself when the app starts.</p>
         ) : (
           <p className="small">
             Last punch received: <b>{bio.lastPunchAt ?? 'none yet'}</b> · {bioIssues ? <b style={{ color: 'var(--bad)' }}>{bioIssues} register line(s) differ from the punches</b> : 'register matches the punches'} (tolerance {bio.tolMin} min, setting BIOMETRIC_TOL_MIN)

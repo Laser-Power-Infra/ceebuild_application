@@ -68,7 +68,7 @@ export function ClientFollowupsPage({ isAdmin, canEdit }: { isAdmin: boolean; ca
             {!job.enabled ? 'Job client-query-followup is OFF (Admin › Scheduler).' : job.autoSend ? 'Auto-send ON.' : 'Auto-send OFF on job client-query-followup – logged as "would send" only.'} Last run {time(job.lastRunAt)}.
           </span>
         ) : (
-          <span className="font-semibold text-rose-700">Job not set up yet – apply migration 20261231000000_client_query_followups (Admin › Maintenance).</span>
+          <span className="font-semibold text-rose-700">Job not set up yet (migration 20261231000000_client_query_followups is applied by itself when the app starts).</span>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">

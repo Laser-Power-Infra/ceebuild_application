@@ -92,7 +92,7 @@ test('a role opens only the pages of its menu (Admin / Management everything)', 
   assert.ok(!pageInRoleMenu('Accounts', '/planning/indent'));
   assert.ok(pageInRoleMenu('Accounts', '/accounts/sales-map'));
   assert.ok(pageInRoleMenu('Admin', '/anything'));
-  assert.ok(pageInRoleMenu('Management', '/admin/maintenance'));
+  assert.ok(pageInRoleMenu('Management', '/admin/scheduler'));
   assert.ok(pageInRoleMenu('Purchase+User', '/costing/enquiries'));
   const homes: Record<string, string> = { User: '/home', Production: '/receive', QC: '/quality', Purchase: '/purchase/home', Accounts: '/accounts' };
   for (const [r, home] of Object.entries(homes)) assert.ok(pageInRoleMenu(r, home), r);

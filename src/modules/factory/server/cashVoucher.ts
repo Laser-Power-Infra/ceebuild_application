@@ -56,7 +56,7 @@ export async function addCashVoucher(i: Record<string, string>, user: AuthUser):
       VALUES (${date}::date, ${paidTo}, ${head}, ${amount}, ${orderId}, ${remark}, ${user.id}, ${user.name ?? user.username}) RETURNING id`);
     id = r[0].id;
   } catch {
-    throw new UserError('Cash vouchers are not set up on the server yet (migration 20261227100000_biometric_cash_vouchers – apply it on Admin › Maintenance).');
+    throw new UserError('Cash vouchers are not set up on the server yet (migration 20261227100000_biometric_cash_vouchers is applied by itself when the app starts).');
   }
   await prisma.editLog.create({ data: { tableName: 'factory_cash_vouchers', recordId: id, fieldName: 'create', oldValue: null, newValue: `${date} ₹${amount} to ${paidTo} – ${head}${po ? ` – PO ${po}` : ''}${remark ? ` – ${remark}` : ''}`, ...auditUser(user) } });
   return `Cash voucher #${id} saved: ₹${amount.toLocaleString('en-IN')} to ${paidTo}.`;

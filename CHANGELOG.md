@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – Maintenance page removed (Puja)
+- Maintenance page (/admin/maintenance) and its API are gone ("hatado"). Migrations and one-time data jobs run by code when the app starts; the old job code, backup copies and undo stay in src/modules/maintenance. No data deleted. Machine maintenance job cards (Factory) are not touched.
+- Test: /admin/maintenance = not found; the app starts and pending migrations are applied as before.
+
 ## 2026-12-23 – Admin: send a client document to a WhatsApp group from the app number (Puja)
 - New API `POST /api/admin/wa-group-send` (Admin only; multipart group, text, file): sends the text / PDF to the named WhatsApp group from the app's number (AI Team) at once, file kept in S3, recorded in wa_outbox (kind CLIENT_DOCUMENT), wa_outbox_events and edit_logs. No new page.
 - Test: as Admin, POST a small PDF to a test group; the outbox row shows SENT with "in group …".

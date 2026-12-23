@@ -44,7 +44,6 @@
 (ops)/admin/legacy
 (ops)/admin/legacy/dispatch-po
 (ops)/admin/machines
-(ops)/admin/maintenance
 (ops)/admin/people
 (ops)/admin/planning
 (ops)/admin/sale-items

@@ -23,7 +23,7 @@ export async function savePunches(punches: Punch[], source: string, by: string):
         ON CONFLICT (device_user_id, punched_at) DO NOTHING`);
     }
   } catch {
-    throw new UserError('Biometric is not set up on the server yet (migration 20261227100000_biometric_cash_vouchers – apply it on Admin › Maintenance).');
+    throw new UserError('Biometric is not set up on the server yet (migration 20261227100000_biometric_cash_vouchers is applied by itself when the app starts).');
   }
   return { added, total: ok.length };
 }

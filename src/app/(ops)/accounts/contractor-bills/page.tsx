@@ -34,11 +34,11 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
     <div className="flex flex-col gap-4">
       <AccountsHeader
         title="Contractor bills → orders"
-        sub="Fabrication contractor bills (Maa Bhagabati TM nos.) with their mark-wise statements, loaded by the Maintenance job CONTRACTOR_BILLS. Each bill's kanta kg is set against our GI-out kanta slips of the same period. Each statement line goes to its order by rules only: same mark, same size, length within BOM_CHECK LEN_TOL_MM in a BOM / planning register → one order = linked; several = the only order that cut it within CONTRACTOR_BILL_CUT_DAYS before the line date; else Fix with the candidates. Lines in no BOM (e.g. outsourced earth rods) are never guessed."
+        sub="Fabrication contractor bills (Maa Bhagabati TM nos.) with their mark-wise statements. Each bill's kanta kg is set against our GI-out kanta slips of the same period. Each statement line goes to its order by rules only: same mark, same size, length within BOM_CHECK LEN_TOL_MM in a BOM / planning register → one order = linked; several = the only order that cut it within CONTRACTOR_BILL_CUT_DAYS before the line date; else Fix with the candidates. Lines in no BOM (e.g. outsourced earth rods) are never guessed."
         msg={msg}
       />
       {!d.ready && <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">Not set up yet (migration 20261226090000, applied when the app starts).</p>}
-      {d.ready && !d.docs.length && <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">No contractor bills loaded yet – run the Maintenance job CONTRACTOR_BILLS (not 0).</p>}
+      {d.ready && !d.docs.length && <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">No contractor bills loaded yet (not 0).</p>}
 
       <Section title="Bills – bill kanta vs our GI-out kanta">
         <Tbl head={['Bill', 'Date', 'GI-out period', 'Bill kanta kg', 'Statement kg', 'Our GI-out kanta kg', 'Difference', 'Total ₹', 'Paid', 'Lines', 'Linked', 'Fix', 'No BOM', 'Note']} empty="No bills">

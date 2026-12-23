@@ -28,7 +28,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
     <Screen>
       <PageHead eyebrow="Cash voucher (factory)" title={`${month.split('-').reverse().join('-')} · ${live.length} voucher(s) · ₹ ${inr(total)}`} />
       <Msg msg={sp.msg} />
-      {!setUp && <p className="small" style={{ color: 'var(--bad)' }}>Not set up on the server yet – apply migration 20261227100000_biometric_cash_vouchers on Admin › Maintenance.</p>}
+      {!setUp && <p className="small" style={{ color: 'var(--bad)' }}>Not set up on the server yet – migration 20261227100000_biometric_cash_vouchers is applied by itself when the app starts.</p>}
       <Card icon="money" title="New cash voucher">
         <form action={addCashVoucherForm} className="flex flex-wrap items-end gap-2">
           <input type="hidden" name="_back" value={back} />

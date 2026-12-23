@@ -98,7 +98,7 @@ export const RULES: [n: number, rule: string, status: RuleStatus, note?: string]
   [133, 'Accounts get one combined daily mail (unbooked material, gaps, collections, LC / BG, cash); auto-send OFF', 'Done', 'src/lib/accounts/dailyMail.ts · /api/n8n/accounts-daily'],
   [134, 'Power BI exports and old work are legacy data: never duplicated, old work by backward mapping, no scrap declared', 'Done', 'scripts/m14_import_pbi_0612.ts · src/lib/legacy/pbiOverlap.ts'],
   [135, 'Old indents of closed contracts with a sale created as LEGACY indents (record only)', 'Done', 'src/lib/legacy/legacyIndent.ts · scripts/legacy_indents_closed.ts'],
-  [136, "Maintenance page runs migrations and legacy jobs on the server: dry run, report tick, backup copy, undo (off the menu since 16-12-2026, opened by its address) · MERGED (rule book clean-up 21-12-2026, same topic): [R257] No maintenance step for anyone (Puja 16-12-2026, \"maintenance ka process hi hata do\"): database changes are applied by the app itself when it starts after an update, in order, logged; no screen asks an Admin to open Maintenance. The old page is in no menu and no search; its address stays for the Admin only, for Undo of past runs. Marks made from old stock without any card (WO-29 L1 KIT-2) come up for galvanising OUT on their planned route", "Done", "/admin/maintenance · src/modules/maintenance · R257: src/instrumentation.ts · applyPendingMigrations (src/modules/maintenance/server/maintenance.ts) · orderMarkStages (src/modules/production/server/dailyPlan.ts)"],
+  [136, "Maintenance page REMOVED (Puja 23-12-2026, \"hatado\"): no page and no address any more; migrations and one-time data jobs run only by code when the app starts, logged in the audit log. The job code, its backup copies and undo stay in src/modules/maintenance · MERGED (rule book clean-up 21-12-2026, same topic): [R257] No maintenance step for anyone (Puja 16-12-2026, \"maintenance ka process hi hata do\"): database changes are applied by the app itself when it starts after an update, in order, logged; no screen asks an Admin to open Maintenance. Marks made from old stock without any card (WO-29 L1 KIT-2) come up for galvanising OUT on their planned route", "Done", "src/modules/maintenance · R257: src/instrumentation.ts · applyPendingMigrations (src/modules/maintenance/server/maintenance.ts) · orderMarkStages (src/modules/production/server/dailyPlan.ts)"],
   [138, 'Enquiry auto-close: open enquiries past due by the set days closed as "Lost – no response (auto)", can be reopened; overdue ones in one "Regret?" list (Regret / Lost / Keep open); approved offers not sent on top with Send; one docket = one enquiry; PO booked = Won', 'Done', 'src/lib/enquiry/autoLost.ts · src/lib/enquiry/offerQueue.ts · /costing/enquiries · My tasks · Admin › Planning Settings'],
   [139, 'Every tile opens exactly the records behind its number with Back; tiles without a list are listed for Admin', 'Done', '/drill/[key] · src/modules/drill · /admin/tiles'],
   [142, 'Threading is outside job work at G.M. Dalui; square bar cut pieces go to the keyway bin, never scrap', 'Done', '/production/outside · src/modules/outsideJob'],
@@ -329,7 +329,7 @@ export const MERGED_INTO: Record<number, number> = {
 /**
  * Rules by page (21-12-2026 "segregate on the basis of pages"): head = RAIL_SECTIONS key of the left panel ('all' = every
  * page), page = its menu name, href (null = no single page, e.g. the order page), rule numbers. A rule sits on ONE page –
- * the page where it is mostly seen. One-order corrections and one-time jobs sit under Admin › Maintenance.
+ * the page where it is mostly seen. One-order corrections and one-time jobs sit under "One-time jobs".
  * Tag every new rule here in the same commit (tests/rulePages.test.ts fails on an untagged rule).
  */
 export const RULE_PAGES: [head: string, page: string, href: string | null, rules: number[]][] = [
@@ -420,7 +420,7 @@ export const RULE_PAGES: [head: string, page: string, href: string | null, rules
   ['admin', 'Test parameter master', '/admin/test-params', [88]],
   ['admin', 'Legacy data', '/admin/legacy', [10, 134, 135, 280, 291, 292]],
   ['admin', 'Open items · data pending', '/open', [64]],
-  ['admin', 'Maintenance – one-time jobs / one-order corrections', '/admin/maintenance', [136, 208, 215, 227, 229, 231, 234, 236, 252, 275]],
+  ['admin', 'One-time jobs / one-order corrections (run by code, no page)', null, [136, 208, 215, 227, 229, 231, 234, 236, 252, 275]],
 ];
 
 /**

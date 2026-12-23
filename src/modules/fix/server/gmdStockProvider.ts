@@ -14,7 +14,7 @@ import type { FixInput, FixProvider } from './types';
 // with the same item (this order and later ones) matches by itself. "Not applicable" = not a GMD item (saved too).
 
 const LIST = 'gmdstock';
-const TABLE_MISSING = 'GMD match table missing – apply migration 20261231120000_gmd_item_map on the Maintenance page first.';
+const TABLE_MISSING = 'GMD match table missing – migration 20261231120000_gmd_item_map is applied by itself when the app starts.';
 
 async function lineOf(rowKey: string) {
   const id = Number(rowKey.replace(/^b/, ''));
