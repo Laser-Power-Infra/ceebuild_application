@@ -11,6 +11,12 @@ const FABRICATED =
 const PATTERNS: { re: RegExp; build: (m: RegExpMatchArray) => string }[] = [
   // Flats / strips: Flat 65x12, FL 50 X 6, Strip 25x3.
   { re: /\b(?:FLAT|FLT|FL|STRIP)\s*(?:SIZE\s*:?\s*)?(\d+(?:\.\d+)?)\s*(?:MM)?\s*[X×*]\s*(\d+(?:\.\d+)?)/, build: (m) => `FLAT ${m[1]}x${m[2]}` },
+  // Size written first: "38 x 3 mm GI earthing strip", "50x6 MS Flat" (CEE-000549, Puja 23-12-2026). Two figures
+  // only (an angle's third figure is never taken as a flat), up to three words before FLAT / STRIP.
+  {
+    re: /(?<![\d.]\s*[X×*]\s*)\b(\d+(?:\.\d+)?)\s*(?:MM)?\s*[X×*]\s*(\d+(?:\.\d+)?)\s*(?:MM)?(?!\s*[X×*\d])\s+(?:[A-Z.\-]+\s+){0,3}(?:FLATS?|STRIPS?)\b/,
+    build: (m) => `FLAT ${m[1]}x${m[2]}`,
+  },
   // Angles: Angle / ISA / L 50x50x6.
   { re: /\b(?:ANGLE|ISA|L)\s*(?:SIZE\s*:?\s*)?(\d+)\s*(?:MM)?\s*[X×*]\s*(\d+)\s*(?:MM)?\s*[X×*]\s*(\d+(?:\.\d+)?)/, build: (m) => `ISA ${m[1]}x${m[2]}x${m[3]}` },
   // Channels: ISMC 100, Channel 100x50.

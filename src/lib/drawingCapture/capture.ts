@@ -294,9 +294,26 @@ export function markPrefix(name: string, section: string | null): string {
   return 'M';
 }
 
+/**
+ * What the member IS: the name before "incl. / including / with / c/w / along with …". "GI earthing strip, incl.
+ * hot-dipped hardware" is a strip (CEE-000549, Puja 23-12-2026) – the hardware it comes with is not the member.
+ */
+const memberHead = (name: string) => name.split(/[,(;]?\s*\b(?:INCL\b\.?|INCLUDING|INCLUSIVE OF|COMPLETE WITH|ALONG WITH|WITH|C\/W)\b/i)[0];
+/** A rolled section / fabricated member word: such a member is made here, never bought out. */
+const ROLLED = /\b(STRIPS?|FLATS?|ANGLES?|CHANNELS?|ISMC|ISA|ISMB|JOISTS?|BEAMS?|PLATES?|PIPES?|TUBES?|ROUND BARS?|SQ(?:UARE)? BARS?|RODS?|POSTS?|STRUCTURES?)\b/i;
+
+const BOUGHT = /\b(BOLT|NUTS?|WASHER|JUNCTION BOX|INSULATOR|CLAMP SET|HARDWARE|FASTENER|ANCHOR BOLT|FOUNDATION BOLT)\b/i;
+
 /** Bolts, nuts, washers, junction boxes … are bought out, not fabricated (no part drawing, no kg/m). */
-export const isBoughtOut = (m: { mark?: string | null; name: string; section: string | null }) =>
-  /^BO-?\d|^JB-?\d/i.test(m.mark ?? '') || /\b(BOLT|NUTS?|WASHER|JUNCTION BOX|INSULATOR|CLAMP SET|HARDWARE|FASTENER|ANCHOR BOLT|FOUNDATION BOLT)\b/i.test(`${m.name} ${m.section ?? ''}`);
+export const isBoughtOut = (m: { mark?: string | null; name: string; section: string | null }) => {
+  if (/^BO-?\d|^JB-?\d/i.test(m.mark ?? '')) return true;
+  const head = memberHead(m.name);
+  const bo = head.search(BOUGHT);
+  if (bo < 0) return BOUGHT.test(m.section ?? '');
+  // "Earthing strip & hardware": the section word comes first, so the member is the strip.
+  const rolled = head.search(ROLLED);
+  return !(rolled >= 0 && rolled < bo);
+};
 
 /** Marks P1, P2, F1 ... in drawing order. */
 export function autoMarks(members: { name: string; section: string | null }[]): string[] {

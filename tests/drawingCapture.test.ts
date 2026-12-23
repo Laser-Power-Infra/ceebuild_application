@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoMarks, isDtrFencing, normaliseCapture, takeoffBom } from '../src/lib/drawingCapture/capture';
+import { autoMarks, isBoughtOut, isDtrFencing, normaliseCapture, takeoffBom } from '../src/lib/drawingCapture/capture';
 import { dtrFencingBom } from '../src/lib/drawingCapture/dtrFencing';
 import { buildAssemblyModel, buildPartModels, renderGeneratedDrawingPdf, partDrawingNo } from '../src/lib/fabdrawing/partAssembly';
 import { computeMachinePlan, defaultRouting } from '../src/lib/planning/machines';
@@ -88,4 +88,19 @@ test('machine load marks carry PO, done / pending and hours', () => {
   const m2 = op.marks.find((m) => m.markNo === 'M2')!;
   assert.equal(m2.status, 'DONE');
   assert.equal(m2.pieces, 0);
+});
+
+test('bought-out test reads what the member IS, not what it comes with (CEE-000549, Puja 23-12-2026)', () => {
+  const bo = (name: string, mark: string | null = null, section: string | null = null) => isBoughtOut({ mark, name, section });
+  // The earthing strip that is supplied with hardware is a strip (made here), never a bought-out.
+  assert.equal(bo('GI EARTHING STRIP, HOT-DIP GALVANISED, INCL. HOT-DIPPED HARDWARE (PER METRE)'), false);
+  assert.equal(bo('GI earthing strip with bolts and nuts'), false);
+  assert.equal(bo('Earthing strip & hardware'), false);
+  // Real bought-outs stay bought-out.
+  assert.equal(bo('Hex bolt M16 x 50 with nut'), true);
+  assert.equal(bo('Hardware for earthing strip'), true);
+  assert.equal(bo('Foundation bolt rod'), true);
+  assert.equal(bo('Junction box'), true);
+  assert.equal(bo('Anything', 'BO-3'), true);
+  assert.equal(bo('Stay rod with nut'), false);
 });

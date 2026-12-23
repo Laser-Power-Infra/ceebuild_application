@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – Earthing strip no longer taken as bought-out (Puja: "ye kya bought out item dikhta h tumhe", CEE-000549)
+- Cause 1: the PGVCL spec uploaded as the enquiry drawing gave no strip size, and the AI read named the member "GI earthing strip … incl. hot-dipped hardware". The bought-out test saw the word "hardware" and made the whole strip a bought-out line (Rs/no rate asked). Now the test reads only what the member IS – the name before "incl. / including / with / c/w / along with" – and a section word (strip, flat, angle …) before the hardware word means a fabricated member. Bolts, nuts, junction boxes, BO-/JB- marks stay bought-out.
+- Cause 2: the plain-section rule read "Strip 25x3" but not "38 x 3 mm GI earthing strip" (size written first), so no plain-supply BOM was made. Now a size written before FLAT / STRIP is read too (two figures only).
+- A flat / strip needs no section master row for the plain-supply BOM (standard kg/m = W x T x 0.00785; Flat 38x3 = 0.895 kg/m), and a draft item BOM with no costable structure line (only a bought-out / blank-section line) is replaced by a new plain-supply version (old version kept, note "Replaces draft BOM #n").
+- Screens: BOM & costing of an item (/costing/<itemId>). Test: open CEE-000549 item 2 (38 x 3 mm GI earthing strip, metres) – BOM = Flat 38x3, 1 m, in scope, costed per m; tests/plainSection.test.ts, tests/drawingCapture.test.ts.
+
 ## 23-12-2026 – Order page opens at once (Puja: "ye link ni khula kyun", NC26Y-00016)
 - Order page took 27-34 s with nothing on screen (live DB on Neon). Now "Opening the order…" shows on the click; the order's tabs open first, and order progress, expected completion, PO checks / MC / priority fill in as each is read.
 - The head of the order page (progress, MC, priority) is left out of the automatic table tabs (rule 279), which hid the order's own tabs behind a "Mark priority" tab.

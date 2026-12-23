@@ -1,7 +1,7 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
-import { familyOf, SECTION_NOT_IN_RM_LIST } from '@/lib/costing/calc';
+import { familyOf, SECTION_NOT_IN_RM_LIST, standardKgm } from '@/lib/costing/calc';
 import { plainSectionOf } from '@/lib/costing/plainSection';
 import { pieceKg, singlePieceOf, type SinglePiece } from '@/lib/costing/singlePiece';
 import { createBomFromLines } from './itemBom';
@@ -35,11 +35,16 @@ export async function autoPlainSectionBom(itemId: number, user: AuthUser, o: Aut
   if (!item) return null;
   const plain = plainSectionOf(item.itemNameParty, item.uom);
   if (!plain) return null;
-  if (await prisma.itemBom.findFirst({ where: { itemId }, select: { id: true } })) return null;
+  // An earlier BOM stays – unless it is a draft with no costable structure line (e.g. an enquiry GTP / spec read
+  // with "size not specified" that left only a bought-out line, CEE-000549 Puja 23-12-2026): the item names its
+  // section, so a new plain-supply version is made over it (the old version stays in the history).
+  const last = await prisma.itemBom.findFirst({ where: { itemId }, orderBy: { id: 'desc' }, select: { id: true, status: true, lines: { select: { category: true, sectionKey: true } } } });
+  if (last && (last.status !== 'DRAFT' || last.lines.some((l) => l.category === 'STRUCTURE' && !!l.sectionKey))) return null;
 
-  // Standard weight must exist (section master) – weights are never typed.
+  // Standard weight must exist – weights are never typed: the section master, or for a flat / strip width x
+  // thickness x 0.00785 (CEE-000549 "38 x 3 mm GI earthing strip", Puja 23-12-2026).
   const sec = await prisma.sectionMaster.findUnique({ where: { sectionKey: plain.key }, select: { sectionKey: true, approved: true } });
-  if (!sec) return null;
+  if (!sec && standardKgm(plain.key) === null) return null;
   const onList = await prisma.rmPurchaseItem.findUnique({ where: { sectionKey: plain.key } });
   if (!onList) {
     const fam = familyOf(plain.key);
@@ -62,7 +67,7 @@ export async function autoPlainSectionBom(itemId: number, user: AuthUser, o: Aut
     {
       source: 'MANUAL',
       structureType: `${plain.section} – plain supply`,
-      note: 'Made automatically: plain section supply = 1 m of the section (cutting only).',
+      note: `Made automatically: plain section supply = 1 m of the section (cutting only).${last ? ` Replaces draft BOM #${last.id} (no costable structure line).` : ''}`,
       lines: [{ description: `${item.itemNameParty} – plain supply (1 m of section)`, section: plain.section, lengthMm: 1000, qtyPerSet: 1, category: 'STRUCTURE', scope: 'IN_SCOPE' }],
     },
     user,

@@ -11,6 +11,15 @@ test('plainSectionOf: plain sections sold by length / weight (CEE-000541, CEE-00
   assert.equal(plainSectionOf('MS CHANNEL ISMC 100x50', 'KG')?.key, 'ISMC100X50');
 });
 
+test('plainSectionOf: size written before FLAT / STRIP (CEE-000549 earthing strip, Puja 23-12-2026)', () => {
+  assert.equal(plainSectionOf('38 x 3 mm GI earthing strip', 'metres')?.key, 'FLAT38X3');
+  assert.equal(plainSectionOf('50x6 MS Flat', 'KG')?.key, 'FLAT50X6');
+  assert.equal(plainSectionOf('GI Earthing Strip 25mm x 3 mm', 'KG')?.key, 'FLAT25X3');
+  // An angle's figures are never read as a flat; per-set units stay out.
+  assert.equal(plainSectionOf('50x50x6 angle and flat', 'KG')?.key ?? null, null);
+  assert.equal(plainSectionOf('38 x 3 mm GI earthing strip', 'SET'), null);
+});
+
 test('plainSectionOf: fabricated items and per-set / per-no units are not plain supply', () => {
   assert.equal(plainSectionOf('Flat 50x6 clamp', 'KG'), null);
   assert.equal(plainSectionOf('ISMC 100 cross arm', 'KG'), null);
