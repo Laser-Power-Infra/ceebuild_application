@@ -41,7 +41,7 @@ export async function checkDrawingFiles(limit: number): Promise<{ checked: numbe
       const row = await prisma.drawingFile.findUnique({ where: { id: f.fileId } });
       if (!row) continue;
       // A changed BOM is a new question for the same sheet.
-      const hash = createHash('sha256').update(JSON.stringify([row.s3Key, marks])).digest('hex');
+      const hash = createHash('sha256').update(JSON.stringify(['v2', row.s3Key, marks])).digest('hex');
       if (await storedCheck('DRAWING_FILE', f.fileId, hash)) continue;
       const obj = await getObject(row.s3Key).catch(() => null);
       if (!obj) {
@@ -63,7 +63,11 @@ export async function checkDrawingFiles(limit: number): Promise<{ checked: numbe
       let done: string = d.action;
       let summary = d.summary;
       try {
-        if (d.action === 'NOT_DRAWING') {
+        // A file named as approved is never taken off the list by AI – a person looks at it.
+        if (d.action === 'NOT_DRAWING' && /approv/i.test(f.fileName)) {
+          done = 'KEEP';
+          summary = `${d.summary} – but the file name says approved: check by hand`;
+        } else if (d.action === 'NOT_DRAWING') {
           await prisma.drawingFile.update({ where: { id: row.id }, data: { kind: 'DOCUMENT' } });
           await prisma.editLog.create({ data: { tableName: 'drawing_files', recordId: row.id, fieldName: 'kind', oldValue: row.kind, newValue: `DOCUMENT – ${d.summary}; file kept (${f.fileName})`, userName: BY } });
         } else if (d.action === 'CONFIRM') {

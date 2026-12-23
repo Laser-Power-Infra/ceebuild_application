@@ -5,7 +5,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 23-12-2026 – Two AI readers: enquiry items, BOM + cost of offers, client drawing files (Puja, rule 305)
 - Enquiry items are named by two separate AI readers before a BOM is taken; not agreed = the offer waits with the reason. A name typed by a person is not changed.
 - Offers: BOM + cost read by both readers. Passed BOM check + both agree = goes on; not agreed = comes to Puja on Approvals. Held on soft checks only + both agree = "Approved – auto (double check)". Never passed by AI: hard fails, finish, unit, drawing match, minimum VA / rate band, unread drawing. OFFER_AUTO_SEND is unchanged (OFF = "would send").
-- Client drawing files waiting for a drawing no.: mapped to marks by mark, else section + length with qty / weight; confirmed only when both give the same no., revision and approval. QAP / GTP / photos / our own drawings leave the list (file kept).
+- Client drawing files waiting for a drawing no.: mapped to marks by mark, else section + length with qty / weight; confirmed only when both give the same no., revision and approval. QAP / GTP / photos / our own drawings without a client approval leave the list (file kept); a file named as approved is never taken off by AI (corrected the same evening, once_20261223_ai_own_drawings_back).
 - Hourly job "ai-double-checks" catches up (cap exec_settings AI_DOUBLE_CHECK_MAX). Migration 20261231140000_ai_double_checks (additive).
 - Free cut pieces are now part of the 05:45 stock auto-assign (same match and rules as Start from stock).
 - Assembly drawings: missing AD-00 / assembly sheets made once for every open order with a BOM (once_20261223_assembly_annex_all); the daily run then keeps them.

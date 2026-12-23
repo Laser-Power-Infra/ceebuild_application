@@ -203,12 +203,16 @@ export type FileDecision =
 export function decideFile(order: OrderMark[], a: FileReading | null, b: FileReading | null, c: FileReading | null, tol: { lenMm: number; wtPct: number }): FileDecision {
   if (!a || !b) return { action: 'KEEP', summary: 'Not read by both AI readers' };
   const pick = <T,>(f: (r: FileReading) => T, same: (x: T, y: T) => boolean = (x, y) => x === y) => agreed(f(a), f(b), c ? f(c) : undefined, same);
-  const isDrg = pick((r) => r.kind === 'STRUCTURE_DRAWING' && !r.madeByCeebuild);
+  const isDrg = pick((r) => r.kind === 'STRUCTURE_DRAWING');
   if (isDrg === undefined) return { action: 'KEEP', summary: 'Readers differ on what the file is' };
-  if (!isDrg) return { action: 'NOT_DRAWING', summary: `Not a client structure drawing (${a.kind}${a.madeByCeebuild ? ', our own' : ''})` };
+  if (!isDrg) return { action: 'NOT_DRAWING', summary: `Not a structure drawing (${a.kind})` };
+  // Our own drawing with the client's approval on it IS the approved copy; without any approval it is only our shop drawing.
+  const approved = pick((r) => r.approvalSeen === true);
+  const own = pick((r) => r.madeByCeebuild === true);
+  if (own === true && approved === false && [a, b].every((r) => !r.approvalSeen)) return { action: 'NOT_DRAWING', summary: 'Our own drawing, no client approval on it' };
   const no = pick((r) => r.drawingNo ?? null, (x, y) => drawingKey(x) === drawingKey(y));
   if (!no || !drawingKey(no)) return { action: 'KEEP', summary: no === undefined ? 'Readers differ on the drawing no.' : 'No drawing no. in the title block' };
-  if (pick((r) => r.approvalSeen === true) !== true) return { action: 'KEEP', summary: `${no}: approval not seen on the sheet` };
+  if (approved !== true) return { action: 'KEEP', summary: `${no}: approval not seen on the sheet` };
   const rev = pick((r) => clean(r.revision).replace(/^REV(ISION)?[ .:-]*/, '') || '0');
   if (rev === undefined) return { action: 'KEEP', summary: `${no}: readers differ on the revision` };
   const sets = [a, b, ...(c ? [c] : [])].map((r) => marksInReading(r, order, tol));

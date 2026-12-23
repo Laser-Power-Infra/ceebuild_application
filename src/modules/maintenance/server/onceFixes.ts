@@ -838,6 +838,21 @@ export async function runOnceFixes() {
     }
     return out;
   }, { refId: null });
+  // 23-12-2026: the first run of the two AI readers took our own drawings off the "to confirm" list although the client's
+  // approval may be on them ("CEEBUILD APPROVED DRAWING.pdf"). Put back; the corrected rule reads them again.
+  await once('once_20261223_ai_own_drawings_back', 'Own drawings taken off the approved-drawing list by AI on 23-12-2026 put back', async () => {
+    const rows = await prisma.$queryRaw<{ ref_id: number; summary: string | null }[]>(Prisma.sql`SELECT DISTINCT ON (ref_id) ref_id, summary FROM ai_double_checks WHERE kind = 'DRAWING_FILE' AND outcome->>'action' = 'NOT_DRAWING' AND summary LIKE '%our own%' ORDER BY ref_id, id DESC`);
+    const out: string[] = [];
+    for (const r of rows) {
+      const f = await prisma.drawingFile.findUnique({ where: { id: r.ref_id }, select: { kind: true, fileName: true } });
+      const was = await prisma.editLog.findFirst({ where: { tableName: 'drawing_files', recordId: r.ref_id, fieldName: 'kind', newValue: { startsWith: 'DOCUMENT' } }, orderBy: { id: 'desc' }, select: { oldValue: true } });
+      if (!f || f.kind !== 'DOCUMENT' || !was?.oldValue) continue;
+      await prisma.drawingFile.update({ where: { id: r.ref_id }, data: { kind: was.oldValue } });
+      await prisma.editLog.create({ data: { tableName: 'drawing_files', recordId: r.ref_id, fieldName: 'kind', oldValue: 'DOCUMENT', newValue: `${was.oldValue} – put back, client approval to be checked`, userName: 'system (AI rule corrected 23-12-2026)' } });
+      out.push(`#${r.ref_id} ${f.fileName} -> ${was.oldValue}`);
+    }
+    return out.length ? out : ['none to put back'];
+  }, { refId: null });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
     const o = await prisma.order.findUnique({ where: { id: 26 }, select: { poNumber: true, onHold: true, holdReason: true } });
     if (!o || o.poNumber !== 'N926Y-00023') return [`skipped: order 26 is ${o?.poNumber ?? 'missing'}`];

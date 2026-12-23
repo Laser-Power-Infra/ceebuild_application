@@ -67,7 +67,10 @@ test('drawing file: confirmed only with the same no., revision and approval from
   assert.equal(decideFile(order, f(), f({ drawingNo: 'DP-4' }), null, tol).action, 'KEEP');
   assert.equal(decideFile(order, f({ approvalSeen: false }), f({ approvalSeen: false }), null, tol).action, 'KEEP');
   assert.equal(decideFile(order, f({ kind: 'QAP' }), f({ kind: 'QAP' }), null, tol).action, 'NOT_DRAWING');
-  assert.equal(decideFile(order, f({ madeByCeebuild: true }), f({ madeByCeebuild: true }), null, tol).action, 'NOT_DRAWING');
+  const own = (approvalSeen: boolean) => f({ madeByCeebuild: true, approvalSeen });
+  assert.equal(decideFile(order, own(false), own(false), null, tol).action, 'NOT_DRAWING');
+  assert.equal(decideFile(order, own(true), own(true), null, tol).action, 'CONFIRM', 'our drawing approved by the client is the approved copy');
+  assert.equal(decideFile(order, own(true), own(false), own(false), tol).action, 'KEEP', 'approval seen by one reader – never taken off');
   assert.equal(decideFile(order, f({ kind: 'QAP' }), f(), null, tol).action, 'KEEP');
   assert.equal(decideFile(order, f(), null, null, tol).action, 'KEEP');
 });
