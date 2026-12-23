@@ -816,6 +816,28 @@ export async function runOnceFixes() {
     }
     return [`${lists.length} galvanising OUT list(s) checked`, ...(out.length ? out : ['no BOM weight found on any'])];
   }, { refId: null });
+  // Puja 23-12-2026 ("fix kro"): assembly drawings missing on many orders. Every open order with a BOM gets its AD-00 index and
+  // a sheet per assembly (views only where the client's sheet is tagged, else the parts list – rule 217); after this the daily
+  // run keeps them up to date.
+  await once('once_20261223_assembly_annex_all', 'Assembly drawings: missing sheets made for every open order with a BOM', async () => {
+    const by = { id: 0, username: 'system', name: 'Puja Agarwal instruction 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+    const { openOrders } = await import('@/modules/orderExec/server/common');
+    const { syncAssemblyAnnex } = await import('@/modules/assembly/server/annex');
+    const out: string[] = [];
+    for (const o of await openOrders()) {
+      if (!(await prisma.bomPiece.findFirst({ where: { orderId: o.id }, select: { id: true } }))) {
+        out.push(`${o.po}: no BOM`);
+        continue;
+      }
+      try {
+        const r = await syncAssemblyAnnex(o.id, by, { apply: true, task: false });
+        out.push(`${o.po}: ${r.made.length ? `made ${r.made.map((x) => `${x.drawingNo} ${x.revision}`).join(', ')}` : 'nothing missing'}`);
+      } catch (e) {
+        out.push(`${o.po}: not made – ${(e as Error).message.slice(0, 200)}`);
+      }
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
     const o = await prisma.order.findUnique({ where: { id: 26 }, select: { poNumber: true, onHold: true, holdReason: true } });
     if (!o || o.poNumber !== 'N926Y-00023') return [`skipped: order 26 is ${o?.poNumber ?? 'missing'}`];

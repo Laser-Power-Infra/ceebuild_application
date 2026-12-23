@@ -8,6 +8,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Client drawing files waiting for a drawing no.: mapped to marks by mark, else section + length with qty / weight; confirmed only when both give the same no., revision and approval. QAP / GTP / photos / our own drawings leave the list (file kept).
 - Hourly job "ai-double-checks" catches up (cap exec_settings AI_DOUBLE_CHECK_MAX). Migration 20261231140000_ai_double_checks (additive).
 - Free cut pieces are now part of the 05:45 stock auto-assign (same match and rules as Start from stock).
+- Assembly drawings: missing AD-00 / assembly sheets made once for every open order with a BOM (once_20261223_assembly_annex_all); the daily run then keeps them.
 - Old galvanising OUT packing lists: BOM weights removed (once_20261223_galv_pack_no_bom_wt, old values in edit_logs).
 - Test: Admin › Scheduler › ai-double-checks › Run now; /costing/enquiries; Orders › Drawing follow-ups; tests/doubleValidate.test.ts.
 
