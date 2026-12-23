@@ -3,6 +3,8 @@ import { loadOrderFacts } from '@/modules/satya/server/facts';
 import { qcOverview } from '@/modules/satya/server/qc';
 import { SatyaTabs } from '@/modules/satya/ui/SatyaTabs';
 import { QcPage } from '@/modules/satya/ui/QcPage';
+import { StageConfirmBox } from '@/modules/qa/ui/StageConfirmBox';
+import { can } from '@/lib/auth/permissions';
 import { parseWorksOrderNo, worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const metadata = { title: 'QC · Factory · Ceebuild' };
@@ -20,6 +22,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
     <div className="space-y-4 p-4">
       <SatyaTabs active="qc" orderId={orderId} orderLabel={label} />
       <QcPage role={role} orderId={orderId} orders={orders} overview={overview} />
+      {/* Puja 23-12-2026: production entries without a stage record – confirmed by the checker in one go. */}
+      <StageConfirmBox canEdit={can(role, 'qa.edit')} />
     </div>
   );
 }

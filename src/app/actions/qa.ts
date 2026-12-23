@@ -123,3 +123,11 @@ export async function saveQapLineSamplingAction(lineId: unknown, input: unknown)
 export async function saveQapParamSettingAction(key: unknown, value: unknown) {
   return write((user) => saveParamSetting(key, value, user), { roles: ADMIN_ROLES });
 }
+
+// Puja 23-12-2026: production entries without an F-02 stage record – listed, and confirmed by the person who checked.
+export async function pendingStageChecksAction() {
+  return read(async () => (await import('@/modules/qa/server/stageConfirm')).pendingStageChecks());
+}
+export async function confirmStageChecksAction(input: unknown) {
+  return write(async (user) => (await import('@/modules/qa/server/stageConfirm')).confirmStageChecks(obj(input), user), qa);
+}

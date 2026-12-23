@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – QC page: record stage inspections for production entries in one go
+- Puja: Factory › QC lists every order · mark · stage (cutting; punch / drill / notch / bend) · day with production entries and no F-02 record; the QC person / Admin unticks marks with a deviation, ticks "measured at the shop and matched the drawing" and saves – one F-02 record per line in that person's name (actual = drawing, pcs made = checked, OK). Nothing is recorded without that confirmation.
+
 ## 22-12-2026 – Daily plan PDF reaches the WhatsApp groups
 - The 08:00 PDF of 22-12 was refused by both groups (Evolution 400 "mentioned does not meet minimum length of 1"): a document / reply without a tagged person now leaves the tag fields out. When no group gets the PDF the job shows as failed. Test: tests/whatsapp.test.ts.
 
