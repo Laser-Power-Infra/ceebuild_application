@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
-import { getObject, s3Configured } from '@/lib/s3';
+import { readObject, s3Configured } from '@/lib/s3';
 import { driveRedirect } from '@/lib/fileLink';
 import { resolveDrawing } from '@/modules/drawingmap/server/files';
 import { generatedPartPagePdf, stampDrawingFile } from '@/modules/drawingValidation/server/service';
@@ -98,26 +98,29 @@ export async function GET(req: NextRequest) {
     // Drive store: open the Drive link directly (anyone with the link), the app only checks access.
     const toDrive = await driveRedirect(hit.s3Key, req);
     if (toDrive) return toDrive;
-    // A storage failure (file store not reachable / file not copied there) is not a database restart (08-12-2026).
-    let object: Awaited<ReturnType<typeof getObject>>;
+    // A storage failure (file store not reachable) is not a database restart (08-12-2026) and not a missing file
+    // (Puja 23-12-2026: "File missing – upload again" was shown while the file store was down; the file was safe).
+    let object: Awaited<ReturnType<typeof readObject>>['file'] = null;
+    let storeFailed = false;
     try {
-      object = await getObject(hit.s3Key);
+      ({ file: object, failed: storeFailed } = await readObject(hit.s3Key));
     } catch (e) {
       console.error('drawings/open storage:', hit.s3Key, e);
-      const fb = await outsideFallback(req);
-      if (fb) return fb;
-      const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-      return new NextResponse(`<!doctype html><meta charset="utf-8"><title>File not in storage</title><body style="font:14px system-ui;margin:40px"><h3 style="color:#b45309">The drawing file could not be read from the file store</h3><p>${esc(hit.fileName)} is listed, but the file store did not return it. Upload the sheet again in the <a href="/admin/drawings">Approved Drawing Library</a>, or tell the admin.</p></body>`, {
-        status: 503,
-        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
-      });
+      storeFailed = true;
     }
     if (!object) {
       const fb = await outsideFallback(req);
       if (fb) return fb;
-      // The row points to a file that is not in the file store (Puja 08-12-2026): say so with the upload link.
-      const no = req.nextUrl.searchParams.get('no') ?? '';
       const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+      // A store could not be read, so the file may well be there: never "File missing", never ask for an upload.
+      if (storeFailed) {
+        return new NextResponse(`<!doctype html><meta charset="utf-8"><title>File store not reachable</title><body style="font:14px system-ui;margin:40px;color:#0f172a"><h3 style="color:#b45309">The file store is not reachable just now</h3><p><b>${esc(hit.fileName)}</b> could not be opened because one of the file stores did not answer – the file is most likely still there. Open the drawing again in a few minutes.</p><p><b>Do not upload the sheet again.</b> If it still does not open after 15 minutes, tell the admin before uploading anything.</p></body>`, {
+          status: 503,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '120', 'Cache-Control': 'no-store' },
+        });
+      }
+      // Every store answered and none has the file (Puja 08-12-2026): say so with the upload link.
+      const no = req.nextUrl.searchParams.get('no') ?? '';
       const html = `<!doctype html><meta charset="utf-8"><title>File missing</title><body style="font:14px system-ui;margin:40px;color:#0f172a"><h3 style="color:#b91c1c">File missing</h3><p>The drawing record${no ? ` <b>${esc(no)}</b>` : ''} points to <b>${esc(hit.fileName)}</b>, but that file is not in the file store.</p><p><a href="/admin/drawings?upload=${encodeURIComponent(no)}">Upload the sheet again</a> (Approved Drawing Library) – every link opens the new file after that.</p></body>`;
       return new NextResponse(html, { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
     }

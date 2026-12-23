@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – Drawings: "File store not reachable" instead of "File missing – upload again" (Puja 23-12-2026)
+- Saved drawings opened as "File missing – Upload the sheet again" while the file store could not be reached, though the files were safe. Now, when a store (Drive / Neon file store / MinIO) could not be read and no other store has the file, the link says "The file store is not reachable just now – do not upload the sheet again" (try again in a few minutes). "File missing" with the upload link shows only when every store answered and none has the file.
+- A MinIO read error is now written to the server log ("[file store] MinIO read failed"); it was silent before, so an outage looked like a missing file. (23-12-2026: files kept only on MinIO did not open on the server though they were intact in MinIO – the reason on the server was not found yet; if the server has no MinIO keys at all, the page still says "File missing".)
+- The deploy report "Keys (yes/no only)" also shows the file store keys (S3_*, FILE_STORE, Drive keys): set / missing, never the values.
+- Screens: every drawing link (/api/drawings/open). No file, record or setting changed. Test: tests/fileRead.test.ts; with the stores up every drawing opens as before (Approved Drawing Library › Open).
+
 ## 23-12-2026 – Earthing strip no longer taken as bought-out (Puja: "ye kya bought out item dikhta h tumhe", CEE-000549)
 - Cause 1: the PGVCL spec uploaded as the enquiry drawing gave no strip size, and the AI read named the member "GI earthing strip … incl. hot-dipped hardware". The bought-out test saw the word "hardware" and made the whole strip a bought-out line (Rs/no rate asked). Now the test reads only what the member IS – the name before "incl. / including / with / c/w / along with" – and a section word (strip, flat, angle …) before the hardware word means a fabricated member. Bolts, nuts, junction boxes, BO-/JB- marks stay bought-out.
 - Cause 2: the plain-section rule read "Strip 25x3" but not "38 x 3 mm GI earthing strip" (size written first), so no plain-supply BOM was made. Now a size written before FLAT / STRIP is read too (two figures only).

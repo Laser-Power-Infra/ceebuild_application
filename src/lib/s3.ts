@@ -2,6 +2,7 @@ import 'server-only';
 import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { driveConfigured, driveGet, drivePut } from '@/lib/driveStore';
 import { fileDbConfigured, fileDbDown, fileDbGet } from '@/lib/fileDb';
+import { firstStored } from '@/lib/fileRead';
 
 // The app's file store. Credentials come from the environment only (no fallback secrets).
 //
@@ -76,20 +77,33 @@ async function s3Get(key: string): Promise<{ body: Uint8Array; contentType: stri
   return { body: await res.Body.transformToByteArray(), contentType: res.ContentType || 'application/octet-stream' };
 }
 
-/** Reads a file; null when it is not stored. Neon (or Drive) first, then S3 for files not moved yet. */
-export async function getObject(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
-  // Drive first (all new files); then old copies: Neon file store (until the move job has copied it to Drive), MinIO.
-  if (driveConfigured) {
-    const d = await driveGet(key).catch((e) => (console.error('drive read', key, (e as Error)?.message), null));
-    if (d) return d;
-  }
-  if (useNeon && !fileDbDown()) {
-    const f = await fileDbGet(key).catch((e) => (fileDbDown() ? null : (console.error('[file store] Neon read failed:', key, (e as Error)?.message), null)));
-    if (f) return f;
-  }
-  if (client) return s3Get(key).catch(() => null);
-  if (!driveConfigured && !useNeon) throw new Error(NOT_SET);
-  return null;
+type StoredFile = { body: Uint8Array; contentType: string };
+const STORES = ['Drive', 'Neon', 'MinIO'];
+
+/**
+ * Reads a file and says whether a store could not be read while looking: with `failed` a null means "not reachable",
+ * not "missing" (Puja 23-12-2026: saved drawings showed "File missing – upload again" while the file store was down).
+ * Drive first (all new files); then old copies: Neon file store (until the move job has copied it to Drive), MinIO.
+ */
+export async function readObject(key: string): Promise<{ file: StoredFile | null; failed: boolean }> {
+  if (!driveConfigured && !useNeon && !client) throw new Error(NOT_SET);
+  return firstStored<StoredFile>(
+    [
+      driveConfigured && (() => driveGet(key)),
+      // Neon marked down: not asked (no connect wait per file), but it is a store that could not be read.
+      useNeon && (() => (fileDbDown() ? Promise.reject(new Error('not reachable')) : fileDbGet(key))),
+      client && (() => s3Get(key)),
+    ],
+    (i, e) => {
+      // No line per file while Neon is marked down (fileDb logs that once). A MinIO error used to be silent.
+      if (!(i === 1 && fileDbDown())) console.error(`[file store] ${STORES[i]} read failed:`, key, (e as Error)?.message);
+    },
+  );
+}
+
+/** Reads a file; null when no store gave it (readObject tells "missing" from "store not reachable"). */
+export async function getObject(key: string): Promise<StoredFile | null> {
+  return (await readObject(key)).file;
 }
 
 /** All S3 keys (for the move to Drive), page by page. */
