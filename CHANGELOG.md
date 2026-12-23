@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – LCC PO 42008150: R3 production drawings filed (Puja: "baki drawings ko validate krk code m push krdo")
+- One-time fix `once_20261223_lcc_r3_release` files the validated marks on order 5: P-4P-1, P-8P-1, P-LA-1, P-LS-10 rev 3 (375 / 300 pitch), P-FT-475, P-FT-400 rev 1 (with paint instruction: primer + black paint, not galvanised), P-4P-5 rev 4 (cut 6,369 + base + cap only), P-4P-21 rev 3 (cutting only) and the register with the hold list, CB/CEE-000523/PR-R3 rev 1. Older revisions become Superseded.
+- Withdrawn (Superseded, files kept): P-8P-SP1, P-8P-SP2, END-8P-SPLICE, PD-R3 of 21-12-2026 – the splice was drawn for ISMC 125, the beams are ISMC 100.
+- Not changed: BOM, indent, production cards. On hold: see the register sheet.
+- Test: /orders/5?tab=documents; /admin/audit?q=once_20261223_lcc_r3_release; tests/lccR3Release.test.ts.
+
 ## 23-12-2026 – Drawings: "File store not reachable" instead of "File missing – upload again" (Puja 23-12-2026)
 - Saved drawings opened as "File missing – Upload the sheet again" while the file store could not be reached, though the files were safe. Now, when a store (Drive / Neon file store / MinIO) could not be read and no other store has the file, the link says "The file store is not reachable just now – do not upload the sheet again" (try again in a few minutes). "File missing" with the upload link shows only when every store answered and none has the file.
 - A MinIO read error is now written to the server log ("[file store] MinIO read failed"); it was silent before, so an outage looked like a missing file. (23-12-2026: files kept only on MinIO did not open on the server though they were intact in MinIO – the reason on the server was not found yet; if the server has no MinIO keys at all, the page still says "File missing".)
