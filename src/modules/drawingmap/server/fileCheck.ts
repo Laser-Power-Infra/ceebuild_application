@@ -21,6 +21,8 @@ const MAX_BYTES = 20 * 1024 * 1024;
 
 export async function checkDrawingFiles(limit: number): Promise<{ checked: number; notes: string[] }> {
   const out = { checked: 0, notes: [] as string[] };
+  /** Files on record whose copy is not in the file store – one line per order, after the readings. */
+  const missing = new Map<string, number>();
   if (process.env.NODE_TEST_CONTEXT || !(await doubleChecksReady())) return out;
   const { openOrders } = await import('@/modules/orderExec/server/common');
   const { tolerances } = await import('@/modules/bomCheck/server/load');
@@ -48,7 +50,8 @@ export async function checkDrawingFiles(limit: number): Promise<{ checked: numbe
       if (await storedCheck('DRAWING_FILE', f.fileId, hash)) continue;
       const obj = await getObject(row.s3Key).catch(() => null);
       if (!obj) {
-        out.notes.push(`${o.po} · ${f.fileName}: file could not be opened`);
+        const k = o.po ?? `order ${o.id}`;
+        missing.set(k, (missing.get(k) ?? 0) + 1);
         continue;
       }
       const mimeType = row.mimeType && row.mimeType !== 'application/octet-stream' ? row.mimeType : (geminiMimeOf(f.fileName) ?? '');
@@ -95,5 +98,6 @@ export async function checkDrawingFiles(limit: number): Promise<{ checked: numbe
       out.notes.push(`${o.po} · ${f.fileName}: ${done} – ${summary}${f.compareOnly ? '' : ` · ${cmpText}`}`);
     }
   }
+  for (const [po, n] of missing) out.notes.push(`${po}: ${n} drawing file(s) could not be opened (copy not in the file store)`);
   return out;
 }

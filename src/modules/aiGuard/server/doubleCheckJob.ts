@@ -57,5 +57,5 @@ export async function runAiDoubleChecks() {
   // 3. Client drawing files waiting for a drawing no.
   const { checkDrawingFiles } = await import('@/modules/drawingmap/server/fileCheck');
   const files = await checkDrawingFiles(each).catch((x: Error) => ({ checked: 0, notes: [`files: ${x.message}`] }));
-  return { enquiries: enq.length, offers, offersOnlyPujaCanDecide: blocked, files: files.checked, notes: [...notes, ...files.notes].slice(0, 60) };
+  return { enquiries: enq.length, offers, offersOnlyPujaCanDecide: blocked, files: files.checked, notes: [...files.notes, ...notes].slice(0, 60) };
 }
