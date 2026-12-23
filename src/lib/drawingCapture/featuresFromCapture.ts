@@ -4,6 +4,7 @@
 // when the BOM was saved, so the job card showed cutting only. No new AI call and no text parsing: the same AI read.
 // A value the drawing does not show stays empty; unclear rows are "to confirm".
 
+import { withNotchSize } from '../drawingmap/notchShape';
 import type { CapturedHole, CapturedShopOp } from './types';
 
 export interface FeatureDraft {
@@ -65,10 +66,15 @@ export function shopOpsToFeatures(ops: CapturedShopOp[] | null | undefined): Fea
       f.weldLength = o.lengthMm;
     } else if (o.kind === 'SLOT') {
       f.diaMm = o.sizeMm;
+      f.weldLength = o.lengthMm; // slot length: drawn at its real size
       f.note = [o.sizeMm && o.lengthMm ? `${o.sizeMm}x${o.lengthMm} slot` : null, o.note].filter(Boolean).join(' · ') || null;
-      if (f.diaMm === null) f.toConfirm = true;
+      if (f.diaMm === null || f.weldLength === null) f.toConfirm = true;
     } else {
-      f.note = [o.sizeMm || o.lengthMm ? `notch ${o.sizeMm ?? '?'}x${o.lengthMm ?? '?'}` : null, o.note].filter(Boolean).join(' · ') || null;
+      // sizeMm = depth across the face, lengthMm = along the member (CAPTURE_PROMPT): both kept, the note says which is which.
+      f.diaMm = o.sizeMm;
+      f.weldLength = o.lengthMm;
+      if (o.sizeMm === null || o.lengthMm === null) f.toConfirm = true;
+      f.note = o.sizeMm && o.lengthMm ? withNotchSize(o.note, o.lengthMm, o.sizeMm) : o.note;
     }
     out.push(f);
   }

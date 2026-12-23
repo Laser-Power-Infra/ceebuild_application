@@ -8,7 +8,7 @@ test('production drawing: feature callouts and shop operations', () => {
   const notch: PartFeature = { kind: 'NOTCH', positionMm: 0, sizeMm: 20, lengthMm: 30, note: 'end A' };
   const weld: PartFeature = { kind: 'WELD', positionMm: null, sizeMm: 6, lengthMm: 50, weldType: 'FILLET', weldPitchMm: 150 };
   assert.equal(featureLabel(slot), 'SLOT 18 x 40');
-  assert.equal(featureLabel(notch), 'NOTCH 20 x 30 – end A');
+  assert.equal(featureLabel(notch), 'NOTCH 30 along x 20 deep (DIRECTION + SHAPE TO CONFIRM) – end A');
   assert.equal(featureLabel(weld), 'FILLET WELD 6 x 50 @ 150 c/c');
   assert.deepEqual(featureOps([slot, weld]), ['Punch / cut SLOT 18 x 40 at 50 mm from end A', 'Weld: FILLET WELD 6 x 50 @ 150 c/c']);
 });

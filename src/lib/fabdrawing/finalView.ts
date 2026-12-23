@@ -9,6 +9,9 @@ export interface FinalViewInput {
   lengthMm: number | null;
   bends?: { positionMm: number; angleDeg: number }[] | null;
   holes?: { positionMm: number; diaMm: number }[] | null;
+  /** Slots / notches of the part: counted in the caption, so a slotted part is never "no holes". */
+  slots?: number;
+  notches?: number;
   welds?: { positionMm: number | null; lengthMm?: number | null }[] | null;
 }
 
@@ -87,7 +90,9 @@ export function finalView(i: FinalViewInput): FinalView | null {
   const caption = [
     bends.length ? `${bends.length} bend${bends.length > 1 ? 's' : ''} (${bends.map((b) => `${Math.round(b.angleDeg)}°`).join(', ')})` : 'Straight',
     // null / undefined = never captured (Puja 19-12-2026): never printed as "no holes".
-    nh ? `${nh} hole${nh > 1 ? 's' : ''}` : i.holes == null ? 'holes not captured – TO CONFIRM' : 'no holes',
+    nh ? `${nh} hole${nh > 1 ? 's' : ''}` : i.slots ? null : i.holes == null ? 'holes not captured – TO CONFIRM' : 'no holes',
+    i.slots ? `${i.slots} slot${i.slots > 1 ? 's' : ''}` : null,
+    i.notches ? `${i.notches} notch${i.notches > 1 ? 'es' : ''} / end cut${i.notches > 1 ? 's' : ''}` : null,
     nw ? `${nw} welded piece${nw > 1 ? 's' : ''}` : null,
   ]
     .filter(Boolean)

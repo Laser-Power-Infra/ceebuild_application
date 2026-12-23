@@ -122,10 +122,10 @@ export class Sheet {
   }
 
   /** Closed polygon (mm points). */
-  poly(pts: [number, number][], o: { w?: number; fill?: RGB } = {}) {
+  poly(pts: [number, number][], o: { w?: number; fill?: RGB; stroke?: RGB | null; dash?: number[] } = {}) {
     // drawSvgPath: SVG y grows downwards from the given origin, so flip y.
     const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'} ${(x * MM).toFixed(2)} ${(-y * MM).toFixed(2)}`).join(' ') + ' Z';
-    this.page.drawSvgPath(d, { x: 0, y: 0, borderWidth: (o.w ?? 0.25) * MM, borderColor: BLACK, color: o.fill });
+    this.page.drawSvgPath(d, { x: 0, y: 0, borderWidth: o.stroke === null ? 0 : (o.w ?? 0.25) * MM, borderColor: o.stroke === null ? undefined : (o.stroke ?? BLACK), borderDashArray: o.dash?.map((d) => d * MM), color: o.fill });
   }
 
   /** Arrow head at (x, y) pointing in direction (dx, dy). */

@@ -6,6 +6,7 @@ import { CheckCircle2, FileText, History, Pencil, Ruler, Send, Trash2 } from 'lu
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { FEATURE_KINDS, FEATURE_LABELS, WELD_TYPES, describeFeature, type FabFeature, type FeatureKind } from '@/lib/fabdrawing/geometry';
+import { notchOf } from '@/lib/drawingmap/notchShape';
 import {
   confirmDrawingSetAction,
   deleteFeatureAction,
@@ -57,7 +58,13 @@ export function FabGeometryButtons({ bomId, role, onError }: { bomId: number; ro
 
 type Form = Record<string, string | boolean>;
 const blank = (markNo = ''): Form => ({ id: '', markNo, kind: 'HOLE', positions: '', diaMm: '', offsetMm: '', face: '', count: '', bendAngle: '', bendRadius: '', weldType: 'FILLET', weldSize: '', weldLength: '', weldPitch: '', source: 'DRAWING', toConfirm: false, note: '' });
-const toForm = (f: FabFeature): Form => ({
+const toForm = (f: FabFeature): Form => ({ ...rowToForm(f), ...(f.kind === 'NOTCH' ? notchFields(f) : {}) });
+/** Depth / along the right way round, also for rows saved before the note stated the direction. */
+const notchFields = (f: FabFeature): Form => {
+  const n = notchOf({ positionMm: f.positionsMm[0] ?? null, sizeMm: f.diaMm, lengthMm: f.weldLength, note: f.note }, null);
+  return { diaMm: n.deepMm?.toString() ?? '', weldLength: n.alongMm?.toString() ?? '' };
+};
+const rowToForm = (f: FabFeature): Form => ({
   id: String(f.id ?? ''),
   markNo: f.markNo,
   kind: f.kind,
@@ -158,9 +165,17 @@ function GeometryEditor({ bomId, onClose }: { bomId: number; onClose: () => void
             {field('positions', 'Positions from end A (mm)', '50, 475, 1600', 'sm:col-span-2')}
             {(kind === 'HOLE' || kind === 'SLOT') && (
               <>
+                {kind === 'SLOT' && field('weldLength', 'Slot length (mm)', '25')}
                 {field('diaMm', kind === 'SLOT' ? 'Slot width (mm)' : 'Hole dia (mm, blank = standard)', '11.5')}
                 {field('offsetMm', 'Gauge / from heel (mm)', '28')}
                 {field('count', 'Count (if no positions)', '')}
+                {field('face', 'Leg / face', 'leg A / web')}
+              </>
+            )}
+            {kind === 'NOTCH' && (
+              <>
+                {field('weldLength', 'Size along the member (mm)', '16')}
+                {field('diaMm', 'Depth across the face (mm)', '28')}
                 {field('face', 'Leg / face', 'leg A / web')}
               </>
             )}
@@ -189,7 +204,7 @@ function GeometryEditor({ bomId, onClose }: { bomId: number; onClose: () => void
                 {field('face', 'Where', 'strip to rail, both sides')}
               </>
             )}
-            {field('note', 'Note', '', 'sm:col-span-3')}
+            {field('note', kind === 'NOTCH' ? 'Note – write the shape: corner cut / V notch / square notch (and heel if cut from the heel)' : 'Note', kind === 'NOTCH' ? 'corner cut, toe' : '', 'sm:col-span-3')}
             <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
               <input type="checkbox" checked={!!form.toConfirm} onChange={set('toConfirm')} /> To confirm by production
             </label>

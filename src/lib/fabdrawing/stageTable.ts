@@ -10,6 +10,7 @@
 // (src/lib/fabdrawing/partAssembly.ts).
 
 import { featureLabel, type PartFeature } from '../drawingmap/partLayout';
+import { notchOf } from '../drawingmap/notchShape';
 import { needsFormingDefault } from '../drawingmap/approvedRef';
 import { coarsePitch, detectThreading, parseThreadSize } from '../outsideJob/rules';
 
@@ -99,7 +100,9 @@ const missingText = (no: string | null | undefined) => `${FEATURE_MISSING}${no ?
 function notchWhere(f: PartFeature, L: number | null): string {
   const p = f.positionMm;
   if (p == null) return 'position TBC';
-  const reach = (f.lengthMm ?? 0) / 2 + 5;
+  const n = f.kind === 'NOTCH' ? notchOf(f, L) : null;
+  if (n?.at === 'A' || n?.at === 'B') return `end ${n.at}`;
+  const reach = (n?.alongMm ?? f.lengthMm ?? 0) / 2 + 5;
   if (p <= reach) return 'end A';
   if (L && L - p <= reach) return 'end B';
   return `${r1(p)} from end A`;

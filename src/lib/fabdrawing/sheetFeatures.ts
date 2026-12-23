@@ -83,7 +83,9 @@ export function sheetFeaturePrompt(drawingNo: string, marks: { markNo: string; d
   return `Approved fabrication drawing ${drawingNo}. Its marks (mark | member | section | cut length):\n${list}\n
 For EACH mark above, read from the drawing only what is dimensioned or written on it:
 - HOLE: diaMm, count, positionsMm = distances of the holes from end A (one end of the piece) in mm, offsetMm = gauge / edge distance, face (e.g. "web", "leg A", "flange").
-- SLOT: size in note (e.g. "18x25"), positions, offset. NOTCH: cope / notch size in note and position.
+- SLOT: diaMm = slot width, weldLength = slot length, size also in note (e.g. "18x25 slot"), positions, offset, face.
+- NOTCH: diaMm = depth across the face, weldLength = size along the member, positionsMm = centre from end A (0 = cut at end A, the cut length = cut at end B), face,
+  note starts with the shape: "corner cut" (slanting), "V notch" or "square notch", and the edge "toe" or "heel". Not clear which size is which = sure false.
 - BEND: bendAngle (degrees), positionsMm = where the bend is from end A, bendRadius = inside radius. blankLengthMm = the developed / blank length if printed.
 - WELD: weldType (FILLET / BUTT / TACK / PLUG), weldSize, weldLength, what is welded in note.
 - sure = false when a value is hard to read or taken from a view without a dimension.

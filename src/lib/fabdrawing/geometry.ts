@@ -2,6 +2,7 @@
 // notches). Pure: validation of what is typed in, and conversion to what the drawing model prints.
 
 import type { FabHoleFeature } from './model';
+import { notchOf, notchText, withNotchSize } from '../drawingmap/notchShape';
 
 export const FEATURE_KINDS = ['HOLE', 'SLOT', 'BEND', 'WELD', 'NOTCH'] as const;
 export type FeatureKind = (typeof FEATURE_KINDS)[number];
@@ -85,6 +86,8 @@ export function parseFeature(i: Record<string, unknown>, lengthMm: number | null
     if (positionsMm.length === 0 && !f.count) return { error: `${markNo}: give the hole positions (mm from end A) or at least the count.` };
     if (f.diaMm !== null && (f.diaMm < 3 || f.diaMm > 80)) return { error: `${markNo}: hole dia ${f.diaMm} mm looks wrong (3–80).` };
   }
+  // Notch: depth across the face (diaMm) and size along the member (weldLength); the note states which is which.
+  if (kind === 'NOTCH' && f.diaMm && f.weldLength) f.note = withNotchSize(f.note, f.weldLength, f.diaMm);
   if (kind === 'BEND' && (f.bendAngle === null || f.bendAngle <= 0 || f.bendAngle > 180)) return { error: `${markNo}: bend angle must be from 1 to 180 degrees.` };
   if (kind === 'WELD') {
     if (f.weldType && !(WELD_TYPES as readonly string[]).includes(f.weldType)) return { error: `${markNo}: weld type must be ${WELD_TYPES.join(', ')}.` };
@@ -111,7 +114,7 @@ export function describeFeature(f: FabFeature): string {
     case 'WELD':
       return `${(f.weldType ?? 'FILLET').toLowerCase()} weld ${q(f.weldSize ?? 0)} mm${f.weldLength ? ` x ${q(f.weldLength)} long` : ''}${f.weldPitch ? ` @ ${q(f.weldPitch)} c/c` : ''}${f.face ? ` (${f.face})` : ''}${tbc}`;
     case 'NOTCH':
-      return `Notch${at}${f.note ? ` – ${f.note}` : ''}${tbc}`;
+      return `${notchText(notchOf({ positionMm: f.positionsMm[0] ?? null, sizeMm: f.diaMm, lengthMm: f.weldLength, note: f.note }, null))}${at}${f.note ? ` – ${f.note}` : ''}${tbc}`;
   }
 }
 

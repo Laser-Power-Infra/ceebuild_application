@@ -13,6 +13,7 @@ import { isPoAwaitedNo } from '@/lib/orders/poAwaited';
 import { poNoKey } from '@/lib/orders/poNumber';
 import { defaultRouting } from '@/lib/planning/machines';
 import { featureLabel, type PartFeature } from '@/lib/drawingmap/partLayout';
+import { notchOf, notchText, slotLengthMm } from '@/lib/drawingmap/notchShape';
 import { isGalvanisedFinish, partStages, type StagePartInput } from './stageTable';
 import { sectionGeom } from './standards';
 
@@ -227,7 +228,7 @@ export function holeSchedule(i: HoleScheduleIn): { rows: HoleScheduleRow[]; toCo
     rows.push({
       feature: f.kind === 'SLOT' ? 'Slot' : f.kind === 'NOTCH' ? 'Notch / cope' : f.kind === 'FISHTAIL' ? 'Fish-tail end' : 'Weld',
       nos: '1',
-      dia: f.kind === 'WELD' ? (f.sizeMm ? `${r1(f.sizeMm)} mm` : '?') : f.sizeMm ? `${r1(f.sizeMm)}${f.lengthMm ? ` × ${r1(f.lengthMm)}` : ''}` : '?',
+      dia: f.kind === 'WELD' ? (f.sizeMm ? `${r1(f.sizeMm)} mm` : '?') : f.kind === 'NOTCH' ? notchText(notchOf(f, null)).replace(/^[A-Z ]*(NOTCH|CUT)[ –]*/, '') : f.sizeMm ? `${r1(f.sizeMm)}${slotLengthMm(f) ? ` × ${r1(slotLengthMm(f)!)}` : ''}` : '?',
       face: faceText(f.face),
       positions: `${f.positionMm != null ? `@ ${r1(f.positionMm)} from end A` : f.kind === 'WELD' ? 'along the joint' : 'position not given'}${bad ? ` – ${TO_CONFIRM}` : ''}`,
       source: srcText(f.source, f.note),

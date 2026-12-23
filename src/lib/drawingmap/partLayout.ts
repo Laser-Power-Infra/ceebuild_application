@@ -5,6 +5,8 @@
 // figure stays the true value) and the hole dimension chain (edge – pitch – edge). Drawn by
 // src/lib/fabdrawing/partAssembly.ts. Units: mm on the sheet, origin bottom-left (PDF convention).
 
+import { notchOf, notchText, slotLengthMm } from './notchShape';
+
 export interface Box {
   x: number;
   y: number;
@@ -83,6 +85,8 @@ export interface FitInput {
   section: boolean;
   /** Width of that right column (mm), default SECTION_COL; the part drawing widens it (STAGE_COL) for the process-stages table under the section. */
   sideColMm?: number;
+  /** Share of the free height a slender member's faces may fill (default DEPTH_FILL). */
+  depthFill?: number;
 }
 
 export interface FitStrip {
@@ -120,6 +124,7 @@ export function fitPartView(view: Box, input: FitInput): PartFit {
   const sectionBox: Box | null = input.section ? { x: zone.x + zone.w + 6, y: zone.y, w: (input.sideColMm ?? SECTION_COL) - 6, h: zone.h } : null;
   const faces = input.faces.length ? input.faces : [{ label: '', depthMm: null }];
   const depthKnown = faces.every((f) => !!f.depthMm && f.depthMm > 0);
+  const fill = input.depthFill ?? DEPTH_FILL;
   const depths = faces.map((f) => (f.depthMm && f.depthMm > 0 ? f.depthMm : DEFAULT_DEPTH));
   const sumD = depths.reduce((a, d) => a + d, 0);
   const n = faces.length;
@@ -131,16 +136,16 @@ export function fitPartView(view: Box, input: FitInput): PartFit {
   let lengthDrawn: number;
   if (L === null) {
     lengthDrawn = zone.w;
-    sy = (free * DEPTH_FILL) / sumD;
+    sy = (free * fill) / sumD;
     sx = sy;
   } else {
     const s = Math.min(zone.w / L, free / sumD);
     sx = s;
     sy = s;
-    if (sumD * s < free * DEPTH_FILL) {
+    if (sumD * s < free * fill) {
       // Slender member: true scale on the length, depth enlarged (capped) – NOT TO SCALE.
       sx = zone.w / L;
-      sy = Math.min(free / sumD, Math.max(s, Math.min((free * DEPTH_FILL) / sumD, sx * MAX_EXAGGERATION)));
+      sy = Math.min(free / sumD, Math.max(s, Math.min((free * fill) / sumD, sx * MAX_EXAGGERATION)));
     }
     lengthDrawn = L * sx;
   }
@@ -269,9 +274,9 @@ export interface PartFeature {
   kind: 'SLOT' | 'NOTCH' | 'WELD' | 'FISHTAIL';
   /** From end A along the member, mm; null = not given (weld: along the full joint). */
   positionMm: number | null;
-  /** Slot width (dia) / notch depth, mm. */
+  /** Slot width (dia) / notch depth across the face, mm (read a notch with notchShape.notchOf). */
   sizeMm?: number | null;
-  /** Slot length / notch width / weld length, mm. */
+  /** Slot length / notch size along the member / weld length, mm. */
   lengthMm?: number | null;
   gaugeMm?: number | null;
   face?: number | string | null;
@@ -289,9 +294,9 @@ export interface PartFeature {
 export function featureLabel(f: PartFeature): string {
   const n = (v: number | null | undefined) => (v == null ? '?' : fmt(v));
   const tbc = f.toConfirm ? ' (TBC)' : '';
-  if (f.kind === 'SLOT') return `SLOT ${n(f.sizeMm)} x ${n(f.lengthMm)}${tbc}`;
+  if (f.kind === 'SLOT') return `SLOT ${n(f.sizeMm)} x ${n(slotLengthMm(f))}${tbc}`;
   if (f.kind === 'FISHTAIL') return `FISH-TAIL END A – slit ${n(f.lengthMm)} along the root, legs bent ${n(f.angleDeg)}° outward${tbc}`;
-  if (f.kind === 'NOTCH') return `NOTCH${f.sizeMm || f.lengthMm ? ` ${n(f.sizeMm)} x ${n(f.lengthMm)}` : ''}${f.note ? ` – ${f.note}` : ''}${tbc}`;
+  if (f.kind === 'NOTCH') return `${notchText(notchOf(f, null))}${f.note ? ` – ${f.note}` : ''}${tbc}`;
   return `${String(f.weldType || 'FILLET').toUpperCase()} WELD ${n(f.sizeMm)}${f.lengthMm ? ` x ${n(f.lengthMm)}` : ''}${f.weldPitchMm ? ` @ ${n(f.weldPitchMm)} c/c` : ''}${f.note ? ` – ${f.note}` : ''}${tbc}`;
 }
 

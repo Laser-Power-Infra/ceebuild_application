@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 23-12-2026 – Part drawings: notches in true shape, slots no longer over the notch (Puja)
+- Notch / end cut drawn in its true shape (slanting corner cut, V, square) inside the part, with an enlarged true-scale view of each notched end (size along, depth, hole from end, gauge). Before: always a rectangle, sizes swapped, half outside the end. Slots keep their real proportion; labels no longer print over each other; the final view shows cuts and slots.
+- A missing size, direction, shape or position prints red "TO CONFIRM" – the 20 x 10 default notch and 2 x width default slot are gone. The AI read now stores both notch sizes and the slot length; the Holes / bends / welds form has fields for them.
+- New rule check on the sheet "Notch clear of holes" (fails when the cut runs into a hole or slot, or cannot be checked).
+- Screens: any part drawing link (re-drawn on opening, no regeneration needed), drawing pack part pages (stored PDFs: generate the pack again). Test: Lanarsy EPC-PD-2023-HT-014/R08; tests/notchShape.test.ts.
+
 ## 23-12-2026 – Enquiry mails: at least 10 per n8n run
 - /api/n8n/enquiry-mails hands over at least ENQUIRY_MAILS_MIN_PER_RUN (env, default 10) mails per call: the n8n workflow runs once a day with limit=3, so enquiries waited for days. Mails that failed on the Gemini spending cap (429, 17–20 Dec) are retried (service errors never count as a failed read).
 

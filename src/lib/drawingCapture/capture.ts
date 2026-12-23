@@ -124,7 +124,8 @@ Capture:
    - holes: one row per hole group: diaMm, nos, positionMm (from end A along the member), gaugeMm (across the face), face (WEB / FLANGE / LEG A / LEG B), purpose (bolt size e.g. "M16 bolt", "earthing").
      A bolt size without a hole dia: hole dia = bolt + 2 mm (M20->22, M16->18, M12->14). Holes not shown = holes null.
    - ops: shop operations shown for the part, as short text: notch / cope (size), bend (angle, position), weld (type, size, to which mark), slot, cleat, stamping, drilling.
-   - shopOps: the same operations as data, one row each: kind SLOT (sizeMm = slot width, lengthMm = slot length, positionMm, face), NOTCH (sizeMm, lengthMm, positionMm),
+   - shopOps: the same operations as data, one row each: kind SLOT (sizeMm = slot width, lengthMm = slot length, positionMm, face), NOTCH (sizeMm = depth across the face, lengthMm = size along the member, positionMm = centre from end A, or 0 / the cut length for a cut at end A / end B, one row per end;
+     note starts with the shape: "corner cut" (slanting), "V notch" or "square notch", and the edge "toe" or "heel"),
      BEND (angleDeg, positionMm from end A, count = number of bends), WELD (weldType FILLET / BUTT / TACK / PLUG, sizeMm = weld size, lengthMm = weld length, note = welded to which mark).
      Only what the drawing shows; a value not shown = null; sure = false when it is unclear.
    - assembly: the structure / assembly the member belongs to (as titled on the drawing).

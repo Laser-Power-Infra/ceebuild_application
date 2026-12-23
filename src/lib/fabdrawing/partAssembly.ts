@@ -13,6 +13,7 @@ import { FEATURE_MISSING, partStages, type PartStageRow } from './stageTable';
 import { checksLine, partBasis, partChecks, sourceText, standardHoles } from './featureBasis';
 import { finalView } from './finalView';
 import { sameSection } from '../drawingValidation/data';
+import { faceOutline, notchOf, notchOpen, notchRegion, notchText, slotLengthMm, type Notch, type Pt } from '../drawingmap/notchShape';
 import { STAGE_COL, faceIndex, featureLabel, fitPartView, holeChain, labelRows, markingSpot, partPageLayout, scaleText, sectionFaces, type Box, type PartFeature } from '../drawingmap/partLayout';
 
 export interface DrawingRef {
@@ -277,8 +278,11 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
   // Process stages (Puja 07-12-2026): every stage of the part on the same sheet, in the right column under the section.
   const stages = partStages({ ...p, forApproval: basis.forApproval });
   // The bottom FINAL_H of the view is the final view (the part as finished); the right column keeps its full height.
-  const fit0 = fitPartView({ ...lay.view, y: lay.view.y + FINAL_H, h: lay.view.h - FINAL_H }, { lengthMm: p.lengthMm, faces, section: true, sideColMm: STAGE_COL });
-  const fit = fit0.sectionBox ? { ...fit0, sectionBox: { ...fit0.sectionBox, y: fit0.sectionBox.y - FINAL_H, h: fit0.sectionBox.h + FINAL_H } } : fit0;
+  // A part with notches gets a band of enlarged true-shape views of the cut ends (Puja 23-12-2026) above the final view.
+  const details = endDetails(p, faces);
+  const low = FINAL_H + (details.length ? DETAIL_H : 0);
+  const fit0 = fitPartView({ ...lay.view, y: lay.view.y + low, h: lay.view.h - low }, { lengthMm: p.lengthMm, faces, section: true, sideColMm: STAGE_COL, depthFill: details.length ? 0.95 : undefined });
+  const fit = fit0.sectionBox ? { ...fit0, sectionBox: { ...fit0.sectionBox, y: fit0.sectionBox.y - low, h: fit0.sectionBox.h + low } } : fit0;
   const L = p.lengthMm && p.lengthMm > 0 ? p.lengthMm : null;
   const partNo = p.partCode && p.partCode !== p.mark ? `${p.partCode} · ` : '';
   titleBlock(s, p.ref, p.ctx, `PRODUCTION DRAWING – ${partNo}mark ${p.mark}: ${p.item}`, lay.title, fit.notToScale ? 'NOT TO SCALE – dims in mm' : `Scale ${scaleText(fit.sx)} – dims in mm`);
@@ -313,11 +317,14 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
   const last = fit.strips[fit.strips.length - 1];
   for (const st of fit.strips) {
     const b = st.box;
-    s.rect(b.x, b.y, b.w, b.h, { fill: LIGHT, w: 0.45 });
+    const fx = (p.features ?? []).filter((f) => f.kind !== 'WELD' && f.positionMm != null && faceIndex(f.face ?? null, fit.strips.length) === st.face);
+    const cuts = fx.filter((f) => f.kind === 'NOTCH').map((f) => notchOf(f, L));
+    // Face outline with its notches / end cuts taken out (true shape on both scales).
+    s.poly(faceOutline(b.w / fit.sx, st.depthMm, cuts).map(([x, y]): Pt => [b.x + x * fit.sx, b.y + y * fit.sy]), { fill: LIGHT, w: 0.45 });
+    for (const n of cuts) dashedNotch(s, n, st.depthMm, (x, y) => [b.x + x * fit.sx, b.y + y * fit.sy]);
     // Angle: the other leg's thickness along the heel (hidden edge); channel: flange / web thickness.
     if ((g.shape === 'ANGLE' || g.shape === 'CHANNEL') && g.t && g.t * fit.sy < b.h / 2) s.line(b.x, b.y + g.t * fit.sy, b.x + b.w, b.y + g.t * fit.sy, { w: 0.15, dash: [1.5, 1] });
     if (g.shape === 'PIPE' || g.shape === 'ROUND') s.line(b.x - 3, b.y + b.h / 2, b.x + b.w + 3, b.y + b.h / 2, { w: 0.12, dash: [4, 1, 1, 1] });
-    s.text(st.label, b.x, b.y - 4, { size: 6.5, color: GREY });
     s.text('A', b.x - 5, b.y + b.h / 2 - 1.2, { size: 9, bold: true });
     s.text('B', b.x + b.w + 2, b.y + b.h / 2 - 1.2, { size: 9, bold: true });
 
@@ -331,17 +338,17 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
       s.line(cx - r - 1, cy, cx + r + 1, cy, { w: 0.1 });
       s.line(cx, cy - r - 1, cx, cy + r + 1, { w: 0.1 });
     }
-    // Hole callouts per dia (at the first hole of each dia).
+    // Callouts under the strip, each on its own row where they would print over one another.
+    const notes: { t: string; x: number; red?: boolean }[] = [];
     const byDia = new Map<number, PartHole[]>();
     for (const h of fh) byDia.set(h.diaMm, [...(byDia.get(h.diaMm) ?? []), h]);
     for (const [dia, hs] of byDia) {
       const h0 = hs.reduce((a, h) => (h.positionMm < a.positionMm ? h : a), hs[0]);
       const cx = b.x + h0.positionMm * fit.sx;
-      callout(`${hs.length} hole${hs.length > 1 ? 's' : ''} Ø${r1(dia)}`, cx, 2, b.y + 1.2, { size: 6.5, bold: true });
+      notes.push({ t: `${hs.length} hole${hs.length > 1 ? 's' : ''} Ø${r1(dia)}`, x: cx });
     }
     // Chain above the strip: end A – hole – hole – end B (edge, pitch, edge).
-    const fx = (p.features ?? []).filter((f) => f.kind !== 'WELD' && f.positionMm != null && faceIndex(f.face ?? null, fit.strips.length) === st.face);
-    const segs = holeChain(L, [...fh.map((h) => h.positionMm), ...fx.filter((f) => f.kind !== 'FISHTAIL').map((f) => f.positionMm!)]);
+    const segs = holeChain(L, [...fh.map((h) => h.positionMm), ...fx.filter((f) => f.kind === 'SLOT').map((f) => f.positionMm!), ...cuts.filter((n) => n.at === 'MID' && n.fromMm != null).flatMap((n) => [n.fromMm!, n.toMm!]), ...fx.filter((f) => f.kind === 'NOTCH' && notchOf(f, L).at === 'MID' && notchOf(f, L).fromMm == null).map((f) => f.positionMm!)]);
     if (segs.length) {
       const base = b.y + b.h + 4;
       const xs = (mm: number) => b.x + mm * fit.sx;
@@ -360,7 +367,7 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
       });
     }
     // Gauges (distance across the face, from the heel / bottom edge).
-    const gauges = [...new Set(fh.map((h) => h.gaugeMm).filter((x): x is number => x != null && x > 0))].sort((a, c) => a - c).slice(0, 3);
+    const gauges = [...new Set([...fh, ...fx.filter((f) => f.kind === 'SLOT')].map((h) => h.gaugeMm).filter((x): x is number => x != null && x > 0))].sort((a, c) => a - c).slice(0, 3);
     gauges.forEach((gv, k) => s.dimV(b.y, b.y + gv * fit.sy, b.x - 9 - k * 5.5, `g ${r1(gv)}`, 6));
     // Bends: dashed line across the face.
     for (const bd of p.bends ?? []) {
@@ -382,21 +389,27 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
         callout(featureLabel(f), x, 1.5, b.y + b.h + 9, { size: 6, bold: true, color: f.toConfirm ? RED : undefined, maxWidth: 90 });
         continue;
       }
-      if (f.kind === 'SLOT') {
-        const wdt = Math.min(Math.max((f.sizeMm ?? 14) * fit.sy, 1.4), b.h * 0.8);
-        const len = Math.max((f.lengthMm ?? (f.sizeMm ?? 14) * 2) * fit.sx, wdt + 0.6);
-        const cy = b.y + (f.gaugeMm != null && f.gaugeMm >= 0 ? f.gaugeMm : st.depthMm / 2) * fit.sy;
-        s.rect(x - len / 2 + wdt / 2, cy - wdt / 2, len - wdt, wdt, { w: 0.3 });
-        s.circle(x - len / 2 + wdt / 2, cy, wdt / 2, { w: 0.3 });
-        s.circle(x + len / 2 - wdt / 2, cy, wdt / 2, { w: 0.3 });
-        s.line(x, cy - wdt / 2 - 1, x, cy + wdt / 2 + 1, { w: 0.1 });
-      } else {
-        const nw = Math.max((f.lengthMm ?? 20) * fit.sx, 1.6);
-        const nd = Math.min(Math.max((f.sizeMm ?? 10) * fit.sy, 1.2), b.h * 0.6);
-        s.poly([[x - nw / 2, b.y + b.h], [x + nw / 2, b.y + b.h], [x + nw / 2, b.y + b.h - nd], [x - nw / 2, b.y + b.h - nd]], { fill: WHITE, w: 0.3 });
-      }
-      callout(featureLabel(f), x, 1.5, b.y - 2.2, { size: 6, bold: true, color: f.toConfirm ? RED : undefined, maxWidth: 60 });
+      if (f.kind === 'SLOT') drawSlot(s, x, b.y + (f.gaugeMm != null && f.gaugeMm >= 0 ? f.gaugeMm : st.depthMm / 2) * fit.sy, f, Math.min(fit.sx, fit.sy), 1.4);
     }
+    const slotRows = new Map<string, { n: number; x: number; red: boolean }>();
+    for (const f of fx.filter((v) => v.kind === 'SLOT')) {
+      const len = slotLengthMm(f);
+      const k = `SLOT ${f.sizeMm ?? '?'} x ${len ?? '?'}${len == null || !f.sizeMm ? ' – SIZE TO CONFIRM' : f.toConfirm ? ' (TBC)' : ''}`;
+      const e = slotRows.get(k) ?? { n: 0, x: Infinity, red: len == null || !f.sizeMm || !!f.toConfirm };
+      slotRows.set(k, { ...e, n: e.n + 1, x: Math.min(e.x, b.x + f.positionMm! * fit.sx) });
+    }
+    for (const [k, e] of slotRows) notes.push({ t: e.n > 1 ? `${e.n} x ${k}` : k, x: e.x, red: e.red });
+    fx.filter((f) => f.kind === 'NOTCH').forEach((f, k) => notes.push({ t: notchText(cuts[k]), x: b.x + f.positionMm! * fit.sx, red: notchOpen(cuts[k]) || f.toConfirm }));
+    // A notch / slot without a position cannot be drawn: said in red, never left out silently.
+    for (const f of (p.features ?? []).filter((v) => (v.kind === 'NOTCH' || v.kind === 'SLOT') && v.positionMm == null && faceIndex(v.face ?? null, fit.strips.length) === st.face)) notes.push({ t: `${f.kind === 'NOTCH' ? notchText(notchOf(f, L)) : featureLabel(f)} – POSITION TO CONFIRM (not drawn)`, x: b.x + b.w * 0.3, red: true });
+    const placed = [{ t: st.label, x: b.x - 1.5, red: false, face: true }, ...notes.map((c) => ({ ...c, face: false }))]
+      .map((c) => {
+        const w = s.textWidth(c.t, 6, !c.face);
+        const left = c.x + 1.5 + w > rightLimit ? Math.max(b.x, c.x - 1.5 - w) : c.x + 1.5;
+        return { ...c, w, left };
+      })
+      .sort((u, v) => Number(v.face) - Number(u.face) || u.left - v.left);
+    labelRows(placed.map((c) => ({ center: c.left + c.w / 2, width: c.w })), 3).forEach((row, k) => s.text(placed[k].t, placed[k].left, b.y - 3 - row * 2.7, { size: 6, bold: !placed[k].face, color: placed[k].face ? GREY : placed[k].red ? RED : undefined }));
     // Welds: weld symbol (arrow + reference line + fillet triangle) below the strip with size / length / pitch.
     for (const [k, f] of (p.features ?? []).filter((x) => x.kind === 'WELD' && faceIndex(x.face ?? null, fit.strips.length) === st.face).entries()) {
       const x = b.x + (f.positionMm != null ? f.positionMm : (L ?? 0) / 2) * fit.sx;
@@ -422,7 +435,7 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
     s.text(`${HOLES_NOT_CAPTURED}${p.ctx.parent.drawingNo ? ` ${p.ctx.parent.drawingNo}` : ''} (never assumed – TO CONFIRM before cutting)`, first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 8, bold: true, color: RED, align: 'center', maxWidth: Math.max(first.box.w, 120) });
   } else if (holes === null) {
     s.text(p.ctx.parent.sheet === false || p.ctx.parent.available === false ? `${FEATURE_MISSING} – approved drawing ${p.ctx.parent.drawingNo ?? ''} not on file: enter the holes from the earlier approved drawing (source Reference) – not on hold` : 'Holes / notches / slots NOT CAPTURED – take them from the approved drawing (TO CONFIRM before cutting)', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 8, bold: true, color: RED, align: 'center', maxWidth: Math.max(first.box.w, 120) });
-  } else if (!holes.length) {
+  } else if (!holes.length && !(p.features ?? []).some((f) => f.kind === 'SLOT')) {
     s.text('No holes', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 7, color: GREY, align: 'center' });
   }
   // Overall cut length.
@@ -430,6 +443,7 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
   else s.text('CUT LENGTH TO CONFIRM', last.box.x + last.box.w / 2, last.box.y - 9, { size: 8, bold: true, color: RED, align: 'center' });
 
   // ---- final view (the part as finished: bends, holes, welded pieces, mark) across the bottom of the view
+  if (details.length) drawEndDetails(s, { x: lay.view.x + 3, y: lay.view.y + FINAL_H, w: lay.view.w - STAGE_COL - 6, h: DETAIL_H - 2 }, details);
   drawFinalView(s, { x: fit.zone.x, y: lay.view.y + 6, w: fit.zone.w, h: FINAL_H - 9 }, p);
 
   // ---- cross-section (own enlarged scale)
@@ -493,6 +507,134 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
   section('BASIS', [p.basis, `Assembly drawing ${p.assemblyDrawingNo}`]);
 }
 
+/** Height of the band of enlarged end views (mm), only on parts with a notch. */
+const DETAIL_H = 58;
+
+/** Slot = two half circles and two straight sides at one scale (never stretched); unknown length = its width only. */
+function drawSlot(s: Sheet, x: number, y: number, f: PartFeature, k: number, min: number) {
+  const w = Math.max((f.sizeMm ?? 0) * k, min);
+  const len = Math.max((slotLengthMm(f) ?? 0) * k, w);
+  const half = (len - w) / 2;
+  const pts: Pt[] = [];
+  for (let i = 0; i <= 12; i++) pts.push([x + half + (Math.cos(-Math.PI / 2 + (Math.PI * i) / 12) * w) / 2, y + (Math.sin(-Math.PI / 2 + (Math.PI * i) / 12) * w) / 2]);
+  for (let i = 0; i <= 12; i++) pts.push([x - half + (Math.cos(Math.PI / 2 + (Math.PI * i) / 12) * w) / 2, y + (Math.sin(Math.PI / 2 + (Math.PI * i) / 12) * w) / 2]);
+  s.poly(pts, { fill: WHITE, w: 0.3 });
+  s.line(x, y - w / 2 - 0.8, x, y + w / 2 + 0.8, { w: 0.1 });
+  s.line(x - len / 2 - 0.8, y, x + len / 2 + 0.8, y, { w: 0.1 });
+}
+
+/** Notch whose shape is not on record: its full size as a dashed red box, never drawn as if cut that way. */
+function dashedNotch(s: Sheet, n: Notch, depthMm: number, at: (x: number, y: number) => Pt) {
+  const reg = n.shape ? null : notchRegion(n, depthMm);
+  if (reg) s.poly(reg.map(([x, y]) => at(x, y)), { w: 0.25, stroke: RED, dash: [1, 0.8] });
+}
+
+interface EndDetail {
+  title: string;
+  /** Window along the member, mm from end A. */
+  from: number;
+  to: number;
+  L: number;
+  depthMm: number;
+  /** Notches with a size inside the window. */
+  cuts: Notch[];
+  main: Notch;
+  holes: { positionMm: number; gaugeMm: number | null; diaMm: number }[];
+  slots: PartFeature[];
+}
+
+/** One enlarged view per notched end / mid-length notch of each face (at most 3 on a sheet). */
+function endDetails(p: PartDrawingModel, faces: { label: string; depthMm: number | null }[]): EndDetail[] {
+  const L = p.lengthMm && p.lengthMm > 0 ? p.lengthMm : null;
+  if (!L) return [];
+  const out: EndDetail[] = [];
+  faces.forEach((f, i) => {
+    const D = f.depthMm;
+    if (!D) return;
+    const on = (v: string | number | null | undefined) => faceIndex(v, faces.length) === i;
+    const cuts = (p.features ?? []).filter((x) => x.kind === 'NOTCH' && on(x.face)).map((x) => notchOf(x, L)).filter((n) => n.fromMm != null && n.deepMm != null);
+    const holes = (p.holes ?? []).filter((h) => on(h.face)).map((h) => ({ positionMm: h.positionMm, gaugeMm: h.gaugeMm ?? null, diaMm: h.diaMm }));
+    const slots = (p.features ?? []).filter((x) => x.kind === 'SLOT' && on(x.face) && x.positionMm != null);
+    const reach = Math.max(1.6 * D, 60);
+    const seen = new Set<string>();
+    for (const n of cuts) {
+      const key = n.at === 'MID' ? String(n.fromMm) : n.at!;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const need = Math.max(reach, 1.4 * (n.toMm! - n.fromMm!));
+      const mid = (n.fromMm! + n.toMm!) / 2;
+      const [from, to] = n.at === 'A' ? [0, Math.min(L, need)] : n.at === 'B' ? [Math.max(0, L - need), L] : [Math.max(0, mid - need / 2), Math.min(L, mid + need / 2)];
+      const inside = (x: number, half: number) => x - half >= from && x + half <= to;
+      out.push({
+        title: `${n.at === 'MID' ? `NOTCH @ ${r1(mid)}` : `END ${n.at}`} – ${f.label}`,
+        from, to, L, depthMm: D, main: n,
+        cuts: cuts.filter((c) => c.fromMm! >= from - 0.01 && c.toMm! <= to + 0.01),
+        holes: holes.filter((h) => inside(h.positionMm, h.diaMm / 2)),
+        slots: slots.filter((x) => inside(x.positionMm!, (slotLengthMm(x) ?? x.sizeMm ?? 0) / 2)),
+      });
+    }
+  });
+  return out.sort((a, b) => a.from - b.from).slice(0, 3);
+}
+
+/** Enlarged end views, one scale both ways: true shape of the cut with its two sizes, the holes beside it and their gauge. */
+function drawEndDetails(s: Sheet, box: Box, ds: EndDetail[]) {
+  s.text('ENLARGED VIEWS OF THE NOTCHED ENDS – true shape, sizes in mm', box.x + 2, box.y + box.h - 3, { size: 7, bold: true });
+  const w = box.w / ds.length;
+  ds.forEach((d, i) => {
+    const area: Box = { x: box.x + i * w + 20, y: box.y + 12, w: w - 40, h: box.h - 27 };
+    const k = Math.min(area.w / (d.to - d.from), area.h / d.depthMm);
+    const ox = area.x + (area.w - (d.to - d.from) * k) / 2;
+    const at = (x: number, y: number): Pt => [ox + (x - d.from) * k, area.y + y * k];
+    // The window is drawn as a short piece of its own, so its outline is cut like the real end.
+    const shift = (n: Notch): Notch => ({ ...n, fromMm: n.fromMm! - d.from, toMm: n.toMm! - d.from });
+    const own = faceOutline(d.to - d.from, d.depthMm, d.cuts.map(shift)).map(([x, y]) => at(x + d.from, y));
+    s.poly(own, { fill: LIGHT, w: 0.45 });
+    for (const n of d.cuts) dashedNotch(s, n, d.depthMm, at);
+    // Break lines where the member goes on.
+    for (const x of [d.from > 0 ? d.from : null, d.to < d.L ? d.to : null]) {
+      if (x == null) continue;
+      const [bx] = at(x, 0);
+      const dir = x === d.from ? 1 : -1;
+      const h = d.depthMm * k;
+      s.poly([[bx - dir * 0.5, area.y - 0.6], [bx + dir * 1.2, area.y - 0.6], [bx + dir * 0.4, area.y + h * 0.35], [bx + dir * 2, area.y + h * 0.65], [bx + dir * 1.2, area.y + h + 0.6], [bx - dir * 0.5, area.y + h + 0.6]], { fill: WHITE, stroke: null });
+      s.line(bx + dir * 1.2, area.y - 0.6, bx + dir * 0.4, area.y + h * 0.35, { w: 0.2 });
+      s.line(bx + dir * 0.4, area.y + h * 0.35, bx + dir * 2, area.y + h * 0.65, { w: 0.2 });
+      s.line(bx + dir * 2, area.y + h * 0.65, bx + dir * 1.2, area.y + h + 0.6, { w: 0.2 });
+    }
+    for (const h of d.holes) {
+      const [x, y] = at(h.positionMm, h.gaugeMm ?? d.depthMm / 2);
+      const r = (h.diaMm * k) / 2;
+      s.circle(x, y, r, { w: 0.3 });
+      s.line(x - r - 1, y, x + r + 1, y, { w: 0.1 });
+      s.line(x, y - r - 1, x, y + r + 1, { w: 0.1 });
+    }
+    for (const f of d.slots) drawSlot(s, ...at(f.positionMm!, f.gaugeMm ?? d.depthMm / 2), f, k, 0);
+    const n = d.main;
+    const [x1] = at(n.fromMm!, 0);
+    const [x2] = at(n.toMm!, 0);
+    const top = area.y + d.depthMm * k;
+    const col = notchOpen(n) ? RED : undefined;
+    // Size along the member above (below for a heel cut), depth across the face beside the end.
+    s.dimH(x1, x2, n.heel ? area.y - 4 : top + 4, '', n.heel ? area.y : top, 6.5);
+    s.text(`${r1(n.alongMm!)}`, (x1 + x2) / 2, n.heel ? area.y - 7 : top + 5.2, { size: 6.5, bold: true, align: 'center', color: col });
+    const vx = n.at === 'B' ? at(d.L, 0)[0] + 6 : n.at === 'A' ? at(0, 0)[0] - 5 : x1 - 3;
+    s.dimV(n.heel ? area.y : top - n.deepMm! * k, n.heel ? area.y + n.deepMm! * k : top, vx, `${r1(n.deepMm!)}`, 6.5);
+    // Nearest hole / slot from the end, and its gauge from the heel.
+    const pts = [...d.holes, ...d.slots.map((f) => ({ positionMm: f.positionMm!, gaugeMm: f.gaugeMm ?? null }))];
+    if (n.at !== 'MID' && pts.length) {
+      const e = n.at === 'A' ? 0 : d.L;
+      const h = pts.reduce((a, c) => (Math.abs(c.positionMm - e) < Math.abs(a.positionMm - e) ? c : a));
+      const [hx, hy] = at(h.positionMm, h.gaugeMm ?? d.depthMm / 2);
+      if (!n.heel) s.dimH(Math.min(at(e, 0)[0], hx), Math.max(at(e, 0)[0], hx), area.y - 4, `${r1(Math.abs(h.positionMm - e))}`, area.y, 6.5);
+      if (h.gaugeMm != null) s.dimV(area.y, hy, vx + (n.at === 'A' ? -6 : 6), `g ${r1(h.gaugeMm)}`, 6);
+    }
+    const cx = box.x + i * w + w / 2;
+    s.text(`${d.title} · scale ${scaleText(k)}`, cx, box.y + box.h - 7, { size: 6, align: 'center', color: GREY, maxWidth: w - 4 });
+    s.text(notchText(n), cx, box.y + 3, { size: 6.3, bold: true, align: 'center', color: col, maxWidth: w - 4 });
+  });
+}
+
 /** Height of the final-view band at the bottom of the dimensional view (mm). */
 const FINAL_H = 40;
 
@@ -516,7 +658,9 @@ function featureSchedule(p: PartDrawingModel): string[] {
 /** Exported for the drawing pack (rule 247, A4 part pages): same finished-part picture. */
 export function drawFinalView(s: Sheet, box: Box, p: Pick<PartDrawingModel, 'lengthMm' | 'bends' | 'holes' | 'features' | 'section' | 'partCode' | 'mark'> & { ctx: { finish: string } }) {
   s.text('FINAL VIEW – part as finished (after bending / welding / marking), not to scale', box.x, box.y + box.h + 1.5, { size: 7, bold: true, maxWidth: box.w });
-  const v = finalView({ lengthMm: p.lengthMm, bends: p.bends ?? null, holes: p.holes ?? null, welds: (p.features ?? []).filter((f) => f.kind === 'WELD') });
+  const slots = (p.features ?? []).filter((f) => f.kind === 'SLOT');
+  const cuts = (p.features ?? []).filter((f) => f.kind === 'NOTCH').map((f) => notchOf(f, p.lengthMm));
+  const v = finalView({ lengthMm: p.lengthMm, bends: p.bends ?? null, holes: p.holes ?? null, welds: (p.features ?? []).filter((f) => f.kind === 'WELD'), slots: slots.length, notches: cuts.length });
   if (!v) {
     s.text('Cut length not known – no final view', box.x + box.w / 2, box.y + box.h / 2, { size: 7, color: RED, align: 'center' });
     return;
@@ -538,6 +682,42 @@ export function drawFinalView(s: Sheet, box: Box, p: Pick<PartDrawingModel, 'len
     const dx = (Math.cos(a) * depth) / 2;
     const dy = (Math.sin(a) * depth) / 2;
     s.poly([[X(x1) - dx, Y(y1) - dy], [X(x2) - dx, Y(y2) - dy], [X(x2) + dx, Y(y2) + dy], [X(x1) + dx, Y(y1) + dy]], { fill: LIGHT, w: 0.35 });
+  }
+  // End cuts and slots on the finished part (symbols: shown at a readable size, the figures are on the views above).
+  const L = p.lengthMm!;
+  for (const n of cuts.filter((c) => c.shape && (c.at === 'A' || c.at === 'B') && c.alongMm && c.deepMm)) {
+    const [e, q] = n.at === 'A' ? [v.line[0], v.line[1]] : [v.line[v.line.length - 1], v.line[v.line.length - 2]];
+    const l = Math.hypot(q[0] - e[0], q[1] - e[1]) || 1;
+    const u: Pt = [(q[0] - e[0]) / l, (q[1] - e[1]) / l];
+    const up = (n.at === 'A' ? 1 : -1) * (n.heel ? -1 : 1);
+    const m: Pt = [-u[1] * up, u[0] * up];
+    const at = (a: number, c: number): Pt => [X(e[0]) + u[0] * a + m[0] * c, Y(e[1]) + u[1] * a + m[1] * c];
+    const a = Math.max(n.alongMm! * k, 1.8);
+    const inner = depth / 2 - depth * Math.min(n.deepMm! / (g.a ?? n.deepMm!), 0.95);
+    const o = 0.3; // over the band's edge line
+    s.poly(n.shape === 'SQUARE' ? [at(-o, inner), at(a, inner), at(a, depth / 2 + o), at(-o, depth / 2 + o)] : [at(-o, inner), at(a, depth / 2 + o), at(-o, depth / 2 + o)], { fill: WHITE, stroke: null });
+    const [p1, p2] = [at(0, inner), at(a, depth / 2)];
+    if (n.shape === 'SQUARE') {
+      const c = at(a, inner);
+      s.line(p1[0], p1[1], c[0], c[1], { w: 0.35 });
+      s.line(c[0], c[1], p2[0], p2[1], { w: 0.35 });
+    } else s.line(p1[0], p1[1], p2[0], p2[1], { w: 0.35 });
+  }
+  // Notch along the length: on a straight part (after a bend its side is not on record; the view above shows it).
+  if (v.line.length === 2)
+    for (const n of cuts.filter((c) => c.shape && c.at === 'MID' && c.alongMm && c.deepMm)) {
+      const side = n.heel ? -1 : 1;
+      const [xa, xb, y0] = [X(n.fromMm!), X(n.toMm!), Y(0)];
+      const inner = y0 + side * (depth / 2 - depth * Math.min(n.deepMm! / (g.a ?? n.deepMm!), 0.95));
+      const edge = y0 + side * (depth / 2 + 0.3);
+      const low: Pt[] = n.shape === 'SQUARE' ? [[xa, inner], [xb, inner]] : [[(xa + xb) / 2, inner]];
+      const path: Pt[] = [[xa, edge], ...low, [xb, edge]];
+      s.poly(path, { fill: WHITE, stroke: null });
+      for (let i = 1; i < path.length; i++) s.line(...path[i - 1], ...path[i], { w: 0.35 });
+    }
+  const sv = finalView({ lengthMm: L, bends: p.bends ?? null, holes: slots.filter((f) => f.positionMm != null).map((f) => ({ positionMm: f.positionMm!, diaMm: f.sizeMm ?? 0 })) });
+  for (const h of sv?.holes ?? []) {
+    s.rect(X(h.x) - 1.1, Y(h.y) - 0.6, 2.2, 1.2, { w: 0.3, fill: WHITE });
   }
   for (const w of v.welds) {
     s.line(X(w.x1), Y(w.y1), X(w.x2), Y(w.y2), { w: 1.6 });

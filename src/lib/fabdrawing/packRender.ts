@@ -10,6 +10,7 @@ import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont, type PDFImage, 
 import { GREY, LIGHT, MM, RED, Sheet, safeText } from './primitives';
 import { sectionGeom } from './standards';
 import { drawFinalView, drawSection } from './partAssembly';
+import { faceOutline, notchOf, notchOpen, notchRegion, notchText, slotLengthMm, type Pt } from '../drawingmap/notchShape';
 import { featureLabel, holeChain, labelRows, markingSpot, sectionFaces, type Box } from '../drawingmap/partLayout';
 import { ADVANCE_STAMP, COMPANY, COMPANY_ADDRESS, DEFAULT_WELD, TO_CONFIRM, type GaSheet, type OpenPoint, type PackPartPage, type PackStageRow, type SubAssembly, type WeightCheck } from './drawingPack';
 
@@ -195,11 +196,19 @@ function memberViews(s: Sheet, box: Box, p: PackPartPage) {
     const b: Box = { x: box.x, y: top - h, w: drawnW, h };
     top = b.y - 3;
     lastBox = b;
-    s.rect(b.x, b.y, b.w, b.h, { fill: LIGHT, w: 0.4 });
+    const faceIdx = (face: string | number | null | undefined) => (n > 1 && (face === 1 || /\b(B|LEG\s*B|FLANGE|2)\b/i.test(String(face ?? ''))) ? 1 : 0);
+    const fx = feats.filter((ft) => ft.kind !== 'WELD' && ft.positionMm != null && faceIdx(ft.face ?? null) === i);
+    // Face outline with its notches / end cuts taken out; shape not on record = dashed red box.
+    const cuts = fx.filter((ft) => ft.kind === 'NOTCH').map((ft) => notchOf(ft, L));
+    const at = ([x, y]: Pt): Pt => [b.x + x * sx, b.y + y * sy];
+    s.poly(faceOutline(b.w / sx, depths[i], cuts).map(at), { fill: LIGHT, w: 0.4 });
+    for (const c of cuts) {
+      const reg = c.shape ? null : notchRegion(c, depths[i]);
+      if (reg) s.poly(reg.map(at), { w: 0.25, stroke: RED, dash: [1, 0.8] });
+    }
     s.text(f.label, b.x, b.y - 3.2, { size: 5.6, color: GREY });
     s.text('A', b.x - 3.5, b.y + b.h / 2 - 1, { size: 7, bold: true });
     s.text('B', b.x + b.w + 1.2, b.y + b.h / 2 - 1, { size: 7, bold: true });
-    const faceIdx = (face: string | number | null | undefined) => (n > 1 && (face === 1 || /\b(B|LEG\s*B|FLANGE|2)\b/i.test(String(face ?? ''))) ? 1 : 0);
     const fh = holes.filter((x) => faceIdx(x.face) === i);
     for (const hh of fh) {
       const cx = xs(hh.positionMm!);
@@ -207,8 +216,7 @@ function memberViews(s: Sheet, box: Box, p: PackPartPage) {
       const r = Math.min(Math.max(((hh.diaMm ?? 10) * Math.min(sx, sy)) / 2, 0.8), b.h / 2);
       s.page.drawCircle({ x: cx * MM, y: cy * MM, size: r * MM, borderWidth: 0.25 * MM, borderColor: BLUE, color: WHITE });
     }
-    const fx = feats.filter((ft) => ft.kind !== 'WELD' && ft.positionMm != null && faceIdx(ft.face ?? null) === i);
-    const segs = holeChain(L, [...fh.map((hh) => hh.positionMm!), ...fx.map((ft) => ft.positionMm!)]);
+    const segs = holeChain(L, [...fh.map((hh) => hh.positionMm!), ...fx.filter((ft) => ft.kind === 'SLOT' || (ft.kind === 'NOTCH' && notchOf(ft, L).at === 'MID')).map((ft) => ft.positionMm!)]);
     if (segs.length) {
       const base = b.y + b.h + 3;
       for (const mm of new Set(segs.flatMap((sg) => [sg.fromMm, sg.toMm]))) s.line(xs(mm), b.y + b.h + 0.4, xs(mm), base + 1, { w: 0.1, color: BLUE });
@@ -223,12 +231,33 @@ function memberViews(s: Sheet, box: Box, p: PackPartPage) {
       s.text(`${c} × Ø${r1(d)}`, lx, b.y - 6, { size: 5.6, bold: true, color: BLUE });
       lx += 16;
     }
+    const notes: { t: string; x: number; red: boolean }[] = [];
+    const slotsBy = new Map<string, number>();
     for (const ft of fx) {
       const x = xs(ft.positionMm!);
-      if (ft.kind === 'SLOT') s.rect(x - Math.max(((ft.lengthMm ?? 30) * sx) / 2, 0.8), b.y + b.h * 0.35, Math.max((ft.lengthMm ?? 30) * sx, 1.6), Math.max(b.h * 0.3, 0.8), { w: 0.25, stroke: BLUE });
-      else s.poly([[x - Math.max(((ft.lengthMm ?? 20) * sx) / 2, 0.8), b.y + b.h], [x + Math.max(((ft.lengthMm ?? 20) * sx) / 2, 0.8), b.y + b.h], [x + Math.max(((ft.lengthMm ?? 20) * sx) / 2, 0.8), b.y + b.h - Math.min((ft.sizeMm ?? 10) * sy, b.h * 0.6)], [x - Math.max(((ft.lengthMm ?? 20) * sx) / 2, 0.8), b.y + b.h - Math.min((ft.sizeMm ?? 10) * sy, b.h * 0.6)]], { fill: WHITE, w: 0.25 });
-      s.text(featureLabel(ft), x + 1, b.y - (byDia.size ? 8.8 : 6), { size: 5.2, color: BLUE, maxWidth: 50 });
+      if (ft.kind === 'SLOT') {
+        const len = slotLengthMm(ft);
+        const k = Math.min(sx, sy);
+        const sw = Math.max((ft.sizeMm ?? 0) * k, 0.9);
+        const sl = Math.max((len ?? 0) * k, sw);
+        const cy = b.y + (ft.gaugeMm != null && ft.gaugeMm >= 0 ? Math.min(ft.gaugeMm, depths[i]) : depths[i] / 2) * sy;
+        s.rect(x - sl / 2, cy - sw / 2, sl, sw, { w: 0.25, stroke: BLUE, fill: WHITE });
+        const t = `SLOT ${ft.sizeMm ?? '?'} x ${len ?? '?'}`;
+        if (!slotsBy.has(t)) notes.push({ t, x, red: !len || !ft.sizeMm });
+        slotsBy.set(t, (slotsBy.get(t) ?? 0) + 1);
+      } else if (ft.kind === 'NOTCH') {
+        const c = notchOf(ft, L);
+        notes.push({ t: notchText(c), x, red: notchOpen(c) });
+      } else notes.push({ t: featureLabel(ft), x, red: false });
     }
+    const placed = notes
+      .map((c) => {
+        const t = (slotsBy.get(c.t) ?? 1) > 1 ? `${slotsBy.get(c.t)} x ${c.t}` : c.t;
+        const w = s.textWidth(t, 5.2);
+        return { t, w, red: c.red, left: c.x + 1 + w > b.x + b.w ? Math.max(b.x, b.x + b.w - w) : c.x + 1 };
+      })
+      .sort((u, v) => u.left - v.left);
+    labelRows(placed.map((c) => ({ center: c.left + c.w / 2, width: c.w })), 2).forEach((row, k) => s.text(placed[k].t, placed[k].left, b.y - (byDia.size ? 8.2 : 5.6) - row * 2.2, { size: 5.2, color: placed[k].red ? RED : BLUE }));
     for (const bd of p.bends ?? []) {
       const x = xs(bd.positionMm);
       s.line(x, b.y - 1, x, b.y + b.h + 1, { w: 0.3, dash: [1.5, 1], color: BLUE });
