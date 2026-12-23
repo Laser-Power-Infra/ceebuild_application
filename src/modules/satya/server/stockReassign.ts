@@ -77,15 +77,44 @@ export async function reassignSurplusStock(admin: AuthUser, opts: { dry: boolean
   return out;
 }
 
+/**
+ * Free cut pieces -> open marks (Puja 23-12-2026 "auto-assign mein cut pieces – krdo"): the match of Start from stock (same
+ * section, grade, length; finished parts only to their own mark; held / keep-for / unsettled old pieces never), booked
+ * through the same request, approved by its rule. An order whose earlier request is still open is left alone.
+ */
+export async function assignCutPieces(admin: AuthUser): Promise<{ pcs: number; orders: number; notes: string[] }> {
+  const { computeOpenStock, raiseAllocationRequest } = await import('./openStock');
+  const mine = (await computeOpenStock()).allocations.filter((a) => a.sourceKind === 'CUT_PIECE');
+  const out = { pcs: 0, orders: 0, notes: [] as string[] };
+  for (const orderId of [...new Set(mine.map((a) => a.orderId))]) {
+    if (await prisma.stockAllocation.findFirst({ where: { orderId, status: 'PENDING' }, select: { id: true } })) {
+      out.notes.push(`${worksOrderNo(orderId)}: an earlier request is open`);
+      continue;
+    }
+    const rows = mine.filter((a) => a.orderId === orderId);
+    try {
+      const r = await raiseAllocationRequest(orderId, rows, 'Free cut pieces auto-assigned (rule 286, Puja 23-12-2026)', admin);
+      if (r.autoApproved) {
+        out.pcs += r.pcs;
+        out.orders++;
+      } else out.notes.push(`${worksOrderNo(orderId)}: ${r.pcs} pc(s) waiting – request #${r.requestId}`);
+    } catch (e) {
+      out.notes.push(`${worksOrderNo(orderId)}: ${(e as Error).message.slice(0, 150)}`);
+    }
+  }
+  return out;
+}
+
 /** Scheduler job 'stock-auto-assign' (rule 286): free stock auto-assigned, then uncut bars reassigned where scrap drops. */
 export async function runStockAutoAssignJob(by: string): Promise<string> {
   const admin = { id: 0, username: 'scheduler', name: `${by} – rule 286`, role: 'Admin' } as AuthUser;
   const maxScrapPct = Number((await execSettings()).STOCK_REASSIGN_MAX_SCRAP_PCT) || 2;
   const free: AutoAssignRow[] = await autoAssignFreeStock(admin, { dry: false, maxScrapPct });
   const moved = await reassignSurplusStock(admin, { dry: false, maxScrapPct });
+  const cut = await assignCutPieces(admin);
   const freeDone = free.filter((r) => r.bars > 0 && r.orderId && !/^Not assigned/.test(r.note));
   const movedDone = moved.filter((r) => r.toOrder && !/^Not moved/.test(r.note));
-  const summary = `Free stock assigned: ${freeDone.reduce((t, r) => t + r.bars, 0)} bar(s) on ${freeDone.length} row(s). Uncut bars reassigned: ${movedDone.reduce((t, r) => t + r.bars, 0)} bar(s) on ${movedDone.length} row(s)${movedDone.length ? ` (${movedDone.map((r) => `${r.section} ${r.lengthMm} × ${r.bars} ${r.fromOrder} → ${r.toOrder}`).join('; ')})` : ''}.`;
+  const summary = `Free stock assigned: ${freeDone.reduce((t, r) => t + r.bars, 0)} bar(s) on ${freeDone.length} row(s). Uncut bars reassigned: ${movedDone.reduce((t, r) => t + r.bars, 0)} bar(s) on ${movedDone.length} row(s)${movedDone.length ? ` (${movedDone.map((r) => `${r.section} ${r.lengthMm} × ${r.bars} ${r.fromOrder} → ${r.toOrder}`).join('; ')})` : ''} Cut pieces: ${cut.pcs} pc(s) on ${cut.orders} order(s)${cut.notes.length ? ` – ${cut.notes.join('; ')}` : ''}.`;
   // Puja 21-12-2026 ("wo bhi app m inbuilt kro"): the result goes to Puja on WhatsApp through the app outbox, only when a
   // bar was assigned or moved (outbox rules pick the sending number; Puja's number any time).
   if (freeDone.length || movedDone.length) {

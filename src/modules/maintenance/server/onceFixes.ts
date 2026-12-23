@@ -800,6 +800,22 @@ export async function runOnceFixes() {
   // Puja 23-12-2026 evening: plates re-checked, tolerance rule, Tanmay instead of Satya, no reminder to LCC.
   await once('once_20261223_lcc_r3_rev2', 'LCC PO 42008150: R3 production drawings rev 2 filed (gussets 4P-2, 4P-37, 8P-2, 8P-3 added; tolerances only from the approved drawing / QAP)', async () => (await import('./jobLccR3Release')).fileLccR3Rev2({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261223_lcc_owner_reminders', 'LCC PO 42008150: factory tasks from Satya to Tanmay; LCC reminders held', async () => (await import('./jobLccR3Release')).lccOwnerAndReminders({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
+  // Puja 23-12-2026 ("yes"): old galvanising OUT packing lists lose the BOM weights (rule of 22-12: mark no., qty, kanta weight only).
+  await once('once_20261223_galv_pack_no_bom_wt', 'Old galvanising OUT packing lists: BOM weights removed (mark no., qty and kanta weight stay)', async () => {
+    const by = { id: 0, username: 'system', name: 'Puja Agarwal instruction 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+    const lists = await prisma.packingList.findMany({ where: { sourceType: 'GALV_OUT' }, select: { id: true, listNo: true, lines: { select: { id: true, markNo: true, pieces: true, unitWtKg: true, blackKg: true, galvKg: true } } } });
+    const out: string[] = [];
+    for (const l of lists) {
+      const w = l.lines.filter((x) => x.unitWtKg !== null || x.blackKg !== null || x.galvKg !== null);
+      if (!w.length) continue;
+      await prisma.$transaction([
+        prisma.packingListLine.updateMany({ where: { id: { in: w.map((x) => x.id) } }, data: { unitWtKg: null, blackKg: null, galvKg: null } }),
+        prisma.editLog.create({ data: { tableName: 'packing_lists', recordId: l.id, fieldName: 'line weights', oldValue: JSON.stringify(w.map((x) => [x.id, x.markNo, x.pieces, Number(x.unitWtKg), Number(x.blackKg), Number(x.galvKg)])), newValue: 'removed – galvanising OUT list shows mark no., qty and kanta weight only', ...auditUser(by) } }),
+      ]);
+      out.push(`${l.listNo}: ${w.length} line(s)`);
+    }
+    return [`${lists.length} galvanising OUT list(s) checked`, ...(out.length ? out : ['no BOM weight found on any'])];
+  }, { refId: null });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
     const o = await prisma.order.findUnique({ where: { id: 26 }, select: { poNumber: true, onHold: true, holdReason: true } });
     if (!o || o.poNumber !== 'N926Y-00023') return [`skipped: order 26 is ${o?.poNumber ?? 'missing'}`];

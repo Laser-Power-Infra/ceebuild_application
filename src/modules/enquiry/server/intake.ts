@@ -95,7 +95,7 @@ APPROVED DRAWING TYPES: ${libraryTypes.join(' | ') || '(none)'}`;
 }
 
 /** Our item names in use and the approved drawing types, for the AI to map enquiry lines onto. */
-async function mappingLists() {
+export async function mappingLists() {
   const [names, types] = await Promise.all([
     prisma.itemTable.groupBy({ by: ['ourItemName'], where: { ourItemName: { not: null } }, _count: true, orderBy: { _count: { ourItemName: 'desc' } }, take: 30 }),
     prisma.approvedDrawing.findMany({ where: { status: 'APPROVED' }, select: { itemType: true }, distinct: ['itemType'] }),

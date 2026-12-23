@@ -152,9 +152,18 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
   // Puja 06-12-2026: a used rate older than RATE_AGE_DAYS RED_DAYS holds the offer (unless an Admin overrode it).
   const rateBlock = await docketRateGateBlocker(docketId);
   const blockers = [...offerBlockers(data.items, isFinish), ...(rateBlock ? [rateBlock] : [])];
+  // Puja 23-12-2026: items, BOM and cost also read by two AI readers. Her own Approve (PUJA_APPROVED) stands above it.
+  let checkStatus = run.status;
+  if (mode === 'AUTO' && checkCurrent) {
+    const ai = await (await import('./aiCheck')).offerAiCheck(docketId, run);
+    checkStatus = ai.status;
+    if (ai.blocker) blockers.push(ai.blocker);
+    const item = await (await import('@/modules/enquiry/server/itemCheck')).itemCheckBlocker(docketId);
+    if (item) blockers.push(item);
+  }
   const decision = decideOffer({
     mode,
-    checkStatus: run.status,
+    checkStatus,
     checkCurrent,
     globalOn,
     docketHold: d.offerHoldForPuja ? { reason: d.offerHoldReason } : null,
@@ -170,7 +179,7 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
   const hash = offerContentHash({ docket: [d.partyName, d.address, d.utility, d.deliveryLocation, d.price, d.payment, d.delivery, d.warranty, d.approval, d.inspection], lines: hashLines, to: emails.to, ...(data.weldTerms.length ? { terms: data.weldTerms } : {}) });
   const report = {
     runId: run.id,
-    status: run.status,
+    status: checkStatus,
     decidedBy: run.decidedByName,
     decidedAt: run.decidedAt?.toISOString() ?? null,
     counts: { pass: run.passCount, fail: run.failCount, na: run.naCount, pending: run.pendingCount },
@@ -181,7 +190,7 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
 
   // A newer BOM check passed and the offer is no longer held: older HELD entries of the docket are cleared so they
   // stop showing as held (CEE-000541, Puja 06-12-2026). Logged, never deleted.
-  if (decision.action !== 'HELD') await clearOldHeld(docketId, run.id, `BOM check run #${run.id} ${run.status}`);
+  if (decision.action !== 'HELD') await clearOldHeld(docketId, run.id, `BOM check run #${run.id} ${checkStatus}`);
   if (decision.action !== 'HELD') {
     const dup = await prisma.offerSend.findFirst({ where: { docketId, contentHash: hash, status: { in: decision.action === 'SEND' ? ['SENT'] : ['SENT', 'WOULD_SEND'] } }, select: { id: true, status: true } });
     if (dup) return { offerSendId: dup.id, decision, skipped: `same offer already ${dup.status === 'SENT' ? 'sent' : 'logged'} (#${dup.id})` };

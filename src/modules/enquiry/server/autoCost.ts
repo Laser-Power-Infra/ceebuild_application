@@ -55,6 +55,10 @@ export interface AutoCostResult {
 }
 
 export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult | null> {
+  // Puja 23-12-2026: the items are named by two AI readers before a BOM is taken for them. At most 90 s here (n8n waits);
+  // a slower reading finishes by itself and the offer waits for it.
+  const { checkEnquiryItems } = await import('./itemCheck');
+  await Promise.race([checkEnquiryItems(intakeId).catch((e: Error) => console.error('[enquiry item check]', intakeId, e.message)), new Promise((r) => setTimeout(r, 90_000).unref())]);
   const intake = await prisma.enquiryIntake.findUnique({ where: { id: intakeId } });
   if (!intake?.docketId) return null;
   const docket = await prisma.dockerPartyName.findUnique({ where: { id: intake.docketId } });

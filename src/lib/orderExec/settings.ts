@@ -87,6 +87,8 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // Drawings / approved drawings / GTP / BOM read on arrival (rule 242): new AI readings per run of the catch-up job
   // 'drawing-read-catchup' (files not read yet, AI was down); cached readings are free. At least 1 (never off).
   DRAWING_READ_CATCHUP_MAX: '10',
+  // Puja 23-12-2026: new two-reader checks per hourly run (enquiry items, held offers, client drawing files – a third each).
+  AI_DOUBLE_CHECK_MAX: '18',
   BOM_REV_LENGTH_TOL_MM: '2',
   // WP11 logistics extras (r3)
   DETENTION_FREE_HOURS: '24',
