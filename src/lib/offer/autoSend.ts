@@ -26,6 +26,8 @@ export interface OfferDecisionInput {
   partyHold: { reason: string | null } | null;
   /** Offer content problems (manual price not approved, unit mismatch, finish missing, no value …). */
   blockers: string[];
+  /** What the two AI readers found against BOM + cost (null = nothing / not read). */
+  aiFinding?: string | null;
   /** Party mail address(es). */
   to: string[];
   /** Why mail may not go from this process at all (test run, OFFER_MAIL=off, n8n not set up); null = may. */
@@ -40,6 +42,8 @@ export interface OfferDecision {
 /** What happens to the offer. HELD = waits for Puja; WOULD_SEND = generated + logged, not mailed. */
 export function decideOffer(i: OfferDecisionInput): OfferDecision {
   if (!i.checkCurrent) return { action: 'HELD', reason: 'BOM changed after the check – the new check decides.' };
+  // Rules passed, the two AI readers did not confirm BOM + cost (23-12-2026): the finding itself is the reason.
+  if (i.mode === 'AUTO' && i.checkStatus !== 'APPROVED_AUTO' && i.aiFinding) return { action: 'HELD', reason: `Held for Puja – AI double check: ${i.aiFinding}` };
   if (i.mode === 'AUTO' && i.checkStatus !== 'APPROVED_AUTO') return { action: 'HELD', reason: 'BOM check not passed – held for Puja’s approval (failed checks and explanation mailed to her).' };
   if (i.mode === 'PUJA_APPROVED' && i.checkStatus !== 'APPROVED_PUJA' && i.checkStatus !== 'APPROVED_AUTO') return { action: 'HELD', reason: `BOM check is ${i.checkStatus ?? 'not run'} – not approved.` };
   if (i.blockers.length) return { action: 'HELD', reason: `Offer blocked: ${i.blockers.join('; ')}` };

@@ -86,3 +86,10 @@ test('BOM vs sheet: ok / differs only on values two readers give; the code after
   assert.equal(st(f(), f(), null).state, 'NOT_ON_SHEET');
   assert.deepEqual(compareMarks(order, [r(340, 2), null, null], tol), []);
 });
+
+test('offer held by the AI readers names their finding, not "check failed"', async () => {
+  const { decideOffer } = await import('../src/lib/offer/autoSend');
+  const d = decideOffer({ mode: 'AUTO', checkStatus: 'PENDING_PUJA', checkCurrent: true, globalOn: false, docketHold: null, partyHold: null, blockers: ['x'], aiFinding: 'price below the costing', to: ['a@b.in'], mailGuard: null });
+  assert.equal(d.action, 'HELD');
+  assert.match(d.reason, /price below the costing/);
+});

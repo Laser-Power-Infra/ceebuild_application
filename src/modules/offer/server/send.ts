@@ -154,9 +154,11 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
   const blockers = [...offerBlockers(data.items, isFinish), ...(rateBlock ? [rateBlock] : [])];
   // Puja 23-12-2026: items, BOM and cost also read by two AI readers. Her own Approve (PUJA_APPROVED) stands above it.
   let checkStatus = run.status;
+  let aiFinding: string | null = null;
   if (mode === 'AUTO' && checkCurrent) {
     const ai = await (await import('./aiCheck')).offerAiCheck(docketId, run);
     checkStatus = ai.status;
+    aiFinding = ai.blocker;
     if (ai.blocker) blockers.push(ai.blocker);
     const item = await (await import('@/modules/enquiry/server/itemCheck')).itemCheckBlocker(docketId);
     if (item) blockers.push(item);
@@ -169,6 +171,7 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
     docketHold: d.offerHoldForPuja ? { reason: d.offerHoldReason } : null,
     partyHold: partyHold ? { reason: partyHold.reason } : null,
     blockers,
+    aiFinding,
     to: emails.to,
     mailGuard: offerMailGuard(),
   });

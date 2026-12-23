@@ -53,6 +53,7 @@ export function BomCheckReport({ run, isAdmin, preset, onChanged }: { run: BomCh
         </span>
       </div>
       {run.triggerDetail && <p className="text-xs text-slate-600">Changed: {run.triggerDetail}</p>}
+      {!run.decidedBy && run.decisionRemarks && <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Why it waits: {run.decisionRemarks}</p>}
       {run.decidedBy && (
         <p className="rounded bg-slate-50 px-2 py-1 text-xs text-slate-800">
           {run.statusLabel} by <b>{run.decidedBy}</b> on {when(run.decidedAt)}
