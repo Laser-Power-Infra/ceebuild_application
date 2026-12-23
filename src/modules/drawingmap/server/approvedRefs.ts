@@ -35,10 +35,15 @@ export function pieceDrawingNo(markNo: string | null, raw: unknown, lengthMm: nu
  * approved_drawings.approved_via by row id (Puja 08-12-2026). Raw SQL: the column comes with migration
  * 20261213100000_approved_via_item and is not in the generated client; before the migration = none.
  */
+let hasApprovedVia = false;
 export async function approvedViaMap(db: Db = prisma): Promise<Map<number, string>> {
-  // Checked first: a failing query inside a transaction would abort it.
-  const has = await db.$queryRawUnsafe<{ n: number }[]>(`SELECT 1 AS n FROM information_schema.columns WHERE table_name = 'approved_drawings' AND column_name = 'approved_via' LIMIT 1`).catch(() => []);
-  if (!has.length) return new Map();
+  // Checked first: a failing query inside a transaction would abort it. Once found, it is not asked again (speed 23-12-2026:
+  // one round trip less per call on Neon) – a column, once added, stays.
+  if (!hasApprovedVia) {
+    const has = await db.$queryRawUnsafe<{ n: number }[]>(`SELECT 1 AS n FROM information_schema.columns WHERE table_name = 'approved_drawings' AND column_name = 'approved_via' LIMIT 1`).catch(() => []);
+    if (!has.length) return new Map();
+    hasApprovedVia = true;
+  }
   const rows = await db.$queryRawUnsafe<{ id: number; approved_via: string }[]>(
     `SELECT id, approved_via FROM approved_drawings WHERE approved_via IS NOT NULL AND approved_via <> ''`,
   ).catch(() => [] as { id: number; approved_via: string }[]);
@@ -370,10 +375,13 @@ export async function cardLinesApproved(lines: CardLineApprovedIn[], db: Db = pr
   const { toConfirmState, EMPTY_TO_CONFIRM } = await import('./approvedLink');
   const refs = new Map<number, Map<string, ApprovedRef>>();
   const states = new Map<number, Awaited<ReturnType<typeof toConfirmState>>>();
-  for (const [oid, nos] of byOrder) {
+  const one = async (oid: number, nos: (string | null)[]) => {
     refs.set(oid, await approvedRefs(nos, oid, db));
     states.set(oid, await toConfirmState(oid, db).catch(() => EMPTY_TO_CONFIRM));
-  }
+  };
+  // Speed (23-12-2026, Neon ≈ 85 ms a round trip): orders together on the app pool; one by one inside a transaction.
+  if (db === prisma) await Promise.all([...byOrder].map(([oid, nos]) => one(oid, nos)));
+  else for (const [oid, nos] of byOrder) await one(oid, nos);
   return (l) => {
     const r = l.approvedDrawingNo ? (refs.get(l.orderId)?.get(drawingKey(l.approvedDrawingNo)) ?? null) : null;
     const st = states.get(l.orderId);

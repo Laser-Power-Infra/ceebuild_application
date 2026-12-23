@@ -1070,23 +1070,26 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
     orderBy: [{ card: { cardDate: 'asc' } }, { cardId: 'asc' }, { sequence: 'asc' }],
   });
   const lines = ops.flatMap((o) => o.card.lines.filter((l) => !q.cardLineId || l.id === q.cardLineId).map((l) => ({ o, l })));
-  const made = await madeBy(prisma, lines.map((x) => x.l.id));
-  const outside = await outsideInfoForLines(lines.filter((x) => x.l.outsideProcess).map((x) => x.l.id));
-  const parts = await partIndexFor(lines.map((x) => x.l.orderId));
-  const jobs = await jobAllocationsFor(ops.map((o) => o.id)).catch(() => null);
   // Approved drawing of every line, per order (Puja 07-12-2026: the link on each factory line at every stage) – the same
   // lookup as the release gate (validated against a client file / released before rule 210 = approved, fix 10-12-2026).
   const entryIn = ({ o, l }: (typeof lines)[number]) => ({ orderId: l.orderId, markNo: l.markNo, approvedDrawingNo: l.approvedDrawingNo, cardNo: o.card.cardNo, plan: o.card.plan });
-  const refOf = await cardLinesApproved(lines.map(entryIn)).catch(() => null);
+  // Speed (23-12-2026, DB on Neon ≈ 85 ms a round trip): the lookups below are independent – run together, not one by one.
+  const [made, outside, parts, jobs, refOf, combinedRef, markPrio] = await Promise.all([
+    madeBy(prisma, lines.map((x) => x.l.id)),
+    outsideInfoForLines(lines.filter((x) => x.l.outsideProcess).map((x) => x.l.id)),
+    partIndexFor(lines.map((x) => x.l.orderId)),
+    jobAllocationsFor(ops.map((o) => o.id)).catch(() => null),
+    cardLinesApproved(lines.map(entryIn)).catch(() => null),
+    combinedRefLabels(lines.map((x) => x.l.partDrawingFileId)).catch((): CombinedRef => () => null),
+    // Mark priority at this stage (backlog 3.9): P1 lines first, with a "P1" badge.
+    markPriorityMap([...new Set(lines.map((x) => x.l.orderId))]),
+  ]);
   const approvedOf = (x: (typeof lines)[number]): EntryLine['approved'] => {
     const r = refOf ? refOf(entryIn(x)) : null;
     if (!r && !x.l.approvedDrawingNo) return null;
     return lineApprovedView(r, x.l.approvedDrawingNo);
   };
   const today = istToday();
-  const combinedRef = await combinedRefLabels(lines.map((x) => x.l.partDrawingFileId)).catch((): CombinedRef => () => null);
-  // Mark priority at this stage (backlog 3.9): P1 lines first, with a "P1" badge.
-  const markPrio = await markPriorityMap([...new Set(lines.map((x) => x.l.orderId))]);
   const out: EntryLine[] = [];
   for (const { o, l } of lines) {
     const route = (l.processRoute as { op: string; label: string }[]) ?? [];
@@ -2277,19 +2280,22 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
     }),
     prisma.machine.findMany({ where: { active: true, operation: { in: operations } }, select: { id: true, code: true, operation: true }, orderBy: { code: 'asc' } }),
   ]);
-  const made = await madeBy(prisma, ops.flatMap((o) => o.card.lines.map((l) => l.id)));
-  const made2 = (lineId: number, op: string) => made.get(`${lineId}|${op}`)?.made ?? 0;
-  // Mark priority at this stage (backlog 3.9): P1 marks first on the card and cards with P1 marks first.
-  const markPrio = await markPriorityMap([...new Set(ops.flatMap((o) => o.card.lines.map((l) => l.orderId)))]);
   // Bar card bar by bar with the next step against every cut (cutting only; hole data read once for all cards).
   const cutOps = ops.filter((o) => CUT_STAGES.includes(o.operation));
   const allLines = cutOps.flatMap((o) => o.card.lines);
-  const [holes, parts] = cutOps.length
-    ? await Promise.all([
-        markHoleSources(allLines.map((l) => ({ orderId: l.orderId, markNo: l.markNo, drawingNo: l.approvedDrawingNo, lengthMm: l.cutLengthMm }))).catch(() => new Map<string, HoleSources>()),
-        partIndexFor([...new Set(allLines.map((l) => l.orderId))]).catch(() => null),
-      ])
-    : [new Map<string, HoleSources>(), null];
+  // Speed (23-12-2026, Neon ≈ 85 ms a round trip): made / priority / hole / part reads run together.
+  const [made, markPrio, [holes, parts]] = await Promise.all([
+    madeBy(prisma, ops.flatMap((o) => o.card.lines.map((l) => l.id))),
+    // Mark priority at this stage (backlog 3.9): P1 marks first on the card and cards with P1 marks first.
+    markPriorityMap([...new Set(ops.flatMap((o) => o.card.lines.map((l) => l.orderId)))]),
+    cutOps.length
+      ? Promise.all([
+          markHoleSources(allLines.map((l) => ({ orderId: l.orderId, markNo: l.markNo, drawingNo: l.approvedDrawingNo, lengthMm: l.cutLengthMm }))).catch(() => new Map<string, HoleSources>()),
+          partIndexFor([...new Set(allLines.map((l) => l.orderId))]).catch(() => null),
+        ])
+      : Promise.resolve([new Map<string, HoleSources>(), null] as const),
+  ]);
+  const made2 = (lineId: number, op: string) => made.get(`${lineId}|${op}`)?.made ?? 0;
   const cards: StageCardRow[] = ops.map((o) => {
     const lineItems = sortStageRows(
       o.card.lines.map((l): StageCardLineItem => {

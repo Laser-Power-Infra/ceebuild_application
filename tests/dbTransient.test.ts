@@ -37,3 +37,14 @@ test('connect retry: doubles the wait within the budget, retries only transient 
   await assert.rejects(withConnectRetry(async () => { k++; throw Object.assign(new Error('x'), { code: '57P03' }); }, [1, 1], async () => {}));
   assert.equal(k, 3);
 });
+
+test('isReadOnlySql: only plain reads may be re-run after a dropped connection', async () => {
+  const { isReadOnlySql } = await import('../src/lib/db/transient');
+  assert.equal(isReadOnlySql('SELECT "public"."orders"."id", "updated_at" FROM "public"."orders" WHERE 1=1'), true);
+  assert.equal(isReadOnlySql('  with x as (select 1) select * from x'), true);
+  assert.equal(isReadOnlySql('INSERT INTO t VALUES (1) RETURNING id'), false);
+  assert.equal(isReadOnlySql('WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d'), false);
+  assert.equal(isReadOnlySql('SELECT * FROM t WHERE id = 1 FOR UPDATE'), false);
+  assert.equal(isReadOnlySql("SELECT nextval('s')"), false);
+  assert.equal(isReadOnlySql('UPDATE t SET a = 1'), false);
+});

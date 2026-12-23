@@ -13,7 +13,7 @@ import { can, isFactoryLogin } from '@/lib/auth/permissions';
 import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { lengthVsTolerance } from '@/lib/stores/inward';
-import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/stores/server/inward';
+import { openPoSectionCount, recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/stores/server/inward';
 import { tallyIncoming } from '@/modules/stores/server/tallyIncoming';
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
@@ -106,13 +106,37 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   // Stock check over everything Management Review counts (Puja 06-12-2026).
   const chk = (home === 'stock' && (sp.stage ?? 'count') === 'count') || home === 'summary' ? await stockCheckView().catch(() => null) : null;
   const stage = pickStage(sp.stage);
+  // Speed (23-12-2026, DB on Neon ≈ 85 ms a round trip; Stage entry took ~20 s): every read that does not need another
+  // one's result starts here at once and runs side by side; each is awaited where it is used below.
+  const isProd = home === 'production';
+  const pre = {
+    stageLines: isProd ? entryLines({ operations: stage.ops, completedDays: 7 }).catch(() => []) : Promise.resolve([]),
+    coming: isProd && stage.ops.length > 0 && stage.key !== 'cut' ? comingLines(stage.ops).catch((e) => (console.error('[stage entry] coming', e), [] as ComingRow[])) : Promise.resolve([] as ComingRow[]),
+    galvView: isProd && stage.view === 'galvReady' ? galvReadyView().catch(() => null) : Promise.resolve(null),
+    stageTestLines: isProd ? stageCheckLines(stage.ops).catch(() => ({})) : Promise.resolve({}),
+    sCards: isProd ? stageCards(stage.ops).catch(() => ({ cards: [], machines: [] })) : Promise.resolve({ cards: [], machines: [] }),
+    entryPeople: isProd ? entryPeopleLists().catch(() => ({ contractors: [], employees: [] })) : Promise.resolve({ contractors: [], employees: [] }),
+    waitingCut: isProd ? cutWaiting(stage.ops).catch(() => []) : Promise.resolve([]),
+    stageLog: isProd && stage.ops.length ? productionEntryLog(stage.ops).catch(() => []) : Promise.resolve([]),
+    ppl: user && home === 'people' ? factoryPeople(user).then((v) => ({ v, err: null as string | null }), (e) => ({ v: null, err: e instanceof Error ? e.message : String(e) })) : user ? factoryPeople(user).then((v) => ({ v, err: null as string | null }), () => ({ v: null, err: null as string | null })) : Promise.resolve({ v: null, err: null as string | null }),
+    // Purchase-side reads only where they are shown (Material in, Reports); elsewhere the "Material in (n)" tab count
+    // comes from a 60-second cache.
+    purchase: Promise.all([
+      home === 'purchase' || home === 'summary' ? orderIndentStatus().then((r) => r.filter((x) => x.state === 'DRAFT')).catch(() => []) : Promise.resolve([]),
+      home === 'purchase' ? vendorsWithOpenPo().catch(() => []) : Promise.resolve(null),
+      home === 'purchase' ? recentReceipts(40).catch(() => []) : Promise.resolve([]),
+      home === 'purchase' || home === 'summary' ? tcPendingReceipts().catch(() => []) : Promise.resolve([]),
+      home === 'purchase' ? getNotifySettings().catch(() => null) : Promise.resolve(null),
+      home === 'purchase' ? Promise.resolve(null) : openPoSectionCount().catch(() => null),
+    ] as const),
+  };
   // Backlog 3.4: lines finished on the last 7 days come too (Completed section of the stage).
-  const stageLines = home === 'production' ? await entryLines({ operations: stage.ops, completedDays: 7 }).catch(() => []) : [];
+  const stageLines = await pre.stageLines;
   // Rule 221 (Puja 10-12-2026: "when no job is available … add one more tab: pending / coming to the stage"): every later
   // stage has a read-only "Coming to <stage>" tab – open card lines whose route has the stage while pieces are still at
   // an earlier stage (batched read). It opens by default when no line item has pieces ready here.
   const hasComing = home === 'production' && stage.ops.length > 0 && stage.key !== 'cut';
-  const coming = hasComing ? await comingLines(stage.ops).catch((e) => (console.error('[stage entry] coming', e), [] as ComingRow[])) : [];
+  const coming = await pre.coming;
   const readyLines = stageLines.filter((l) => l.balance > 0 && l.ready > 0).length;
   const view = hasComing ? pickStageView(sp.view, { stageKey: stage.key, readyLines }) : 'lines';
   const comingTotal = comingPcs(coming);
@@ -125,16 +149,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const emptyHelp = home === 'production' && stageLines.length === 0 && coming.length === 0 ? emptyStageHelp(stage) : null;
   const todayIst = istDay(new Date());
   // Ready for galvanising (4.1) list and the stage's QA check lines (test grid on + Entry).
-  const galvView = home === 'production' && stage.view === 'galvReady' ? await galvReadyView().catch(() => null) : null;
-  const stageTestLines = home === 'production' ? await stageCheckLines(stage.ops).catch(() => ({})) : {};
+  const galvView = await pre.galvView;
+  const stageTestLines = await pre.stageTestLines;
   const undoCtx = { user: { id: user?.id ?? 0, isAdmin }, today: todayIst };
   // Rule 241 (Puja 11-12-2026): factory screen – orders by works order no. only.
   const rLog = home === 'purchase' && sp.tab === 'history' ? (await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => [])).map((r) => factoryLogRow(r)) : [];
-  const sCards = home === 'production' ? await stageCards(stage.ops).catch(() => ({ cards: [], machines: [] })) : { cards: [], machines: [] };
+  const sCards = await pre.sCards;
   // Done-by names for the inline entry: fabrication contractors (party master) and active users.
-  const entryPeople = home === 'production' ? await entryPeopleLists().catch(() => ({ contractors: [], employees: [] })) : { contractors: [], employees: [] };
+  const entryPeople = await pre.entryPeople;
   const lineEntries = home === 'production' ? await entriesByLine([...stageLines.map((l) => l.cardLineId), ...sCards.cards.flatMap((c) => c.lineItems.map((l) => l.id))], [...new Set<string>(stage.ops)]).catch(() => ({})) : {};
-  const waitingCut = home === 'production' ? await cutWaiting(stage.ops).catch(() => []) : [];
+  const waitingCut = await pre.waitingCut;
   // Cutting: section + cut-length filter (Puja 10-12-2026) – in memory on the cards / lines above, no extra query. The
   // forms' _back keeps fsec / flen so the filter stays on after Save.
   const isCut = home === 'production' && stage.key === 'cut';
@@ -157,7 +181,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const cutQs = cutFilterQs(cutF);
   const stageBack = `/receive?home=production&stage=${stage.key}${cutQs}`;
   const cutCount = `${shownLines.length} ${tr(lang, 'of', 'में से')} ${todayLines.length} ${tr(lang, 'lines', 'लाइन')} · ${shownCards.filter((c) => !c.completed).length} ${tr(lang, 'of', 'में से')} ${sCards.cards.filter((c) => !c.completed).length} ${tr(lang, 'bar cards', 'बार कार्ड')}`;
-  const stageLog = home === 'production' && stage.ops.length ? await productionEntryLog(stage.ops).catch(() => []) : [];
+  const stageLog = await pre.stageLog;
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
   // Orders in hand date sort (user 05-12-2026): due (default) / PO / MC received / indent / production start; blanks last.
   const osort = cleanInHandSort(sp.osort);
@@ -195,19 +219,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const tiles = home === 'maint' ? await machineTiles().catch(() => []) : [];
   const trend = (a: number, b: number) => (a > b ? <span style={{ color: 'var(--ok)' }}>▲ {a}</span> : a < b ? <span style={{ color: 'var(--bad)' }}>▼ {a}</span> : <span className="muted">= {a}</span>);
   // Never a silently empty page (05-12-2026): a failed read shows its reason.
-  let pplErr: string | null = null;
-  const ppl = user && home === 'people' ? await factoryPeople(user).catch((e) => ((pplErr = e instanceof Error ? e.message : String(e)), null)) : user ? await factoryPeople(user).catch(() => null) : null;
+  const { v: ppl, err: pplErr } = await pre.ppl;
   const missing = ppl ? await missingEntries(ppl.people).catch(() => []) : [];
   const me = ppl?.people.find((p) => p.login && p.login === user?.username) ?? null;
   const mine = missing.filter((m) => m.missing > 0 && (!me?.duties || me.duties.includes(m.key)));
   const fmtAt = (s: string) => new Date(s).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-  const [indents, vendors, recent, tcPending, ns] = await Promise.all([
-    orderIndentStatus().then((r) => r.filter((x) => x.state === 'DRAFT')).catch(() => []),
-    vendorsWithOpenPo().catch(() => []),
-    recentReceipts(40).catch(() => []),
-    tcPendingReceipts().catch(() => []),
-    getNotifySettings().catch(() => null),
-  ]);
+  const [indents, vendorsRead, recent, tcPending, ns, cachedSecCount] = await pre.purchase;
+  const vendors = vendorsRead ?? [];
+  const materialInCount = vendorsRead ? vendorsRead.reduce((t, v) => t + v.sections.length, 0) : cachedSecCount;
   // All incoming steel as per Tally with section (indent back-mapping) and TC status (Puja 05-12-2026).
   const incoming = home === 'purchase' ? await tallyIncoming().catch(() => null) : null;
   // Rule 241 (Puja 11-12-2026): the client orders of those Tally lines (PO nos. on the indents) by works order no.; an
@@ -235,7 +254,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         {/* Puja 06-12-2026: indent lines are released from HO (Purchase / Office) – not a Factory tab. */}
         {/* No draft count here (Puja 11-12-2026, rule 230): drafts are approved on their order's RM Indent tab. */}
         {mgmt && <Link aria-selected={group === 'approve'} href="/receive?home=indent">2 · {tr(lang, 'Approve', 'अप्रूव')}</Link>}
-        <Link aria-selected={group === 'purchase'} href="/receive?home=purchase">3 · {tr(lang, 'Material in', 'माल आया')} <span className="small">({vendors.reduce((t, v) => t + v.sections.length, 0)})</span></Link>
+        <Link aria-selected={group === 'purchase'} href="/receive?home=purchase">3 · {tr(lang, 'Material in', 'माल आया')} {materialInCount !== null && <span className="small">({materialInCount})</span>}</Link>
         <Link aria-selected={group === 'stock'} href="/receive?home=stock">4 · {tr(lang, 'Stock', 'स्टॉक')}</Link>
         <Link aria-selected={group === 'maint'} href="/receive?home=maint">5 · {tr(lang, 'Machines', 'मशीनें')}</Link>
         <Link aria-selected={group === 'reports'} href="/receive?home=summary">6 · {tr(lang, 'Reports', 'रिपोर्ट')}{missingTotal ? <span className="small" style={{ color: 'var(--bad)' }}> ({missingTotal} {tr(lang, 'missing', 'बाकी')})</span> : null}</Link>

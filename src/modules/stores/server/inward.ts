@@ -903,11 +903,28 @@ export async function orderMcRank(orderIds: number[]): Promise<Map<number, numbe
 }
 
 /** Parties with open PO lines (issued indent lines ordered to them with a balance). */
+/**
+ * "Material in (n)" tab count on the other Factory entry tabs (speed 23-12-2026): sections on open POs, kept 60 s in
+ * memory so the Stage entry screen does not read every vendor's PO lines on each open. The Material in tab itself
+ * always reads fresh (vendorsWithOpenPo).
+ */
+let secCount: { at: number; n: Promise<number> } | null = null;
+export function openPoSectionCount(): Promise<number> {
+  if (!secCount || Date.now() - secCount.at > 60_000) {
+    const n = vendorsWithOpenPo().then((vs) => vs.reduce((t, v) => t + v.sections.length, 0));
+    secCount = { at: Date.now(), n };
+    n.catch(() => (secCount = null));
+  }
+  return secCount.n;
+}
+
 export async function vendorsWithOpenPo() {
   const vendors = await rmVendors();
   const out: { id: number; name: string; sections: { sectionKey: string; label: string; lengths: number[]; balance: number }[]; onOrder: { sectionLabel: string; lengthMm: number; indentNo: string; ordered: number; received: number; balance: number; basis: string }[] }[] = [];
-  for (const v of vendors) {
-    const lines = (await openPoLines(v.id)).filter((l) => l.orderedBars - l.receivedBars > 0);
+  // Speed (23-12-2026, Neon ≈ 85 ms a round trip): every vendor's open lines read together; the list keeps the vendor order.
+  const perVendor = await Promise.all(vendors.map((v) => openPoLines(v.id)));
+  for (const [vi, v] of vendors.entries()) {
+    const lines = perVendor[vi].filter((l) => l.orderedBars - l.receivedBars > 0);
     if (!lines.length) continue;
     const bySec = new Map<string, { sectionKey: string; label: string; lengths: Set<number>; balance: number }>();
     for (const l of lines) {

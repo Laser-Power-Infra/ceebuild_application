@@ -75,3 +75,15 @@ export async function withConnectRetry<T>(connect: () => Promise<T>, delays: num
     }
   }
 }
+
+/**
+ * True for SQL that only reads (SELECT, or WITH … whose body has no INSERT / UPDATE / DELETE / MERGE, no FOR UPDATE,
+ * no function call that could write is assumed in a plain SELECT). Such a query may be run again after a dropped
+ * connection. Pure.
+ */
+export function isReadOnlySql(sql: string): boolean {
+  const t = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ').trim();
+  if (!/^(SELECT|WITH)\b/i.test(t)) return false;
+  if (/\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE|GRANT|COPY|CALL|NEXTVAL|SETVAL|PG_ADVISORY|FOR\s+(NO\s+KEY\s+)?UPDATE|FOR\s+SHARE)\b/i.test(t)) return false;
+  return true;
+}

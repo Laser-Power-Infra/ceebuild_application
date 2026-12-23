@@ -1,4 +1,5 @@
 import 'server-only';
+import '@/lib/db/netTune';
 import dns from 'node:dns';
 import { Pool } from 'pg';
 
