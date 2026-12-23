@@ -15,11 +15,14 @@ export interface ExecutedInput {
   preTallyOutKg: number | null;
   /** kg dispatched from the app dispatch entries / legacy sheet (all dates). */
   outKg: number | null;
+  /** Mapped Tally invoice lines billed in SET / NOS (no weight on the bill). */
+  unweighedLines?: number | null;
 }
 
-export type ExecutedSource = 'TALLY' | 'TALLY_AND_PRE' | 'PRE_TALLY' | 'OUT_NO_TALLY' | 'NONE';
+export type ExecutedSource = 'TALLY_SETS' | 'TALLY' | 'TALLY_AND_PRE' | 'PRE_TALLY' | 'OUT_NO_TALLY' | 'NONE';
 export const EXECUTED_SOURCE_LABEL: Record<ExecutedSource, string> = {
   TALLY: 'Tally invoices',
+  TALLY_SETS: 'Tally invoices in SET / NOS – weight from the dispatch records',
   TALLY_AND_PRE: 'Tally invoices + dispatches before Tally data',
   PRE_TALLY: 'Dispatches before Tally data',
   OUT_NO_TALLY: 'Dispatch records – Tally sales not loaded',
@@ -35,6 +38,9 @@ export function executedOf(x: ExecutedInput): { kg: number; source: ExecutedSour
   }
   const t = pos(x.tallyKg);
   const pre = pos(x.preTallyOutKg);
+  // Billed in SET / NOS (Puja 23-12-2026, UA25Y-00013): the bill has no kg, so the weight that went out is taken from
+  // the dispatch records of the order – never a 0 for an order that is billed, never an estimated weight.
+  if (pos(x.unweighedLines) > 0 && pos(x.outKg) > t + pre) return { kg: pos(x.outKg), source: 'TALLY_SETS', label: EXECUTED_SOURCE_LABEL.TALLY_SETS };
   const source: ExecutedSource = t > 0 && pre > 0 ? 'TALLY_AND_PRE' : t > 0 ? 'TALLY' : pre > 0 ? 'PRE_TALLY' : 'NONE';
   return { kg: t + pre, source, label: EXECUTED_SOURCE_LABEL[source] };
 }

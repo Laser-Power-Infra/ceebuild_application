@@ -150,3 +150,11 @@ test('galvaniser send: return auto-links, direct-to-site invoice is an option, t
   assert.equal(sum.lots, 1);
   assert.equal(sum.kg, 5000);
 });
+
+test('bills in SET / NOS take the weight from the dispatch records (UA25Y-00013, 23-12-2026)', () => {
+  const x = executedOf({ tallyFrom: '2025-04-01', tallyKg: null, preTallyOutKg: 0, outKg: 48000, unweighedLines: 9 });
+  assert.equal(x.kg, 48000);
+  assert.equal(x.source, 'TALLY_SETS');
+  // all lines in kg: the dispatch record still never counts as executed by itself
+  assert.equal(executedOf({ tallyFrom: '2025-04-01', tallyKg: 5000, preTallyOutKg: 0, outKg: 9000, unweighedLines: 0 }).kg, 5000);
+});

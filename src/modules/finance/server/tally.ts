@@ -93,8 +93,9 @@ const one = (orderId: number | null | undefined): Alloc[] => (orderId ? [{ order
 
 /** All Tally voucher rows allocated to orders (only rows that match an order). */
 export async function allocateTally(ctx: MatchContext): Promise<Map<number, OrderTally>> {
-  const [sales, receipts, purchase, jobwork, stock] = await Promise.all([
+  const [sales, notes, receipts, purchase, jobwork, stock] = await Promise.all([
     prisma.tlSales.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
+    prisma.tlDrCrNotes.findMany({ where: { againstRef: { not: null } }, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
     prisma.tlReceipt.findMany({ where: REAL_RECEIPT_LINE, orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
     prisma.tlPurchase.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
     prisma.tlJobwork.findMany({ orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }] }),
@@ -110,13 +111,21 @@ export async function allocateTally(ctx: MatchContext): Promise<Map<number, Orde
 
   // T01 sales: also note which voucher numbers belong to which order (for receipts / receivables).
   const salesVoucherOrder = new Map<string, number>();
+  const voucherAllocs = new Map<string, Alloc[]>();
   for (const s of sales) {
     const a = linked('tl_sales', s.id) ?? one(ctx.poOrder(s.orderRef) ?? ctx.invoiceOrder.get(normRef(s.voucherNo)) ?? null);
     const amount = dec(s.taxableValue) ?? (dec(s.qty) !== null && dec(s.rate) !== null ? dec(s.qty)! * dec(s.rate)! : 0);
+    if (s.voucherNo && a.length && !/credit/i.test(s.voucherType ?? '')) voucherAllocs.set(normRef(s.voucherNo), a);
     for (const x of a) {
       if (s.voucherNo) salesVoucherOrder.set(normRef(s.voucherNo), x.orderId);
       bucket(x.orderId).sales.push({ date: ymd(s.voucherDate)!, ref: `Sales ${s.voucherNo ?? s.guid}${s.itemName ? ` – ${s.itemName}` : ''}`, party: s.partyName, amount: amount * x.share, kg: dec(s.qty), note: null, href: tallyHref('tl_sales', s.id), source: 'Tally T01' });
     }
+  }
+  // T04 credit notes against a mapped invoice reduce the billing of its order (Puja 23-12-2026, UA25Y-00013).
+  for (const c of notes) {
+    if (!/credit/i.test(c.noteType ?? c.voucherType ?? '')) continue;
+    for (const x of voucherAllocs.get(normRef(c.againstRef)) ?? [])
+      bucket(x.orderId).sales.push({ date: ymd(c.voucherDate)!, ref: `Credit note ${c.voucherNo ?? c.guid} agst ${c.againstRef}${c.itemName ? ` – ${c.itemName}` : ''}`, party: c.partyName, amount: -Math.abs(dec(c.amount) ?? 0) * x.share, kg: dec(c.qty) === null ? null : -Math.abs(dec(c.qty)!), note: null, href: tallyHref('tl_dr_cr_notes', c.id), source: 'Tally T04' });
   }
   for (const r of receipts) {
     const a = linked('tl_receipts', r.id) ?? one(salesVoucherOrder.get(normRef(r.billRef)) ?? ctx.invoiceOrder.get(normRef(r.billRef)) ?? ctx.poOrder(r.orderRef));

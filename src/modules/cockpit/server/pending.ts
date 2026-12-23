@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { CLIENT_LABEL_SQL, ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
 import { ORDER_METRICS } from '@/modules/overview/server/query';
 import { executedOf } from '@/lib/dispatch/executed';
+import { creditNoteSum, unweighedLines } from '@/modules/finance/server/creditNotesSql';
 import type { PendingOrderRow } from '../types';
 
 const sql = Prisma.sql;
@@ -44,7 +45,7 @@ export async function pendingOrders(asOn: string, includeCompleted = false): Pro
   const pre = tallyFrom ?? '1900-01-01';
   const [app, legacy] = await Promise.all([
     prisma.$queryRaw<
-      { id: number; po: string; client: string | null; project: string | null; po_date: Date; planned_kg: number | null; disp_kg: number | null; stage: string; due: Date | null; lg_planned_kg: number | null; lg_disp_kg: number | null; tally_kg: number | null; tally_value: number | null; pre_kg: number | null; dup: number }[]
+      { id: number; po: string; client: string | null; project: string | null; po_date: Date; planned_kg: number | null; disp_kg: number | null; stage: string; due: Date | null; lg_planned_kg: number | null; lg_disp_kg: number | null; tally_kg: number | null; tally_value: number | null; pre_kg: number | null; unweighed: number; dup: number }[]
     >(sql`
       WITH dl AS MATERIALIZED ${DEDUP_PLANNING_LINES}
       SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, nullif(btrim(o.project), '') AS project, o.po_date,
@@ -61,9 +62,10 @@ export async function pendingOrders(asOn: string, includeCompleted = false): Pro
             WHEN upper(regexp_replace(coalesce(s.uom, ''), '[^A-Za-z]', '', 'g')) IN ('KG', 'KGS', 'KILOGRAM', 'KILOGRAMS') THEN s.qty
             WHEN upper(regexp_replace(coalesce(s.uom, ''), '[^A-Za-z]', '', 'g')) IN ('MT', 'MTS', 'TON', 'TONS', 'TONNE', 'TONNES') THEN s.qty * 1000 END)
            FROM tl_order_links l JOIN tl_sales s ON s.id = l.tl_row_id
-           WHERE l.tl_table = 'tl_sales' AND l.order_id = o.id AND s.voucher_date <= ${asOn}::date AND coalesce(s.voucher_type, '') NOT ILIKE '%credit%')::float AS tally_kg,
+           WHERE l.tl_table = 'tl_sales' AND l.order_id = o.id AND s.voucher_date <= ${asOn}::date AND coalesce(s.voucher_type, '') NOT ILIKE '%credit%')::float - ${creditNoteSum('kg', sql`o.id`, sql`${asOn}::date`)}::float AS tally_kg,
         (SELECT sum(l.share * s.taxable_value) FROM tl_order_links l JOIN tl_sales s ON s.id = l.tl_row_id
-           WHERE l.tl_table = 'tl_sales' AND l.order_id = o.id AND s.voucher_date <= ${asOn}::date AND coalesce(s.voucher_type, '') NOT ILIKE '%credit%')::float AS tally_value,
+           WHERE l.tl_table = 'tl_sales' AND l.order_id = o.id AND s.voucher_date <= ${asOn}::date AND coalesce(s.voucher_type, '') NOT ILIKE '%credit%')::float - ${creditNoteSum('value', sql`o.id`, sql`${asOn}::date`)}::float AS tally_value,
+        ${unweighedLines(sql`o.id`, sql`${asOn}::date`)} AS unweighed,
         -- material out before Tally data starts (no invoice in the app for it)
         greatest(
           (SELECT sum(x.wt_kg) FROM dispatches x WHERE x.order_id = o.id AND x.dispatch_date < ${pre}::date AND x.dispatch_date <= ${asOn}::date),
@@ -99,7 +101,7 @@ export async function pendingOrders(asOn: string, includeCompleted = false): Pro
     const usesLegacy = !(r.planned_kg && r.planned_kg > 0) && (r.lg_planned_kg ?? 0) > 0;
     const planned = usesLegacy ? (r.lg_planned_kg ?? 0) : (r.planned_kg ?? 0);
     const out = Math.max(r.disp_kg ?? 0, r.lg_disp_kg ?? 0);
-    const ex = executedOf({ tallyFrom, tallyKg: r.tally_kg, preTallyOutKg: r.pre_kg, outKg: out });
+    const ex = executedOf({ tallyFrom, tallyKg: r.tally_kg, preTallyOutKg: r.pre_kg, outKg: out, unweighedLines: r.unweighed });
     const disp = ex.kg;
     const balance = Math.max(0, planned - disp);
     const due = r.due ? r.due.toISOString().slice(0, 10) : null;

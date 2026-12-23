@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { fetchFacet, fetchPage, num, plain, type TableSpec } from '@/lib/serverTable';
 import type { TablePage, TableQuery } from '@/components/data-table/types';
+import { creditNoteSum } from '@/modules/finance/server/creditNotesSql';
 import { LASER_CLIENT } from '@/lib/orders/clientRef';
 import { HOLD_STATUS, REWORK_ORDER_STATUS, type OrderRow, type OrdersMeta } from '../columns';
 
@@ -69,9 +70,9 @@ export const ORDER_STATS = sql`LEFT JOIN LATERAL (
     (SELECT sum(iv.wt_kg) FROM invoices iv WHERE iv.order_id = o.id) AS inv_wt,
     -- Billed (Puja 19-12-2026 tile check: Orders page showed Outstanding -Rs 18.17 Cr because billed was app invoices only
     -- while collected takes every Tally receipt): the higher of app invoices and the Tally sales mapped to the order
-    -- (taxable + tax, shares applied, credit notes left out) – the same Tally lines as executed / the profit card.
+    -- (taxable + tax, shares applied, less the credit notes against them) – the same Tally lines as executed / the profit card.
     NULLIF(GREATEST(coalesce((SELECT sum(iv.total_amount) FROM invoices iv WHERE iv.order_id = o.id), 0),
-      coalesce((SELECT sum(tl.share * (coalesce(ts.taxable_value, 0) + coalesce(ts.tax_amount, 0))) ${TL_LINKED}), 0)), 0) AS inv_total,
+      coalesce((SELECT sum(tl.share * (coalesce(ts.taxable_value, 0) + coalesce(ts.tax_amount, 0))) ${TL_LINKED}), 0) - ${creditNoteSum('gross', sql`o.id`)}), 0) AS inv_total,
     (SELECT sum(c.amount) FROM collections c WHERE c.order_id = o.id) AS coll_total,
     (SELECT sum(c.retention) FROM collections c WHERE c.order_id = o.id) AS ret_held
   FROM (SELECT sum(tl.share * CASE WHEN ${TL_UOM} IN ('KG', 'KGS', 'KILOGRAM', 'KILOGRAMS') THEN ts.qty
