@@ -222,3 +222,37 @@ export function decideFile(order: OrderMark[], a: FileReading | null, b: FileRea
 }
 /** The third reader is asked only when the two do not settle it. */
 export const fileNeedsThird = (order: OrderMark[], a: FileReading | null, b: FileReading | null, tol: { lenMm: number; wtPct: number }) => !!a && !!b && decideFile(order, a, b, null, tol).action === 'KEEP';
+
+export interface MarkCompare { mark: string; state: 'OK' | 'DIFFERS' | 'NOT_AGREED' | 'NOT_ON_SHEET'; text: string }
+
+/**
+ * BOM line against the sheet (Puja 23-12-2026, BOM register lines "not checked yet": "double validation by ai k sath"):
+ * the line of the mark as each reader read it; length and qty per set count only when two readers give the same value.
+ */
+export function compareMarks(order: OrderMark[], reads: (FileReading | null)[], tol: { lenMm: number }): MarkCompare[] {
+  const [a, b, c] = reads;
+  if (!a || !b) return [];
+  const code = (m: string) => drawingKey(m.split('/').pop());
+  const lineOf = (r: FileReading | null | undefined, o: OrderMark) => {
+    const all = (r?.marks ?? []).filter((m) => !!m.mark);
+    const full = all.filter((m) => drawingKey(m.mark) === drawingKey(o.mark));
+    const list = full.length ? full : all.filter((m) => code(o.mark).length >= 2 && code(m.mark!) === code(o.mark));
+    // The same mark on several rows: the row nearest in length, never a mix of two rows.
+    return list.sort((x, y) => Math.abs((x.lengthMm ?? 1e9) - (o.lengthMm ?? 0)) - Math.abs((y.lengthMm ?? 1e9) - (o.lengthMm ?? 0)))[0] ?? null;
+  };
+  return order.map((o) => {
+    const [la, lb, lc] = [lineOf(a, o), lineOf(b, o), lineOf(c, o)];
+    const found = [la, lb, lc].filter(Boolean).length;
+    if (!found) return { mark: o.mark, state: 'NOT_ON_SHEET', text: 'mark not on the sheet' };
+    if (found < 2) return { mark: o.mark, state: 'NOT_AGREED', text: 'mark seen by one reader only' };
+    const [x, y, z] = [la, lb, lc].filter((l): l is FileMarkRead => !!l);
+    const len = agreed<number | null>(x.lengthMm ?? null, y.lengthMm ?? null, z ? (z.lengthMm ?? null) : undefined, (p, q) => p === q);
+    const qty = agreed<number | null>(x.qty ?? null, y.qty ?? null, z ? (z.qty ?? null) : undefined, (p, q) => p === q);
+    const diffs: string[] = [];
+    if (len && o.lengthMm && Math.abs(len - o.lengthMm) > tol.lenMm) diffs.push(`length BOM ${o.lengthMm}, sheet ${len}`);
+    if (qty && o.qtyPerSet && qty !== o.qtyPerSet) diffs.push(`qty/set BOM ${o.qtyPerSet}, sheet ${qty}`);
+    if (diffs.length) return { mark: o.mark, state: 'DIFFERS', text: diffs.join('; ') };
+    if (!len) return { mark: o.mark, state: 'NOT_AGREED', text: len === undefined ? 'readers differ on the length' : 'no length on the sheet' };
+    return { mark: o.mark, state: 'OK', text: `length ${len}${qty ? `, qty/set ${qty}` : ', qty/set not on the sheet'}` };
+  });
+}

@@ -6,7 +6,7 @@ import { getObject } from '@/lib/s3';
 import { geminiMimeOf } from '@/lib/gemini';
 import { norm } from '@/lib/drawingmap/mapping';
 import type { AuthUser } from '@/lib/auth/server';
-import { decideFile, fileNeedsThird, FILE_PROMPT, FILE_SCHEMA, type FileReading, type OrderMark } from '@/lib/ai/doubleValidate';
+import { compareMarks, decideFile, fileNeedsThird, FILE_PROMPT, FILE_SCHEMA, type FileReading, type OrderMark } from '@/lib/ai/doubleValidate';
 import { doubleChecksReady, NONE, readerA, readerB, readerC, saveCheck, storedCheck, type Reading } from '@/modules/aiGuard/server/twoReaders';
 import { confirmApprovedFile, toConfirmFiles, toConfirmMeta } from './approvedLink';
 
@@ -30,7 +30,10 @@ export async function checkDrawingFiles(limit: number): Promise<{ checked: numbe
   const tol = { lenMm: t.lenTolMm, wtPct: t.wtTolPct };
   for (const o of await openOrders(true)) {
     if (out.checked >= limit) break;
-    const files = await toConfirmFiles(o.id).catch(() => []);
+    const waiting = await toConfirmFiles(o.id).catch(() => []);
+    // The order's approved sheets are read too, to compare the BOM with them (BOM register "not checked yet").
+    const sheets = await prisma.drawingFile.findMany({ where: { orderId: o.id, kind: 'APPROVED', status: 'CURRENT', id: { notIn: waiting.map((f) => f.fileId) } }, orderBy: { id: 'asc' }, select: { id: true, fileName: true } });
+    const files: { fileId: number; fileName: string; why: string; hint: string | null; compareOnly: boolean }[] = [...waiting.map((f) => ({ fileId: f.fileId, fileName: f.fileName, why: f.why, hint: f.hint, compareOnly: false })), ...sheets.map((f) => ({ fileId: f.id, fileName: f.fileName, why: '', hint: null, compareOnly: true }))];
     if (!files.length) continue;
     const up = await prisma.bomUpload.findFirst({ where: { orderId: o.id }, orderBy: { id: 'desc' }, select: { id: true } });
     const pieces = up ? await prisma.bomPiece.findMany({ where: { uploadId: up.id }, orderBy: { rowNo: 'asc' }, select: { markNo: true, sectionKey: true, lengthMm: true, qtyPerSet: true, unitWtKg: true } }) : [];
@@ -41,7 +44,7 @@ export async function checkDrawingFiles(limit: number): Promise<{ checked: numbe
       const row = await prisma.drawingFile.findUnique({ where: { id: f.fileId } });
       if (!row) continue;
       // A changed BOM is a new question for the same sheet.
-      const hash = createHash('sha256').update(JSON.stringify(['v2', row.s3Key, marks])).digest('hex');
+      const hash = createHash('sha256').update(JSON.stringify(['v3', row.s3Key, marks])).digest('hex');
       if (await storedCheck('DRAWING_FILE', f.fileId, hash)) continue;
       const obj = await getObject(row.s3Key).catch(() => null);
       if (!obj) {
@@ -58,11 +61,17 @@ export async function checkDrawingFiles(limit: number): Promise<{ checked: numbe
       out.checked++;
       const [a, b] = await Promise.all([readerA<FileReading>(ask), readerB<FileReading>(ask)]);
       let c: Reading<FileReading> = NONE;
-      if (fileNeedsThird(marks, a.r, b.r, tol)) c = await readerC<FileReading>(ask);
+      const unsettled = compareMarks(marks, [a.r, b.r, null], tol).some((m) => m.state === 'NOT_AGREED');
+      if ((!f.compareOnly && fileNeedsThird(marks, a.r, b.r, tol)) || unsettled) c = await readerC<FileReading>(ask);
       const d = decideFile(marks, a.r, b.r, c.r, tol);
-      let done: string = d.action;
-      let summary = d.summary;
+      const cmp = compareMarks(marks, [a.r, b.r, c.r], tol).filter((m) => m.state !== 'NOT_ON_SHEET');
+      const cmpText = cmp.length ? `BOM vs sheet: ${cmp.filter((m) => m.state === 'OK').length} ok, ${cmp.filter((m) => m.state === 'DIFFERS').length} differ, ${cmp.filter((m) => m.state === 'NOT_AGREED').length} not agreed${cmp.some((m) => m.state === 'DIFFERS') ? ` (${cmp.filter((m) => m.state === 'DIFFERS').slice(0, 6).map((m) => `${m.mark}: ${m.text}`).join('; ')})` : ''}` : 'BOM vs sheet: no mark of the BOM on the sheet';
+      let done: string = f.compareOnly ? 'COMPARED' : d.action;
+      let summary = f.compareOnly ? cmpText : d.summary;
       try {
+        if (f.compareOnly) {
+          // Nothing is changed: a difference is reported, the BOM stays as it is.
+        } else
         // A file named as approved is never taken off the list by AI – a person looks at it.
         if (d.action === 'NOT_DRAWING' && /approv/i.test(f.fileName)) {
           done = 'KEEP';
@@ -82,8 +91,8 @@ export async function checkDrawingFiles(limit: number): Promise<{ checked: numbe
         done = 'KEEP';
         summary = `${d.summary} – not saved: ${(e as Error).message.slice(0, 200)}`;
       }
-      await saveCheck({ kind: 'DRAWING_FILE', refId: row.id, hash, result: !a.r || !b.r ? 'NO_READ' : done === 'KEEP' ? 'FAIL' : 'PASS', summary, outcome: { orderId: o.id, action: done, ...(d.action === 'CONFIRM' ? { drawingNo: d.drawingNo, revision: d.revision, marks: d.marks.map(norm) } : {}) }, a, b, c, by: BY });
-      out.notes.push(`${o.po} · ${f.fileName}: ${done} – ${summary}`);
+      await saveCheck({ kind: 'DRAWING_FILE', refId: row.id, hash, result: !a.r || !b.r ? 'NO_READ' : done === 'KEEP' || (f.compareOnly && cmp.some((m) => m.state !== 'OK')) ? 'FAIL' : 'PASS', summary, outcome: { orderId: o.id, action: done, compare: cmp, ...(d.action === 'CONFIRM' ? { drawingNo: d.drawingNo, revision: d.revision, marks: d.marks.map(norm) } : {}) }, a, b, c, by: BY });
+      out.notes.push(`${o.po} · ${f.fileName}: ${done} – ${summary}${f.compareOnly ? '' : ` · ${cmpText}`}`);
     }
   }
   return out;

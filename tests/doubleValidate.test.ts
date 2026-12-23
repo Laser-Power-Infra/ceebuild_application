@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agreed, clearableFails, decideFile, decideItems, decideOfferCheck, marksInReading, offerReadersDiffer, type FileReading, type ItemReading, type OfferReading } from '../src/lib/ai/doubleValidate';
+import { agreed, clearableFails, compareMarks, decideFile, decideItems, decideOfferCheck, marksInReading, offerReadersDiffer, type FileReading, type ItemReading, type OfferReading } from '../src/lib/ai/doubleValidate';
 
 // Two AI readers, rules decide (Puja 23-12-2026).
 const OUR = ['GI EARTHING STRIP', 'V CROSS ARM'];
@@ -73,4 +73,16 @@ test('drawing file: confirmed only with the same no., revision and approval from
   assert.equal(decideFile(order, own(true), own(false), own(false), tol).action, 'KEEP', 'approval seen by one reader – never taken off');
   assert.equal(decideFile(order, f({ kind: 'QAP' }), f(), null, tol).action, 'KEEP');
   assert.equal(decideFile(order, f(), null, null, tol).action, 'KEEP');
+});
+
+test('BOM vs sheet: ok / differs only on values two readers give; the code after the drawing no. is the mark', () => {
+  const r = (len: number | null, qty: number | null) => f({ marks: [{ mark: 'R08', section: null, lengthMm: len, qty, weightKg: null }] });
+  const st = (...x: (FileReading | null)[]) => compareMarks([order[0]], x, tol)[0];
+  assert.equal(st(r(341, 2), r(341, 2), null).state, 'OK');
+  assert.equal(st(r(437, 2), r(437, 2), null).text, 'length BOM 340, sheet 437');
+  assert.equal(st(r(437, 2), r(340, 2), null).state, 'NOT_AGREED');
+  assert.equal(st(r(437, 2), r(340, 2), r(340, 2)).state, 'OK');
+  assert.equal(st(r(340, 4), r(340, 4), null).state, 'DIFFERS');
+  assert.equal(st(f(), f(), null).state, 'NOT_ON_SHEET');
+  assert.deepEqual(compareMarks(order, [r(340, 2), null, null], tol), []);
 });
