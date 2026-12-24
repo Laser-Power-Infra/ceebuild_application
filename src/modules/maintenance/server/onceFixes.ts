@@ -499,6 +499,41 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_universal_mep_find', 'Puja 24-12 (urgent): Universal MEP enquiry in the Ceebuild mail – where it is', async () => {
+    const out: string[] = [];
+    const { recentCeebuildThreads } = await import('@/lib/mailDb');
+    const { classifyMail, enquiryCandidate } = await import('@/lib/enquiry/classify');
+    const all = await recentCeebuildThreads(10);
+    out.push(`archive threads 10d: ${all.length}, newest ${all.map((t) => t.date ?? '').sort().pop()}`);
+    for (const t of all.filter((x) => /universal|\bmep\b/i.test(`${x.subject} ${x.sender} ${x.text}`)).slice(0, 6)) {
+      const ints = await prisma.enquiryIntake.findMany({ where: { threadRef: { endsWith: t.threadId } }, select: { id: true, status: true, docketNo: true, error: true } });
+      out.push(`${t.date} "${(t.subject ?? '').slice(0, 80)}" from ${(t.sender ?? '').slice(0, 50)} files ${t.files.length} cand ${enquiryCandidate(t.subject, t.sender, t.files.map((f) => f.name).join(', '))} cls ${classifyMail(t.subject, t.text)} intakes ${ints.map((i) => `#${i.id} ${i.status} ${i.docketNo ?? ''} ${(i.error ?? '').slice(0, 60)}`).join('; ') || 'none'}`);
+    }
+    const ei = await prisma.enquiryIntake.findMany({ where: { OR: [{ subject: { contains: 'Universal', mode: 'insensitive' } }, { sender: { contains: 'universal', mode: 'insensitive' } }] }, orderBy: { id: 'desc' }, take: 5, select: { id: true, status: true, subject: true, docketNo: true, createdAt: true } }).catch(() => []);
+    for (const i of ei) out.push(`intake #${i.id} ${i.status} ${i.docketNo ?? ''} ${i.createdAt.toISOString().slice(0, 10)} ${(i.subject ?? '').slice(0, 70)}`);
+    return out;
+  }, { refId: null });
+  await once('once_20261224_wb_bom_prev', 'Puja 24-12: #166 / #167 – the earlier order\'s validated BOM (same project) made the current BOM over the AI-read PO BOM with 8 flags; indent job re-run', async () => {
+    const out: string[] = [];
+    const { saveBomPieces, runIndentJob } = await import('@/modules/poIntake/server/job');
+    for (const [id, prevPo] of [[166, 'AJ26Y-00002'], [167, 'AH26Y-00002']] as const) {
+      try {
+        const latest = await prisma.bomUpload.findFirst({ where: { orderId: id }, orderBy: { id: 'desc' }, select: { id: true, source: true, status: true } });
+        if (latest?.source !== 'PREV_ORDER') {
+          const prev = await prisma.order.findFirst({ where: { poNumber: prevPo }, select: { id: true } });
+          const up = prev ? await prisma.bomUpload.findFirst({ where: { orderId: prev.id, status: 'CORRECT' }, orderBy: { id: 'desc' }, select: { id: true, fileName: true, s3Key: true } }) : null;
+          const pcs = up ? await prisma.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false }, orderBy: { rowNo: 'asc' } }) : [];
+          if (!pcs.length) { out.push(`#${id}: no validated BOM on ${prevPo}`); continue; }
+          const n = (d: { toNumber(): number } | null) => (d ? d.toNumber() : null);
+          const r = await saveBomPieces(id, pcs.map((p) => ({ markNo: p.markNo, description: p.description, section: p.section, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: n(p.sets), totalQty: n(p.totalQty), unitWtKg: n(p.unitWtKg), structure: null })), { fileName: `BOM of earlier order ${prevPo} (same project, validated)`, source: 'PREV_ORDER', s3Key: up?.s3Key ?? null, note: `Puja 24-12-2026: validated BOM of ${prevPo} (upload #${up?.id}) used; the AI-read PO BOM #${latest?.id} had flagged rows.` }, BY_PUJA);
+          out.push(`#${id}: BOM from ${prevPo} #${up?.id}: ${r.rows} rows, ${r.flagged} flagged (over PO-read #${latest?.id})`);
+        }
+        const res = await runIndentJob(id, BY_PUJA);
+        out.push(`#${id}: job ${res.status} – ${res.note.slice(0, 160)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261224_wb_orders_process', 'Puja 24-12 ("dono order book karo aur baki sab process karwao … indent sab kuch"): #166 / #167 – BOM from the earlier order of the same project, hold released, indent job run', async () => {
     const out: string[] = [];
     const { saveBomPieces, setHold, runIndentJob } = await import('@/modules/poIntake/server/job');

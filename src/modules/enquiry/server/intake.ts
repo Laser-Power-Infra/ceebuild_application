@@ -200,8 +200,17 @@ export async function n8nEnquiryMails(days: number, wanted: number, backfill = f
     .filter((t) => !(OWN_SENDER.test(t.sender ?? '') && /CEE-?\d{4,}/i.test(t.subject ?? '') && !/\b(rfq|enquiry|inquiry|boq)\b/i.test(t.subject ?? '')))
     .map((t) => ({ t, cls: classifyMail(t.subject, t.text) }))
     .filter((x) => x.cls === 'ENQUIRY' || x.cls === 'AMENDMENT' || x.cls === 'CLARIFICATION');
+  // Puja 24-12-2026 (urgent enquiry): exec_settings ENQUIRY_FORCE_MATCH words – such threads go first, whatever the classifier says.
+  const ex = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
+  const force = String(ex.ENQUIRY_FORCE_MATCH ?? '').split(/[,;]+/).map((w) => w.trim().toLowerCase()).filter(Boolean);
+  if (force.length) {
+    const all = await recentCeebuildThreads(days).catch(() => [] as MailThread[]);
+    const forced = all.filter((t) => force.some((w) => `${t.subject ?? ''} ${t.sender ?? ''} ${t.text}`.toLowerCase().includes(w)) && !cands.some((c) => c.t.threadId === t.threadId));
+    cands.unshift(...forced.map((t) => ({ t, cls: 'ENQUIRY' as MailClass })));
+  }
   const done = await handledThreads(cands.map((c) => c.t.threadId));
-  const fresh = cands.filter((c) => !done.has(c.t.threadId)).sort((a, b) => String(a.t.date).localeCompare(String(b.t.date)));
+  const isForced = (t: MailThread) => force.some((w) => `${t.subject ?? ''} ${t.sender ?? ''} ${t.text}`.toLowerCase().includes(w));
+  const fresh = cands.filter((c) => !done.has(c.t.threadId)).sort((a, b) => Number(isForced(b.t)) - Number(isForced(a.t)) || String(a.t.date).localeCompare(String(b.t.date)));
   // Same enquiry already recorded from Puja's mailbox: not read again (one enquiry per unique thread, user 05-12-2026).
   const keep: typeof fresh = [];
   for (const c of fresh) {
