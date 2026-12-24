@@ -72,6 +72,9 @@ test('existing roles keep their access', () => {
     } else if (cap === 'costing.view' || cap === 'costing.edit') {
       // Puja 07-12-2026: cost calculation only Admin / Management and logins with Costing access (Tanmay, Arpan).
       assert.ok(can('Costing', cap) && can('User+Costing', cap) && !can('User', cap) && !can('Viewer', cap) && !can('Guest', cap), cap);
+    } else if (cap === 'payroll.view') {
+      // Puja 24-12-2026 (rule 307): salary & wages only Admin / Management and Accounts; rules in tests/payroll.test.ts.
+      assert.ok(can('Accounts', cap) && can('Management', cap) && !can('User', cap) && !can('Production', cap) && !can('Viewer', cap) && !can('Guest', cap), cap);
     } else if (cap === 'vendors.view') {
       // Vendor master (contacts, GSTIN) for signed-in users only (Puja 01-12-2026); Production read-only.
       assert.ok(can('User', cap) && can('Viewer', cap) && can('Production', cap) && !can('Guest', cap), cap);

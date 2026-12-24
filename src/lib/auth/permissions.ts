@@ -65,6 +65,8 @@ export const CAPABILITIES = {
   // Puja 07-12-2026: cost calculation only for Admin / Management and the logins with "Costing access" (Tanmay, Arpan).
   'costing.view': COSTING, // costing master, item / docket costing, rates, offer working
   'billing.view': NOT_PRODUCTION, // billing & collection (invoices, collections, PBG / LC)
+  // Puja 24-12-2026 (rule 307): salary & wages of the factory people – Admin / Management and Accounts only.
+  'payroll.view': ['Admin', 'Accounts'],
   'logs.view': NOT_PRODUCTION, // audit log
   'vendors.view': SIGNED_IN, // vendor master (contacts; rates follow money.view – Production read-only, no rates)
   'approvals.view': NOT_PRODUCTION, // approval queue + approval matrix (deciding is checked against the matrix)

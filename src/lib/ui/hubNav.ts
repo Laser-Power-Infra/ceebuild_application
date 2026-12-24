@@ -32,6 +32,14 @@ export const PAGE_TABS: Record<string, NavLeaf[]> = {
     T('RM receipt & cutting plan', '/factory/production-plan?tab=rm'),
     T('6 am cutting review', '/factory/production-plan?tab=review'),
   ],
+  // Salary & wages (Puja 24-12-2026, rule 307): Accounts opens it from Payments & bank; the factory login has the register only.
+  '/attendance': [
+    T('Daily register', '/attendance'),
+    T('Salary & wages', '/attendance?tab=salary', { only: ['accounts'] }),
+    T('Employee master (salary)', '/attendance?tab=people', { only: ['accounts'] }),
+    T('Check with HR', '/attendance?tab=hrcheck', { only: ['accounts'] }),
+    T('Salary settings', '/attendance?tab=payset', { only: ['accounts'] }),
+  ],
   '/accounts/lc-bg': [
     T('LCs', '/accounts/lc-bg'),
     T('LC bills', '/accounts/lc-bg?tab=bills'),
@@ -357,6 +365,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     ], ['Money to collect']),
     G('Payments & bank', [
       L('Factory cash vouchers', '/factory/cash-voucher', ['Cash vouchers (factory)']),
+      L('Salary & wages (factory)', '/attendance?tab=salary', ['Payroll', 'Wages', 'Labour wages'], { only: ['accounts'] }),
       L('Payables (Tally)', '/finance/payables', ['Payables']),
       L('Payment plan', '/accounts/payments', ['Payables & payment plan']),
       L('Banking', '/accounts/banking'),

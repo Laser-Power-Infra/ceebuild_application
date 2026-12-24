@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 24-12-2026 – Salary & wages from the biometric punches (Puja, rule 307)
+- Attendance has new tabs (no new page) for Admin / Management / Accounts: Salary & wages, Employee master, Check with HR, Salary settings. The factory login sees the daily register only.
+- PUNCH.TXT of the Savior machine is read on the Daily register tab (valid punches only; "Invalid Finger" lines are skipped).
+- Salary by HR's own formulas (Labour Wages computation, Salary sheet); checked against HR's Oct-26 and Nov-26 files.
+- Employee master = upload of HR's three files. No names, rates or bank details are in the code or the audit log.
+- Migration 20261231150000_payroll (new tables only, applied when the app starts).
+- Test: tests/payroll.test.ts; Employee master > upload HR's files; Daily register > upload PUNCH.TXT; Salary & wages; Check with HR for 2026-11.
+
 ## 24-12-2026 – WBSEDCL POs booked after rate check
 - AJ26Y-00011 (Howrah PK-07) and AH26Y-00009 (P. Midnapur PK-09): dockets CEE-000554 / CEE-000555 made against the POs, BOM from the earlier orders of the same project, costed at today's rates (Rs 67.19 / 67.87 per kg vs PO Rs 85 – VA 26.5 % / 25.2 %, min 8 %), booked as orders #166 / #167. Test: Orders page, both orders with remarks; audit q=once_20261224_wb_docket_book.
 - Reports: why offers are held (once_20261224_offer_held_report).
