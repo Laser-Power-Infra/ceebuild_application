@@ -499,6 +499,54 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_wb_docket_book', 'Puja 24-12: WBSEDCL POs AJ26Y-00011 / AH26Y-00009 – docket created, BOM from the earlier order of the same project, costed at today\'s rates; VA within limit = order booked', async () => {
+    const out: string[] = [];
+    const { lockDocketNumbers, nextDocketNumber } = await import('@/lib/docketNumber');
+    const { createBomFromLines } = await import('@/modules/costing/server/itemBom');
+    const { previewCosting } = await import('@/modules/costing/server/compute');
+    const { getIntakeReview, confirmIntake } = await import('@/modules/poIntake/server/intake');
+    const { PO_FIELDS } = await import('@/lib/po/fields');
+    const base = await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: 'CEE-000338' } });
+    const jobs = [
+      { intakeId: 63, po: 'AJ26Y-00011', prevPo: 'AJ26Y-00002', place: 'Howrah – WBSEDCL RDSS PK-07 (HWH07)' },
+      { intakeId: 62, po: 'AH26Y-00009', prevPo: 'AH26Y-00002', place: 'Paschim Midnapur – WBSEDCL RDSS PK-09 (PMPK9)' },
+    ];
+    const today = new Date().toISOString().slice(0, 10);
+    for (const j of jobs) {
+      try {
+        const rv = await getIntakeReview(j.intakeId);
+        if (rv.status !== 'EXTRACTED') { out.push(`${j.po}: intake ${rv.status}`); continue; }
+        const line = rv.extraction.lines[0] as unknown as { description?: string; qty?: number; unit?: string; unitRate?: number };
+        const prev = await prisma.order.findFirst({ where: { poNumber: j.prevPo }, select: { id: true, project: true } });
+        const up = prev ? await prisma.bomUpload.findFirst({ where: { orderId: prev.id }, orderBy: { id: 'desc' }, select: { id: true, fileName: true } }) : null;
+        const pieces = up ? await prisma.bomPiece.findMany({ where: { uploadId: up.id }, orderBy: { rowNo: 'asc' } }) : [];
+        out.push(`${j.po}: line ${line.qty} ${line.unit} @ ${line.unitRate} | prev order ${j.prevPo} #${prev?.id} BOM upload #${up?.id} ${pieces.length} pcs`);
+        if (!pieces.length) { out.push('  no BOM of the earlier order – stop'); continue; }
+        const dk = await prisma.$transaction(async (tx) => {
+          await lockDocketNumbers(tx);
+          const { nextDocketNo } = await nextDocketNumber(tx);
+          const d = await tx.dockerPartyName.create({ data: { docketNoQtnNo: nextDocketNo, partyName: 'Laser Power & Infra Limited', address: base?.address ?? null, state: 'West Bengal', utility: 'WBSEDCL', deliveryLocation: j.place, deliveryState: 'West Bengal', type: 'Purchase', price: base?.price ?? null, payment: base?.payment ?? null, delivery: base?.delivery ?? null, warranty: base?.warranty ?? null, approval: base?.approval ?? null, inspection: base?.inspection ?? null, customerPartyId: base?.customerPartyId ?? null } });
+          const it = await tx.itemTable.create({ data: { docketNoQtnNo: nextDocketNo, itemNameParty: String(line.description ?? 'GALVANIZED FABRICATED STRUCTURAL MATERIALS').slice(0, 600), uom: 'MT', qty: String(line.qty ?? ''), finish: 'HDG', finishSource: 'PO', finishNote: `PO ${j.po}: "GALVANIZED"` } });
+          await tx.editLog.create({ data: { tableName: 'docket-party-name', recordId: d.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ docketNo: nextDocketNo, source: `PO ${j.po} (Puja 24-12-2026: docket against the PO)`, item: it.id }), userName: BY_PUJA.name } });
+          return { id: d.id, no: nextDocketNo, itemId: it.id };
+        });
+        const bom = await createBomFromLines(dk.itemId, { source: 'MANUAL', structureType: prev?.project ?? 'GI structure', note: `BOM of the earlier order ${j.prevPo} (same project, file ${up?.fileName}) – for PO ${j.po}`, lines: pieces.map((p) => ({ markNo: p.markNo, description: p.description, section: p.section, lengthMm: p.lengthMm, qtyPerSet: p.totalQty?.toNumber() ?? p.qtyPerSet?.toNumber() ?? null, kgPerM: p.kgPerM?.toNumber() ?? null, unitWtKg: p.unitWtKg?.toNumber() ?? null })) }, BY_PUJA);
+        const pv = await previewCosting(bom.id, { quoteDate: today });
+        const c = pv.result.structure.costPerKg;
+        const rate = Number(line.unitRate ?? 0) / (String(line.unit ?? '').toUpperCase().startsWith('MT') ? 1000 : 1);
+        const va = c > 0 ? ((rate - c) / c) * 100 : null;
+        const minVa = pv.result.minVaPct ?? 8;
+        out.push(`  docket ${dk.no} item ${dk.itemId} BOM ${bom.id} ${Math.round(pv.netKg)} kg | cost/kg ${c.toFixed(2)} (freight ${JSON.stringify(pv.result.freight).slice(0, 60)}) | PO Rs/kg ${rate} | VA ${va?.toFixed(1)}% vs min ${minVa}% | sell@12% ${pv.result.structure.sellPerKg.toFixed(2)} | rates: ${pv.rateAge ? JSON.stringify(pv.rateAge).slice(0, 120) : '-'} | checks: ${pv.result.checks.messages.slice(0, 3).join('; ').slice(0, 200)}`);
+        if (va === null || va < minVa) { out.push(`  NOT booked – VA below ${minVa}%: revised quotation needed`); continue; }
+        if (!pv.result.checks.ok) { out.push(`  NOT booked – costing checks open: ${pv.result.checks.messages.join('; ').slice(0, 300)}`); continue; }
+        const f = rv.extraction.fields as Record<string, { value: string | null } | undefined>;
+        const fields = Object.fromEntries(PO_FIELDS.map((fd) => [fd.key, f[fd.key]?.value ?? null])) as never;
+        const r = await confirmIntake(j.intakeId, { docketId: dk.id, fields, lines: rv.extraction.lines, hold: rv.suggestedHold, remarks: `Booked on Puja's instruction 24-12-2026: rate validated at today's rates – cost Rs ${c.toFixed(2)}/kg, PO Rs ${rate}/kg, VA ${va.toFixed(1)}% (min ${minVa}%). Docket ${dk.no} made against the PO; BOM from earlier order ${j.prevPo}.` }, BY_PUJA);
+        out.push(`  BOOKED order #${r.id}${r.jobError ? ` (job: ${r.jobError.slice(0, 80)})` : ''}`);
+      } catch (e) { out.push(`${j.po}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261224_wb_recost', 'Puja 24-12: WBSEDCL PK-07 / PK-09 – earlier dockets and orders, their BOMs re-costed at today\'s rates vs PO Rs 85/kg', async () => {
     const out: string[] = [];
     const { previewCosting } = await import('@/modules/costing/server/compute');
