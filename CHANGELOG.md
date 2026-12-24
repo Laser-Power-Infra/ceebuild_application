@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 24-12-2026 – WBSEDCL POs booked after rate check
+- AJ26Y-00011 (Howrah PK-07) and AH26Y-00009 (P. Midnapur PK-09): dockets CEE-000554 / CEE-000555 made against the POs, BOM from the earlier orders of the same project, costed at today's rates (Rs 67.19 / 67.87 per kg vs PO Rs 85 – VA 26.5 % / 25.2 %, min 8 %), booked as orders #166 / #167. Test: Orders page, both orders with remarks; audit q=once_20261224_wb_docket_book.
+- Reports: why offers are held (once_20261224_offer_held_report).
+
 ## 24-12-2026 – WhatsApp: repeated / double messages; validated part drawings no longer shown as "to validate"
 - Found by reading the code (the live outbox could not be opened from the development login) – confirm on Admin › WhatsApp › Follow-up record after deploy.
 - Reminders (main cause): the outbox re-queued EVERY sent message after WA_REMIND_HOURS (24 h) as "Reminder – still open", daily, for ever, except four kinds. Pending-input and vendor-notice messages already remind by their own rule (the person got both); approval links / escalations have no link to their approval, so they went on after the approval was decided; the daily n8n digest, stock auto-assign, machine-issue and RM receipt note messages are information nothing closes, so each old one came again every day. New exec setting WA_NO_REMIND_KINDS (default: SCHEDULED_JOB, SYNC_FAILED, AI_GUARD, N8N, PENDING_INPUT, VENDOR_NOTICE, RM_RECEIPT_NOTE, APPROVAL_LINK, APPROVAL_ESCALATION, STOCK_AUTO_ASSIGN, MACHINE_ISSUE; scrap voice always) – these get no outbox reminder. This narrows Puja's 20-12 "until closed / reply" rule to work items (stock check, offcut cut, DI billing, cut register, calibration, factory triggers …); the list is hers to change.
