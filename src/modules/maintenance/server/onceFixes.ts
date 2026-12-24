@@ -893,6 +893,37 @@ export async function runOnceFixes() {
     }
     return out.length ? out : ['none open'];
   }, { refId: null });
+  // Puja 24-12-2026: UA26Y-00011 – the three GA drawings came with the PO mail of 09-09-2026; approved by SBPDCL letter 1013 dt 21-09-2026.
+  await once('once_20261224_ua26y11_drawings', 'UA26Y-00011: 13 marks linked to the three approved GA drawings (SBPDCL letter 1013 dt 21-09-2026)', async () => {
+    const { ensureLibraryRow, libraryHeaderFor, linkMarks } = await import('@/modules/drawingmap/server/approvedLink');
+    const who = { userId: null, userName: 'Puja Agarwal instruction 24-12-2026 (entered by system)' };
+    const o = await prisma.order.findFirst({ where: { poNumber: 'UA26Y-00011', cancelStatus: null }, select: { id: true } });
+    if (!o) return ['order UA26Y-00011 not found'];
+    const head = await libraryHeaderFor(o.id);
+    const D = 'SASARAM/RDSS/SBPDCL/LPIPL/';
+    const sets = [
+      { no: `${D}HT-STP/01`, rev: '01', marks: ['DP-4', 'DP-6', 'SC-8', 'CL-1C', 'STP-SC-2', 'STP-CL-2', 'JSC-1', 'JCL-1'] },
+      { no: `${D}LT-STP/03`, rev: '00', marks: ['STP-8DCL-1', 'STP-8ACL-1'] },
+      { no: `${D}LT-PSC/06`, rev: '00', marks: ['8DCL-1', '8ACL-1', '8ACL-2'] },
+    ];
+    const out: string[] = [];
+    for (const x of sets) {
+      const file = await prisma.drawingFile.findFirst({ where: { orderId: o.id, kind: 'APPROVED', drawingNo: x.no, status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true } });
+      if (!file) {
+        out.push(`${x.no}: file not on the order – not linked`);
+        continue;
+      }
+      out.push(
+        await prisma.$transaction(async (tx) => {
+          const lib = await ensureLibraryRow(tx, { drawingNo: x.no, revision: x.rev, utility: head.utility, state: head.state, itemType: head.itemType, letterNo: 'SBPDCL 1013', letterDate: new Date('2026-09-21T00:00:00Z'), remarks: 'SBPDCL (CE Project-II) letter 1013 dt 21-09-2026; drawing from the PO mail of 09-09-2026 (Sourav Datta)' }, who);
+          await tx.drawingFile.update({ where: { id: file.id }, data: { approvedDrawingId: lib.id } });
+          const m = await linkMarks(tx, o.id, x.marks, x.no, 'UPLOAD', who);
+          return `${x.no} rev ${x.rev}: library ${lib.note}; linked ${m.linked.join(', ') || 'none'}${m.kept.length ? `; kept ${m.kept.join(', ')}` : ''}`;
+        }),
+      );
+    }
+    return out;
+  }, { refId: null });
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {

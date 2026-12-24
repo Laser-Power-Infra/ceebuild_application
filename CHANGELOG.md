@@ -11,6 +11,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - LCC (CLIENT_REMIND_SKIP): no drawing, inspection or WhatsApp reminder.
 - Never a recipient: laserentry.one@gmail.com, Samrat Dey, Souvik.
 - once_20261224_drawing_reminders_stop: AKS, KESCo N926Y-00023 and O226Y-00088 put on Hold with the reason.
+- UA26Y-00011: the three GA drawings of the PO mail (09-09-2026) uploaded and linked to all 13 marks, approval SBPDCL letter 1013 dt 21-09-2026 (once_20261224_ua26y11_drawings). An approved drawing uploaded with its marks now puts the drawing no. on those BOM lines.
 - Test: Orders › Drawing follow-ups; tests/drawingFollowup.test.ts.
 
 ## 2026-12-23 – Job-work bill links: AI assesses twice, justifies and fixes (rule 306)

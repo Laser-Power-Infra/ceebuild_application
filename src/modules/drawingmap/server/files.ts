@@ -62,6 +62,12 @@ export async function uploadDrawingFile(form: FormData, user: AuthUser) {
     masterId = await newMasterRevision(approvedDrawingId, revision, { letterNo: t(form.get('approvalLetterNo'), 200), letterDate: t(form.get('approvalDate'), 10) }, user);
   }
   const saved = await saveDrawingFile({ kind, orderId, approvedDrawingId: masterId, drawingNo, basisDrawingNo, revision, sheet, marks, fileName: file.name, s3Key: key, mimeType: file.type || null, sizeBytes: file.size, source: 'UPLOAD', orderDocumentId: null }, user);
+  // 24-12-2026 (UA26Y-00011): an approved drawing uploaded with its marks also puts the drawing no. on those BOM lines
+  // (lines without one only; a different no. on the line is never overwritten) – before, the lines stayed "mapping missing".
+  if (kind === 'APPROVED' && orderId && marks.length) {
+    const { linkMarks, whoOf } = await import('./approvedLink');
+    await prisma.$transaction((tx) => linkMarks(tx, orderId, marks, drawingNo, 'UPLOAD', whoOf(user)));
+  }
   // Puja 09-12-2026 (Lanarsy PO 112 annexure, 58 part drawings in one PDF): an uploaded part-drawing PDF with exactly
   // as many pages as marks typed = page n is mark n; each mark's link then opens only its own page.
   if (kind === 'PRODUCTION' && marks.length > 1 && /\.pdf$/i.test(file.name)) {
