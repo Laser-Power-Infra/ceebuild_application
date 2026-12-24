@@ -499,6 +499,28 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_offer_held_report', 'Puja 24-12: why offers are held and not sent – latest offer per open docket, by reason', async () => {
+    const out: string[] = [];
+    const set = await prisma.planSettings.findUnique({ where: { id: 1 }, select: { offerAutoSend: true } });
+    const { offerMailGuard } = await import('@/modules/offer/server/send');
+    out.push(`OFFER_AUTO_SEND=${set?.offerAutoSend} mailGuard=${offerMailGuard() ?? 'none'}`);
+    const today = await prisma.$queryRaw<{ s: string; n: number }[]>`SELECT status AS s, count(*)::int AS n FROM offer_sends WHERE created_at > now() - interval '1 day' GROUP BY 1`;
+    out.push(`24h: ${today.map((x) => `${x.s} ${x.n}`).join(', ') || 'none'}`);
+    const rows = await prisma.$queryRaw<{ no: string; st: string; r: string; d: string }[]>`
+      SELECT DISTINCT ON (s.docket_id) d.docket_no_qtn_no AS no, s.status AS st, coalesce(s.reason,'') AS r, to_char(s.created_at,'DD-MM') AS d
+      FROM offer_sends s JOIN "docket-party-name" d ON d.id = s.docket_id
+      WHERE s.created_at > now() - interval '30 days' ORDER BY s.docket_id, s.id DESC`;
+    const cat = (r: string) => r.replace(/#\d+/g, '#').replace(/CEE-\d+/g, 'CEE').slice(0, 70);
+    const byStatus = new Map<string, number>();
+    const byReason = new Map<string, string[]>();
+    for (const x of rows) {
+      byStatus.set(x.st, (byStatus.get(x.st) ?? 0) + 1);
+      if (x.st === 'HELD') { const k = cat(x.r); byReason.set(k, [...(byReason.get(k) ?? []), x.no]); }
+    }
+    out.push(`latest per docket (30d): ${[...byStatus].map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    for (const [k, v] of [...byReason].sort((a, b) => b[1].length - a[1].length).slice(0, 12)) out.push(`${v.length}× ${k} [${v.slice(0, 4).join(' ')}]`);
+    return out;
+  }, { refId: null });
   await once('once_20261224_offer_auto_send_on', 'Puja 24-12-2026 ("haan on karo"): OFFER_AUTO_SEND ON – offers whose BOM check passed are mailed to the party', async () => {
     const before = await prisma.planSettings.findUnique({ where: { id: 1 }, select: { offerAutoSend: true } });
     await prisma.planSettings.update({ where: { id: 1 }, data: { offerAutoSend: true } });
