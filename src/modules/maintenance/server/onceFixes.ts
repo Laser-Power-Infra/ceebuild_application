@@ -499,6 +499,22 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_wb_po_report', 'Puja 24-12: two WBSEDCL POs (AJ26Y-00011 Howrah PK-07, AH26Y-00009 P. Midnapur PK-09) – lines, rates, dockets, why not booked', async () => {
+    const out: string[] = [];
+    const { getIntakeReview, receivedPosNotOrders } = await import('@/modules/poIntake/server/intake');
+    const rec = await receivedPosNotOrders();
+    for (const po of ['AJ26Y-00011', 'AH26Y-00009']) {
+      const r = rec.find((x) => (x.poNumber ?? '').includes(po));
+      if (!r) { out.push(`${po}: no pending intake`); continue; }
+      out.push(`== ${po} intake #${r.intakeId} dt ${r.poDate} val ${r.totalValue} | not booked: ${r.reason.slice(0, 160)}`);
+      const rv = await getIntakeReview(r.intakeId);
+      const f = rv.extraction.fields as Record<string, { value: string | null } | undefined>;
+      out.push(`project=${f.project?.value ?? ''} | deliv=${(f.deliveryAddress?.value ?? '').slice(0, 80)} | endClient=${f.endClient?.value ?? ''} | price=${(f.priceBasis?.value ?? '').slice(0, 40)}`);
+      for (const l of rv.extraction.lines.slice(0, 25) as unknown as Record<string, unknown>[]) out.push(`  L: ${JSON.stringify(l).slice(0, 230)}`);
+      for (const d of rv.dockets.slice(0, 5) as unknown as Record<string, unknown>[]) out.push(`  D: ${JSON.stringify(d).slice(0, 230)}`);
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261224_offer_held_report', 'Puja 24-12: why offers are held and not sent – latest offer per open docket, by reason', async () => {
     const out: string[] = [];
     const set = await prisma.planSettings.findUnique({ where: { id: 1 }, select: { offerAutoSend: true } });
