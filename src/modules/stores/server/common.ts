@@ -8,6 +8,7 @@ import { sendWhatsApp } from '@/lib/whatsapp';
 import { outboxStatusFor } from '@/lib/stores/inward';
 import { wipNameForFactory, wipNamePos } from '@/lib/stores/wip';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
+import { textSetting } from '@/lib/orderExec/settings';
 
 export type Tx = Prisma.TransactionClient;
 export type Db = Tx | typeof prisma;
@@ -153,6 +154,9 @@ export async function flushOutbox(limit = 200, key?: string | null) {
   const rows = await prisma.waOutbox.findMany({ where: { status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS'] }, kind: { not: 'SCRAP_VOICE' } }, orderBy: { id: 'asc' }, take: limit });
   if (!rows.length) return [];
   const claim = async (id: number) => (await prisma.waOutbox.updateMany({ where: { id, status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS'] } }, data: { status: 'SENDING', error: `sending since ${new Date().toISOString()}` } })).count === 1;
+  // 24-12-2026: the result of a send is written with one more try (a dropped DB connection failed the first write) –
+  // a message that went out but stayed SENDING was sent a second time when its claim expired.
+  const saveResult = (id: number, data: Prisma.WaOutboxUpdateInput) => prisma.waOutbox.update({ where: { id }, data }).catch(() => prisma.waOutbox.update({ where: { id }, data }));
   const [exec, satya] = await Promise.all([
     import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}) as Record<string, string>),
     import('@/modules/satya/server/settings').then((m) => m.getSatyaSettings()).catch(() => null),
@@ -176,7 +180,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
   // group within staff hours, attachment as a document.
   const groupOnly = rows.filter((r) => r.groupName && !digits(r.toNumber));
   if (groupOnly.length) {
-    const { inStaffHours } = await import('@/lib/wa/outboxRules');
+    const { inStaffHours, groupItemText } = await import('@/lib/wa/outboxRules');
     const { sendWhatsAppMention: sendG, sendWhatsAppDocument: sendD } = await import('@/lib/whatsapp');
     const okNow = inStaffHours(new Date(), ex.CUTTING_REVIEW_HOLIDAYS ?? '');
     for (const r of groupOnly) {
@@ -204,9 +208,9 @@ export async function flushOutbox(limit = 200, key?: string | null) {
         tags = all.map((p) => p.mobile);
         tagLine = all.length ? `${all.map((p) => `@${p.mobile} (${p.name})`).join(' ')}\n` : '';
       }
-      const text = `#${r.id}\n${tagLine}${r.body.trim()}`;
+      const text = groupItemText(r, tagLine, !!r.sentAt);
       const res = att ? await sendD(gid, { base64: Buffer.from(att.body).toString('base64'), fileName: r.attachmentName ?? 'document.pdf', mimetype: att.contentType || 'application/pdf' }, text, tags, key) : await sendG(gid, text, tags, key);
-      await prisma.waOutbox.update({ where: { id: r.id }, data: res.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: `in group ${r.groupName}` } : { status: 'FAILED', error: res.error ?? 'not sent' } });
+      await saveResult(r.id, res.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: `in group ${r.groupName}` } : { status: 'FAILED', error: res.error ?? 'not sent' });
     }
   }
   const viaPlan = rows.filter((r) => !(r.groupName && !digits(r.toNumber)));
@@ -270,7 +274,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
         const res = att
           ? await sendWhatsAppDocument(gid ?? tags[0], { base64: Buffer.from(att.body).toString('base64'), fileName: x!.attachmentName ?? 'document.pdf', mimetype: att.contentType || 'application/pdf' }, text, gid ? tags : [], key)
           : gid ? await sendWhatsAppMention(gid, text, tags, key) : (await sendWhatsApp(tags.length ? tags : [d.to], text, key))[0];
-        await prisma.waOutbox.update({ where: { id: r.id }, data: res?.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: gid ? `in group ${gName}` : gName ? `group ${gName} not found – sent personally` : null } : { status: 'FAILED', error: res?.error ?? 'not sent' } });
+        await saveResult(r.id, res?.ok ? { status: 'SENT', sentAt: new Date(), providerId: res.id ?? null, error: gid ? `in group ${gName}` : gName ? `group ${gName} not found – sent personally` : null } : { status: 'FAILED', error: res?.error ?? 'not sent' });
         if (res?.ok) await (await import('./waLog')).recordOwnSend({ messageId: res.id, chatJid: gid ?? `${(tags[0] ?? d.to).replace(/^(\d{10})$/, '91$1')}@s.whatsapp.net`, chatName: gName, body: text, outboxId: r.id });
         await waEvent([r.id], res?.ok ? (sentBeforeIds.has(r.id) ? 'REMINDER' : 'SENT') : 'FAILED', { detail: res?.ok ? text : (res?.error ?? 'not sent'), sentTo: gid ? `${gName} (${tags.join(', ')})` : tags.join(', '), providerId: res?.id ?? null });
         out.push({ id: r.id, ok: !!res?.ok, error: res?.error });
@@ -318,14 +322,25 @@ async function closeAndRemind() {
   }
   const ex = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
   const hours = Number(ex.WA_REMIND_HOURS ?? 24);
-  if (hours > 0) await prisma.waOutbox.updateMany({ where: { status: 'SENT', sentAt: { lt: new Date(Date.now() - hours * 3600_000) }, kind: { notIn: ['SCRAP_VOICE', 'SCHEDULED_JOB', 'SYNC_FAILED', 'AI_GUARD'] } }, data: { status: 'QUEUED', error: 'reminder – still open' } });
+  // 24-12-2026 ("kuch messages double ja rahe hain"): every SENT kind but four was re-queued here daily, for ever – on top
+  // of the kind's own reminder (pending inputs, vendor notices) and for information nothing closes (n8n digest).
+  const { noRemindKinds } = await import('@/lib/wa/outboxRules');
+  if (hours > 0) await prisma.waOutbox.updateMany({ where: { status: 'SENT', sentAt: { lt: new Date(Date.now() - hours * 3600_000) }, kind: { notIn: noRemindKinds(textSetting(ex, 'WA_NO_REMIND_KINDS')) } }, data: { status: 'QUEUED', error: 'reminder – still open' } });
 }
 
 /** Part drawings still waiting for validation per order (drawing_validations PART: pending / change asked / clarification). */
 export async function partDrawingsPending(orderIds: number[]): Promise<Map<number, number>> {
   if (!orderIds.length) return new Map();
-  const g = await prisma.drawingValidation.groupBy({ by: ['orderId'], where: { orderId: { in: orderIds }, unitKind: 'PART', status: { in: ['PENDING', 'CHANGE_REQUESTED', 'CLARIFICATION_AWAITED'] } }, _count: { _all: true } });
-  return new Map(g.map((x) => [x.orderId, x._count._all]));
+  // 24-12-2026: only the newest row of each mark's CURRENT drawing – rows of superseded revisions / deleted rows were
+  // counted, so validated drawings still went as "N part drawing(s) still to validate".
+  const { currentPartDrawings } = await import('@/modules/drawingValidation/server/service');
+  const { pendingOnCurrent } = await import('@/lib/drawingValidation/gate');
+  const { norm } = await import('@/lib/drawingmap/mapping');
+  const [cur, vals] = await Promise.all([
+    currentPartDrawings(orderIds, prisma, { light: true }),
+    prisma.drawingValidation.findMany({ where: { orderId: { in: orderIds }, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' }, select: { orderId: true, markNo: true, drawingRef: true, status: true } }),
+  ]);
+  return pendingOnCurrent(vals.map((v) => ({ orderId: v.orderId, mark: norm(v.markNo), drawingRef: v.drawingRef, status: v.status })), new Map([...cur].map(([k, d]) => [k, d.ref])));
 }
 
 /**

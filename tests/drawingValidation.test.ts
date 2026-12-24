@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PDFDocument } from 'pdf-lib';
 import { applyChanges, cleanChangeSet, featureOperations, fieldDiff, type DrawingData } from '../src/lib/drawingValidation/data';
 import { classifyRoute, ruleChecks, type ApprovedFix } from '../src/lib/drawingValidation/route';
-import { gateApplies, markGate, markState, nextRevisionLetter } from '../src/lib/drawingValidation/gate';
+import { gateApplies, gateRow, markGate, markState, nextRevisionLetter, pendingOnCurrent } from '../src/lib/drawingValidation/gate';
 import { applyFactoryStamps, factoryStamp, gaPrintOptions, istDateTime } from '../src/lib/drawingValidation/stamp';
 import { aiCacheKey, changeSetFromAi, plainQueryLetter, replySuggestions } from '../src/lib/drawingValidation/prompts';
 import { renderApprovalDrawingPdf, type GaModel } from '../src/lib/fabdrawing/approvalDrawing';
@@ -43,6 +43,24 @@ test('gate applies from the settings date (IST)', () => {
   assert.equal(gateApplies(new Date('2026-12-02T18:31:00Z'), '2026-12-03'), true);
   assert.equal(gateApplies(new Date('2020-01-01T00:00:00Z'), 'bad'), true);
   assert.equal(markState({ currentRef: 'DF:1', validation: { status: 'CHANGE_REQUESTED', drawingRef: 'DF:1' }, openQueries: [] }), 'CHANGE_REQUESTED');
+});
+
+test('part drawings still waiting: only the newest row of the mark\'s current drawing counts', () => {
+  const cur = new Map([['7|L1', 'GD:20'], ['7|L2', 'GD:21'], ['8|L1', 'DF:5']]);
+  const rows = [
+    { orderId: 7, mark: 'L1', drawingRef: 'GD:20', status: 'VALIDATED' },
+    { orderId: 7, mark: 'L1', drawingRef: 'GD:20', status: 'CHANGE_REQUESTED' }, // older row of the same sheet
+    { orderId: 7, mark: 'L1', drawingRef: 'GD:11', status: 'PENDING' }, // superseded revision – was counted
+    { orderId: 7, mark: 'L2', drawingRef: 'GD:21', status: 'PENDING' },
+    { orderId: 8, mark: 'L1', drawingRef: 'DF:4', status: 'CLARIFICATION_AWAITED' }, // superseded
+    { orderId: 9, mark: 'X', drawingRef: 'GD:1', status: 'PENDING' }, // no current drawing
+  ];
+  assert.deepEqual([...pendingOnCurrent(rows, cur)], [[7, 1]]);
+  // Gate: the current drawing's own validation decides, not a newer row of another drawing.
+  const l1 = rows.filter((r) => r.orderId === 7 && r.mark === 'L1');
+  assert.equal(gateRow([{ drawingRef: 'DF:99', status: 'PENDING' }, ...l1], 'GD:20')?.status, 'VALIDATED'); // was "validate again"
+  assert.equal(markState({ currentRef: 'GD:30', validation: gateRow(l1, 'GD:30'), openQueries: [] }), 'RECHECK'); // new revision, only older rows
+  assert.equal(gateRow([], 'GD:20'), null);
 });
 
 test('revision letters: 0 -> A -> B, Z -> AA', () => {

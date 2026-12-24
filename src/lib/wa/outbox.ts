@@ -25,8 +25,17 @@ export async function waQueue(
     if (seen.has(n)) continue;
     seen.add(n);
     try {
+      const body = text.slice(0, 3800);
+      // 24-12-2026 (double messages): the same text already waiting for this number is not queued again – an n8n retry
+      // of /api/n8n/whatsapp, a double click on "Send link", or the same trigger run twice at once (page load + job).
+      // shortcut: not atomic (two calls in the same few ms still make two rows), add a unique claim if that shows up.
+      const dup = await prisma.waOutbox.findFirst({ where: { toNumber: n, body, status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS', 'SENDING'] } }, select: { id: true } });
+      if (dup) {
+        out.push({ to: n, ok: true, id: `outbox#${dup.id}`, queued: true });
+        continue;
+      }
       const row = await prisma.waOutbox.create({
-        data: { kind: o.kind.slice(0, 60), toNumber: n, toName: o.toName ?? null, body: text.slice(0, 3800), refTable: o.refTable ?? null, refId: o.refId ?? null, status: o.urgent ? 'QUEUED_URGENT' : 'QUEUED', createdByName: o.by ?? 'system' },
+        data: { kind: o.kind.slice(0, 60), toNumber: n, toName: o.toName ?? null, body, refTable: o.refTable ?? null, refId: o.refId ?? null, status: o.urgent ? 'QUEUED_URGENT' : 'QUEUED', createdByName: o.by ?? 'system' },
       });
       await (await import('./events')).waEvent([row.id], 'QUEUED', { detail: o.kind, sentTo: n, by: o.by ?? 'system' });
       out.push({ to: n, ok: true, id: `outbox#${row.id}`, queued: true });

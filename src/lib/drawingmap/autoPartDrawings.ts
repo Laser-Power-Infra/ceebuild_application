@@ -148,16 +148,17 @@ export function cannotSummary(reasons: string[]): string {
 
 // ------------------------------------------------------------------ task for Satya
 
-export type AutoTaskAction = 'CREATE' | 'REFRESH' | 'KEEP' | 'NONE';
+export type AutoTaskAction = 'CREATE' | 'REFRESH' | 'KEEP' | 'CLOSE' | 'NONE';
 
 /**
  * The single open "Validate part drawings of <PO>: N marks" task: none open + something to validate = CREATE; open
  * with another count = REFRESH (title / details updated, never a second task); open with the same title = KEEP;
- * nothing to validate = an open one is kept as it is (Satya closes it), none = NONE.
+ * nothing to validate = an open one is CLOSED (24-12-2026: it stayed open with its old "N marks" on Puja's My tasks
+ * after she had validated them – nobody closes it by hand since Satya left the validation on 18-12), none = NONE.
  */
 export function autoTaskAction(i: { po: string; toValidate: number; open: { id: number; title: string } | null }): { action: AutoTaskAction; title: string } {
   const { title } = taskPlan({ po: i.po, toValidate: i.toValidate, openTaskId: null });
-  if (i.toValidate <= 0) return { action: i.open ? 'KEEP' : 'NONE', title: i.open?.title ?? title };
+  if (i.toValidate <= 0) return { action: i.open ? 'CLOSE' : 'NONE', title: i.open?.title ?? title };
   if (!i.open) return { action: 'CREATE', title };
   return { action: i.open.title === title ? 'KEEP' : 'REFRESH', title };
 }
@@ -174,7 +175,7 @@ export interface AutoRunFacts {
 
 /** Something was written (edit_logs) by the run: a drawing made or the task created / refreshed. A repeat run writes nothing. */
 export function autoRunChanged(r: AutoRunFacts): boolean {
-  return r.partsGenerated > 0 || r.adsGenerated > 0 || r.task === 'CREATE' || r.task === 'REFRESH' || (r.perMarkMade ?? 0) > 0;
+  return r.partsGenerated > 0 || r.adsGenerated > 0 || r.task === 'CREATE' || r.task === 'REFRESH' || r.task === 'CLOSE' || (r.perMarkMade ?? 0) > 0;
 }
 
 export interface AutoPdStatus {

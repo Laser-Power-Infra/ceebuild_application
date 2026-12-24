@@ -22,7 +22,7 @@ import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type D
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { applyChanges, featureOperations, fieldDiff, sameGeometry, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
 import { classifyRoute, ruleChecks, type ApprovedFix, type RuleCheck } from '@/lib/drawingValidation/route';
-import { gateApplies, markGate, MARK_STATUS_LABEL, nextRevisionLetter, OPEN_ROUTE_B, type MarkGate } from '@/lib/drawingValidation/gate';
+import { gateApplies, gateRow, markGate, MARK_STATUS_LABEL, nextRevisionLetter, OPEN_ROUTE_B, type MarkGate } from '@/lib/drawingValidation/gate';
 import { NOT_MAPPED_TEXT, byOrderText, notMappedReason, ownSheetCounts, type NotMappedReason } from '@/lib/drawingmap/notMapped';
 import { SHEET_MISMATCH_FLAGS, sheetGroups, sheetMarksToValidate, toValidateSummary, type SheetGroup, type ToValidateSummary } from '@/lib/drawingValidation/sheet';
 import { applyFactoryStamps, factoryStamp, type FactoryStamp } from '@/lib/drawingValidation/stamp';
@@ -205,10 +205,12 @@ export async function markGates(pairs: { orderId: number; markNo: string }[], db
     db.drawingGateOverride.findMany({ where: { orderId: { in: orderIds }, deletedAt: null }, select: { orderId: true, markNo: true } }),
   ]);
   const applies = new Map(orders.map((o) => [o.id, gateApplies(o.createdAt, settings.gateFrom)]));
-  const lastVal = new Map<string, { status: string; drawingRef: string }>();
+  // 24-12-2026: the row of the mark's CURRENT drawing decides (gateRow), as on the validation screen – the mark's newest
+  // row of any drawing read "validate again" for a drawing Puja had validated.
+  const valsOf = new Map<string, { status: string; drawingRef: string }[]>();
   for (const v of vals) {
     const k = `${v.orderId}|${norm(v.markNo)}`;
-    if (!lastVal.has(k)) lastVal.set(k, { status: v.status, drawingRef: v.drawingRef });
+    valsOf.set(k, [...(valsOf.get(k) ?? []), { status: v.status, drawingRef: v.drawingRef }]);
   }
   const ov = new Set(overrides.map((o) => `${o.orderId}|${norm(o.markNo)}`));
   for (const k of keys) {
@@ -216,7 +218,7 @@ export async function markGates(pairs: { orderId: number; markNo: string }[], db
     out.set(
       k,
       markGate(
-        { applies: applies.get(oid) ?? true, currentRef: current.get(k)?.ref ?? null, validation: lastVal.get(k) ?? null, openQueries: reqs.filter((r) => `${r.orderId}|${norm(r.markNo)}` === k), override: ov.has(k), hold: current.get(k)?.hold ?? null },
+        { applies: applies.get(oid) ?? true, currentRef: current.get(k)?.ref ?? null, validation: gateRow(valsOf.get(k) ?? [], current.get(k)?.ref ?? null), openQueries: reqs.filter((r) => `${r.orderId}|${norm(r.markNo)}` === k), override: ov.has(k), hold: current.get(k)?.hold ?? null },
         mark,
       ),
     );

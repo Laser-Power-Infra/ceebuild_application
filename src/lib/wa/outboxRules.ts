@@ -97,6 +97,18 @@ export function parseRoute(v: string | null | undefined): RoutePerson[] {
 
 const at = (mobile: string) => (mobile.length === 10 ? `91${mobile}` : mobile);
 
+const REMINDER_HEAD = 'Reminder – still open: ';
+
+/**
+ * Kinds that get no "Reminder – still open" from the outbox (exec_settings WA_NO_REMIND_KINDS): they remind by their own
+ * rule (the person got both) or are information nothing closes (re-sent every day for ever). SCRAP_VOICE is sent by
+ * its own job, so it is never re-queued whatever the setting.
+ */
+export const noRemindKinds = (v: string | null | undefined) => [...new Set(['SCRAP_VOICE', ...String(v ?? '').split(/[\s,;]+/).filter(Boolean)])];
+
+/** Group message without a person ("#id", tags, text): a re-send says "Reminder" – it went as an unmarked second copy. */
+export const groupItemText = (r: { id: number; body: string }, tagLine: string, reminder: boolean) => `${reminder ? REMINDER_HEAD : ''}#${r.id}\n${tagLine}${r.body.trim()}`;
+
 export function itemText(
   r: { id: number; body: string; toNumber: string | null; toName: string | null },
   pending: { id: number; body: string }[],
@@ -111,7 +123,7 @@ export function itemText(
       ? `@${n.length === 10 ? `91${n}` : n}${r.toName ? ` (${r.toName})` : ''}`
       : (r.toName ?? '');
   const others = pending.filter((p) => p.id !== r.id);
-  const head = `${o.reminder ? 'Reminder – still open: ' : ''}#${r.id}${who ? ` · ${who}` : ''}`;
+  const head = `${o.reminder ? REMINDER_HEAD : ''}#${r.id}${who ? ` · ${who}` : ''}`;
   const tail = others.length
     ? ['', `Pending with you (${others.length}):`, ...others.slice(0, 15).map((p) => `#${p.id} ${p.body.split('\n')[0].slice(0, 90)}`), ...(others.length > 15 ? [`… and ${others.length - 15} more`] : [])]
     : [];

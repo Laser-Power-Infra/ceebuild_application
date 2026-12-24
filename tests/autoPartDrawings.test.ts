@@ -117,7 +117,9 @@ test('idempotent: a second run makes nothing, writes nothing and keeps the one t
 test('task: refreshed when the count changes, never a second one; nothing to validate = no new task', () => {
   const open = { id: 77, title: 'Validate part drawings of LPIL/PO/1: 2 marks' };
   assert.deepEqual(autoTaskAction({ po: 'LPIL/PO/1', toValidate: 5, open }), { action: 'REFRESH', title: 'Validate part drawings of LPIL/PO/1: 5 marks' });
-  assert.equal(autoTaskAction({ po: 'LPIL/PO/1', toValidate: 0, open }).action, 'KEEP');
+  // All validated: the open task closes by itself (it stayed open with its old "2 marks" on Puja's My tasks).
+  assert.equal(autoTaskAction({ po: 'LPIL/PO/1', toValidate: 0, open }).action, 'CLOSE');
+  assert.equal(autoRunChanged({ partsGenerated: 0, adsGenerated: 0, task: 'CLOSE' }), true);
   assert.equal(autoTaskAction({ po: 'LPIL/PO/1', toValidate: 0, open: null }).action, 'NONE');
   assert.equal(autoTaskAction({ po: 'LPIL/PO/1', toValidate: 1, open: null }).title, 'Validate part drawings of LPIL/PO/1: 1 mark');
   assert.equal(autoRunChanged({ partsGenerated: 0, adsGenerated: 0, task: 'REFRESH' }), true);

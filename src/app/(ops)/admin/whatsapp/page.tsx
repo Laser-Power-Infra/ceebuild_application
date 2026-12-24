@@ -68,7 +68,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
         Each item goes as its own numbered message (#id) in the person&apos;s WhatsApp group with the person tagged (factory work → WA_GROUP_FACTORY, the rest →
         WA_GROUP_OFFICE), with that person&apos;s pending items listed under it; Puja and vendors get it on their own number. Sent any time; an item stays open until it is
         closed (approval decided, task closed, Done here) or a reply comes (reply to the message or with its #no.), and is reminded every WA_REMIND_HOURS
-        hours. Never to the sending number. Routes (doer via coordinator, tagged together): WA_ROUTE_STOCK_CHECK, WA_ROUTE_PART_DRAWING. {evolutionConfigured() ? '' : <b style={{ color: 'var(--bad)' }}>WhatsApp key (EVOLUTION_API_KEY) is not on the server – messages go out when n8n flushes the outbox with its key.</b>}
+        hours – except the kinds in WA_NO_REMIND_KINDS (they remind by their own rule, or are information nothing closes). Never to the sending number. Routes (doer via coordinator, tagged together): WA_ROUTE_STOCK_CHECK, WA_ROUTE_PART_DRAWING. {evolutionConfigured() ? '' : <b style={{ color: 'var(--bad)' }}>WhatsApp key (EVOLUTION_API_KEY) is not on the server – messages go out when n8n flushes the outbox with its key.</b>}
       </p>
       <div className="flex flex-wrap items-center gap-2" style={{ margin: '8px 0' }}>
         {TABS.map((t) => (

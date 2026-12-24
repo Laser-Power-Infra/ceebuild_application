@@ -319,23 +319,40 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
   }
 
   // ---- marks to validate (current drawing not validated by the factory), as the job counts them
-  const vals = await prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' }, select: { markNo: true, drawingRef: true, status: true, validatedByName: true, validatedAt: true } });
-  const toValidate: string[] = [];
-  for (const f of facts) {
-    if (f.boughtOut) continue;
-    const row = rowOf.get(f.mark)!;
-    const cur = after.get(`${orderId}|${f.mark}`) ?? after.get(`${orderId}|${norm(row.approved?.mark ?? f.mark)}`);
-    if (!cur && !row.production) continue;
-    const v = cur
-      ? validationLabel(cur.ref, vals.filter((x) => norm(x.markNo) === f.mark).map((x) => ({ drawingRef: x.drawingRef, status: x.status, by: x.validatedByName, at: x.validatedAt?.toISOString() ?? null })))
-      : { validated: row.validationState === 'ACCEPTED' || row.validationState === 'CORRECTED' };
-    if (!v.validated) toValidate.push(f.mark);
+  // 24-12-2026: Puja's rule first (prior approval carried over; validated on her behalf after the rule check, 18-12-2026).
+  // It ran only when the validation screen / production gate was opened, so this trigger raised "Validate part drawings:
+  // N marks" for marks the screen then showed as validated. Only the held marks are left to validate.
+  const countToValidate = async () => {
+    const vals = await prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' }, select: { markNo: true, drawingRef: true, status: true, validatedByName: true, validatedAt: true } });
+    const left: string[] = [];
+    for (const f of facts) {
+      if (f.boughtOut) continue;
+      const row = rowOf.get(f.mark)!;
+      const cur = after.get(`${orderId}|${f.mark}`) ?? after.get(`${orderId}|${norm(row.approved?.mark ?? f.mark)}`);
+      if (!cur && !row.production) continue;
+      const v = cur
+        ? validationLabel(cur.ref, vals.filter((x) => norm(x.markNo) === f.mark).map((x) => ({ drawingRef: x.drawingRef, status: x.status, by: x.validatedByName, at: x.validatedAt?.toISOString() ?? null })))
+        : { validated: row.validationState === 'ACCEPTED' || row.validationState === 'CORRECTED' };
+      if (!v.validated) left.push(f.mark);
+    }
+    return left;
+  };
+  let toValidate = await countToValidate();
+  if (toValidate.length) {
+    const dv = await import('@/modules/drawingValidation/server/service');
+    await dv.autoApproveFromPrior(orderId).catch((e) => notes.push(`prior approval not carried over: ${(e as Error).message}`));
+    await dv.autoValidateForPuja(orderId).catch((e) => notes.push(`rule validation (Puja) not run: ${(e as Error).message}`));
+    toValidate = await countToValidate();
   }
   r.toValidate = toValidate.length;
+  // Re-made sheets the rule has just validated are not listed "to validate" on the task.
+  holesMade = holesMade.filter((mk) => toValidate.includes(norm(mk)));
 
   // ---- the one task for Satya
   const open = await prisma.adminTask.findFirst({ where: { status: 'OPEN', source: PART_DRG_TASK_SOURCE, refTable: 'orders', refId: orderId }, orderBy: { id: 'asc' }, select: { id: true, title: true } });
-  const ta = autoTaskAction({ po, toValidate: toValidate.length, open });
+  const ta0 = autoTaskAction({ po, toValidate: toValidate.length, open });
+  // A run that adds "confirm per-mark sheets" / "holes captured" lines to the task (below) does not close it.
+  const ta = ta0.action === 'CLOSE' && (carried.length || holesMade.length) ? { ...ta0, action: 'KEEP' as const } : ta0;
   r.task = ta.action;
   r.taskId = open?.id ?? null;
   const details = `Part drawings of ${po}${scope.docketNo ? ` (docket ${scope.docketNo})` : ''} to validate against the client's approved sheet: ${toValidate.slice(0, 40).join(', ')}${toValidate.length > 40 ? ` … (+${toValidate.length - 40})` : ''}. Open Factory › Section release › Part drawings to validate (order ${po}). Made / refreshed by the automatic part drawings (${AUTO_PD_TRIGGER_LABEL[r.trigger]}).`.slice(0, 4000);
@@ -354,6 +371,10 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
     const text = [details, ...kept].join('\n').slice(0, 4000);
     await prisma.adminTask.update({ where: { id: open.id }, data: { title: ta.title, details: text } });
     await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: open.id, fieldName: 'title', oldValue: open.title, newValue: `${ta.title} (refreshed – ${AUTO_PD_TRIGGER_LABEL[r.trigger]})`, userId: null, userName: AUTO_PD_BY } });
+  } else if (ta.action === 'CLOSE' && open) {
+    // 24-12-2026: every part drawing validated – the task closes by itself (no stale "N marks" left with Puja).
+    await prisma.adminTask.update({ where: { id: open.id }, data: { status: 'CLOSED', closedAt: new Date(), closedByName: AUTO_PD_BY } });
+    await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: open.id, fieldName: 'status', oldValue: `OPEN · ${open.title}`, newValue: `CLOSED – no part drawing left to validate (${AUTO_PD_TRIGGER_LABEL[r.trigger]})`, userId: null, userName: AUTO_PD_BY } });
   }
   // Rule 216: the per-mark sheets validated via the combined drawing go into the same task as "confirm per-mark sheets".
   if (carried.length) {

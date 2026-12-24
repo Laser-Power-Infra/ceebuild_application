@@ -108,6 +108,10 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // 20-12-2026); messages from her own number are not bound by it. Reminder of open items every N hours.
   WA_STAFF_HOURS_ONLY: 'true',
   WA_REMIND_HOURS: '24',
+  // 24-12-2026 (double messages): no outbox reminder for these kinds – they remind by their own rule (pending inputs,
+  // vendor notices, approval escalation) or are information nothing closes (n8n digest, stock auto-assign, machine
+  // issue, RM receipt note to the vendor, a client document sent to a group by an Admin – else it goes again daily, file included).
+  WA_NO_REMIND_KINDS: 'SCHEDULED_JOB,SYNC_FAILED,AI_GUARD,N8N,PENDING_INPUT,VENDOR_NOTICE,RM_RECEIPT_NOTE,APPROVAL_LINK,APPROVAL_ESCALATION,STOCK_AUTO_ASSIGN,MACHINE_ISSUE,CLIENT_DOCUMENT',
   // Puja 21-12-2026: she validates part drawings herself – no WhatsApp for them unless switched on.
   WA_PART_DRAWING_ON: 'false',
   // Puja 22-12-2026: factory-group entry questions and part drawing / factory approval messages paused (kinds, comma list; empty = none).

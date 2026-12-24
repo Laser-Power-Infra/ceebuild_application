@@ -76,6 +76,32 @@ export function gateApplies(orderCreatedAt: Date, gateFrom: string): boolean {
   return orderCreatedAt.getTime() >= t;
 }
 
+/**
+ * The validation row the gate reads (`rows` of one mark, newest first): the newest row of the mark's CURRENT drawing, as
+ * on the validation screen; none = the mark's newest row (an older revision validated = "validate again"). A newer row
+ * of another drawing (a superseded revision, a combined sheet) must not hide the current drawing's validation.
+ */
+export function gateRow<T extends { drawingRef: string }>(rows: T[], currentRef: string | null): T | null {
+  return rows.find((r) => r.drawingRef === currentRef) ?? rows[0] ?? null;
+}
+
+/**
+ * Part drawings still waiting per order (the WhatsApp count): a validation row counts only when it is the newest row of
+ * the mark's CURRENT drawing (`rows` newest first, key "orderId|mark"). The row of a superseded revision stays PENDING
+ * for ever – counting it kept "N still to validate" going after the new sheet was validated.
+ */
+export function pendingOnCurrent(rows: { orderId: number; mark: string; drawingRef: string; status: string }[], currentRef: Map<string, string>): Map<number, number> {
+  const out = new Map<number, number>();
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const k = `${r.orderId}|${r.mark}`;
+    if (currentRef.get(k) !== r.drawingRef || seen.has(k)) continue;
+    seen.add(k);
+    if (['PENDING', 'CHANGE_REQUESTED', 'CLARIFICATION_AWAITED'].includes(r.status)) out.set(r.orderId, (out.get(r.orderId) ?? 0) + 1);
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ revisions
 
 /** Revision after `rev` for a validation-driven change: 0 / R0 / any number -> A, A -> B, Z -> AA. */

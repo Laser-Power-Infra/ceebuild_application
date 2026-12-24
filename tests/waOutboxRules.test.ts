@@ -50,3 +50,14 @@ test('doer via coordinator tagged together; reminder; reply closes by #no', () =
   assert.deepEqual(parseRoute('Souren: | Tanmoy:9163231208').map((p) => p.mobile), ['', '9163231208']);
   assert.deepEqual(replyTargets('done #7 and #12'), [7, 12]);
 });
+
+import { groupItemText, noRemindKinds } from '@/lib/wa/outboxRules';
+import { EXEC_DEFAULTS } from '@/lib/orderExec/settings';
+test('double messages: no outbox reminder for kinds that remind by themselves / have nothing to close; a group re-send says "Reminder"', () => {
+  const none = noRemindKinds(EXEC_DEFAULTS.WA_NO_REMIND_KINDS);
+  for (const k of ['SCRAP_VOICE', 'SCHEDULED_JOB', 'SYNC_FAILED', 'AI_GUARD', 'N8N', 'PENDING_INPUT', 'VENDOR_NOTICE', 'APPROVAL_LINK', 'APPROVAL_ESCALATION', 'CLIENT_DOCUMENT']) assert.ok(none.includes(k), k);
+  for (const k of ['STOCK_CHECK', 'OFFCUT_CUT', 'DI_BILLING', 'FACTORY_CUT_REGISTER']) assert.ok(!none.includes(k), k); // work items: until closed / reply
+  assert.deepEqual(noRemindKinds(''), ['SCRAP_VOICE']); // its own job sends it – never re-queued, whatever the setting
+  assert.equal(groupItemText({ id: 5, body: ' DI 12 – bill it ' }, '', false), '#5\nDI 12 – bill it');
+  assert.equal(groupItemText({ id: 5, body: 'DI 12' }, '@919000000001 (Souren)\n', true), 'Reminder – still open: #5\n@919000000001 (Souren)\nDI 12');
+});
