@@ -47,7 +47,32 @@ function readTime(s: string): string | null {
   return `${String(h).padStart(2, '0')}:${m[2]}:${m[3] ?? '00'}`;
 }
 
+/**
+ * Savior "PUNCH.TXT" (Ceebuild factory reader 00014, Puja 24-12-2026): Sr. No. / Card No. / dd/mm/yyyy HH:MM:SS / Reader Id
+ * in blocks under "Error Code & Desc". Only block 00 (Valid Punch) is a punch; the others (Invalid Finger …) are skipped.
+ */
+export function parseSaviorTxt(text: string): { punches: Punch[]; skipped: number; columns: string } | null {
+  if (!/Card No\./i.test(text) || !/Reader Id/i.test(text)) return null;
+  const punches: Punch[] = [];
+  let skipped = 0;
+  let valid = false;
+  for (const l of text.split(/\r?\n/)) {
+    const e = /Error Code & Desc\s*:\s*(\d+)/i.exec(l);
+    if (e) {
+      valid = Number(e[1]) === 0;
+      continue;
+    }
+    const m = /^\s*\d+\s+(\S+)\s+(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}:\d{2}:\d{2})\s+(\S+)\s*$/.exec(l);
+    if (!m) continue;
+    if (!valid || /^f+$/i.test(m[1])) skipped++;
+    else punches.push({ userId: userKey(m[1]), at: `${m[4]}-${m[3]}-${m[2]} ${m[5]}`, device: `Reader ${m[6]}` });
+  }
+  return { punches, skipped, columns: 'Savior punch report: Card No., Punch Date and Time' };
+}
+
 export function parsePunchCsv(text: string): { punches: Punch[]; skipped: number; columns: string } {
+  const savior = parseSaviorTxt(text);
+  if (savior) return savior;
   const lines = text.split(/\r?\n/).filter((l) => l.trim());
   if (!lines.length) return { punches: [], skipped: 0, columns: 'empty file' };
   const sep = (lines[0].match(/\t/g)?.length ?? 0) > (lines[0].match(/,/g)?.length ?? 0) ? '\t' : lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';

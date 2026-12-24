@@ -6,16 +6,32 @@ import { importBiometricForm, saveAttendanceForm } from '@/app/actions/stores';
 import { biometricForDay } from '@/modules/factory/server/biometric';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card } from '@/components/hub/ui';
+import { SegTabs } from '@/components/ui/ds';
+import { isVaultOwner } from '@/modules/admin/server/settings';
+import { isMonth } from '@/lib/payroll/calc';
+import { PAY_TABS, PayrollTab, type PayTab } from '@/modules/payroll/ui/PayrollTab';
 
 export const metadata = { title: 'Attendance & overtime · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 /** Attendance & overtime (user 04-12-2026, main function 6): one line per person for the day; month OT and days alongside. */
-export default async function Page({ searchParams }: { searchParams: Promise<{ day?: string; msg?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ day?: string; msg?: string; tab?: string; month?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang } = await hubContext(user);
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  // Salary & wages (Puja 24-12-2026, rule 308): Puja's own login only (25-12-2026); every other login sees the register.
+  const pay = await isVaultOwner(user).catch(() => false);
+  const tabs = pay ? <div style={{ marginBottom: 12 }}><SegTabs active={sp.tab ?? 'register'} hrefFor={(k) => (k === 'register' ? '/attendance' : `/attendance?tab=${k}${isMonth(sp.month) ? `&month=${sp.month}` : ''}`)} tabs={[['register', 'Daily register'], ['salary', 'Salary & wages'], ['people', 'Employee master'], ['hrcheck', 'Check with HR'], ['payset', 'Salary settings']]} /></div> : null;
+  if (pay && (PAY_TABS as readonly string[]).includes(sp.tab ?? ''))
+    return (
+      <Screen>
+        <PageHead eyebrow={tr(lang, 'Attendance & overtime', 'हाज़िरी और ओवरटाइम')} title={tr(lang, 'Salary & wages', 'वेतन')} />
+        <Msg msg={sp.msg} />
+        {tabs}
+        <PayrollTab tab={sp.tab as PayTab} month={isMonth(sp.month) ? sp.month : today.slice(0, 7)} />
+      </Screen>
+    );
   const day = sp.day && /^\d{4}-\d{2}-\d{2}$/.test(sp.day) && sp.day <= today ? sp.day : today;
   const { rows, setUp } = await attendanceDay(day).catch(() => ({ rows: [], setUp: false }));
   const present = rows.filter((r) => r.status === 'PRESENT' || r.status === 'HALF_DAY').length;
@@ -27,6 +43,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
     <Screen>
       <PageHead eyebrow={tr(lang, 'Attendance & overtime', 'हाज़िरी और ओवरटाइम')} title={`${day.split('-').reverse().join('-')} · ${present} / ${rows.length} ${tr(lang, 'present', 'हाज़िर')} · OT ${ot} h`} />
       <Msg msg={sp.msg} />
+      {tabs}
       <form action="/attendance" className="flex items-end gap-2" style={{ marginBottom: 12 }}>
         <label className="text-sm">{tr(lang, 'Date', 'तारीख')} <input type="date" name="day" max={today} defaultValue={day} className={field} /></label>
         <button className={btn}>{tr(lang, 'Show', 'दिखाएँ')}</button>
@@ -44,7 +61,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
           <input type="hidden" name="_back" value={back} />
           <input type="file" name="file" accept=".csv,.txt,text/csv" className={field} />
           <button className={btn}>{tr(lang, 'Upload biometric export', 'बायोमेट्रिक फ़ाइल अपलोड')}</button>
-          <span className="small muted">Device export (CSV): emp code / user id + date-time. Or n8n posts to /api/n8n/biometric-punches. The register below stays the record.</span>
+          <span className="small muted">Savior PUNCH.TXT or a CSV (emp code / user id + date-time). Or n8n posts to /api/n8n/biometric-punches. The register below stays the record.</span>
         </form>
       </Card>
       {!setUp && <p className="small" style={{ color: 'var(--bad)' }}>{tr(lang, 'Attendance is not set up on the server yet – the list is shown, saving works after the update.', 'सर्वर पर अभी चालू नहीं।')}</p>}
