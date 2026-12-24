@@ -499,6 +499,23 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_wb_orders_status', 'Puja 24-12: WBSEDCL orders #166 / #167 (and earlier #18 / #14) – job, BOM, MC, drawings, indents', async () => {
+    const out: string[] = [];
+    for (const id of [166, 167, 18, 14]) {
+      const o = await prisma.order.findUnique({ where: { id }, select: { poNumber: true, jobStatus: true, jobNote: true, onHold: true, holdReason: true, drawingStatus: true, mailStatus: true, docketNo: true } });
+      if (!o) { out.push(`#${id}: none`); continue; }
+      const docs = await prisma.orderDocument.findMany({ where: { orderId: id }, select: { kind: true, fileName: true } });
+      const ups = await prisma.bomUpload.findMany({ where: { orderId: id }, select: { id: true, status: true, source: true, fileName: true } });
+      const ind = await prisma.rmIndent.findMany({ where: { orderId: id }, select: { indentNo: true, status: true, kind: true } });
+      const mc = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM order_mfg_clearances WHERE order_id = ${id}`.catch(() => [{ n: -1 }]);
+      const t = (o.mailStatus as { topics?: Record<string, { status?: string }> } | null)?.topics ?? {};
+      out.push(`#${id} ${o.poNumber} ${o.docketNo} job=${o.jobStatus} hold=${o.onHold ? o.holdReason?.slice(0, 60) : 'no'} drg=${o.drawingStatus} mail=${Object.entries(t).map(([k, v]) => `${k}:${v?.status}`).join(',')} MC rows=${mc[0]?.n}`);
+      out.push(`  note: ${(o.jobNote ?? '').replace(/\n/g, ' / ').slice(0, 220)}`);
+      out.push(`  docs: ${docs.map((d) => `${d.kind}:${d.fileName.slice(0, 40)}`).join(' | ').slice(0, 300)}`);
+      out.push(`  BOM: ${ups.map((u) => `#${u.id} ${u.status} ${u.source} ${u.fileName.slice(0, 30)}`).join(' | ')} | indents: ${ind.map((i) => `${i.indentNo} ${i.status} ${i.kind}`).join(', ')}`);
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261224_wb_docket_book', 'Puja 24-12: WBSEDCL POs AJ26Y-00011 / AH26Y-00009 – docket created, BOM from the earlier order of the same project, costed at today\'s rates; VA within limit = order booked', async () => {
     const out: string[] = [];
     const { lockDocketNumbers, nextDocketNumber } = await import('@/lib/docketNumber');
