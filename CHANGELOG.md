@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 24-12-2026 – Plain section supply: no fabrication charge
+- A plain GI flat / strip supplied as rolled (plain-supply BOM) gets fabrication category NO_FAB: no fabrication rate, cost 0, no old-rate flag for it (Puja: "GI flat me kya fabrication cost aega?"). "Strip of size 50x6" is now read as a plain section. Screens: BOM & costing. Test: CEE-000556 costing shows no fabrication line.
+
 ## 24-12-2026 – WBSEDCL POs booked after rate check
 - AJ26Y-00011 (Howrah PK-07) and AH26Y-00009 (P. Midnapur PK-09): dockets CEE-000554 / CEE-000555 made against the POs, BOM from the earlier orders of the same project, costed at today's rates (Rs 67.19 / 67.87 per kg vs PO Rs 85 – VA 26.5 % / 25.2 %, min 8 %), booked as orders #166 / #167. Test: Orders page, both orders with remarks; audit q=once_20261224_wb_docket_book.
 - Reports: why offers are held (once_20261224_offer_held_report).

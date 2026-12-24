@@ -937,7 +937,8 @@ export function computeCosting(input: CostInput): CostResult {
       blank.push(`${label(l)}: no fabrication category matches (set it on the line)`);
       return { ...base, status: 'FLAGGED', note: 'No fabrication category matches – not costed', kgPerM: kgm, kgPerMSource: kgmSource };
     }
-    const fabRateRow = take('FAB_RATE', l.fabCat, false);
+    // Plain section supply (NO_FAB, Puja 24-12-2026): no fabrication rate is taken – cost 0, and no old-rate flag.
+    const fabRateRow = l.fabCat === 'NO_FAB' ? { value: 0, unit: 'Rs/kg' } : take('FAB_RATE', l.fabCat, false);
     if (!fabRateRow) {
       blank.push(`${label(l)}: no fabrication rate for ${l.fabCat}`);
       return { ...base, status: 'FLAGGED', note: `No fabrication rate for ${l.fabCat}`, kgPerM: kgm, kgPerMSource: kgmSource };

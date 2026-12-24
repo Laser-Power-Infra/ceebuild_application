@@ -499,6 +499,32 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_umpesl_recost_nofab', 'Puja 24-12 ("GI flat me fabrication cost nahi"): CEE-000556 re-costed at today\'s rates without fabrication, BOM check re-run, offer by the offer rules; auto-send status', async () => {
+    const out: string[] = [];
+    const set = await prisma.planSettings.findUnique({ where: { id: 1 }, select: { offerAutoSend: true } });
+    const { offerMailGuard } = await import('@/modules/offer/server/send');
+    out.push(`OFFER_AUTO_SEND=${set?.offerAutoSend} mailGuard=${offerMailGuard() ?? 'none'}`);
+    const sent = await prisma.$queryRaw<{ s: string; n: number }[]>`SELECT status AS s, count(*)::int AS n FROM offer_sends WHERE created_at > now() - interval '1 day' GROUP BY 1`;
+    out.push(`offer_sends 24h: ${sent.map((x) => `${x.s} ${x.n}`).join(', ')}`);
+    const d = await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: 'CEE-000556' }, select: { id: true } });
+    const it = await prisma.itemTable.findFirst({ where: { docketNoQtnNo: 'CEE-000556' }, select: { id: true } });
+    const bom = it ? await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' }, select: { id: true } }) : null;
+    if (!d || !bom) return [...out, 'CEE-000556 / BOM not found'];
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const { previewCosting, saveCosting } = await import('@/modules/costing/server/compute');
+      const pv = await previewCosting(bom.id, { quoteDate: today });
+      out.push(`cost/kg ${pv.result.structure.costPerKg.toFixed(2)} sell/kg ${pv.result.structure.sellPerKg.toFixed(2)} | ${pv.offer.working ?? ''} | rates: ${pv.result.ratesUsed.map((r) => `${r.kind}${r.subject ? ` ${r.subject}` : ''} ${r.value} (${r.effectiveFrom})`).join('; ').slice(0, 400)}`);
+      await saveCosting(bom.id, { apply: true, quoteDate: today, note: 'Puja 24-12-2026: plain GI strip – no fabrication; costed at today\'s rates' }, BY_PUJA);
+      const { runBomCheck } = await import('@/modules/bomCheck/server/run');
+      const run = await runBomCheck(d.id, { trigger: 'COSTING_SAVED', triggerDetail: 'Puja 24-12-2026: re-costed without fabrication', byName: BY_PUJA.name, force: true });
+      out.push(`BOM check #${run.runId} ${run.status}`);
+      await new Promise((res) => setTimeout(res, 150_000));
+      const os = await prisma.offerSend.findMany({ where: { docketId: d.id }, orderBy: { id: 'desc' }, take: 1, select: { id: true, status: true, reason: true } });
+      out.push(`offer: ${os.map((o) => `#${o.id} ${o.status} ${(o.reason ?? '').slice(0, 250)}`).join(' | ')}`);
+    } catch (e) { out.push(`ERROR ${(e as Error).message.slice(0, 300)}`); }
+    return out;
+  }, { refId: null });
   await once('once_20261224_umpesl_enquiry_row', 'Puja 24-12: CEE-000556 (Universal MEP GI strip) shown on the Enquiry page – enquiry row for the info@ceebuild mail of Abhisek Bagchi', async () => {
     const d = await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: 'CEE-000556' }, select: { id: true, partyName: true } });
     if (!d) return ['CEE-000556 not found'];

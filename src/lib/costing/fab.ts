@@ -41,6 +41,9 @@ const CLAMP_B = new Set(['40X6', '40X5', '45X5']);
 const CLAMP_C = new Set(['30X3', '25X3']);
 const WASHER = new Set(['50X5', '65X5', '50X50X5', '65X65X5']);
 
+/** Fabrication category of a plain section supply: no fabrication rate, fabrication cost 0. */
+export const NO_FAB = 'NO_FAB';
+
 const near = (len: number | null | undefined, target: number, tol = 25) => !!len && Math.abs(len - target) <= tol;
 
 export interface FabClassInput {
@@ -86,9 +89,9 @@ export function classifyFab(l: FabClassInput): string | null {
   // Welded materials, and every structure line of a tower.
   if (/WELD|V[\s-]*BRACKET|TOP\s*(CLEAT|KLIT)|KLIT|J11V/.test(desc)) return 'WELDED';
   if (/TOWER/.test(String(l.structureType ?? '').toUpperCase())) return 'WELDED';
-  // Plain section supply (sold per kg / running metre as rolled, e.g. GI flats CEE-000541): cutting only,
-  // never the clamp rate a flat of that size would otherwise get.
-  if (/PLAIN\s*(SECTION\s*)?SUPPLY/.test(desc)) return 'CH_ANG';
+  // Plain section supply (sold per kg / MT / running metre as rolled, e.g. GI flat / strip CEE-000541, CEE-000556):
+  // no fabrication charge at all (Puja 24-12-2026: "GI flat me kya fabrication cost aega?").
+  if (/PLAIN\s*(SECTION\s*)?SUPPLY/.test(desc)) return NO_FAB;
   // Channels and angles.
   if (key.startsWith('ISMC') || key.startsWith('ISA')) return 'CH_ANG';
   // Flats: clamps by size (radius clamps on the 65/50 sizes).
