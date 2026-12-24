@@ -499,6 +499,15 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_umpesl_enquiry_row', 'Puja 24-12: CEE-000556 (Universal MEP GI strip) shown on the Enquiry page – enquiry row for the info@ceebuild mail of Abhisek Bagchi', async () => {
+    const d = await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: 'CEE-000556' }, select: { id: true, partyName: true } });
+    if (!d) return ['CEE-000556 not found'];
+    const has = await prisma.enquiryIntake.findFirst({ where: { docketId: d.id }, select: { id: true } });
+    if (has) return [`already enquiry #${has.id}`];
+    const e = await prisma.enquiryIntake.create({ data: { threadRef: 'thread:1a2a2629c863d101', classification: 'ENQUIRY', status: 'CREATED', subject: 'Pur Enq for GI Strip - PVVNL-MT - RDSS-MOD - Noida Town of Uttar Pradesh.', sender: 'Abhisek Bagchi <abhisekbagchi_tl@umpesl.com>', mailDate: new Date('2026-12-23T10:11:03Z'), partyName: d.partyName, dueDate: new Date('2026-12-24T00:00:00Z'), docketId: d.id, docketNo: 'CEE-000556', extracted: { party: d.partyName, contactName: 'Abhisek Bagchi', contactEmail: 'abhisekbagchi_tl@umpesl.com', project: 'PVVNL-MT RDSS-MOD Noida Town', utility: 'PVVNL', deliveryState: 'Uttar Pradesh', items: [{ description: 'G.I. Strip of size 50x6mm', unit: 'MT', qty: '15' }], notes: ['Entered from the info@ceebuild mail on Puja\'s instruction 24-12-2026 (mail not in the mail archive)'] } } });
+    await prisma.editLog.create({ data: { tableName: 'enquiry_intakes', recordId: e.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: 'CEE-000556 – Universal MEP GI strip enquiry (Puja 24-12-2026)', userName: BY_PUJA.name } });
+    return [`enquiry #${e.id} -> CEE-000556`];
+  }, { refId: null });
   await once('once_20261224_umpesl_bom_offer', 'Puja 24-12 (urgent): CEE-000556 UMPESL GI strip 50x6 – plain-supply BOM ("Strip of size 50x6" now read), costing, BOM check and offer', async () => {
     const out: string[] = [];
     const d = await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: 'CEE-000556' }, select: { id: true } });
