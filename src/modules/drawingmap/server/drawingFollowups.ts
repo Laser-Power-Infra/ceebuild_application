@@ -9,6 +9,7 @@ import { approvalRefText, approvedByLetter } from '@/lib/drawingmap/approvedRef'
 import { isLaserClient } from '@/lib/orders/clientRef';
 import { boolSetting, textSetting } from '@/lib/orderExec/settings';
 import {
+  AUTO_KINDS,
   DRAWING_FOLLOWUP_TEMPLATE,
   FOLLOWUP_CC,
   OPEN_FOLLOWUP,
@@ -17,6 +18,7 @@ import {
   followupDecision,
   followupIdOf,
   followupMail,
+  holdBeforeSend,
   isDue,
   istDate,
   pendingDays,
@@ -61,6 +63,7 @@ interface Row {
   error: string | null;
   hold_reason: string | null;
   held_by_name: string | null;
+  held_at: Date | null;
   closed_reason: string | null;
   created_at: Date;
 }
@@ -79,7 +82,7 @@ export async function followupsReady(): Promise<boolean> {
 async function settings() {
   const { execSettings } = await import('@/modules/orderExec/server/common');
   const s = await execSettings();
-  return { autoSend: boolSetting(s, 'DRAWING_FOLLOWUP_AUTO_SEND'), sendTime: textSetting(s, 'DRAWING_FOLLOWUP_SEND_TIME') || '10:00' };
+  return { autoSend: boolSetting(s, 'DRAWING_FOLLOWUP_AUTO_SEND'), sendTime: textSetting(s, 'DRAWING_FOLLOWUP_SEND_TIME') || '10:00', skip: String(s.CLIENT_REMIND_SKIP ?? 'LCC,Chelligada') };
 }
 
 // ---------------------------------------------------------------- gaps of an order
@@ -198,7 +201,7 @@ export async function runDrawingFollowups(by = BY, now = new Date()) {
           RETURNING id`);
         const m = followupMail({ id, kind, poNumber: o.po, client: o.client, items, files, pendingSince: today, today, reminderNo: 1 });
         await prisma.$executeRaw(sql`UPDATE drawing_followups SET subject = ${m.subject}, body = ${m.body} WHERE id = ${id}`);
-        await log('drawing_followups', id, 'ALL_FIELDS', 'NONE (New Record)', { order: o.po, kind, status: d.status, to, items: items.length, files: files.length, note: d.wouldSend ? whyDraft(s.autoSend, !!to.trim()) : 'queued for n8n' }, by);
+        await log('drawing_followups', id, 'ALL_FIELDS', 'NONE (New Record)', { order: o.po, kind, status: d.status, to, items: items.length, files: files.length, note: d.wouldSend ? whyDraft(s.autoSend, !!to.trim(), kind) : 'queued for n8n' }, by);
         out.created++;
         if (d.status === 'QUEUED') out.queued++;
         else out.wouldSend++;
@@ -217,7 +220,7 @@ export async function runDrawingFollowups(by = BY, now = new Date()) {
           would_send_on = ${d.wouldSend ? today : ymd(r.would_send_on)}::date, template_version = ${DRAWING_FOLLOWUP_TEMPLATE.version}, updated_at = now()
         WHERE id = ${r.id}`);
       if (queuedNow || firstWould || r.status !== d.status)
-        await log('drawing_followups', r.id, 'status', r.status, `${d.status} – ${queuedNow ? 'queued for n8n (due ' + s.sendTime + ' IST)' : d.wouldSend ? `would send (${whyDraft(s.autoSend, !!to.trim())})` : 'refreshed'}; ${items.length} item(s), ${files.length} file(s), pending ${pendingDays(since, today)} day(s)`, by);
+        await log('drawing_followups', r.id, 'status', r.status, `${d.status} – ${queuedNow ? 'queued for n8n (due ' + s.sendTime + ' IST)' : d.wouldSend ? `would send (${whyDraft(s.autoSend, !!to.trim(), kind)})` : 'refreshed'}; ${items.length} item(s), ${files.length} file(s), pending ${pendingDays(since, today)} day(s)`, by);
       out.refreshed++;
       if (d.status === 'QUEUED') out.queued++;
       else if (d.wouldSend) out.wouldSend++;
@@ -228,19 +231,60 @@ export async function runDrawingFollowups(by = BY, now = new Date()) {
   return { ...out, sent: sent.sent, sendFailed: sent.failed, sendNotes: sent.notes.slice(0, 30) };
 }
 
-const whyDraft = (autoSend: boolean, hasTo: boolean) =>
-  !hasTo ? 'no client e-mail – add the recipient on the screen' : !autoSend ? 'DRAWING_FOLLOWUP_AUTO_SEND is off' : `mail text (${DRAWING_FOLLOWUP_TEMPLATE.version}) not approved by Puja yet`;
+const whyDraft = (autoSend: boolean, hasTo: boolean, kind: FollowupKind) =>
+  !AUTO_KINDS.includes(kind) ? 'the client has sent this drawing – we check it ourselves, mailed only by Send' : !hasTo ? 'no client e-mail – add the recipient on the screen' : !autoSend ? 'DRAWING_FOLLOWUP_AUTO_SEND is off' : `mail text (${DRAWING_FOLLOWUP_TEMPLATE.version}) not approved by Puja yet`;
 
 // ---------------------------------------------------------------- n8n
 
+/**
+ * Checked before EVERY mail (Puja 24-12-2026): the client's own mails are looked at first – a reply since we asked, or a
+ * client without reminders (LCC), puts the row on Hold with the reason. Mails that cannot be read = nothing goes now.
+ */
+async function checkBeforeSend(r: Row & { po_number: string; client: string | null }, skip: string): Promise<{ hold?: string; wait?: string }> {
+  const { mailDbConfigured, searchMailThreads } = await import('@/lib/mailDb');
+  const laserOrder = isLaserClient(r.client);
+  const base = { words: `${r.client ?? ''} ${r.po_number} ${r.to_emails ?? ''}`, skip, laserOrder, since: new Date(Math.max(r.created_at.getTime(), r.held_at?.getTime() ?? 0)).toISOString() };
+  const first = holdBeforeSend({ ...base, mails: [] });
+  if (first) return { hold: first };
+  if (!mailDbConfigured()) return { wait: 'client mails cannot be read (mail archive not set up)' };
+  try {
+    const [mapped, tagged, byPo] = await Promise.all([
+      prisma.orderMailThread.findMany({ where: { orderId: r.order_id, removed: false }, select: { subject: true, lastSender: true, lastDate: true } }),
+      searchMailThreads(`CB-DRG-${r.id}`, 30),
+      searchMailThreads(r.po_number, 30),
+    ]);
+    const tag = `[CB-DRG-${r.id}]`;
+    const po = r.po_number.toUpperCase();
+    const found = [...tagged.filter((t) => (t.subject ?? '').toUpperCase().includes(tag)), ...byPo.filter((t) => `${t.subject ?? ''} ${t.raw}`.toUpperCase().includes(po))];
+    const why = holdBeforeSend({
+      ...base,
+      mails: [...mapped.map((m) => ({ subject: m.subject, lastSender: m.lastSender, lastDate: m.lastDate?.toISOString() ?? null })), ...found.map((t) => ({ subject: t.subject, lastSender: t.sender, lastDate: t.date && !Number.isNaN(Date.parse(t.date)) ? new Date(t.date).toISOString() : null }))],
+    });
+    return why ? { hold: why } : {};
+  } catch (e) {
+    return { wait: `client mails could not be read: ${(e as Error).message.slice(0, 160)}` };
+  }
+}
+
 /** GET /api/n8n/drawing-followups: rows to send now (QUEUED, due today at the send time, not sent today). */
 export async function followupMailsForN8n(origin: string, now = new Date()) {
-  if (!(await followupsReady())) return { mailbox: 'laser', mails: [], note: 'migration not applied' };
+  if (!(await followupsReady())) return { checked: [] as string[], mailbox: 'laser', mails: [], note: 'migration not applied' };
   const s = await settings();
-  const rows = await prisma.$queryRaw<(Row & { po_number: string })[]>(sql`
-    SELECT f.*, o.po_number FROM drawing_followups f JOIN orders o ON o.id = f.order_id WHERE f.status = 'QUEUED' AND f.to_emails IS NOT NULL AND btrim(f.to_emails) <> '' ORDER BY f.id LIMIT 50`);
-  const due = rows.filter((r) => isDue({ status: r.status, lastSentOn: ymd(r.last_sent_on), queuedOn: ymd(r.queued_on) }, now, s.sendTime));
+  const rows = await prisma.$queryRaw<(Row & { po_number: string; client: string | null })[]>(sql`
+    SELECT f.*, o.po_number, COALESCE(NULLIF(btrim(o.client), ''), d.party_name) AS client FROM drawing_followups f JOIN orders o ON o.id = f.order_id LEFT JOIN "docker-party-name" d ON d.id = o.docket_id WHERE f.status = 'QUEUED' AND f.to_emails IS NOT NULL AND btrim(f.to_emails) <> '' ORDER BY f.id LIMIT 50`);
+  const due: typeof rows = [];
+  const checked: string[] = [];
+  for (const r of rows.filter((x) => isDue({ status: x.status, lastSentOn: ymd(x.last_sent_on), queuedOn: ymd(x.queued_on) }, now, s.sendTime))) {
+    const c = await checkBeforeSend(r, s.skip);
+    if (c.hold) {
+      const n = await prisma.$executeRaw(sql`UPDATE drawing_followups SET status = 'HELD', hold_reason = ${c.hold.slice(0, 500)}, held_by_name = ${BY}, held_at = now(), updated_at = now() WHERE id = ${r.id} AND status = 'QUEUED'`);
+      if (n) await log('drawing_followups', r.id, 'status', r.status, `HELD before sending: ${c.hold}`, BY);
+      checked.push(`${r.po_number}: held – ${c.hold}`);
+    } else if (c.wait) checked.push(`${r.po_number}: not sent – ${c.wait}`);
+    else due.push(r);
+  }
   return {
+    checked,
     mailbox: 'laser',
     sendTime: s.sendTime,
     note: 'Send from Puja\'s Laser mailbox only, at or after the send time (IST), at most once a day per row; attach each attachments[].url (GET with x-api-key) and POST { followupId, status: "SENT", messageId, threadId } or { followupId, status: "FAILED", error }.',
@@ -276,7 +320,8 @@ export async function sendDueFollowups(now = new Date()): Promise<{ sent: number
     out.notes.push('n8n not set up on this server – nothing sent');
     return out;
   }
-  const { mails } = await followupMailsForN8n('', now);
+  const { mails, checked } = await followupMailsForN8n('', now);
+  out.notes.push(...checked);
   const { getObject } = await import('@/lib/s3');
   for (const m of mails) {
     try {
@@ -285,7 +330,9 @@ export async function sendDueFollowups(now = new Date()): Promise<{ sent: number
         const fileId = Number(/file=(\d+)/.exec(a.url)?.[1] ?? 0);
         const f = fileId ? await followupFileForN8n(m.followupId, fileId) : null;
         const obj = f ? await getObject(f.s3Key).catch(() => null) : null;
-        if (f && obj) attachments.push({ fileName: f.fileName, mimeType: f.mimeType ?? obj.contentType ?? 'application/octet-stream', base64: Buffer.from(obj.body).toString('base64') });
+        // The mail says "attached": without the file it does not go (AKS 24-12-2026: the file was no longer in the store).
+        if (!f || !obj) throw new Error(`the file "${a.fileName}" cannot be opened – not sent`);
+        attachments.push({ fileName: f.fileName, mimeType: f.mimeType ?? obj.contentType ?? 'application/octet-stream', base64: Buffer.from(obj.body).toString('base64') });
       }
       const res = await callN8n<{ ok?: boolean; messageId?: string; threadId?: string; error?: string }>(
         'ceebuild-send-mail-laser',
@@ -422,7 +469,7 @@ export async function listFollowups(opts: { all?: boolean } = {}, now = new Date
         sendCount: r.send_count,
         lastSent: ymd(r.last_sent_on),
         nextDue: r.next_due?.toISOString() ?? null,
-        overdue: OPEN_FOLLOWUP.includes(r.status) && r.status !== 'HELD' && ymd(r.last_sent_on) !== today && now.getTime() >= dueAt(today, s.sendTime).getTime(),
+        overdue: AUTO_KINDS.includes(r.kind) && OPEN_FOLLOWUP.includes(r.status) && r.status !== 'HELD' && ymd(r.last_sent_on) !== today && now.getTime() >= dueAt(today, s.sendTime).getTime(),
         holdReason: r.hold_reason,
         error: r.error,
         closedReason: r.closed_reason,

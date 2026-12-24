@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 24-12-2026 – Client reminders: checked before sending (Puja, rule 211)
+- AKS got a daily "please confirm drawing no." although it had confirmed on 17-12. Before every drawing reminder the app now reads the client's own mails (order threads + mail archive by tag and PO no.): a reply since we asked = Hold with the reason; mails not readable = nothing goes.
+- A drawing the client has already sent ("to confirm") is checked by us and never mailed by itself; Send on the screen stays. A mail that names an attachment does not go without the file.
+- LCC (CLIENT_REMIND_SKIP): no drawing, inspection or WhatsApp reminder.
+- Never a recipient: laserentry.one@gmail.com, Samrat Dey, Souvik.
+- once_20261224_drawing_reminders_stop: AKS, KESCo N926Y-00023 and O226Y-00088 put on Hold with the reason.
+- Test: Orders › Drawing follow-ups; tests/drawingFollowup.test.ts.
+
 ## 2026-12-23 – Job-work bill links: AI assesses twice, justifies and fixes (rule 306)
 - runJwOrderAi: kg-guessed links and unclear bills go to the AI in two independent readings; applied only when both name the same rules candidate (not trading, PO not after the bill), with both reasons on the link and in Puja's AI review list (Not OK = undone). Else left for Fix. Once-fix once_20261223_jw_ai_fix (after the rules recheck) + daily in jw-bill-legacy. Limit acc_settings JW_ORDER_AI_MAX (30).
 - Screens: Accounts › Job-work bills → orders; AI review list. Result: /admin/audit?q=once_20261223_jw_ai_fix.

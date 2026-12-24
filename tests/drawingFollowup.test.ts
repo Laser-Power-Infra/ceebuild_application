@@ -8,6 +8,7 @@ import {
   followupDecision,
   followupIdOf,
   followupMail,
+  holdBeforeSend,
   isDue,
   istDate,
   pendingDays,
@@ -114,4 +115,19 @@ test('attachments: up to 10 MB raw, the rest named only', () => {
   assert.deepEqual(p.attach.map((f) => f.fileId), [1, 3]);
   assert.deepEqual(p.named.map((f) => f.fileId), [2, 4]);
   assert.equal(FOLLOWUP_ATTACH_MAX_BYTES, 10 * mb);
+});
+
+test('before every reminder: a client reply since we asked, or a no-reminder client, holds it (Puja 24-12-2026)', () => {
+  const base = { words: 'AKS Ventures Pvt. Limited PO/14(A) aks_cpl@yahoo.com', skip: 'LCC,Chelligada', laserOrder: false, since: '2026-12-10T06:00:00Z' };
+  const m = (lastSender: string, lastDate: string) => ({ subject: 'Re: Revised Purchase Order', lastSender, lastDate });
+  assert.equal(holdBeforeSend({ ...base, mails: [] }), null);
+  assert.match(holdBeforeSend({ ...base, mails: [m('AKS VENTURES PVT. LTD <aks_cpl@yahoo.com>', '2026-12-17T06:26:22Z')] })!, /has replied .*17-12-2026/);
+  // Before we asked, or our own mail: no reply.
+  assert.equal(holdBeforeSend({ ...base, mails: [m('aks_cpl@yahoo.com', '2026-12-09T06:26:22Z'), m('Puja Agarwal <puja.agarwal@laserpowerinfra.com>', '2026-12-20T04:30:00Z'), m('Ceebuild Info <info@ceebuildcompany.com>', '2026-12-20T04:30:00Z')] }), null);
+  // Laser order: a Laser colleague is the client (only the name in the archive too); for other clients our side.
+  assert.ok(holdBeforeSend({ ...base, laserOrder: true, mails: [m('Sourav Datta', '2026-12-21T06:00:00Z')] }));
+  assert.equal(holdBeforeSend({ ...base, mails: [m('x@laserpowerinfra.com', '2026-12-21T06:00:00Z')] }), null);
+  assert.match(holdBeforeSend({ ...base, words: 'LCC Engineering Pvt Ltd 42008150', mails: [] })!, /No reminders to this client/);
+  // A drawing the client has sent is never mailed by itself.
+  assert.deepEqual(followupDecision({ gaps: true, current: { status: 'SENT', lastSentOn: '2026-12-23', queuedOn: null }, autoSend: true, templateApproved: true, hasTo: true, today: '2026-12-24', kind: 'TO_CONFIRM' }), { action: 'REFRESH', status: 'DRAFT', wouldSend: true });
 });

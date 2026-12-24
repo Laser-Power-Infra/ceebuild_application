@@ -870,6 +870,23 @@ export async function runOnceFixes() {
     }
     return out.length ? out : ['none to put back'];
   }, { refId: null });
+  // Puja 24-12-2026: "aks ko reminders continue ja rhe h … unse drawings a chuki h, bhejne se phle to khud verify kroge, same for lcc".
+  await once('once_20261224_drawing_reminders_stop', 'Drawing reminders stopped where the client has already sent / confirmed (AKS, KESCo, Nagaon B)', async () => {
+    const { holdFollowup } = await import('@/modules/drawingmap/server/drawingFollowups');
+    const admin = { id: 0, username: 'system', name: 'Puja Agarwal instruction 24-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+    const rows = await prisma.$queryRaw<{ id: number; po: string; kind: string }[]>`SELECT f.id, o.po_number AS po, f.kind FROM drawing_followups f JOIN orders o ON o.id = f.order_id WHERE f.status NOT IN ('CLOSED', 'HELD')`;
+    const why: Record<string, string> = {
+      'AKS/RNC/UPCL/Uttarakhand/PO/14(A)|TO_CONFIRM': 'AKS confirmed by mail on 17-12-2026 (Chandan Kumar Singh) that the approved drawing and GTP shared are acceptable – drawing to be read by us, no reminder',
+      'N926Y-00023|TO_CONFIRM': 'The approved drawing is with us (Revised Approved drawing ms fencing, 04-12-2026) – to be read by us, no reminder',
+      'O226Y-00088|NOT_AVAILABLE': 'Bivas Mondal sent the approval letter by mail on 24-12-2026, 10:32 am – to be put on the order, no reminder',
+    };
+    const out: string[] = [];
+    for (const r of rows) {
+      const w = why[`${r.po}|${r.kind}`];
+      if (w) out.push(`${r.po} #${r.id}: ${await holdFollowup(r.id, w, admin).catch((e: unknown) => msg(e))}`);
+    }
+    return out.length ? out : ['none open'];
+  }, { refId: null });
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {

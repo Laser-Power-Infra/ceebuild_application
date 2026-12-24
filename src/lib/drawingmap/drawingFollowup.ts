@@ -18,8 +18,12 @@ export const OPEN_FOLLOWUP: FollowupStatus[] = ['DRAFT', 'QUEUED', 'SENT', 'FAIL
 /** Mail text approved by Puja? Until then every row stays DRAFT even with the switch on (as RM_ENQUIRY_TEMPLATE). */
 // Rule 265 (Puja 18-12-2026: "ड्राइंग नहीं है तो इमीडिएटली मेल चला जाए उसको जिसके पास से ऑर्डर आया है"): approved, signed by Puja.
 export const DRAWING_FOLLOWUP_TEMPLATE = { version: 'approved 18-12-2026', approved: true } as const;
-/** Kinds that go out by themselves (rule 265: drawings not available; Puja 19-12-2026: "to confirm" too). */
-export const AUTO_KINDS: readonly FollowupKind[] = ['NOT_AVAILABLE', 'TO_CONFIRM'];
+/**
+ * Kinds that go out by themselves (rule 265: drawings not available). Puja 24-12-2026 ("unse drawings aa chuki h, bhejne
+ * se phle to khud verify kroge"): "to confirm" = the client HAS sent the drawing – we read it ourselves (two AI readers /
+ * a person); it is never mailed by itself any more, only by Send on the screen.
+ */
+export const AUTO_KINDS: readonly FollowupKind[] = ['NOT_AVAILABLE'];
 /** Cc of every follow-up: Puja and Soumitra (techsupport) – the inspection-call rule (FIXED_CC). */
 export const FOLLOWUP_CC: readonly string[] = FIXED_CC;
 export const DEFAULT_SEND_TIME = '10:00';
@@ -90,6 +94,8 @@ export function followupDecision(x: { gaps: boolean; current: FollowupRowState |
 
 // ---------------------------------------------------------------- recipients
 
+/** Never a recipient: our enquiry-entry mailbox; Samrat and Souvik (Puja 23-12-2026). */
+const NEVER_TO = ['laserentry.one@gmail.com', 'samrat.dey@laserpowerinfra.com', 'souvik@laserpowerinfra.com'];
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const emailsIn = (s: string | null | undefined) => [...String(s ?? '').matchAll(EMAIL)].map((m) => m[0].toLowerCase());
 const domainOf = (e: string) => e.split('@')[1] ?? '';
@@ -112,7 +118,7 @@ export function pickFollowupRecipients(x: { laserOrder: boolean; threads: Thread
   const cc = new Set(FOLLOWUP_CC.map((e) => e.toLowerCase()));
   const ok = (e: string) => {
     const d = domainOf(e);
-    if (cc.has(e) || INTERNAL_ADDRESSES.includes(e) || GROUP_DOMAINS.includes(d)) return false;
+    if (cc.has(e) || NEVER_TO.includes(e) || INTERNAL_ADDRESSES.includes(e) || GROUP_DOMAINS.includes(d)) return false;
     if (d === 'ceebuildcompany.com' || d.endsWith('.ceebuildcompany.com')) return false;
     if (d === 'laserpowerinfra.com' && !x.laserOrder) return false;
     return true;
@@ -134,6 +140,40 @@ export function pickFollowupRecipients(x: { laserOrder: boolean; threads: Thread
     source = 'PO contact e-mail';
   }
   return { to: out.slice(0, 3), source };
+}
+
+// ---------------------------------------------------------------- check before every send (Puja 24-12-2026)
+
+const OUR_NAMES = /puja\.?\s*agarwal|techsupport|soumitra|ceebuild|gmdalui|laserentry/i;
+/** The last mail of a thread is from our side (mail archive gives an address or only a display name). */
+export function isOurSender(sender: string | null, laserOrder: boolean): boolean {
+  const s = String(sender ?? '').trim();
+  if (!s || OUR_NAMES.test(s)) return true;
+  const e = emailsIn(s)[0];
+  if (!e) return false; // a name we do not know = the client: rather no reminder than a wrong one
+  if (INTERNAL_ADDRESSES.includes(e) || GROUP_DOMAINS.includes(domainOf(e))) return true;
+  return domainOf(e) === 'laserpowerinfra.com' && !laserOrder;
+}
+
+export interface BeforeSend {
+  /** Order client, PO no., To – searched for the clients that get no reminders. */
+  words: string;
+  /** exec_settings CLIENT_REMIND_SKIP. */
+  skip: string;
+  laserOrder: boolean;
+  /** Mails of the order (its threads + threads carrying the reminder's tag). */
+  mails: { subject: string | null; lastSender: string | null; lastDate: string | null }[];
+  /** Replies after this moment count: the row was opened, or an Admin last held it (what came before was seen). */
+  since: string;
+}
+/** Why the reminder must not go (null = may go): a client without reminders, or the client has written since we asked. */
+export function holdBeforeSend(x: BeforeSend): string | null {
+  const w = x.skip.split(/[,;]+/).map((s) => s.trim().toLowerCase()).filter(Boolean).find((s) => x.words.toLowerCase().includes(s));
+  if (w) return `No reminders to this client (setting CLIENT_REMIND_SKIP: ${w})`;
+  const m = x.mails
+    .filter((t) => t.lastDate && Date.parse(t.lastDate) > Date.parse(x.since) && !isOurSender(t.lastSender, x.laserOrder))
+    .sort((a, b) => String(b.lastDate).localeCompare(String(a.lastDate)))[0];
+  return m ? `Client has replied (${m.lastSender}, ${dmy(istDate(new Date(m.lastDate!)))}, "${String(m.subject ?? '').slice(0, 120)}") – check the mail / drawing first, no reminder` : null;
 }
 
 // ---------------------------------------------------------------- mail text

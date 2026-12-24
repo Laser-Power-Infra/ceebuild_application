@@ -61,7 +61,7 @@ export function DrawingFollowupsPage({ isAdmin }: { isAdmin: boolean }) {
     <div className="flex flex-col gap-3">
       <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600">
         <div className="text-sm font-bold text-slate-900">Drawing follow-ups to clients</div>
-        One mail per order: approved drawings needed to start production, or drawings whose no. / revision is to be confirmed. A reminder goes every day at <b>{data.sendTime} IST</b> (Sundays included) until the drawings are in the
+        One mail per order: approved drawings needed to start production, or drawings whose no. / revision is to be confirmed. Before every reminder the app reads the client’s own mails: a reply = Hold with the reason. A drawing the client has already sent is checked by us and mailed only by Send. Clients without reminders (LCC) get none. A reminder goes at most once a day at <b>{data.sendTime} IST</b> (Sundays included) until the drawings are in the
         library / confirmed, or an Admin holds it. Cc Puja and techsupport (Soumitra). Sent only by n8n from the Laser mailbox.{' '}
         <span className={data.autoSend && data.templateApproved ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>
           {data.autoSend ? (data.templateApproved ? 'Auto-send ON – rows are queued by themselves.' : `Auto-send ON but the mail text (${data.templateVersion}) is not approved – rows stay Draft.`) : 'Auto-send OFF (DRAWING_FOLLOWUP_AUTO_SEND) – rows are Draft ("would send"); press Send per row.'}
