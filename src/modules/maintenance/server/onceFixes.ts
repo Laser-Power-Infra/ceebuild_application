@@ -499,6 +499,29 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_wb_orders_process', 'Puja 24-12 ("dono order book karo aur baki sab process karwao … indent sab kuch"): #166 / #167 – BOM from the earlier order of the same project, hold released, indent job run', async () => {
+    const out: string[] = [];
+    const { saveBomPieces, setHold, runIndentJob } = await import('@/modules/poIntake/server/job');
+    for (const [id, prevPo] of [[166, 'AJ26Y-00002'], [167, 'AH26Y-00002']] as const) {
+      try {
+        const has = await prisma.bomUpload.findFirst({ where: { orderId: id }, select: { id: true } });
+        if (!has) {
+          const prev = await prisma.order.findFirst({ where: { poNumber: prevPo }, select: { id: true } });
+          const up = prev ? await prisma.bomUpload.findFirst({ where: { orderId: prev.id, status: 'CORRECT' }, orderBy: { id: 'desc' }, select: { id: true, fileName: true, s3Key: true } }) ?? await prisma.bomUpload.findFirst({ where: { orderId: prev.id }, orderBy: { id: 'desc' }, select: { id: true, fileName: true, s3Key: true } }) : null;
+          const pcs = up ? await prisma.bomPiece.findMany({ where: { uploadId: up.id, scopeRemoved: false }, orderBy: { rowNo: 'asc' } }) : [];
+          if (!pcs.length) { out.push(`#${id}: no BOM on ${prevPo}`); continue; }
+          const n = (d: { toNumber(): number } | null) => (d ? d.toNumber() : null);
+          const r = await saveBomPieces(id, pcs.map((p) => ({ markNo: p.markNo, description: p.description, section: p.section, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: n(p.sets), totalQty: n(p.totalQty), unitWtKg: n(p.unitWtKg), structure: null })), { fileName: `BOM of earlier order ${prevPo} (same project) – ${up?.fileName ?? ''}`.slice(0, 250), source: 'PREV_ORDER', s3Key: up?.s3Key ?? null, note: `Copied on Puja's instruction 24-12-2026 from ${prevPo} (upload #${up?.id}); check qty against the PO / MC.` }, BY_PUJA);
+          const kg = pcs.reduce((a, p) => a + (n(p.totalWtKg) ?? 0), 0);
+          out.push(`#${id}: BOM copied from ${prevPo} upload #${up?.id}: ${r.rows} rows, ${r.flagged} flagged, ${Math.round(kg)} kg`);
+        }
+        const o = await prisma.order.findUnique({ where: { id }, select: { onHold: true } });
+        const res = o?.onHold ? await setHold(id, false, 'Puja 24-12-2026: process the order (BOM, mapping, indent)', BY_PUJA) : await runIndentJob(id, BY_PUJA);
+        out.push(`#${id}: job ${res.status} – ${res.note.slice(0, 200)} | ${res.steps.join(' / ').slice(0, 200)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261224_wb_orders_status', 'Puja 24-12: WBSEDCL orders #166 / #167 (and earlier #18 / #14) – job, BOM, MC, drawings, indents', async () => {
     const out: string[] = [];
     for (const id of [166, 167, 18, 14]) {
