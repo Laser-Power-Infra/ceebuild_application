@@ -221,6 +221,9 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
     }
   }
   const cc = await approverEmails();
+  // Puja 24-12-2026: our drawing (logo + title block with this project) goes with every offer – from the repository when
+  // the same drawing exists (title block only), else a new set recorded for reuse.
+  if (decision.action !== 'HELD') (report as Record<string, unknown>).drawings = await (await import('./offerDrawings')).ensureOfferDrawings(docketId).catch((e) => [`drawings: ${(e as Error).message.slice(0, 120)}`]);
   // Copies of every linked document go with the offer (user 05-12-2026); listed on the offer log either way.
   const docs = decision.action !== 'HELD' ? await offerDocuments(docketId).catch(() => []) : [];
   const extra = decision.action === 'SEND' && pdfBytes ? await offerAttachments(docs, pdfBytes.length).catch(() => ({ attachments: [], enclosures: [] })) : { attachments: [], enclosures: docs.map((x) => `${x.kind}: ${x.name}${x.link ? ` – ${x.link}` : ''}`) };

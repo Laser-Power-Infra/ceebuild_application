@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 24-12-2026 – Our drawing with every offer
+- Puja: OFFER_AUTO_SEND switched on. Before an offer is generated, every item with a BOM gets a Ceebuild drawing set (logo, title block with the docket's utility / party / item): same cutting list already in the repository = the same drawing issued again with only the title block changed (change note names the source drawing); else a new set is made and recorded (fab_drawing_sets + S3) for reuse. The set goes with the offer as "Our drawing (proposal)".
+
 ## 24-12-2026 – Client reminders: checked before sending (Puja, rule 211)
 - AKS got a daily "please confirm drawing no." although it had confirmed on 17-12. Before every drawing reminder the app now reads the client's own mails (order threads + mail archive by tag and PO no.): a reply since we asked = Hold with the reason; mails not readable = nothing goes.
 - A drawing the client has already sent ("to confirm") is checked by us and never mailed by itself; Send on the screen stays. A mail that names an attachment does not go without the file.
