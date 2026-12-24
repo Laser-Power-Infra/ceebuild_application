@@ -78,7 +78,7 @@ export async function sendWhatsAppDocument(to: string, file: { base64: string; f
       method: 'POST',
       headers: { 'content-type': 'application/json', apikey: apiKey },
       body: JSON.stringify({ number, mediatype: 'document', mimetype: file.mimetype, media: file.base64, fileName: file.fileName, caption: waText(caption), ...mentionTags(nums) }),
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(60_000 + Math.ceil(file.base64.length / 1e6) * 5_000),
     });
     const body = (await res.json().catch(() => ({}))) as { key?: { id?: string } };
     return res.ok ? { to: number, ok: true, id: body.key?.id } : { to: number, ok: false, error: `${res.status} ${JSON.stringify(body).slice(0, 200)}` };
