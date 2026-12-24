@@ -499,6 +499,30 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_umpesl_bom_offer', 'Puja 24-12 (urgent): CEE-000556 UMPESL GI strip 50x6 – plain-supply BOM ("Strip of size 50x6" now read), costing, BOM check and offer', async () => {
+    const out: string[] = [];
+    const d = await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: 'CEE-000556' }, select: { id: true } });
+    const it = await prisma.itemTable.findFirst({ where: { docketNoQtnNo: 'CEE-000556' }, select: { id: true } });
+    if (!d || !it) return ['CEE-000556 not found'];
+    try {
+      const { autoItemBom } = await import('@/modules/costing/server/autoBom');
+      const r = await autoItemBom(it.id, BY_PUJA);
+      out.push(`auto BOM: ${r ? JSON.stringify(r).slice(0, 300) : 'none made'}`);
+      const bom = await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+      if (bom) {
+        const { previewCosting } = await import('@/modules/costing/server/compute');
+        const pv = await previewCosting(bom.id, { quoteDate: new Date().toISOString().slice(0, 10) });
+        out.push(`BOM ${bom.id} ${bom.status} | cost/kg ${pv.result.structure.costPerKg.toFixed(2)} sell/kg ${pv.result.structure.sellPerKg.toFixed(2)} VA ${pv.result.vaPct}% | offer ${JSON.stringify(pv.offer).slice(0, 200)} | checks ${pv.result.checks.messages.slice(0, 3).join('; ').slice(0, 200)}`);
+      }
+      const { runBomCheck } = await import('@/modules/bomCheck/server/run');
+      const run = await runBomCheck(d.id, { trigger: 'BOM_CREATED', triggerDetail: 'Puja 24-12-2026: urgent enquiry, offer to the party', byName: BY_PUJA.name, force: true });
+      out.push(`BOM check run #${run.runId} ${run.status}${run.hardFail ? ' HARD FAIL' : ''}: ${JSON.stringify(run.results.filter((x) => x.status !== 'PASS' && x.status !== 'NA')).slice(0, 400)}`);
+      await new Promise((res) => setTimeout(res, 120_000));
+      const os = await prisma.offerSend.findMany({ where: { docketId: d.id }, orderBy: { id: 'desc' }, take: 2, select: { id: true, status: true, reason: true } });
+      out.push(`offer: ${os.map((o) => `#${o.id} ${o.status} ${(o.reason ?? '').slice(0, 250)}`).join(' | ')}`);
+    } catch (e) { out.push(`ERROR ${(e as Error).message.slice(0, 300)}`); }
+    return out;
+  }, { refId: null });
   await once('once_20261224_wb_po_bom_current', 'Puja 24-12 ("WB order ka BOM toh mail pe hi diya hai"): #166 / #167 – the BOM from the PO mail is the current BOM again (over the earlier-order copy); its flagged rows listed', async () => {
     const out: string[] = [];
     const { saveBomPieces, runIndentJob } = await import('@/modules/poIntake/server/job');
