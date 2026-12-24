@@ -499,6 +499,35 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_wb_po_bom_current', 'Puja 24-12 ("WB order ka BOM toh mail pe hi diya hai"): #166 / #167 – the BOM from the PO mail is the current BOM again (over the earlier-order copy); its flagged rows listed', async () => {
+    const out: string[] = [];
+    const { saveBomPieces, runIndentJob } = await import('@/modules/poIntake/server/job');
+    const n = (d: { toNumber(): number } | null) => (d ? d.toNumber() : null);
+    for (const id of [166, 167]) {
+      try {
+        const po = await prisma.bomUpload.findFirst({ where: { orderId: id, source: 'PO_COPY' }, orderBy: { id: 'desc' }, select: { id: true, fileName: true, s3Key: true } });
+        if (!po) { out.push(`#${id}: no PO BOM`); continue; }
+        const pcs = await prisma.bomPiece.findMany({ where: { uploadId: po.id }, orderBy: { rowNo: 'asc' } });
+        const kg = pcs.reduce((a, p) => a + (n(p.totalWtKg) ?? 0), 0);
+        out.push(`#${id}: PO BOM #${po.id} ${pcs.length} rows ${Math.round(kg)} kg`);
+        for (const p of pcs.slice(0, 30)) out.push(`  ${p.rowNo} ${p.markNo ?? ''} | ${(p.description ?? '').slice(0, 40)} | ${p.section ?? ''} | L ${p.lengthMm ?? '-'} | q/set ${n(p.qtyPerSet) ?? '-'} sets ${n(p.sets) ?? '-'} tot ${n(p.totalQty) ?? '-'} | ${n(p.totalWtKg) ?? '-'} kg${p.issues ? ` | FLAG ${p.issues.slice(0, 80)}` : ''}`);
+        const latest = await prisma.bomUpload.findFirst({ where: { orderId: id }, orderBy: { id: 'desc' }, select: { id: true, source: true } });
+        if (latest?.source === 'PREV_ORDER') {
+          const r = await saveBomPieces(id, pcs.map((p) => ({ markNo: p.markNo, description: p.description, section: p.section, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: n(p.sets), totalQty: n(p.totalQty), unitWtKg: n(p.unitWtKg), structure: null })), { fileName: `${po.fileName}`.slice(0, 250), source: 'PO_COPY', s3Key: po.s3Key, note: `Puja 24-12-2026: the BOM given with the PO mail is the order's BOM (copy of upload #${po.id}); earlier-order BOM #${latest.id} set aside.` }, BY_PUJA);
+          out.push(`  made current: ${r.rows} rows, ${r.flagged} flagged`);
+          const stale = await prisma.rmIndent.findMany({ where: { orderId: id, bomUploadId: latest.id, status: 'DRAFT' }, select: { id: true, indentNo: true } });
+          for (const ind of stale) {
+            await prisma.rmIndent.update({ where: { id: ind.id }, data: { status: 'CANCELLED' } });
+            await prisma.editLog.create({ data: { tableName: 'rm_indents', recordId: ind.id, fieldName: 'status', oldValue: 'DRAFT', newValue: 'CANCELLED – made from the earlier-order BOM; the PO mail BOM is the order BOM (Puja 24-12-2026)', userName: BY_PUJA.name } });
+            out.push(`  draft ${ind.indentNo} (earlier-order BOM) cancelled`);
+          }
+        }
+        const res = await runIndentJob(id, BY_PUJA);
+        out.push(`  job ${res.status} – ${res.note.slice(0, 160)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261224_umpesl_gi_strip', 'Puja 24-12 (urgent): Universal MEP (UMPESL) enquiry – GI strip 50x6 mm 15 MT, PVVNL Noida – docket, BOM, costing, BOM check, offer', async () => {
     const out: string[] = [];
     const { lockDocketNumbers, nextDocketNumber } = await import('@/lib/docketNumber');
