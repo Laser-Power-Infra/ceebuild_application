@@ -51,6 +51,40 @@ export async function resolveVendorByName(db: Db, name: string | null | undefine
   return rows.length === 1 ? rows[0].id : null;
 }
 
+/**
+ * Same rules as resolveVendorByName, for many names: loads the alias list and the party master once (2 queries) and
+ * matches in memory. Speed 24-12-2026: the per-name lookup cost 3-4 Neon round trips (~85 ms each) per Tally party,
+ * so /accounts took ~39 s. Returns a sync lookup: name -> { id, vendorTypes } or null.
+ */
+export async function vendorResolver(db: Db = prisma) {
+  const [aliases, parties] = await Promise.all([
+    db.partyAlias.findMany({ select: { alias: true, partyId: true }, orderBy: { id: 'asc' } }),
+    db.partyMaster.findMany({ select: { id: true, partyKey: true, vendorTypes: true } }),
+  ]);
+  const byAlias = new Map<string, number>();
+  for (const a of aliases) { const k = a.alias.toLowerCase(); if (!byAlias.has(k)) byAlias.set(k, a.partyId); }
+  const byKey = new Map(parties.map((p) => [p.partyKey, p]));
+  const byId = new Map(parties.map((p) => [p.id, p]));
+  const vendors = parties.filter((p) => p.vendorTypes.length > 0);
+  const idOf = (name: string | null | undefined): number | null => {
+    const n = String(name ?? '').replace(/\s+/g, ' ').trim();
+    if (!n) return null;
+    const alias = byAlias.get(n.toLowerCase());
+    if (alias !== undefined) return alias;
+    const key = partyKey(n);
+    if (!key) return null;
+    const exact = byKey.get(key);
+    if (exact) return exact.id;
+    if (key.length < 4) return null;
+    const hits = vendors.filter((p) => p.partyKey.startsWith(key) || key.startsWith(p.partyKey));
+    return hits.length === 1 ? hits[0].id : null;
+  };
+  return (name: string | null | undefined) => {
+    const id = idOf(name);
+    return id === null ? null : { id, vendorTypes: byId.get(id)?.vendorTypes ?? [] };
+  };
+}
+
 /** An active vendor of one of `types` (purchase entries must pick from the master). */
 export async function requireVendor(db: Db, id: unknown, types: readonly string[], label = 'Vendor') {
   const vid = Number(id);

@@ -246,6 +246,13 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Screens: Factory › Stock ("Bought / cut for" under Order · mark), Admin › Maintenance, Admin › Scheduler.
 - Test: tests/stockOrigin.test.ts; apply the migration + dry run, check rows, apply, open Factory › Stock.
 
+### Speed: slow pages on Neon (24-12-2026)
+- Cause: each query is ~85 ms to Neon (Singapore) and some screens ran hundreds of queries one by one.
+- Party name -> vendor lookup now loads aliases + party master once (`vendorResolver`, same rules as `resolveVendorByName`): /accounts 39 s -> 3.5 s, /accounts/payments 19.5 s -> 1.3 s, also /accounts/cashflow.
+- Bill match reads all rate contracts once: 45 s -> 8 s.
+- Inspection ready orders and drawing validation list read orders 8 side by side: 64 s -> 18 s, 85 s -> 14 s.
+- Output checked identical to the old code (JSON compare on live data). Test: open the screens and compare times.
+
 ### New PO: "No docket for this order" (21-12-2026, Puja)
 - What: when a PO comes without an offer of ours in the app, both the PO intake review (Orders › PO intake, step 3) and the "New order from PO" dialog now offer "No docket for this order". The order is booked on one shared placeholder docket NO-DOCKET ("No docket – PO without our offer", made on first use, logged in edit_logs; `src/modules/orders/server/noDocket.ts`); no quotation lines / BOM are copied and the PO lines carry no quoted rate. An Admin moves the order to its real docket later from the order's PO tab (change docket, with reason).
 - Test: open a PO intake, pick "No docket for this order", Confirm – the order is made on NO-DOCKET; same from Orders › New order.

@@ -2,7 +2,7 @@ import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { ageing, bucketOf, daysBetween, dueDateOf, overdueDays, payableGroup, PAYABLE_GROUPS, PAYABLE_GROUP_LABEL, DEFAULT_TERMS_DAYS, addDaysYmd } from '@/lib/finance/ageing';
 import { normRef, r2 } from '@/lib/finance/profit';
-import { resolveVendorByName } from '@/modules/vendor/server/master';
+import { vendorResolver } from '@/modules/vendor/server/master';
 import type { PayableRow, PayablesSummary, ReceivableRow, ReceivablesSummary } from '../types';
 import { matchContext, tallyHref } from './tally';
 
@@ -101,11 +101,8 @@ export async function getPayablesSummary(asOf = today()): Promise<PayablesSummar
   }
   const orderById = new Map(ctx.orders.map((o) => [o.id, o]));
   const types = new Map<string, string[]>();
-  for (const name of new Set(rows.map((r) => r.partyName))) {
-    const id = await resolveVendorByName(prisma, name);
-    const v = id ? await prisma.partyMaster.findUnique({ where: { id }, select: { vendorTypes: true } }) : null;
-    types.set(name, v?.vendorTypes ?? []);
-  }
+  const vendorOf = await vendorResolver(prisma);
+  for (const name of new Set(rows.map((r) => r.partyName))) types.set(name, vendorOf(name)?.vendorTypes ?? []);
   const out: PayableRow[] = rows
     .filter((r) => (num(r.pendingAmount) ?? 0) !== 0)
     .map((r) => {

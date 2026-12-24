@@ -1566,12 +1566,23 @@ export async function dvValidationList(user: AuthUser, orderId: number | null): 
     return best?.m ?? null;
   };
   let canValidate = false;
+  // Speed 24-12-2026: the orders' views are read 8 side by side (one by one = ~20 Neon round trips per order, ~85 s);
+  // they are then used in the same order as before.
+  const picked = orders.filter((o) => !orderId || o.id === orderId);
+  const views = new Map<number, Awaited<ReturnType<typeof partApprovalView>> | null>();
+  let nextIdx = 0;
+  await Promise.all(Array.from({ length: Math.min(8, picked.length) }, async () => {
+    while (nextIdx < picked.length) {
+      const o = picked[nextIdx++];
+      views.set(o.id, await partApprovalView(o.id, user).catch((e) => {
+        console.error('[drawing validation list]', o.id, e);
+        return null;
+      }));
+    }
+  }));
   for (const o of orders) {
     if (orderId && o.id !== orderId) continue;
-    const v = await partApprovalView(o.id, user).catch((e) => {
-      console.error('[drawing validation list]', o.id, e);
-      return null;
-    });
+    const v = views.get(o.id) ?? null;
     if (!v) continue;
     canValidate = v.canApprove;
     for (const g of v.groups) {

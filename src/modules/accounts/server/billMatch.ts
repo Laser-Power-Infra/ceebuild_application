@@ -6,7 +6,7 @@ import { normRef } from '@/lib/finance/profit';
 import { daysBetween } from '@/lib/accounts/dates';
 import { BILL_MATCH_LABEL, galvBasisQty, galvDeductions, matchJobBill, type BillMatchStatus, type Deduction } from '@/lib/accounts/billMatch';
 import { galvOverview } from '@/modules/registers/server/galvLots';
-import { rateContractOn, resolveVendorByName } from '@/modules/vendor/server/master';
+import { resolveVendorByName } from '@/modules/vendor/server/master';
 import { reconSettings } from '@/modules/finance/server/reconcile';
 import { tallyHref } from '@/modules/finance/server/tally';
 import { accSettings, dec, Form, logCreate, sNum, sText, today, ymd } from './common';
@@ -150,7 +150,15 @@ export async function billMatchView(filter: { status?: string | null; kind?: str
     return r ? { rate: r.value.toNumber(), subject: r.subject } : null;
   };
   const contractorBills = await prisma.accContractorBill.findMany({ where: { deletedAt: null }, select: { id: true, partyId: true, billNo: true, billDate: true, amount: true, status: true } }).catch(() => []);
-  const rateOn = async (partyId: number | null, date: string) => (partyId ? ((await rateContractOn(prisma, partyId, date).catch(() => null))?.rate?.toNumber() ?? null) : null);
+  // Speed 24-12-2026: all rate contracts read once (was one query per bill, ~85 ms each on Neon); same rule as rateContractOn.
+  const allContracts = await prisma.vendorRateContract.findMany({ orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }] });
+  const contractsBy = new Map<number, typeof allContracts>();
+  for (const c of allContracts) contractsBy.set(c.partyId, [...(contractsBy.get(c.partyId) ?? []), c]);
+  const rateOn = async (partyId: number | null, date: string) => {
+    if (!partyId) return null;
+    const live = (contractsBy.get(partyId) ?? []).filter((r) => ymd(r.effectiveFrom)! <= date && (!r.validTo || ymd(r.validTo)! >= date));
+    return live.find((r) => !r.sectionKey)?.rate?.toNumber() ?? null;
+  };
 
   const rows: BillMatchRow[] = [];
   for (const [key, g] of groups) {

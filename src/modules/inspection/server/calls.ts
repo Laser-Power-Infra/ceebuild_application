@@ -1032,8 +1032,13 @@ export interface ReadyOrderRow {
 export async function inspectionReadyOrders(): Promise<ReadyOrderRow[]> {
   const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
   const out: ReadyOrderRow[] = [];
-  for (const o of orders) {
-    const v = await getOrderInspection(o.id).catch(() => null);
+  // Speed 24-12-2026: orders read 8 side by side (one by one = ~40 Neon round trips per order, ~52 s); results kept in order.
+  const views: (Awaited<ReturnType<typeof getOrderInspection>> | null)[] = new Array(orders.length).fill(null);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(8, orders.length) }, async () => {
+    while (next < orders.length) { const i = next++; views[i] = await getOrderInspection(orders[i].id).catch(() => null); }
+  }));
+  for (const v of views) {
     if (!v || v.bomMissing) continue;
     const ok = v.marks.filter((m) => !m.supplyHold && m.available > 0);
     const blockers: string[] = [];
