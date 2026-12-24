@@ -468,6 +468,7 @@ export const homeForRole = (role: string | null | undefined): string => {
 };
 /** First screen after sign-in ("My work" of the role). */
 export const landingFor = (role: string | null | undefined): string => {
+  if (roleParts(role).includes('Pending')) return '/access-pending';
   const r = roleParts(role)[0] ?? '';
   return homeForRole(r);
 };

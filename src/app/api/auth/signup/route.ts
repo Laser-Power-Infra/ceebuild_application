@@ -3,8 +3,8 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { hashPassword, MIN_PASSWORD_LENGTH } from '@/lib/auth/password';
 
-// Self-service sign up with full name, email and password. New accounts get the User role
-// (view, create, edit; no delete) and are active immediately. Admins can demote or disable them
+// Self-service sign up with full name, email and password. New accounts get the 'Pending' role (Puja 24-12-2026):
+// no screen and no data until an Admin gives them their roles in Admin › Users. Admins can demote or disable them
 // with `npm run users -- set-role|disable`.
 // This static route takes precedence over the [...nextauth] catch-all next to it.
 
@@ -62,7 +62,7 @@ export async function POST(req: Request) {
 
   try {
     const user = await prisma.user.create({
-      data: { username: login, email, name, role: 'User', passwordHash: await hashPassword(password) },
+      data: { username: login, email, name, role: 'Pending', passwordHash: await hashPassword(password) },
     });
 
     if (!entry || Date.now() - entry.first > WINDOW_MS) signups.set(ip, { count: 1, first: Date.now() });

@@ -224,6 +224,7 @@
 (ops)/stores/scrap
 (ops)/stores/traceability
 (ops)/workflow
+access-pending
 approve/[token]
 change-password
 client-report/[token]

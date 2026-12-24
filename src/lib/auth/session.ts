@@ -26,15 +26,17 @@
 // Purchase; Admin above them. User / Viewer stay for existing office logins.
 // Costing (Puja 07-12-2026): add-on right "Costing access" – cost calculation is seen only by Admin, Management and the
 // logins given this tick (Tanmay, Arpan). It is held together with the person's department role ("User+Costing").
-export const ROLES = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Management', 'Execution', 'QC', 'Costing'] as const;
+// Access on approval (Puja 24-12-2026): a new sign-up is 'Pending' (no screen, no data) until an Admin gives it its roles;
+// 'ReadOnly' is an add-on held with the roles ("Purchase+ReadOnly"): the login sees its screens but cannot save.
+export const ROLES = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Management', 'Execution', 'QC', 'Costing', 'ReadOnly', 'Pending'] as const;
 /** One role, or several held by one login joined with "+" (e.g. "Accounts+Execution"; Admin is never combined). */
 export type Role = (typeof ROLES)[number];
 /** Roles a login may hold together (Puja 05-12-2026: "one login can hold more than one role"). */
-export const COMBINABLE_ROLES = ['Management', 'Accounts', 'Execution', 'Production', 'QC', 'Purchase', 'User', 'Viewer', 'Costing'] as const;
+export const COMBINABLE_ROLES = ['Management', 'Accounts', 'Execution', 'Production', 'QC', 'Purchase', 'User', 'Viewer', 'Costing', 'ReadOnly'] as const;
 /** Display name of a role (Production = Factory; Execution = the old Marketing / Execution, now Office). */
-export const ROLE_LABEL: Record<string, string> = { Production: 'Factory', Execution: 'Office (was Marketing / Execution)', User: 'Office', Viewer: 'Office (view only)', Costing: 'Costing access (cost calculation)' };
+export const ROLE_LABEL: Record<string, string> = { Production: 'Factory', Execution: 'Office (was Marketing / Execution)', User: 'Office', Viewer: 'Office (view only)', Costing: 'Costing access (cost calculation)', ReadOnly: 'Read only (can view, cannot save)', Pending: 'Waiting for access' };
 /** Roles offered when giving a login its roles – seven roles (Puja 06-12-2026): Execution is no longer given. */
-export const OFFERED_ROLES = ['Admin', 'User', 'Viewer', 'Production', 'QC', 'Purchase', 'Accounts', 'Management', 'Costing'] as const;
+export const OFFERED_ROLES = ['Admin', 'User', 'Viewer', 'Production', 'QC', 'Purchase', 'Accounts', 'Management', 'Costing', 'ReadOnly'] as const;
 /** Seven roles (Puja 06-12-2026): Marketing / Execution merged into Office – "Execution" becomes "User". */
 export function mergedOfficeRole(role: string): string {
   const parts = roleParts(role);
@@ -54,8 +56,20 @@ export function isRole(value: unknown): value is Role {
   if (typeof value !== 'string') return false;
   const parts = roleParts(value);
   if (!parts.length || new Set(parts).size !== parts.length) return false;
-  if (parts.length === 1) return (ROLES as readonly string[]).includes(parts[0]);
-  return parts.every((p) => (COMBINABLE_ROLES as readonly string[]).includes(p));
+  // 'ReadOnly' is only an add-on: alone it gives no screen.
+  if (parts.length === 1) return parts[0] !== 'ReadOnly' && (ROLES as readonly string[]).includes(parts[0]);
+  return parts.every((p) => (COMBINABLE_ROLES as readonly string[]).includes(p)) && parts.some((p) => p !== 'ReadOnly');
+}
+
+/** New login waiting for an Admin to give it its roles (Puja 24-12-2026): sees only /access-pending. */
+export function isPendingRole(role: string | null | undefined): boolean {
+  return roleParts(role).includes('Pending');
+}
+
+/** Login given read-only access (add-on 'ReadOnly', or the old 'Viewer' alone): every save is refused. */
+export function isReadOnlyRole(role: string | null | undefined): boolean {
+  const parts = roleParts(role);
+  return parts.includes('ReadOnly') || (parts.length === 1 && parts[0] === 'Viewer');
 }
 
 /** Join roles into one stored value (sorted in the ROLES order, Admin alone). */

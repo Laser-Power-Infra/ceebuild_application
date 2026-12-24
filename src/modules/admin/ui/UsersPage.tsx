@@ -34,7 +34,9 @@ export function UsersPage() {
   const [exitMsg, setExitMsg] = useState('');
   const [task, setTask] = useState({ title: '', userId: '', dueDate: '' });
 
-  const users = data?.users ?? [];
+  // Access on approval (Puja 24-12-2026): new accounts waiting for their roles come first.
+  const users = [...(data?.users ?? [])].sort((a, b) => Number(roleParts(b.role).includes('Pending')) - Number(roleParts(a.role).includes('Pending')));
+  const pending = users.filter((u) => u.isActive && roleParts(u.role).includes('Pending')).length;
   const active = users.filter((u) => u.isActive);
   const dupActive = active.filter((u) => u.duplicate && !u.duplicate.keep).length;
   return (
@@ -47,13 +49,29 @@ export function UsersPage() {
       <FormError error={error || tasks.error} />
       {exitMsg && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">{exitMsg}</div>}
 
-      <Card title={`Users (${active.length} active${dupActive ? ` · ${dupActive} duplicate / demo login${dupActive === 1 ? '' : 's'} to check` : ''})`}>
+      {pending > 0 && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+          {pending} new account{pending === 1 ? '' : 's'} waiting for access – open the Role list, tick the role(s) for the screens they should see, and
+          &quot;Read only&quot; if they may only view. They see their screens after they sign in again.
+        </div>
+      )}
+      <Card title={`Users (${active.length} active${pending ? ` · ${pending} waiting for access` : ''}${dupActive ? ` · ${dupActive} duplicate / demo login${dupActive === 1 ? '' : 's'} to check` : ''})`}>
         <SimpleTable
           head={['Name / login', 'Role', 'Admin-exempt', '2-step', 'Last login', 'Status', '']}
           rows={users.map((u) => [
             <div key="n">
               <div className="font-medium text-slate-900">{u.name}</div>
               <div className="text-[11px] text-slate-500">{u.email ?? u.username}</div>
+              {roleParts(u.role).includes('Pending') && (
+                <div className="mt-0.5">
+                  <Badge tone="amber">Waiting for access</Badge>
+                </div>
+              )}
+              {roleParts(u.role).includes('ReadOnly') && (
+                <div className="mt-0.5">
+                  <Badge tone="slate">Read only</Badge>
+                </div>
+              )}
               {u.duplicate && (
                 <div className="mt-0.5 text-[11px]">
                   <Badge tone={u.duplicate.keep ? 'slate' : 'amber'}>{u.duplicate.demo ? 'Demo login' : u.duplicate.keep ? 'Keep (other logins below)' : 'Duplicate login'}</Badge>{' '}
@@ -210,8 +228,9 @@ function RolePicker({ name, value, disabled, onChange }: { name: string; value: 
   const label = parts.map((p) => ROLE_LABEL[p] ?? p).join(' + ') || '–';
   const toggle = (r: string, on: boolean) => {
     if (r === 'Admin') return onChange(on ? 'Admin' : 'User');
-    const next = on ? [...parts.filter((p) => p !== 'Admin'), r] : parts.filter((p) => p !== r);
-    if (next.length) onChange(joinRoles(next));
+    // 'Pending' goes once a real role is ticked; 'ReadOnly' alone is no access (needs a role for the screens).
+    const next = on ? [...parts.filter((p) => p !== 'Admin' && p !== 'Pending'), r] : parts.filter((p) => p !== r);
+    if (next.some((p) => p !== 'ReadOnly' && p !== 'Pending')) onChange(joinRoles(next));
   };
   return (
     <details className="relative text-xs">
@@ -226,7 +245,7 @@ function RolePicker({ name, value, disabled, onChange }: { name: string; value: 
             {ROLE_LABEL[r] ?? r}
           </label>
         ))}
-        <span className="text-[10px] text-slate-500">Tick more than one for a person in two departments.</span>
+        <span className="text-[10px] text-slate-500">Tick more than one for a person in two departments. &quot;Read only&quot; = sees the screens of the ticked roles, cannot save.</span>
       </div>
     </details>
   );

@@ -60,7 +60,7 @@ async function findOrCreateGoogleUser(email: string, name: string, source = 'Goo
 
   // Google accounts get a random password nobody knows; an admin can set one with `users -- set-password`.
   const user = await prisma.user.create({
-    data: { username: email, email, name: name || email, role: 'User', passwordHash: await hashPassword(generatePassword(32)) },
+    data: { username: email, email, name: name || email, role: 'Pending', passwordHash: await hashPassword(generatePassword(32)) },
   });
   await prisma.editLog.create({
     data: {

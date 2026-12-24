@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 import { can, homeForRole, landingFor, pageInRoleView, pathCapability } from '@/lib/auth/permissions';
 import { pageInRoleMenu } from '@/lib/ui/menuAccess';
+import { isPendingRole, isReadOnlyRole } from '@/lib/auth/session';
 import { isPublicPath } from '@/lib/auth/publicPaths';
 import { hiddenModules, isPathHidden } from '@/lib/moduleVisibility';
 
@@ -49,6 +50,13 @@ export async function proxy(req: NextRequest) {
     const login = new URL('/login', req.url);
     login.searchParams.set('next', pathname + req.nextUrl.search);
     return NextResponse.redirect(login);
+  }
+
+  // Access on approval (Puja 24-12-2026): a login still 'Pending' sees only the "waiting for access" screen – no menu,
+  // no page, no data, no save – until an Admin gives it its roles in Admin › Users.
+  if (session && isPendingRole(session.role as string) && !isPublicPath(pathname) && pathname !== '/access-pending') {
+    if (pathname.startsWith('/api/') || !SAFE_METHODS.has(method) || req.headers.get('next-action')) return jsonError('Your account is waiting for access. Please contact the Admin.', 403);
+    return NextResponse.redirect(new URL('/access-pending', req.url));
   }
 
   // App start (App Preview 03-12-2026): a plain "/" (after sign-in) opens the role's home screen in the new UI.
@@ -109,7 +117,8 @@ export async function proxy(req: NextRequest) {
 
   // "Ask about this" (POST /api/ai/explain/ask) only reads: open to every signed-in role, Viewer included.
   // The usage beacon (admin panel 02-12-2026) only records the Viewer's own page views / activity.
-  if (session.role === 'Viewer' && pathname !== '/api/ai/explain/ask' && pathname !== '/api/usage/beacon') return jsonError('Forbidden: your account is read-only', 403);
+  // Read only (Viewer, or the 'ReadOnly' add-on given in Admin › Users, Puja 24-12-2026): screens open, every save refused.
+  if (isReadOnlyRole(session.role as string) && pathname !== '/api/ai/explain/ask' && pathname !== '/api/usage/beacon' && pathname !== '/change-password') return jsonError('Forbidden: your account is read-only', 403);
   if (method === 'DELETE' && session.role !== 'Admin') return jsonError('Forbidden: only Admin can delete', 403);
   if (pathname.startsWith('/api/master-values') && session.role !== 'Admin') {
     return jsonError('Forbidden: only Admin can change master dropdowns', 403);

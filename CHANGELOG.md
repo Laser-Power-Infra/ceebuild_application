@@ -196,6 +196,12 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - How to test: `npm test` (`tests/gapMarks.test.ts`, `tests/tallySyncMap.test.ts`). After deploy: Admin › Maintenance apply the migration (after a DB backup); run job `tally-sync-load` on Admin › Scheduler – T19 shows about 2,049 updated, `tl_payments` has a party on about 1,659 rows and a mode on every row, T02O / T08O show the date of the last sync run.
 - Not done: the order ref of a payment (no such column in the sync database); the Home "Tally last updated" chip still shows the load time, not the sync tool's last run.
 
+### New accounts wait for access (Puja 24-12-2026)
+- A new sign-up (password or Google) gets role 'Pending': no tab, page or data – only the screen "Your account is waiting for access" (`/access-pending`) with the Admin names to contact and Sign out. API / saves answer 403.
+- Admin › Users: waiting accounts are listed first ("Waiting for access" badge + banner). Tick the role(s) = the screens the person sees; new tick "Read only (can view, cannot save)" (role add-on 'ReadOnly', e.g. "Purchase+ReadOnly"); Deactivate / Reactivate as before. The person sees the screens after signing in again (role change resets the session).
+- Read only: every save is refused by src/proxy.ts (as for Viewer); own password change still allowed.
+- Existing logins unchanged. Tests: tests/accessApproval.test.ts. Test: sign up a new account -> waiting screen; give it a role in Admin › Users -> sign in again -> its screens.
+
 ### Speed round 2: slow screens on Neon (24-12-2026)
 - Design: docs/design/speed-and-scale.md (no query in a loop, lists bounded, totals in SQL, slow-query log).
 - Queries per screen cut by batching / reading side by side (same output, checked old vs new on live data, JSON identical):
