@@ -499,6 +499,39 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_umpesl_gi_strip', 'Puja 24-12 (urgent): Universal MEP (UMPESL) enquiry – GI strip 50x6 mm 15 MT, PVVNL Noida – docket, BOM, costing, BOM check, offer', async () => {
+    const out: string[] = [];
+    const { lockDocketNumbers, nextDocketNumber } = await import('@/lib/docketNumber');
+    const base = await prisma.dockerPartyName.findFirst({ where: { partyName: { contains: 'UNIVERSAL', mode: 'insensitive' } }, orderBy: { id: 'desc' } });
+    out.push(`base docket: ${base?.docketNoQtnNo ?? 'none'} "${base?.partyName ?? ''}"`);
+    const dk = await prisma.$transaction(async (tx) => {
+      await lockDocketNumbers(tx);
+      const { nextDocketNo } = await nextDocketNumber(tx);
+      const d = await tx.dockerPartyName.create({ data: { docketNoQtnNo: nextDocketNo, partyName: base?.partyName ?? 'Universal MEP Projects & Engineering Services Limited', address: base?.address ?? null, state: base?.state ?? null, utility: 'PVVNL', deliveryLocation: 'Noida Town – PVVNL-MT RDSS-MOD (Uttar Pradesh)', deliveryState: 'Uttar Pradesh', type: 'Purchase', price: base?.price ?? null, payment: base?.payment ?? null, delivery: base?.delivery ?? null, warranty: base?.warranty ?? null, approval: base?.approval ?? null, inspection: base?.inspection ?? null, customerPartyId: base?.customerPartyId ?? null, offerEmail: 'abhisekbagchi_tl@umpesl.com, tapassaha@umpesl.com' } });
+      const it = await tx.itemTable.create({ data: { docketNoQtnNo: nextDocketNo, itemNameParty: 'G.I. Strip of size 50x6mm', uom: 'MT', qty: '15', finish: 'HDG', finishSource: 'ENQUIRY', finishNote: 'Enquiry: "G.I. Strip"' } });
+      await tx.editLog.create({ data: { tableName: 'docket-party-name', recordId: d.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ docketNo: nextDocketNo, source: 'Enquiry mail info@ceebuild 23-12-2026 "Pur Enq for GI Strip - PVVNL-MT - RDSS-MOD - Noida Town" from Abhisek Bagchi (UMPESL), due 24-12-2026; Puja 24-12-2026: urgent', item: it.id }), userName: BY_PUJA.name } });
+      return { id: d.id, no: nextDocketNo, itemId: it.id };
+    });
+    out.push(`docket ${dk.no} (#${dk.id}) item ${dk.itemId}`);
+    try {
+      const { autoItemBom } = await import('@/modules/costing/server/autoBom');
+      const r = await autoItemBom(dk.itemId, BY_PUJA);
+      out.push(`auto BOM: ${r ? JSON.stringify(r).slice(0, 300) : 'none made'}`);
+      const bom = await prisma.itemBom.findFirst({ where: { itemId: dk.itemId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+      if (bom) {
+        const { previewCosting } = await import('@/modules/costing/server/compute');
+        const pv = await previewCosting(bom.id, { quoteDate: new Date().toISOString().slice(0, 10) });
+        out.push(`BOM ${bom.id} ${bom.status} | cost/kg ${pv.result.structure.costPerKg.toFixed(2)} sell/kg ${pv.result.structure.sellPerKg.toFixed(2)} VA ${pv.result.vaPct}% | offer ${JSON.stringify(pv.offer).slice(0, 160)}`);
+      }
+      const { runBomCheck } = await import('@/modules/bomCheck/server/run');
+      const run = await runBomCheck(dk.id, { trigger: 'BOM_CREATED', triggerDetail: 'Puja 24-12-2026: urgent enquiry, offer to the party', byName: BY_PUJA.name, force: true });
+      out.push(`BOM check run #${run.runId} ${run.status}${run.hardFail ? ' HARD FAIL' : ''}: ${JSON.stringify(run.results.filter((x) => x.status !== 'PASS' && x.status !== 'NA')).slice(0, 300)}`);
+      await new Promise((r) => setTimeout(r, 90_000));
+      const os = await prisma.offerSend.findMany({ where: { docketId: dk.id }, orderBy: { id: 'desc' }, take: 3, select: { id: true, status: true, reason: true } });
+      out.push(`offer: ${os.map((o) => `#${o.id} ${o.status} ${(o.reason ?? '').slice(0, 200)}`).join(' | ') || 'not yet'}`);
+    } catch (e) { out.push(`ERROR ${(e as Error).message.slice(0, 300)}`); }
+    return out;
+  }, { refId: null });
   await once('once_20261224_universal_mep_find', 'Puja 24-12 (urgent): Universal MEP enquiry in the Ceebuild mail – where it is', async () => {
     const out: string[] = [];
     const { recentCeebuildThreads } = await import('@/lib/mailDb');
