@@ -499,6 +499,12 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_offer_auto_send_on', 'Puja 24-12-2026 ("haan on karo"): OFFER_AUTO_SEND ON – offers whose BOM check passed are mailed to the party', async () => {
+    const before = await prisma.planSettings.findUnique({ where: { id: 1 }, select: { offerAutoSend: true } });
+    await prisma.planSettings.update({ where: { id: 1 }, data: { offerAutoSend: true } });
+    await prisma.editLog.create({ data: { tableName: 'plan_settings', recordId: 1, fieldName: 'offer_auto_send', oldValue: String(before?.offerAutoSend ?? false), newValue: 'true – Puja 24-12-2026 in chat: "haan on karo"', userId: null, userName: 'system:once (Puja)' } });
+    return [`offer_auto_send ${before?.offerAutoSend} -> true`];
+  }, { refId: null });
   await once('once_20261223_enquiry_offer_report', 'Puja 23-12: enquiries picked up and quotations sent – what is pending and why', async () => {
     const out: string[] = [];
     const set = await prisma.$queryRaw<{ v: string | null }[]>`SELECT offer_auto_send::text AS v FROM plan_settings LIMIT 1`.catch(() => []);
