@@ -499,6 +499,34 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261224_wb_recost', 'Puja 24-12: WBSEDCL PK-07 / PK-09 – earlier dockets and orders, their BOMs re-costed at today\'s rates vs PO Rs 85/kg', async () => {
+    const out: string[] = [];
+    const { previewCosting } = await import('@/modules/costing/server/compute');
+    const ords = await prisma.$queryRaw<{ id: number; po: string | null; dk: string | null; did: number | null; st: string | null }[]>`
+      SELECT o.id, o.po_number AS po, d.docket_no_qtn_no AS dk, d.id AS did, o.state AS st FROM orders o LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
+      WHERE (o.project ILIKE ANY (ARRAY['%PK-07%','%PK-7%','%PK-09%','%PK-9%','%HOWRAH%','%MIDNAPUR%','%WBSEDCL%']) OR coalesce(o.end_client,'') ILIKE '%WBSEDCL%') ORDER BY o.id DESC LIMIT 12`.catch((e) => [{ id: 0, po: String(e).slice(0, 120), dk: null, did: null, st: null }]);
+    for (const o of ords) out.push(`order #${o.id} ${o.po} docket ${o.dk} (${o.did}) ${o.st}`);
+    const dids = [...new Set([...ords.map((o) => o.did).filter((x): x is number => !!x)])];
+    const more = await prisma.$queryRaw<{ id: number }[]>`SELECT id FROM "docket-party-name" WHERE docket_no_qtn_no IN ('CEE-000338','CEE-000535') OR coalesce(utility,'') ILIKE '%WBSEDCL%' OR coalesce(delivery_location,'') ILIKE ANY (ARRAY['%HOWRAH%','%MIDNAPUR%'])`.catch(() => []);
+    for (const m of more) if (!dids.includes(m.id)) dids.push(m.id);
+    const today = new Date().toISOString().slice(0, 10);
+    for (const did of dids.slice(0, 10)) {
+      const boms = await prisma.itemBom.findMany({ where: { docketId: did }, orderBy: { id: 'desc' }, select: { id: true, itemId: true, status: true, structureType: true, galvanised: true } });
+      const seen = new Set<number>();
+      for (const b of boms) {
+        if (seen.has(b.itemId)) continue;
+        seen.add(b.itemId);
+        try {
+          const p = await previewCosting(b.id, { quoteDate: today });
+          const c = p.result.structure.costPerKg;
+          const va85 = c > 0 ? ((85 - c) / c) * 100 : null;
+          out.push(`dk ${did} bom ${b.id} ${b.status} ${(b.structureType ?? '').slice(0, 30)} galv ${b.galvanised} dest ${p.destState} kg ${Math.round(p.netKg)} cost/kg ${c.toFixed(2)} sell/kg@${p.result.vaPct}% ${p.result.structure.sellPerKg.toFixed(2)} VA@85 ${va85?.toFixed(1)}% fr ${JSON.stringify(p.result.freight).slice(0, 80)}`);
+        } catch (e) { out.push(`dk ${did} bom ${b.id}: ${(e as Error).message.slice(0, 100)}`); }
+        if (seen.size >= 4) break;
+      }
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261224_wb_po_report', 'Puja 24-12: two WBSEDCL POs (AJ26Y-00011 Howrah PK-07, AH26Y-00009 P. Midnapur PK-09) – lines, rates, dockets, why not booked', async () => {
     const out: string[] = [];
     const { getIntakeReview, receivedPosNotOrders } = await import('@/modules/poIntake/server/intake');
