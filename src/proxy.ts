@@ -3,6 +3,7 @@ import { getToken } from 'next-auth/jwt';
 import { can, homeForRole, landingFor, pageInRoleView, pathCapability } from '@/lib/auth/permissions';
 import { pageInRoleMenu } from '@/lib/ui/menuAccess';
 import { isPendingRole, isReadOnlyRole } from '@/lib/auth/session';
+import { checkRequest } from '@/lib/auth/pageAccess';
 import { isPublicPath } from '@/lib/auth/publicPaths';
 import { hiddenModules, isPathHidden } from '@/lib/moduleVisibility';
 
@@ -92,6 +93,19 @@ export async function proxy(req: NextRequest) {
     // Seven roles (Puja 06-12-2026): a role opens only the pages of its menu (Admin / Management everything). Pages
     // only – server actions (next-action) and API reads keep their capability checks.
     if (!pathname.startsWith('/api/') && SAFE_METHODS.has(method) && !req.headers.get('next-action') && !pageInRoleMenu(session.role as string, pathname)) {
+      const home = homeForRole(session.role as string);
+      if (pathname !== home) return NextResponse.redirect(new URL(`${home}?denied=${encodeURIComponent(pathname)}`, req.url));
+    }
+  }
+
+  // Page access per person (Puja 24-12-2026, /dev/access): a page set Band is closed, a Read page refuses saves
+  // (a server action posts to its page's URL).
+  if (session?.pa) {
+    const isWrite = !SAFE_METHODS.has(method) || !!req.headers.get('next-action');
+    const verdict = checkRequest(session.pa as Record<string, 'n' | 'r'>, pathname, isWrite);
+    if (verdict === 'readonly') return jsonError('This page is view only for you. Ask the Admin for write access.', 403);
+    if (verdict === 'hide') {
+      if (pathname.startsWith('/api/') || isWrite) return jsonError('You do not have access to this page. Ask the Admin.', 403);
       const home = homeForRole(session.role as string);
       if (pathname !== home) return NextResponse.redirect(new URL(`${home}?denied=${encodeURIComponent(pathname)}`, req.url));
     }

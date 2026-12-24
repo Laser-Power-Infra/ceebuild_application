@@ -402,6 +402,7 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/admin/leakage', 'controls.view'],
   // admin panel (02-12-2026); /admin/digital-assets also needs the vault owner (checked in the page)
   ['/admin/users', 'users.manage'],
+  ['/dev/access', 'users.manage'],
   ['/admin/settings', 'users.manage'],
   ['/admin/integrations', 'users.manage'],
   ['/admin/scheduler', 'users.manage'], // in-app scheduler (02-12-2026 r2)

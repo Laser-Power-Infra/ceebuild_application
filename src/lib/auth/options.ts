@@ -85,7 +85,17 @@ declare module 'next-auth' {
     mcp?: boolean;
   }
   interface Session {
-    user: { id: number; username: string; name: string; role: Role; sv: number };
+    user: { id: number; username: string; name: string; role: Role; sv: number; pa?: Record<string, 'n' | 'r'> };
+  }
+}
+
+/** Page access settings for the token (empty if they cannot be read: the role alone then decides). */
+async function pageRestrictions(userId: number, role: string): Promise<Record<string, 'n' | 'r'>> {
+  try {
+    const { restrictionsForUser } = await import('@/modules/admin/server/pageAccess');
+    return await restrictionsForUser(userId, role);
+  } catch {
+    return {};
   }
 }
 
@@ -96,6 +106,8 @@ declare module 'next-auth/jwt' {
     role: Role;
     sv: number; // users.session_version at login time
     mcp?: boolean; // users.must_change_password at login time
+    /** Page access (Puja 24-12-2026, /dev/access): pages narrowed below the role, page -> 'n' hidden / 'r' read only. */
+    pa?: Record<string, 'n' | 'r'>;
   }
 }
 
@@ -195,7 +207,7 @@ if (CF_ACCESS_ENABLED) {
         const user = await findOrCreateGoogleUser(email, email.split('@')[0], 'Cloudflare Access (Google) sign-in');
         if (!user) throw new Error('This account is disabled. Contact the administrator.');
         await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-        await recordLoginEvent(user.id, parseDevice(headers['user-agent']), (headers['x-forwarded-for'] || '').split(',')[0].trim() || null);
+        await recordLoginEvent(user.id, `Google (office link) · ${parseDevice(headers['user-agent']) ?? ''}`.trim(), (headers['x-forwarded-for'] || '').split(',')[0].trim() || null);
         return { id: String(user.id), name: user.name, username: user.username, role: user.role as Role, sv: user.sessionVersion, mcp: user.mustChangePassword };
         });
       },
@@ -244,6 +256,7 @@ export const authOptions: NextAuthOptions = {
           token.sv = dbUser.sessionVersion;
           token.mcp = dbUser.mustChangePassword;
           token.name = dbUser.name;
+          token.pa = await pageRestrictions(dbUser.id, dbUser.role);
         }
         return token;
       }
@@ -253,11 +266,12 @@ export const authOptions: NextAuthOptions = {
         token.role = user.role;
         token.sv = user.sv;
         token.mcp = user.mcp === true;
+        token.pa = await pageRestrictions(Number(user.id), user.role);
       }
       return token;
     },
     session({ session, token }) {
-      session.user = { id: token.uid, username: token.username, name: token.name || '', role: token.role, sv: token.sv };
+      session.user = { id: token.uid, username: token.username, name: token.name || '', role: token.role, sv: token.sv, pa: token.pa ?? {} };
       return session;
     },
   },

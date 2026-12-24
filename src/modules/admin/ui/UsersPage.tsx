@@ -223,7 +223,7 @@ export function UsersPage() {
  * Role(s) of a login (Puja 05-12-2026: one login may hold more than one role, e.g. Billing + Credit Control =
  * Accounts + Marketing / Execution). Admin is alone; the others can be combined. Stored as "Accounts+Execution".
  */
-function RolePicker({ name, value, disabled, onChange }: { name: string; value: string; disabled?: boolean; onChange: (v: string) => void }) {
+export function RolePicker({ name, value, disabled, onChange }: { name: string; value: string; disabled?: boolean; onChange: (v: string) => void }) {
   const parts = roleParts(value);
   const label = parts.map((p) => ROLE_LABEL[p] ?? p).join(' + ') || '–';
   const toggle = (r: string, on: boolean) => {

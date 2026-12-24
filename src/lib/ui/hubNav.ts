@@ -402,6 +402,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     ]),
     G('Masters', [
       L('Users, roles & access', '/admin/users', ['Users']),
+      L('Page access (who sees which page)', '/dev/access', ['Dev access', 'Page access', 'Read write access'], { adminOnly: true }),
       L('Customer master', '/admin/customers', ['Customers', 'Parties']),
       L('GTP sections', '/admin/sections', ['Section master']),
       L('Machines', '/admin/machines', ['Machine master']),
@@ -488,7 +489,7 @@ export interface RailSection {
  * dropped, a group left without links is dropped, and a screen whose own link is already shown and has nothing left
  * is dropped (Admin: "Daily plan & production" repeats Factory entry's first links).
  */
-export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV, opts: { admin?: boolean; adminOnly?: boolean; roles?: HubRole[]; pageTabs?: Record<string, NavLeaf[]>; /** Screens of the short main menu (others under More). */ main?: HubScreen[]; /** Data sets known to be empty (ifData items hidden, whenEmpty items shown). */ empty?: MenuData[] } = {}): RailSection[] {
+export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV, opts: { admin?: boolean; adminOnly?: boolean; roles?: HubRole[]; pageTabs?: Record<string, NavLeaf[]>; /** Screens of the short main menu (others under More). */ main?: HubScreen[]; /** Data sets known to be empty (ifData items hidden, whenEmpty items shown). */ empty?: MenuData[]; /** Page paths set Band for this login (/dev/access). */ hidden?: string[] } = {}): RailSection[] {
   const seen = new Set<string>();
   // Per-role items (seven roles, Puja 06-12-2026): `only` lists the roles that see an item; Admin / Management see all.
   // Without roles (old callers) every item shows.
@@ -497,6 +498,7 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
   const shown = (k: NavLeaf | NavNode) => {
     const l = k as NavLeaf;
     if (l.adminOnly && !opts.adminOnly) return false;
+    if (opts.hidden?.length && l.href && !l.head && opts.hidden.includes(l.href.split('#')[0].split('?')[0] || '/')) return false;
     // Puja 20-12-2026: an item listed under another head too is shown only to a login without that head.
     if (l.unless && screens.includes(l.unless)) return false;
     if (l.ifData && opts.empty?.includes(l.ifData)) return false;
