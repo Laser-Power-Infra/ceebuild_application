@@ -207,6 +207,54 @@ export const partyIdMap = cache(async (): Promise<Map<string, number>> => {
   return new Map(rows.map((r) => [r.tallyName.trim().toUpperCase(), r.partyId!]));
 });
 
+/** Postgres ILIKE pattern (what Prisma's `equals` + `mode: 'insensitive'` runs) as a JS test: % any, _ one char, \ escape. */
+function ilikeTest(pattern: string): (v: string) => boolean {
+  let rx = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '\\' && i + 1 < pattern.length) rx += pattern[++i].replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    else if (c === '%') rx += '[\\s\\S]*';
+    else if (c === '_') rx += '[\\s\\S]';
+    else rx += c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  }
+  const r = new RegExp(`^${rx}$`, 'iu');
+  return (v) => r.test(v);
+}
+
+/**
+ * Speed 24-12-2026: partyIdForTally for many parties with 2 reads in all (was 1–2 Neon round trips per party, one
+ * after another). Same rules: linked map row by name (case-insensitive, first row as the database returns it), else
+ * exactly one party master with that GSTIN, else null.
+ */
+export async function partyIdsForTally(list: { name: string | null | undefined; gstin: string | null | undefined }[]): Promise<(name: string | null | undefined, gstin: string | null | undefined) => number | null> {
+  // A name ending in a lone backslash is an invalid ILIKE pattern: its own read failed (-> no map row), so left out here.
+  const badPattern = (n: string) => /(^|[^\\])(\\\\)*\\$/.test(n);
+  const names = [...new Set(list.map((x) => (x.name ? x.name.trim() : null)).filter((x): x is string => x !== null && !badPattern(x)))];
+  const gstins = [...new Set(list.map((x) => normGstinStrict(x.gstin)).filter((x): x is string => !!x))];
+  const [maps, parties] = await Promise.all([
+    names.length ? prisma.tallyPartyMap.findMany({ where: { OR: names.map((n) => ({ tallyName: { equals: n, mode: 'insensitive' as const } })), status: { in: LINKED }, partyId: { not: null } }, select: { tallyName: true, partyId: true } }).catch(() => []) : [],
+    gstins.length ? prisma.partyMaster.findMany({ where: { OR: gstins.map((g) => ({ gstNo: { equals: g, mode: 'insensitive' as const } })) }, select: { id: true, gstNo: true } }).catch(() => []) : [],
+  ]);
+  const byName = new Map<string, number | null>();
+  for (const n of names) {
+    const t = ilikeTest(n);
+    byName.set(n, maps.find((m) => t(m.tallyName))?.partyId ?? null);
+  }
+  const byGstin = new Map<string, number | null>();
+  for (const g of gstins) {
+    const hit = parties.filter((p) => String(p.gstNo ?? '').toUpperCase() === g);
+    byGstin.set(g, hit.length === 1 ? hit[0].id : null);
+  }
+  return (name, gstin) => {
+    if (name) {
+      const id = byName.get(name.trim());
+      if (id) return id;
+    }
+    const g = normGstinStrict(gstin);
+    return g ? (byGstin.get(g) ?? null) : null;
+  };
+}
+
 /** App party (vendor master id) of a Tally party: linked map row, else same GSTIN on the party master, else null. */
 export async function partyIdForTally(name: string | null | undefined, gstin: string | null | undefined): Promise<number | null> {
   if (name) {

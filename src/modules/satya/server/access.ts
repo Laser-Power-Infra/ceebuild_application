@@ -113,6 +113,11 @@ export interface MissingEntry {
  * responsible for it. Types the app cannot yet measure are left out (never a guessed count).
  */
 export async function missingEntries(people: FactoryPerson[]): Promise<MissingEntry[]> {
+  // Speed 24-12-2026: drawing-library reads shared by the 5 stage lists (readMemo).
+  const { withReadMemo } = await import('@/modules/drawingmap/server/readMemo');
+  return withReadMemo(() => missingEntriesInner(people));
+}
+async function missingEntriesInner(people: FactoryPerson[]): Promise<MissingEntry[]> {
   const who = (k: EntryRight) => people.filter((p) => p.duties?.includes(k)).map((p) => p.name);
   const out: MissingEntry[] = [];
   const add = (key: EntryRight, missing: number, what: string, links?: MissingEntry['links']) =>
@@ -120,11 +125,32 @@ export async function missingEntries(people: FactoryPerson[]): Promise<MissingEn
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const since = new Date(`${today}T00:00:00+05:30`);
 
+  // Speed 24-12-2026 (Neon ≈ 85 ms a round trip): the reads below (indent status, TC count, 5 stage line lists, stock
+  // view) start together and run side by side; the rows are added in the same order with the same "skip on error"
+  // rules as when they were read one after another (a failing stage stops the later stages, as before).
+  const quiet = <T,>(p: Promise<T>) => (p.catch(() => {}), p);
+  const indentP = quiet(import('@/modules/drawingmap/server/validation').then(({ orderIndentStatus }) => orderIndentStatus()));
+  const tcP = quiet(prisma.rmReceiptNabl.count({ where: { nablStatus: 'TO_BE_ARRANGED' } }));
+  const stages: [EntryRight, string[]][] = [
+    ['STAGE_CUTTING', ['CROPPING', 'SHEARING']],
+    ['STAGE_HOLING', ['PUNCHING', 'DRILLING', 'NOTCHING']],
+    ['STAGE_BENDING', ['BENDING']],
+    ['STAGE_WELDING', ['WELDING']],
+    ['STAGE_MARKING', ['NUMBERING']],
+  ];
+  const stageP = stages.map(([, ops]) =>
+    quiet(
+      import('@/modules/production/server/dailyPlan').then(({ entryLines }) =>
+        Promise.all([entryLines({ operations: ops }), prisma.cardEntry.findMany({ where: { operation: { in: ops }, enteredAt: { gte: since } }, select: { cardLineId: true } })]),
+      ),
+    ),
+  );
+  const stockP = quiet(import('./physicalStock').then(({ physicalStockView }) => physicalStockView()));
+
   // Indent approval: draft indents with part-list lines not yet accepted – approved on each order's RM Indent tab
   // (Puja 11-12-2026, rule 230: drafts are not on "Indent lines to approve"), so the task links those orders.
   try {
-    const { orderIndentStatus } = await import('@/modules/drawingmap/server/validation');
-    const d = (await orderIndentStatus()).filter((x) => x.state === 'DRAFT');
+    const d = (await indentP).filter((x) => x.state === 'DRAFT');
     add(
       'INDENT_APPROVAL',
       d.reduce((t, x) => t + Math.max(0, x.lines - x.done), 0),
@@ -135,22 +161,14 @@ export async function missingEntries(people: FactoryPerson[]): Promise<MissingEn
   } catch {}
   // TC: receipts saved with "TC not received".
   try {
-    const n = await prisma.rmReceiptNabl.count({ where: { nablStatus: 'TO_BE_ARRANGED' } });
+    const n = await tcP;
     add('TC_UPLOAD', n, 'receipt(s) without TC – attach the TC');
   } catch {}
   // Production stages: released lines with pieces ready at the stage and no entry for that stage today.
   try {
-    const { entryLines } = await import('@/modules/production/server/dailyPlan');
-    const stages: [EntryRight, string[]][] = [
-      ['STAGE_CUTTING', ['CROPPING', 'SHEARING']],
-      ['STAGE_HOLING', ['PUNCHING', 'DRILLING', 'NOTCHING']],
-      ['STAGE_BENDING', ['BENDING']],
-      ['STAGE_WELDING', ['WELDING']],
-      ['STAGE_MARKING', ['NUMBERING']],
-    ];
-    for (const [key, ops] of stages) {
-      const ls = (await entryLines({ operations: ops })).filter((l) => l.ready > 0);
-      const done = await prisma.cardEntry.findMany({ where: { operation: { in: ops }, enteredAt: { gte: since } }, select: { cardLineId: true } });
+    for (const [i, [key]] of stages.entries()) {
+      const [all, done] = await stageP[i];
+      const ls = all.filter((l) => l.ready > 0);
       const doneIds = new Set(done.map((d) => d.cardLineId));
       const idle = ls.filter((l) => !doneIds.has(l.cardLineId));
       add(key, idle.length, `line(s) with pieces ready and no entry today (${idle.reduce((t, l) => t + l.ready, 0)} pcs waiting)`);
@@ -158,8 +176,7 @@ export async function missingEntries(people: FactoryPerson[]): Promise<MissingEn
   } catch {}
   // Physical stock check: opening-stock rows not counted yet.
   try {
-    const { physicalStockView } = await import('./physicalStock');
-    const v = await physicalStockView();
+    const v = await stockP;
     add('STOCK_COUNT', v.gapRows, `opening-stock row(s) not physically checked (${v.gapPcs} pcs)`);
   } catch {}
   // Stock out requests waiting are Head Office's, not the factory's – not counted here.

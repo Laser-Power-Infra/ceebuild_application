@@ -42,6 +42,7 @@ import {
   type ReplySuggestion,
 } from '@/lib/drawingValidation/prompts';
 import { loadMapping } from '@/modules/drawingmap/server/load';
+import { withReadMemo } from '@/modules/drawingmap/server/readMemo';
 import { saveDrawingFile } from '@/modules/drawingmap/server/files';
 import { approvedRefs } from '@/modules/drawingmap/server/approvedRefs';
 import { queueItemDecision, submitForApproval } from '@/modules/controls/server/approvalQueue';
@@ -193,8 +194,11 @@ export async function markGates(pairs: { orderId: number; markNo: string }[], db
   if (!keys.length) return out;
   const orderIds = [...new Set(pairs.map((p) => p.orderId))];
   if (db === prisma) for (const oid of orderIds) {
-    await autoApproveFromPrior(oid).catch((e) => console.error('[drawing validation] auto-approve', oid, e));
-    await autoValidateForPuja(oid).catch((e) => console.error('[drawing validation] Puja auto-validate', oid, e));
+    // Speed 24-12-2026: the order's mark contexts read once for both auto steps; read again only when the first step
+    // wrote a validation (the contexts carry the validated data).
+    const ctx = await markContexts(oid).catch(() => undefined);
+    const done = await autoApproveFromPrior(oid, ctx).catch((e) => (console.error('[drawing validation] auto-approve', oid, e), null));
+    await autoValidateForPuja(oid, done && !done.length ? ctx : undefined).catch((e) => console.error('[drawing validation] Puja auto-validate', oid, e));
   }
   const [settings, orders, current, vals, reqs, overrides] = await Promise.all([
     loadDvSettings(db),
@@ -521,8 +525,9 @@ export async function orderValidationView(orderId: number): Promise<DvOrderView>
  * punctuation) and the same geometry (sameGeometry). Not for marks with an open change request / client query.
  * Idempotent; every auto-approval is logged with the validation it relies on. Returns the marks approved.
  */
-export async function autoApproveFromPrior(orderId: number): Promise<string[]> {
-  const { marks } = await markContexts(orderId);
+export async function autoApproveFromPrior(orderId: number, pre?: Awaited<ReturnType<typeof markContexts>>): Promise<string[]> {
+  // Speed 24-12-2026: the caller may pass the mark contexts it already read (same read, nothing written in between).
+  const { marks } = pre ?? (await markContexts(orderId));
   const cands = [...marks.entries()].filter(([, c]) => c.current && c.approved?.drawingNo);
   if (!cands.length) return [];
   const [own, open, prior] = await Promise.all([
@@ -560,9 +565,9 @@ export async function autoApproveFromPrior(orderId: number): Promise<string[]> {
  * part drawing of the order is checked once by the rules (src/lib/drawingValidation/pujaAuto.ts); all pass = VALIDATED in
  * Puja's name (no Satya step, edit_logs); any fail = left to validate, reason returned. Runs with the auto-approval.
  */
-export async function autoValidateForPuja(orderId: number): Promise<{ validated: string[]; held: { mark: string; why: string[] }[] }> {
+export async function autoValidateForPuja(orderId: number, pre?: Awaited<ReturnType<typeof markContexts>>): Promise<{ validated: string[]; held: { mark: string; why: string[] }[] }> {
   const { pujaAutoCheck, PUJA_AUTO_BY, PUJA_AUTO_REMARK } = await import('@/lib/drawingValidation/pujaAuto');
-  const { marks } = await markContexts(orderId);
+  const { marks } = pre ?? (await markContexts(orderId));
   const out = { validated: [] as string[], held: [] as { mark: string; why: string[] }[] };
   const cands = [...marks.entries()].filter(([, c]) => c.current);
   if (!cands.length) return out;
@@ -1288,9 +1293,13 @@ async function assertApprover(user: AuthUser) {
  * part code). A part with no mapped approved sheet is "Not mapped" (never blank).
  */
 export async function partApprovalView(orderId: number, user: AuthUser): Promise<{ groups: PartApprovalGroup[]; counts: Record<PartApprovalStatus, number>; canApprove: boolean; hasItemBom: boolean }> {
-  await autoApproveFromPrior(orderId).catch((e) => console.error('[part approval] auto-approve', e));
-  await autoValidateForPuja(orderId).catch((e) => console.error('[part approval] Puja auto-validate', e));
-  const { marks, mapping } = await markContexts(orderId);
+  // Speed 24-12-2026: the mark contexts (≈ 25 round trips) read once for the two auto steps and the view – read again
+  // only after an auto step wrote a validation (or failed part-way), as the contexts carry the validated data.
+  const ctx0 = await markContexts(orderId).catch(() => undefined);
+  const done = await autoApproveFromPrior(orderId, ctx0).catch((e) => (console.error('[part approval] auto-approve', e), null));
+  const clean = !!done && !done.length;
+  const puja = await autoValidateForPuja(orderId, clean ? ctx0 : undefined).catch((e) => (console.error('[part approval] Puja auto-validate', e), null));
+  const { marks, mapping } = ctx0 && clean && puja && !puja.validated.length ? ctx0 : await markContexts(orderId);
   const [vals, reqs] = await Promise.all([
     prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' } }),
     prisma.drawingChangeRequest.findMany({ where: { orderId, deletedAt: null, status: { in: ['PROPOSED', ...OPEN_ROUTE_B] } }, orderBy: { id: 'desc' } }),
@@ -1540,6 +1549,10 @@ export interface DvListGroup {
  * part drawing not generated yet). Same data and rules as the order's part approval (partApprovalView).
  */
 export async function dvValidationList(user: AuthUser, orderId: number | null): Promise<{ groups: DvListGroup[]; counts: Record<DvListTab, number>; canValidate: boolean; isAdmin: boolean; orders: { id: number; poNumber: string; client: string | null }[]; sheets: DvSheetOrder[]; summary: ToValidateSummary; notMappedByOrder: { order: string; marks: number; text: string }[] }> {
+  // Speed 24-12-2026: the drawing library is read once for all orders of the list (readMemo), not once per order.
+  return withReadMemo(() => dvValidationListInner(user, orderId));
+}
+async function dvValidationListInner(user: AuthUser, orderId: number | null): Promise<{ groups: DvListGroup[]; counts: Record<DvListTab, number>; canValidate: boolean; isAdmin: boolean; orders: { id: number; poNumber: string; client: string | null }[]; sheets: DvSheetOrder[]; summary: ToValidateSummary; notMappedByOrder: { order: string; marks: number; text: string }[] }> {
   const orders = await prisma.$queryRaw<{ id: number; po: string; client: string | null; due: Date | null; utility: string | null; state: string | null }[]>(Prisma.sql`
     SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, o.delivery_due AS due,
            d.utility, coalesce(nullif(o.state, ''), d.delivery_state, d.state) AS state

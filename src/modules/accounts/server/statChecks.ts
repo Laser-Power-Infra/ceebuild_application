@@ -232,7 +232,8 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
   const mTo = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0));
   const fyR = fyRange(fy);
 
-  const [dispatches, sales, purchases, jobwork, ledgers, twoB, gstTdsImp, as26Imp, receipts, splits, sections, imports] = await Promise.all([
+  // Speed 24-12-2026: GSTR-1 / TDS return / GSTR-3B uploads and the FY purchases read with the rest (were 2 more round trips after).
+  const [dispatches, sales, purchases, jobwork, ledgers, twoB, gstTdsImp, as26Imp, receipts, splits, sections, imports, gstr1Imp, tdsRetImp, gstr3bImp, fyPurch] = await Promise.all([
     prisma.dispatch.findMany({ where: { dispatchDate: { gte: mFrom, lte: mTo } }, select: { id: true, orderId: true, dispatchDate: true, wtKg: true, invoiceNo: true, invoices: { select: { invoiceNo: true } } } }),
     prisma.tlSales.findMany({ where: { voucherDate: { gte: mFrom, lte: mTo } }, select: { voucherNo: true, voucherDate: true, partyName: true, partyGstin: true, qty: true, uom: true, taxableValue: true, voucherType: true } }),
     prisma.tlPurchase.findMany({ where: { OR: [{ supplierInvoiceDate: { gte: mFrom, lte: mTo } }, { supplierInvoiceDate: null, voucherDate: { gte: mFrom, lte: mTo } }] }, select: { id: true, partyName: true, partyGstin: true, supplierInvoiceNo: true, voucherNo: true, supplierInvoiceDate: true, voucherDate: true, amount: true } }),
@@ -245,8 +246,11 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
     prisma.accReceiptSplit.findMany({ where: { deletedAt: null }, select: { partyName: true, tds: true, gstTds: true } }),
     prisma.accTdsPartySection.findMany({ where: { deletedAt: null }, orderBy: { partyName: 'asc' } }),
     prisma.accStatImport.findMany({ where: { deletedAt: null }, orderBy: [{ kind: 'asc' }, { period: 'desc' }], take: 60 }),
+    importLines('GSTR1', [month]),
+    importLines('TDS_RETURN', [fy]),
+    importLines('GSTR3B', [month]),
+    prisma.tlPurchase.findMany({ where: { voucherDate: { gte: fyR.from, lte: fyR.to } }, select: { partyName: true, voucherNo: true, amount: true } }),
   ]);
-  const [gstr1Imp, tdsRetImp, gstr3bImp] = await Promise.all([importLines('GSTR1', [month]), importLines('TDS_RETURN', [fy]), importLines('GSTR3B', [month])]);
   const gstinOf = new Map(ledgers.map((l) => [l.ledgerName.toUpperCase(), normGstin(l.gstin)]));
 
   // GST: sales vs dispatches (only sales vouchers, not credit notes).
@@ -286,7 +290,6 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
 
   // TDS we deduct: 194C (job work / contractors T06), 194J / 194Q (purchases T05) per party with a section.
   const rules = tdsRules(s);
-  const fyPurch = await prisma.tlPurchase.findMany({ where: { voucherDate: { gte: fyR.from, lte: fyR.to } }, select: { partyName: true, voucherNo: true, amount: true } });
   const billsOf = (party: string, rows: { partyName: string | null; voucherNo: string | null; amount: unknown }[]) => {
     const m = new Map<string, number>();
     for (const r of rows) if (sameParty(r.partyName, party)) m.set(String(r.voucherNo), (m.get(String(r.voucherNo)) ?? 0) + Number(r.amount ?? 0));

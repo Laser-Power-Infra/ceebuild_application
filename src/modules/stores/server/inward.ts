@@ -53,34 +53,74 @@ export async function openPoLines(vendorId: number): Promise<OpenPoLine[]> {
   // Order mails naming the indent (order mail threads of the order).
   const orderIds = [...new Set(lines.map((l) => l.indent.orderId))];
   const threads = orderIds.length ? await prisma.orderMailThread.findMany({ where: { orderId: { in: orderIds } }, select: { orderId: true, subject: true } }).catch(() => []) : [];
-  const mailFor = (ind: { orderId: number; indentNo: string; erpIndentNo: string | null }) =>
-    threads.find((t) => t.orderId === ind.orderId && t.subject && [ind.indentNo, ind.erpIndentNo].some((k) => k && t.subject!.toUpperCase().includes(k.toUpperCase())))?.subject ?? null;
-  return lines.map((l) => {
-    const mail = mailFor(l.indent);
-    const basis = l.orderRef
-      ? `PO ${l.orderRef}${l.orderDate ? ` · ${l.orderDate.toISOString().slice(0, 10)}` : ''}`
-      : l.orderedToKind === 'LOCAL_PURCHASE'
-        ? `Local purchase – ${l.orderedToName ?? 'purchaser'}${l.orderedByName ? ` (marked by ${l.orderedByName})` : ''}`
-        : l.orderedByName
-          ? `Marked ordered by ${l.orderedByName}`
-          : mail
-            ? `Order mail naming ${l.indent.indentNo}` // never the mail subject – it can carry client text (rule 240)
-            : 'Routed by rule – PO not confirmed';
-    return {
-      lineId: l.id,
-      indentId: l.indentId,
-      indentNo: l.indent.indentNo,
-      orderId: l.indent.orderId,
-      orderRef: l.orderRef,
-      sectionKey: l.sectionKey,
-      sectionLabel: l.sectionLabel ?? l.sectionKey,
-      barLengthMm: l.barLengthMm,
-      orderedBars: l.orderedBars ?? l.bars + l.bufferBars,
-      receivedBars: got.get(l.id) ?? 0,
-      kgPerM: num(l.kgPerM),
-      basis,
-    };
+  return lines.map((l) => openPoLineOf(l, got, threads));
+}
+
+type IndentLineRow = Prisma.RmIndentLineGetPayload<{ include: { indent: { select: { id: true; indentNo: true; orderId: true; erpIndentNo: true } } } }>;
+function openPoLineOf(l: IndentLineRow, got: Map<number | null, number>, threads: { orderId: number; subject: string | null }[]): OpenPoLine {
+  const ind = l.indent;
+  const mail = threads.find((t) => t.orderId === ind.orderId && t.subject && [ind.indentNo, ind.erpIndentNo].some((k) => k && t.subject!.toUpperCase().includes(k.toUpperCase())))?.subject ?? null;
+  const basis = l.orderRef
+    ? `PO ${l.orderRef}${l.orderDate ? ` · ${l.orderDate.toISOString().slice(0, 10)}` : ''}`
+    : l.orderedToKind === 'LOCAL_PURCHASE'
+      ? `Local purchase – ${l.orderedToName ?? 'purchaser'}${l.orderedByName ? ` (marked by ${l.orderedByName})` : ''}`
+      : l.orderedByName
+        ? `Marked ordered by ${l.orderedByName}`
+        : mail
+          ? `Order mail naming ${l.indent.indentNo}` // never the mail subject – it can carry client text (rule 240)
+          : 'Routed by rule – PO not confirmed';
+  return {
+    lineId: l.id,
+    indentId: l.indentId,
+    indentNo: l.indent.indentNo,
+    orderId: l.indent.orderId,
+    orderRef: l.orderRef,
+    sectionKey: l.sectionKey,
+    sectionLabel: l.sectionLabel ?? l.sectionKey,
+    barLengthMm: l.barLengthMm,
+    orderedBars: l.orderedBars ?? l.bars + l.bufferBars,
+    receivedBars: got.get(l.id) ?? 0,
+    kgPerM: num(l.kgPerM),
+    basis,
+  };
+}
+
+/**
+ * Speed 24-12-2026 (Neon ≈ 85 ms a round trip): openPoLines for many vendors in 3 reads in all (was 4 per vendor).
+ * Same rules: the per-vendor query filter (vendorLineOr / local purchase placed) is applied in memory on one wider read
+ * (same order), then keepVendorLine; receipts and order mails read once for all lines. Keyed by vendor id.
+ */
+export async function openPoLinesFor(vendors: { id: number; name: string }[]): Promise<Map<number, OpenPoLine[]>> {
+  const out = new Map<number, OpenPoLine[]>();
+  if (!vendors.length) return out;
+  const wide = await prisma.rmIndentLine.findMany({
+    where: {
+      indent: { status: 'ISSUED' },
+      OR: [{ vendorId: { in: vendors.map((v) => v.id) } }, { vendorId: null, orderedToName: { not: null } }, { orderedToKind: 'LOCAL_PURCHASE', OR: [{ orderRef: { not: null } }, { orderedByName: { not: null } }] }],
+    },
+    include: { indent: { select: { id: true, indentNo: true, orderId: true, erpIndentNo: true } } },
+    orderBy: [{ indentId: 'asc' }, { sectionKey: 'asc' }, { barLengthMm: 'asc' }],
   });
+  const perVendor = vendors.map((v) => [v, wide.filter((l) => vendorLineMatch(l, v.id, v.name) && keepVendorLine(l, v.id, v.name))] as const);
+  const ids = [...new Set(perVendor.flatMap(([, ls]) => ls.map((l) => l.id)))];
+  const orderIds = [...new Set(perVendor.flatMap(([, ls]) => ls.map((l) => l.indent.orderId)))];
+  const [recd, threads] = await Promise.all([
+    prisma.rmReceiptLot.groupBy({ by: ['indentLineId'], where: { indentLineId: { in: ids } }, _sum: { nos: true } }),
+    orderIds.length ? prisma.orderMailThread.findMany({ where: { orderId: { in: orderIds } }, select: { orderId: true, subject: true } }).catch(() => []) : Promise.resolve([]),
+  ]);
+  const got = new Map(recd.map((r) => [r.indentLineId, r._sum.nos ?? 0]));
+  for (const [v, ls] of perVendor) out.set(v.id, ls.map((l) => openPoLineOf(l, got, threads)));
+  return out;
+}
+
+/** In-memory twin of the openPoLines query filter (vendorLineOr + local purchase placed). */
+function vendorLineMatch(l: { vendorId: number | null; orderedToName: string | null; orderedToKind: string; orderRef: string | null; orderedByName: string | null }, vendorId: number, vendorName: string) {
+  if (l.vendorId === vendorId) return true;
+  if (l.orderedToKind === 'LOCAL_PURCHASE' && (l.orderRef !== null || l.orderedByName !== null)) return true;
+  if (l.vendorId !== null || l.orderedToName === null) return false;
+  const name = l.orderedToName.toLowerCase();
+  const first = vendorName.trim().split(/\s+/)[0] ?? '';
+  return name === vendorName.toLowerCase() || (first.length >= 3 && name.startsWith(first.toLowerCase()));
 }
 export async function openPoView(vendorId: number) {
   return openPoGroups(await openPoLines(vendorId));
@@ -199,8 +239,11 @@ export interface InwardPendingRow {
  */
 export async function inwardsPending(): Promise<InwardPendingRow[]> {
   const out = new Map<number, InwardPendingRow>();
-  for (const v of await rmVendors()) {
-    for (const l of await openPoLines(v.id)) {
+  // Speed 24-12-2026: every vendor's open lines in one go (openPoLinesFor), same vendor order.
+  const vendors = await rmVendors();
+  const linesOf = await openPoLinesFor(vendors);
+  for (const v of vendors) {
+    for (const l of linesOf.get(v.id) ?? []) {
       const balance = l.orderedBars - l.receivedBars;
       if (balance <= 0 || out.has(l.lineId)) continue;
       const local = (l.basis ?? '').startsWith('Local purchase');
@@ -922,9 +965,10 @@ export async function vendorsWithOpenPo() {
   const vendors = await rmVendors();
   const out: { id: number; name: string; sections: { sectionKey: string; label: string; lengths: number[]; balance: number }[]; onOrder: { sectionLabel: string; lengthMm: number; indentNo: string; ordered: number; received: number; balance: number; basis: string }[] }[] = [];
   // Speed (23-12-2026, Neon ≈ 85 ms a round trip): every vendor's open lines read together; the list keeps the vendor order.
-  const perVendor = await Promise.all(vendors.map((v) => openPoLines(v.id)));
-  for (const [vi, v] of vendors.entries()) {
-    const lines = perVendor[vi].filter((l) => l.orderedBars - l.receivedBars > 0);
+  // Speed 24-12-2026: now in 3 reads for all vendors (openPoLinesFor).
+  const linesOf = await openPoLinesFor(vendors);
+  for (const v of vendors) {
+    const lines = (linesOf.get(v.id) ?? []).filter((l) => l.orderedBars - l.receivedBars > 0);
     if (!lines.length) continue;
     const bySec = new Map<string, { sectionKey: string; label: string; lengths: Set<number>; balance: number }>();
     for (const l of lines) {

@@ -22,6 +22,12 @@ const ymd = (d: Date | null | undefined) => (d ? new Date(d.getTime() + 5.5 * 36
 const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
 export const stockCheckView = cache(async (): Promise<{ rows: StockCheckRow[]; summary: StockCheckSummary; today: string }> => {
+  // Speed 24-12-2026: party / fabricated / scrap reads (independent of the lots) start now; rows still added in the same order.
+  const partyP = Promise.all([
+    galvOverview(false).catch(() => null),
+    prisma.outsideChallan.findMany({ select: { direction: true, partyName: true, challanDate: true, lines: { select: { qty: true, weightKg: true } } } }).catch(() => []),
+  ]);
+  const fabP = Promise.all([steelStock().catch(() => null), scrapYard().catch(() => null)]);
   const [store, lots, cut, kgRows, grades, pend, label, orders, fromRow] = await Promise.all([
     prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 } }, orderBy: [{ sectionKey: 'asc' }, { lengthMm: 'desc' }] }),
     prisma.rmReceiptLot.findMany({
@@ -53,11 +59,13 @@ export const stockCheckView = cache(async (): Promise<{ rows: StockCheckRow[]; s
   }
 
   // Received lots: bars still uncut = lot nos − bars pulled by the cutting cards of that lot.
-  const pulled = await prisma.productionJob.groupBy({ by: ['sourceId'], where: { sourceType: 'RECEIPT', sourceId: { in: lots.map((l) => l.id) } }, _sum: { barsPulled: true } }).catch(() => []);
-  const used = new Map(pulled.map((p) => [p.sourceId, p._sum.barsPulled ?? 0]));
   // Rule 227: bars used up by an inspection backfill (cut for pieces inspected before) are not uncut stock.
   const { consumedBars, consumedOf } = await import('@/modules/rm/server/lotAllocationRead');
-  const usedUp = await consumedBars(lots.map((l) => l.id));
+  const [pulled, usedUp] = await Promise.all([
+    prisma.productionJob.groupBy({ by: ['sourceId'], where: { sourceType: 'RECEIPT', sourceId: { in: lots.map((l) => l.id) } }, _sum: { barsPulled: true } }).catch(() => []),
+    consumedBars(lots.map((l) => l.id)),
+  ]);
+  const used = new Map(pulled.map((p) => [p.sourceId, p._sum.barsPulled ?? 0]));
   for (const l of lots) {
     const left = l.nos - (used.get(l.id) ?? 0) - consumedOf(usedUp, l.id);
     if (left <= 0) continue;
@@ -74,10 +82,7 @@ export const stockCheckView = cache(async (): Promise<{ rows: StockCheckRow[]; s
   }
 
   // At parties: galvanisers' black due (lots / challans) + outside job workers OUT − IN.
-  const [galv, outside] = await Promise.all([
-    galvOverview(false).catch(() => null),
-    prisma.outsideChallan.findMany({ select: { direction: true, partyName: true, challanDate: true, lines: { select: { qty: true, weightKg: true } } } }).catch(() => []),
-  ]);
+  const [galv, outside] = await partyP;
   for (const b of galv?.balances ?? []) {
     if (b.blackDueKg < 1) continue;
     rows.push({ group: 'AT_PARTY', key: `PARTY:G:${b.party}`, section: 'Black steel for galvanising', lengthMm: null, pcs: 0, kg: Math.round(b.blackDueKg), onOrder: null, location: b.party, verified: false, pendingOut: false, lastCount: null, since: null, note: `Challan balance: sent ${Math.round(b.blackSentKg)} kg, returned ${Math.round(b.blackReturnedKg)} kg (${b.openLots} open lot(s)) – confirm with the galvaniser's statement` });
@@ -99,7 +104,7 @@ export const stockCheckView = cache(async (): Promise<{ rows: StockCheckRow[]; s
     rows.push({ group: 'AT_PARTY', key: `PARTY:O:${party}`, section: 'Pieces for outside job work', lengthMm: null, pcs: v.pcs, kg: Math.max(0, Math.round(v.kg)), onOrder: null, location: party, verified: false, pendingOut: false, lastCount: null, since: v.last, note: `Challan balance (OUT − IN)${v.kg <= 0 ? ' – challans without weight' : ''}` });
   }
   // Fabricated pieces (in process / finished, not dispatched) and the scrap yard: still stock in Tally (book figures).
-  const [sum, yard] = await Promise.all([steelStock().catch(() => null), scrapYard().catch(() => null)]);
+  const [sum, yard] = await fabP;
   for (const r of sum?.rows ?? []) {
     if (!['CUT_ASSIGNED', 'READY', 'FOR_MODIFICATION'].includes(r.group) || !(r.kg > 0)) continue;
     rows.push({ group: 'FAB', key: `FAB:${r.key}`, section: r.section, lengthMm: r.lengthMm, pcs: r.pcs, kg: Math.round(r.kg), onOrder: r.poNumber ? `PO ${r.poNumber}${r.party ? ` · ${r.party}` : ''}` : null, factoryOrder: r.orderId ? worksOrderNo(r.orderId) : null, location: null, verified: false, pendingOut: false, lastCount: null, since: null, note: [r.markNo && `Mark ${r.markNo}`, r.stage].filter(Boolean).join(' · ') || null });

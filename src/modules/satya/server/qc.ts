@@ -83,9 +83,23 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
   ]);
   const manualGrade = new Map(grades.map((g) => [g.lotId, g.manualGrade]));
 
-  // Sequential per order (each reads its lots, records and check lines) – keeps the DB load flat.
-  for (const o of orders) {
-    const f = await orderQaFlags(prisma, o.id);
+  // Speed 24-12-2026: per-order QA flags + lot weights read 8 orders side by side (was one by one, ~20 queries each);
+  // results kept in the order list's order, so the rows / tiles come out the same.
+  const loadOrder = async (oid: number) => {
+    const f = await orderQaFlags(prisma, oid);
+    const wl = f.lots.rmLots.length
+      ? await prisma.rmReceiptLot.findMany({ where: { id: { in: f.lots.rmLots.map((x) => x.id) } }, select: { id: true, sectionKey: true, nos: true, measuredLengthMm: true, wtKg: true, receipt: { select: { remarks: true } } } })
+      : [];
+    const wsm = wl.length ? await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(wl.map((x) => x.sectionKey))] } }, select: { sectionKey: true, kgPerM: true } }) : [];
+    return { f, wl, wsm };
+  };
+  const perOrder: Awaited<ReturnType<typeof loadOrder>>[] = new Array(orders.length);
+  let nextOrder = 0;
+  await Promise.all(Array.from({ length: Math.min(8, orders.length) }, async () => {
+    while (nextOrder < orders.length) { const i = nextOrder++; perOrder[i] = await loadOrder(orders[i].id); }
+  }));
+  for (const [oi, o] of orders.entries()) {
+    const { f, wl, wsm } = perOrder[oi];
     flagsTotal += f.flags.length;
     if (f.flags.length) flaggedOrders.push({ orderId: o.id, poNumber: o.poNumber, flags: f.flags.length });
     for (const x of f.flags) detail.flags.push({ orderId: o.id, poNumber: o.poNumber, lot: x.lotLabel, label: x.label, detail: x.detail ?? null });
@@ -106,10 +120,6 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
       });
     }
     // Incoming weight per RM lot: actual kg/m (weighed at the purchase entry) vs the section standard (user 05-12-2026).
-    const wl = f.lots.rmLots.length
-      ? await prisma.rmReceiptLot.findMany({ where: { id: { in: f.lots.rmLots.map((x) => x.id) } }, select: { id: true, sectionKey: true, nos: true, measuredLengthMm: true, wtKg: true, receipt: { select: { remarks: true } } } })
-      : [];
-    const wsm = wl.length ? await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(wl.map((x) => x.sectionKey))] } }, select: { sectionKey: true, kgPerM: true } }) : [];
     const weightOf = (lotId: number) => {
       const w = wl.find((x) => x.id === lotId);
       if (!w || !w.wtKg || !w.nos || !w.measuredLengthMm) return '–';
@@ -149,7 +159,10 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
   // QAP not required (Bihar / KESCo / Assam …) = 4.1 released automatically (Puja 20-12-2026).
   const { qapNotRequiredReason } = await import('@/modules/qa/server/qapScope');
   const notReq = new Set<number>();
-  for (const oid of new Set(holds.filter((h) => !h.releasedDate).map((h) => h.qap.orderId))) if (await qapNotRequiredReason(oid).catch(() => null)) notReq.add(oid);
+  // Speed 24-12-2026: QAP-scope check for the held orders run side by side (was one by one).
+  const heldIds = [...new Set(holds.filter((h) => !h.releasedDate).map((h) => h.qap.orderId))];
+  const heldReasons = await Promise.all(heldIds.map((oid) => qapNotRequiredReason(oid).catch(() => null)));
+  heldIds.forEach((oid, i) => { if (heldReasons[i]) notReq.add(oid); });
   const open41 = holds.filter((h) => !h.releasedDate && !notReq.has(h.qap.orderId));
   detail.holds41 = open41.map((h) => ({ orderId: h.qap.orderId, poNumber: poOf.get(h.qap.orderId) ?? '', title: h.title, plannedDate: ymd(h.plannedDate), callStatus: h.callStatus }));
   detail.ready = ready.map((n) => ({ ...n, poNumber: poOf.get(n.orderId) ?? '' }));

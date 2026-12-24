@@ -16,18 +16,23 @@ import { accSettings, asDate, dec, Form, logCreate, logEdit, sNum, today, ymd } 
 
 export async function groupView() {
   const t = today();
-  const [cos, recons, checks, loaded, s] = await Promise.all([
+  // Speed 24-12-2026: the finance roll-up and the latest receivable / payable dates start with the first reads (were
+  // read one after another after them).
+  const ovP = getFinanceOverview().then((ov) => ({ ov }), () => null);
+  const [cos, recons, checks, loaded, s, recvMax, payMax] = await Promise.all([
     prisma.accGroupCompany.findMany({ orderBy: { id: 'asc' } }),
     prisma.accGroupRecon.findMany({ orderBy: { month: 'desc' }, take: 60 }),
     prisma.accGroupPriceCheck.findMany({ orderBy: { createdAt: 'desc' }, take: 50 }),
     tallyLoaded(),
     accSettings(),
+    prisma.tlReceivable.aggregate({ _max: { asOnDate: true } }),
+    prisma.tlPayable.aggregate({ _max: { asOnDate: true } }),
   ]);
   const fyStart = asDate(`${Number(t.slice(5, 7)) >= 4 ? t.slice(0, 4) : Number(t.slice(0, 4)) - 1}-04-01`)!;
   const [sales, recv, pays] = await Promise.all([
     prisma.tlSales.findMany({ where: { voucherDate: { gte: fyStart } }, select: { partyName: true, taxableValue: true } }),
-    prisma.tlReceivable.findMany({ where: { asOnDate: (await prisma.tlReceivable.aggregate({ _max: { asOnDate: true } }))._max.asOnDate ?? new Date(0) }, select: { partyName: true, pendingAmount: true, billDate: true } }),
-    prisma.tlPayable.findMany({ where: { asOnDate: (await prisma.tlPayable.aggregate({ _max: { asOnDate: true } }))._max.asOnDate ?? new Date(0) }, select: { partyName: true, pendingAmount: true } }),
+    prisma.tlReceivable.findMany({ where: { asOnDate: recvMax._max.asOnDate ?? new Date(0) }, select: { partyName: true, pendingAmount: true, billDate: true } }),
+    prisma.tlPayable.findMany({ where: { asOnDate: payMax._max.asOnDate ?? new Date(0) }, select: { partyName: true, pendingAmount: true } }),
   ]);
   const totalSales = sales.reduce((a, x) => a + (dec(x.taxableValue) ?? 0), 0);
   const per = new Map<number, { sales: number; recv: number; pay: number; buckets: Record<string, number> }>();
@@ -50,7 +55,9 @@ export async function groupView() {
   // margin by client from the finance roll-up (client names are master names)
   let margin = new Map<number, { vaPct: number | null; profit: number }>();
   try {
-    const ov = await getFinanceOverview();
+    const r = await ovP;
+    if (!r) throw new Error('finance overview failed');
+    const { ov } = r;
     margin = new Map(
       cos.map((c) => {
         const rows = (ov.rollups?.client ?? []).filter((r) => groupCompanyOf(r.key, [c]));

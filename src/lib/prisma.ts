@@ -29,7 +29,13 @@ class RetryingPool extends pg.Pool {
     const run = () => (super.query as (...a: any[]) => any).apply(this, args);
     if (typeof args[args.length - 1] === 'function') return run();
     const text = typeof args[0] === 'string' ? args[0] : (args[0]?.text ?? '');
-    const p = run();
+    // Slow-query log (speed design 24-12-2026, docs/design/speed-and-scale.md): a statement slower than SLOW_QUERY_MS
+    // (1500) is logged with the start of its SQL only – never the values – so indexes / loops can be found from live traffic.
+    const t0 = Date.now();
+    const p = run().finally(() => {
+      const ms = Date.now() - t0;
+      if (ms > (Number(process.env.SLOW_QUERY_MS) || 1500)) console.warn(`[db slow] ${ms} ms ${String(text).replace(/\s+/g, ' ').slice(0, 160)}`);
+    });
     if (!isReadOnlySql(text)) return p;
     return p.catch((e: unknown) => {
       if (!isTransientDbError(e)) throw e;

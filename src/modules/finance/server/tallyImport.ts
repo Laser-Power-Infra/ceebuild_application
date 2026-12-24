@@ -114,27 +114,38 @@ export async function importTallyRows(code: string, input: Record<string, unknow
 /** Rows, last load and date range per Tally report (finance pages show "Tally Tnn not loaded" when empty). */
 export async function tallyStatus() {
   const out: { code: string; spec: string; kind: string; table: string; syncTable: string; label: string; rows: number; from: string | null; to: string | null; lastRun: { id: number; at: string; source: string; rowsIn: number; inserted: number; updated: number; rejected: number } | null }[] = [];
-  for (const def of Object.values(TALLY_REPORTS)) {
-    const t = Prisma.raw(def.table);
-    const dc = reportDateCol(def);
-    const dcol = Prisma.raw(dc ?? 'NULL::date');
-    // A table whose migration is not applied yet counts as 0 rows (never breaks the page).
-    const [s] = await prisma
-      .$queryRaw<{ n: bigint; dmin: Date | null; dmax: Date | null }[]>(sql`SELECT count(*) AS n, min(${dcol}) AS dmin, max(${dcol}) AS dmax FROM ${t}`)
-      .catch(() => [{ n: BigInt(0), dmin: null, dmax: null }]);
-    const run = await prisma.tlLoadRun.findFirst({ where: { reportCode: def.code, dryRun: false }, orderBy: { id: 'desc' } });
-    out.push({
-      code: def.code,
-      spec: def.spec,
-      kind: def.kind,
-      table: def.table,
-      syncTable: def.syncTable,
-      label: def.label,
-      rows: Number(s.n),
-      from: s.dmin ? s.dmin.toISOString().slice(0, 10) : null,
-      to: s.dmax ? s.dmax.toISOString().slice(0, 10) : null,
-      lastRun: run ? { id: run.id, at: run.startedAt.toISOString(), source: run.source, rowsIn: run.rowsIn, inserted: run.inserted, updated: run.updated, rejected: run.rejected } : null,
-    });
-  }
+  // Speed 24-12-2026: the 21 reports' count + last run read 8 side by side (were 42 Neon round trips one after another); order kept.
+  const defs = Object.values(TALLY_REPORTS);
+  const res: (typeof out)[number][] = new Array(defs.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(8, defs.length) }, async () => {
+    while (next < defs.length) {
+      const i = next++;
+      const def = defs[i];
+      const t = Prisma.raw(def.table);
+      const dc = reportDateCol(def);
+      const dcol = Prisma.raw(dc ?? 'NULL::date');
+      // A table whose migration is not applied yet counts as 0 rows (never breaks the page).
+      const [[s], run] = await Promise.all([
+        prisma
+          .$queryRaw<{ n: bigint; dmin: Date | null; dmax: Date | null }[]>(sql`SELECT count(*) AS n, min(${dcol}) AS dmin, max(${dcol}) AS dmax FROM ${t}`)
+          .catch(() => [{ n: BigInt(0), dmin: null, dmax: null }]),
+        prisma.tlLoadRun.findFirst({ where: { reportCode: def.code, dryRun: false }, orderBy: { id: 'desc' } }),
+      ]);
+      res[i] = {
+        code: def.code,
+        spec: def.spec,
+        kind: def.kind,
+        table: def.table,
+        syncTable: def.syncTable,
+        label: def.label,
+        rows: Number(s.n),
+        from: s.dmin ? s.dmin.toISOString().slice(0, 10) : null,
+        to: s.dmax ? s.dmax.toISOString().slice(0, 10) : null,
+        lastRun: run ? { id: run.id, at: run.startedAt.toISOString(), source: run.source, rowsIn: run.rowsIn, inserted: run.inserted, updated: run.updated, rejected: run.rejected } : null,
+      };
+    }
+  }));
+  out.push(...res);
   return out;
 }

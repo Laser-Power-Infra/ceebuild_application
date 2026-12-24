@@ -196,6 +196,16 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - How to test: `npm test` (`tests/gapMarks.test.ts`, `tests/tallySyncMap.test.ts`). After deploy: Admin › Maintenance apply the migration (after a DB backup); run job `tally-sync-load` on Admin › Scheduler – T19 shows about 2,049 updated, `tl_payments` has a party on about 1,659 rows and a mode on every row, T02O / T08O show the date of the last sync run.
 - Not done: the order ref of a payment (no such column in the sync database); the Home "Tally last updated" chip still shows the load time, not the sync tool's last run.
 
+### Speed round 2: slow screens on Neon (24-12-2026)
+- Design: docs/design/speed-and-scale.md (no query in a loop, lists bounded, totals in SQL, slow-query log).
+- Queries per screen cut by batching / reading side by side (same output, checked old vs new on live data, JSON identical):
+  factory/scrap 297 -> 24 queries (~30 s -> ~2.4 s); factory/qc ~20 s -> ~3.8 s; action-plans 126 inserts -> 1;
+  management / cash flow (cashFlows reads together, 3.5 s -> 1.25 s); accounts/tally, group, jw-orders (Tally party map batched);
+  purchase/home inwards 106 -> 15 queries; receive / my-tasks missing entries 281 -> 143; drawing validation strip 1815 -> 596;
+  home/pending-orders SQL sums planning lines once per order.
+- Slow-query log: a DB statement over SLOW_QUERY_MS (1500 ms) is logged as `[db slow]` with the start of its SQL only.
+- Card / tile / graph totals unchanged (still over the full data). Test: open the screens above and compare load time.
+
 ### AI: no cap, no pause; tolerance read 400 fixed; challan no. clash fixed (21-12-2026, Minmoy)
 - AI guard (`src/lib/ai/guard.ts`): calls are never paused or refused any more – not at the monthly budget, not by a stored pause flag (cleared on the next call); `aiPausedNow()` is always false so the n8n PO / enquiry / order mail feeds never stop. Spend is still logged with cost and the warning / anomaly WhatsApp alerts still go. Google's own Gemini spend cap (429) is set in AI Studio, not in the app.
 - Drawing tolerance read: Gemini refused the request (400 "enum[2]: cannot be empty") – "not stated" is now NONE; test `tests/aiSchemaEnums.test.ts` keeps empty enum values out of every AI schema.

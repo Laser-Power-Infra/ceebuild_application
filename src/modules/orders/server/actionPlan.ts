@@ -26,14 +26,19 @@ const add = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
 /** Create the standard actions missing on open orders (target: start + n days; negative = before the due date). */
 export async function ensureStandardActions(): Promise<number> {
   const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, createdAt: true, deliveryDue: true } });
-  let n = 0;
+  // Speed 24-12-2026: one multi-row INSERT … ON CONFLICT DO NOTHING per 1000 rows instead of one INSERT per order × action (same rows, same order).
+  const values: Prisma.Sql[] = [];
   for (const o of orders) {
     for (const s of STANDARD) {
       const base = s.days < 0 ? (o.deliveryDue ?? add(o.createdAt, 60)) : o.createdAt;
       const target = add(base, s.days);
-      n += await prisma.$executeRaw(Prisma.sql`INSERT INTO order_actions (order_id, code, action, owner, target_date, link, created_by)
-        VALUES (${o.id}, ${s.code}, ${s.action}, ${s.owner}, ${ymd(target)}::date, ${s.link(o.id)}, 'system') ON CONFLICT DO NOTHING`);
+      values.push(Prisma.sql`(${o.id}, ${s.code}, ${s.action}, ${s.owner}, ${ymd(target)}::date, ${s.link(o.id)}, 'system')`);
     }
+  }
+  let n = 0;
+  for (let i = 0; i < values.length; i += 1000) {
+    n += await prisma.$executeRaw(Prisma.sql`INSERT INTO order_actions (order_id, code, action, owner, target_date, link, created_by)
+      VALUES ${Prisma.join(values.slice(i, i + 1000))} ON CONFLICT DO NOTHING`);
   }
   return n;
 }

@@ -107,6 +107,8 @@ export async function unmarkGap(f: Form, user: AuthUser) {
 
 /** Every open gap of the Accounts page as one list (Tally ↔ execution, stock, tax portals, bank, wrong heads, cash). */
 export const gapRegister = cache(async () => {
+  // Speed 24-12-2026: steel recon starts with the other checks (was read after them, one after another).
+  const steelP = steelReconView().catch(() => null);
   const [ctx, wh, cash, bank, stat, flows, stock] = await Promise.all([
     gapCtx(),
     cachedChecks.wrong().catch(() => null),
@@ -132,7 +134,7 @@ export const gapRegister = cache(async () => {
     for (const p of f.r.pairs) if (p.status === 'SHORT' || p.status === 'OVER') items.push({ check, checkLabel: label, key: GK.flowDiff(p.tally.key), date: p.tally.date || null, party: p.tally.party, ref: p.tally.label, text: `${f.def.unit ?? 'Figure'} differs ${p.diffPct}%`, amount: f.def.unit === '₹' && p.tallyKg !== null && p.appKg !== null ? p.tallyKg - p.appKg : null, href: href(table) });
   }
   // Steel stock Tally vs factory gap lines (Puja 06-12-2026).
-  const steel = await steelReconView().catch(() => null);
+  const steel = await steelP;
   // Lines before the opening-stock date are for information only, never gaps.
   if (steel) for (const l of steel.lines) if (!l.beforeApp) items.push({ check: 'steel', checkLabel: 'Steel stock (Tally ↔ factory)', key: `${l.kind}|${l.doc}`, date: l.date, party: l.party, ref: l.doc, text: `${l.letter}. ${l.label} – ${l.kg} kg (owner ${l.owner}). ${l.note}`, amount: l.valueRs, href: href('steel') });
   if (stock?.loaded) for (const r of stock.rows) if (r.status !== 'OK') items.push({ check: 'tl_stock', checkLabel: 'Steel stock (Tally ↔ store)', key: GK.stock(r.sectionKey), date: stock.asOn, party: null, ref: r.sectionKey, text: `${r.status === 'TALLY_ONLY' ? 'In Tally, not in store' : r.status === 'APP_ONLY' ? 'In store, not in Tally' : 'kg differs'} (Tally ${r.tallyKg ?? '–'} / store ${r.appKg ?? '–'} kg)`, amount: null, href: href('tl_stock') });

@@ -18,18 +18,30 @@ const HORIZON_DAYS = 13 * 7;
 export async function cashFlows(): Promise<{ flows: Flow[]; notes: string[]; opening: number; openingNote: string | null; minCash: number | null }> {
   const t = today();
   const to = addDays(weekStart(t), HORIZON_DAYS - 1);
-  const s = await accSettings();
+  // Speed 24-12-2026: the 12 independent reads below start together (were one Neon round trip after another); processing order unchanged.
+  const [s, pos, insts, paid, rec, rel, lines, pay, ind, comp, loans, items] = await Promise.all([
+    accSettings(),
+    bankPosition(),
+    prisma.accBankInstrument.findMany({ where: { deletedAt: null, status: { notIn: ['FUNDED', 'RELEASED', 'CLAIMED', 'CLOSED'] }, kind: { in: ['LC_RECEIVED', 'BOE', 'BILL_DISCOUNT', 'MSME_VBD'] } } }),
+    prisma.collection.findMany({ where: { invoiceId: { not: null } }, select: { receiptDate: true, amount: true, invoice: { select: { invoiceDate: true } }, order: { select: { client: true } } } }),
+    getReceivablesSummary(t),
+    prisma.orderSecurity.findMany({ where: { kind: { in: ['RETENTION', 'SD'] }, status: 'ACTIVE', expiryDate: { not: null, lte: asDate(to)! } } }),
+    prisma.accPaymentPlanLine.findMany({ where: { deletedAt: null, paidDate: null, plan: { status: { in: ['DRAFT', 'SUBMITTED', 'APPROVED'] } } }, include: { plan: { select: { weekStart: true, status: true } } } }),
+    getPayablesSummary(t),
+    prisma.rmIndentLine.findMany({ where: { indent: { status: 'ISSUED' }, orderedToKind: { in: ['SUPPLIER', 'LOCAL_PURCHASE', 'NOT_ORDERED'] } }, select: { orderedToKind: true, orderedToName: true, orderRate: true, deliveryDate: true, wtKg: true, kgPerM: true, bars: true, bufferBars: true, orderedBars: true, barLengthMm: true } }),
+    prisma.accComplianceItem.findMany({ where: { active: true, estAmount: { not: null } } }),
+    prisma.accBankAccount.findMany({ where: { deletedAt: null, active: true, emiAmount: { not: null }, emiDay: { not: null } } }),
+    prisma.accCashItem.findMany({ where: { deletedAt: null } }),
+  ]);
   const notes: string[] = [];
   const flows: Flow[] = [];
 
-  const pos = await bankPosition();
   const opening = pos.total ?? 0;
   const openingNote = pos.total === null ? 'No bank balance entered – opening cash taken as 0 (enter balances under Banking).' : pos.oldest && pos.oldest < addDays(t, -7) ? `Oldest bank balance is of ${pos.oldest} – update it.` : null;
   const minCash = sNum(s, 'MIN_CASH_LEVEL');
   if (minCash === null) notes.push('Minimum cash level is a pending input – no week is marked red until it is set (Accounts › Settings).');
 
   // ---- inflows: LC / BOE / discounting first (their orders' receivables are not counted twice)
-  const insts = await prisma.accBankInstrument.findMany({ where: { deletedAt: null, status: { notIn: ['FUNDED', 'RELEASED', 'CLAIMED', 'CLOSED'] }, kind: { in: ['LC_RECEIVED', 'BOE', 'BILL_DISCOUNT', 'MSME_VBD'] } } });
   const coveredOrders = new Set<number>();
   for (const i of insts) {
     const d = ymd(i.fundDate) ?? ymd(i.dueDate);
@@ -43,10 +55,8 @@ export async function cashFlows(): Promise<{ flows: Flow[]; notes: string[]; ope
   }
 
   // ---- receivables at the client's actual payment pattern (app invoices -> collections)
-  const paid = await prisma.collection.findMany({ where: { invoiceId: { not: null } }, select: { receiptDate: true, amount: true, invoice: { select: { invoiceDate: true } }, order: { select: { client: true } } } });
   const pattern = paymentPattern(paid.filter((p) => p.invoice && p.order.client).map((p) => ({ client: p.order.client!, invoiceDate: ymd(p.invoice!.invoiceDate)!, receiptDate: ymd(p.receiptDate)!, amount: dec(p.amount) ?? 0 })));
   const defDays = sNum(s, 'DEFAULT_COLLECTION_DAYS', 45) ?? 45;
-  const rec = await getReceivablesSummary(t);
   if (rec.loaded) {
     for (const r of rec.rows) {
       if (r.orderId && coveredOrders.has(r.orderId)) continue;
@@ -64,17 +74,14 @@ export async function cashFlows(): Promise<{ flows: Flow[]; notes: string[]; ope
     notes.push('Tally T10 not loaded – receivables from app invoices less collections.');
   }
   // retention / SD releases with a release (expiry) date
-  const rel = await prisma.orderSecurity.findMany({ where: { kind: { in: ['RETENTION', 'SD'] }, status: 'ACTIVE', expiryDate: { not: null, lte: asDate(to)! } } });
   for (const r of rel) flows.push({ date: ymd(r.expiryDate)!, direction: 'IN', category: 'RELEASE', amount: r.amount.toNumber(), label: `${r.kind} release ${r.refNo ?? ''}`, source: 'Billing › PBG / LC / Retention' });
 
   // ---- outflows: payment plans, then the rest of the payables by due date
-  const lines = await prisma.accPaymentPlanLine.findMany({ where: { deletedAt: null, paidDate: null, plan: { status: { in: ['DRAFT', 'SUBMITTED', 'APPROVED'] } } }, include: { plan: { select: { weekStart: true, status: true } } } });
   const planned = new Set<string>();
   for (const l of lines) {
     planned.add(`${normRef(l.party)}|${normRef(l.billRef)}`);
     flows.push({ date: ymd(l.plan.weekStart)!, direction: 'OUT', category: ['JOB_WORK', 'CONTRACTOR'].includes(l.category) ? 'JOB_WORK' : l.category === 'STATUTORY' ? 'STATUTORY' : l.category === 'LOAN' ? 'LOAN' : l.category === 'CAPEX' ? 'CAPEX' : 'SUPPLIER', amount: dec(l.approvedAmount) ?? dec(l.proposedAmount)!, label: `${l.party} ${l.billRef ?? ''} (plan ${l.plan.status.toLowerCase()})`, source: 'Payment plan' });
   }
-  const pay = await getPayablesSummary(t);
   if (pay.loaded) {
     for (const p of pay.rows) {
       if (planned.has(`${normRef(p.party)}|${normRef(p.billRef)}`)) continue;
@@ -84,7 +91,6 @@ export async function cashFlows(): Promise<{ flows: Flow[]; notes: string[]; ope
 
   // RM ordered (committed) and RM to buy (indent lines not ordered) – issued indents only (Puja 11-12-2026: a Draft, not
   // issued, indent is not under RM indents; it counts here once issued).
-  const ind = await prisma.rmIndentLine.findMany({ where: { indent: { status: 'ISSUED' }, orderedToKind: { in: ['SUPPLIER', 'LOCAL_PURCHASE', 'NOT_ORDERED'] } }, select: { orderedToKind: true, orderedToName: true, orderRate: true, deliveryDate: true, wtKg: true, kgPerM: true, bars: true, bufferBars: true, orderedBars: true, barLengthMm: true } });
   const credit = sNum(s, 'RM_CREDIT_DAYS', 0) ?? 0;
   const toBuyRate = sNum(s, 'CASH_RM_RATE_PER_KG');
   let toBuyKg = 0;
@@ -112,13 +118,10 @@ export async function cashFlows(): Promise<{ flows: Flow[]; notes: string[]; ope
   const jw = sNum(s, 'CASH_JOBWORK_WEEKLY');
   if (jw === null) notes.push('Job work / contractor payments per week is a pending input – only billed job work (T11 / plan) is included.');
   else flows.push(...weeklyFlows(addDays(weekStart(t), 4), to, { direction: 'OUT', category: 'JOB_WORK', amount: jw, label: 'Job work / contractors (weekly)', source: 'Settings' }));
-  const comp = await prisma.accComplianceItem.findMany({ where: { active: true, estAmount: { not: null } } });
   for (const c of comp) for (const d of complianceDueDates({ ...c, estAmount: dec(c.estAmount) }, t, to)) flows.push({ date: d.due, direction: 'OUT', category: 'STATUTORY', amount: dec(c.estAmount)!, label: `${c.name} ${d.period}`, source: 'Compliance calendar' });
-  const loans = await prisma.accBankAccount.findMany({ where: { deletedAt: null, active: true, emiAmount: { not: null }, emiDay: { not: null } } });
   for (const l of loans) flows.push(...monthlyFlows(t, to, l.emiDay!, { direction: 'OUT', category: 'LOAN', amount: dec(l.emiAmount)!, label: `${l.name} EMI / interest`, source: 'Banking – loans' }));
 
   // manual items (capex, releases, other)
-  const items = await prisma.accCashItem.findMany({ where: { deletedAt: null } });
   for (const i of items) {
     const base = { direction: i.direction as 'IN' | 'OUT', category: i.category, amount: i.amount.toNumber(), label: `${i.party ?? ''} ${i.remarks ?? ''}`.trim() || i.category, source: `Manual #${i.id}${i.scenario !== 'ALL' ? ` (${i.scenario})` : ''}` };
     const from = ymd(i.itemDate)!;
@@ -135,22 +138,26 @@ const scenarioOf = (k: string | null | undefined): Scenario => ((SCENARIOS as re
 
 export async function cashFlowView(scenarioKey?: string | null): Promise<{ scenario: Scenario; result: CashFlowResult; flows: Flow[]; notes: string[]; openingNote: string | null; alertWeeks: number; alert: string | null; vsActual: ReturnType<typeof forecastVsActual> | null; snapshotOf: string | null }> {
   const scenario = scenarioOf(scenarioKey);
-  const s = await accSettings();
-  const { flows: all, notes, opening, openingNote, minCash } = await cashFlows();
+  const t = today();
+  // Speed 24-12-2026: settings, flows and the last snapshot read side by side; the weeks' actual cash read together.
+  const [s, { flows: all, notes, opening, openingNote, minCash }, snap] = await Promise.all([
+    accSettings(),
+    cashFlows(),
+    prisma.accCashSnapshot.findFirst({ where: { scenario, weekStart: { lt: asDate(weekStart(t))! } }, orderBy: { weekStart: 'desc' } }),
+  ]);
   const manualScen = (f: Flow) => !/\((BASE|BEST|WORST)\)$/.test(f.source ?? '') || f.source!.endsWith(`(${scenario})`);
   const base = all.filter(manualScen);
   const params = scenario === 'BEST' ? { inflowShiftDays: -(sNum(s, 'SCENARIO_BEST_DELAY_DAYS', 7) ?? 7), inflowPct: 100 } : scenario === 'WORST' ? { inflowShiftDays: sNum(s, 'SCENARIO_WORST_DELAY_DAYS', 21) ?? 21, inflowPct: sNum(s, 'SCENARIO_WORST_INFLOW_PCT', 80) ?? 80 } : { inflowShiftDays: 0, inflowPct: 100 };
   const flows = applyScenario(base, params);
-  const t = today();
   const result = buildCashFlow({ today: t, opening, minCash, flows });
   const alertWeeks = sNum(s, 'RED_WEEK_ALERT_WEEKS', 4) ?? 4;
   // forecast vs actual: the latest snapshot taken at least a week ago
-  const snap = await prisma.accCashSnapshot.findFirst({ where: { scenario, weekStart: { lt: asDate(weekStart(t))! } }, orderBy: { weekStart: 'desc' } });
   let vsActual = null;
   if (snap) {
     const weeks = (snap.weeks as { start: string; end: string; closing: number }[]).filter((w) => w.end < t);
     const actual = new Map<string, number | null>();
-    for (const w of weeks) actual.set(w.end, await cashAt(w.end));
+    const cash = await Promise.all(weeks.map((w) => cashAt(w.end)));
+    weeks.forEach((w, i) => actual.set(w.end, cash[i]));
     vsActual = forecastVsActual(weeks, (d) => actual.get(d) ?? null);
   }
   return { scenario, result, flows: flows.sort((a, b) => a.date.localeCompare(b.date)), notes, openingNote, alertWeeks, alert: cashAlertText(result, alertWeeks), vsActual, snapshotOf: snap ? ymd(snap.weekStart) : null };

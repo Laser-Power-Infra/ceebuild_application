@@ -17,6 +17,7 @@ import {
 } from '@/lib/drawingmap/mapping';
 import { syncOrderDocuments } from './files';
 import { approvedViaMap } from './approvedRefs';
+import { memoRead } from './readMemo';
 import { approvedNosFor, toConfirmFiles } from './approvedLink';
 import { clientNo, type ToConfirmFile } from '@/lib/drawingmap/approvedLink';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
@@ -87,9 +88,12 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
   const itemById = new Map(items.map((i) => [i.id, i]));
 
   // Client BOM lines (no item BOM): drawing no. from the mark prefix / Drawing column.
-  const library = await db.approvedDrawing.findMany({
-    select: { id: true, drawingNo: true, revision: true, status: true, itemType: true, utility: true, lines: { select: { markNo: true, sectionKey: true, section: true, lengthMm: true, qtyPerSet: true } } },
-  });
+  const readLibrary = () =>
+    db.approvedDrawing.findMany({
+      select: { id: true, drawingNo: true, revision: true, status: true, itemType: true, utility: true, lines: { select: { markNo: true, sectionKey: true, section: true, lengthMm: true, qtyPerSet: true } } },
+    });
+  // Speed 24-12-2026: the library (with its lines) read once per list build (readMemo), not once per order.
+  const library = db === prisma ? await memoRead('dm:libraryWithLines', readLibrary) : await readLibrary();
   // Approved via (item) per library drawing (Puja 08-12-2026; raw SQL, migration 20261213100000_approved_via_item).
   const viaMap = await approvedViaMap(db).catch(() => new Map<number, string>());
   const libByKey = new Map<string, (typeof library)[number]>();

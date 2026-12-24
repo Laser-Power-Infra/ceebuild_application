@@ -2,6 +2,7 @@ import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { memoRead } from './readMemo';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { drawingKey } from '@/lib/drawingmap/mapping';
@@ -44,25 +45,50 @@ export async function approvedViaMap(db: Db = prisma): Promise<Map<number, strin
     if (!has.length) return new Map();
     hasApprovedVia = true;
   }
-  const rows = await db.$queryRawUnsafe<{ id: number; approved_via: string }[]>(
-    `SELECT id, approved_via FROM approved_drawings WHERE approved_via IS NOT NULL AND approved_via <> ''`,
-  ).catch(() => [] as { id: number; approved_via: string }[]);
-  return new Map(rows.map((r) => [Number(r.id), r.approved_via]));
+  const read = async () => {
+    const rows = await db.$queryRawUnsafe<{ id: number; approved_via: string }[]>(
+      `SELECT id, approved_via FROM approved_drawings WHERE approved_via IS NOT NULL AND approved_via <> ''`,
+    ).catch(() => [] as { id: number; approved_via: string }[]);
+    return new Map(rows.map((r) => [Number(r.id), r.approved_via]));
+  };
+  // Speed 24-12-2026: read once per list build (readMemo), not once per order.
+  return db === prisma ? memoRead('dm:approvedVia', read) : read();
 }
 
 /** Latest approved drawing (master row + sheet) for each drawing no.; keyed by drawingKey. */
-export async function approvedRefs(nos: (string | null | undefined)[], orderId: number | null = null, db: Db = prisma): Promise<Map<string, ApprovedRef>> {
+const REF_MASTER_SELECT = { id: true, drawingNo: true, revision: true, status: true, utility: true, approvalLetterNo: true, approvalDate: true, fileLink: true } as const;
+const REF_FILE_SELECT = { id: true, drawingNo: true, revision: true, status: true, orderId: true } as const;
+/** Library reads of approvedRefs for several orders at once (speed 24-12-2026): see approvedRefsShared. */
+export type ApprovedRefsShared = Awaited<ReturnType<typeof approvedRefsShared>>;
+/**
+ * Speed 24-12-2026 (Neon ≈ 85 ms a round trip): the approved masters, approved-via map and the approved sheets of the
+ * library + the given orders, read once for many approvedRefs calls (each call keeps only the library's and its own
+ * order's sheets – the same rows its own read returns).
+ */
+export async function approvedRefsShared(orderIds: number[], db: Db = prisma) {
+  const ids = [...new Set(orderIds.filter((x) => !!x))];
+  const [masters, files, via] = await Promise.all([
+    db.approvedDrawing.findMany({ where: { status: { in: ['APPROVED', 'SUPERSEDED'] } }, select: REF_MASTER_SELECT }),
+    db.drawingFile.findMany({ where: { kind: 'APPROVED', status: { in: ['CURRENT', 'SUPERSEDED'] }, OR: [{ orderId: null }, ...(ids.length ? [{ orderId: { in: ids } }] : [])] }, select: REF_FILE_SELECT }),
+    approvedViaMap(db),
+  ]);
+  return { masters, files, via };
+}
+
+export async function approvedRefs(nos: (string | null | undefined)[], orderId: number | null = null, db: Db = prisma, shared?: () => Promise<ApprovedRefsShared>): Promise<Map<string, ApprovedRef>> {
   const list = [...new Set(nos.filter((n): n is string => !!n && !!n.trim()))];
   const out = new Map<string, ApprovedRef>();
   if (!list.length) return out;
   const keys = new Set(list.map(drawingKey));
   // Drawing nos. differ in spacing / punctuation: compare by key in memory (the master is small).
-  const [masters, files, via] = await Promise.all([
-    db.approvedDrawing.findMany({ where: { status: { in: ['APPROVED', 'SUPERSEDED'] } }, select: { id: true, drawingNo: true, revision: true, status: true, utility: true, approvalLetterNo: true, approvalDate: true, fileLink: true } }),
-    // Superseded sheets too: older revisions are listed "Superseded" next to the latest (Puja 10-12-2026).
-    db.drawingFile.findMany({ where: { kind: 'APPROVED', status: { in: ['CURRENT', 'SUPERSEDED'] }, OR: [{ orderId: null }, ...(orderId ? [{ orderId }] : [])] }, select: { id: true, drawingNo: true, revision: true, status: true, orderId: true } }),
-    approvedViaMap(db),
-  ]);
+  const [masters, files, via] = shared
+    ? await shared().then((s) => [s.masters, s.files.filter((f) => f.orderId === null || (!!orderId && f.orderId === orderId)), s.via] as const)
+    : await Promise.all([
+        db.approvedDrawing.findMany({ where: { status: { in: ['APPROVED', 'SUPERSEDED'] } }, select: REF_MASTER_SELECT }),
+        // Superseded sheets too: older revisions are listed "Superseded" next to the latest (Puja 10-12-2026).
+        db.drawingFile.findMany({ where: { kind: 'APPROVED', status: { in: ['CURRENT', 'SUPERSEDED'] }, OR: [{ orderId: null }, ...(orderId ? [{ orderId }] : [])] }, select: REF_FILE_SELECT }),
+        approvedViaMap(db),
+      ]);
   // Approved via (item): the item drawings' rows and sheets are needed too.
   for (const m of masters) if (keys.has(drawingKey(m.drawingNo)) && via.get(m.id)) keys.add(drawingKey(via.get(m.id)));
   const ms = masters.filter((m) => keys.has(drawingKey(m.drawingNo))).map((m) => ({ ...m, approvalDate: ymd(m.approvalDate), approvedVia: via.get(m.id) ?? null }));
@@ -372,12 +398,20 @@ export interface CardLineApprovedIn extends CardLineRefIn {
 export async function cardLinesApproved(lines: CardLineApprovedIn[], db: Db = prisma): Promise<(l: CardLineApprovedIn) => ApprovedRef | null> {
   const byOrder = new Map<number, (string | null)[]>();
   for (const l of lines) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l.approvedDrawingNo]);
-  const { toConfirmState, EMPTY_TO_CONFIRM } = await import('./approvedLink');
+  const { toConfirmState, toConfirmRowsFor, libraryKeys, EMPTY_TO_CONFIRM } = await import('./approvedLink');
   const refs = new Map<number, Map<string, ApprovedRef>>();
   const states = new Map<number, Awaited<ReturnType<typeof toConfirmState>>>();
+  // Speed 24-12-2026: the library reads (approved masters / sheets / approved-via, library drawing nos.) once for all
+  // orders – each order read them again (≈ 5 round trips per order); the orders' to-confirm / approved files in one read.
+  let sharedP: Promise<ApprovedRefsShared> | null = null;
+  const shared = () => (sharedP ??= approvedRefsShared([...byOrder.keys()], db));
+  let knownP: Promise<Set<string>> | null = null;
+  const known = () => (knownP ??= libraryKeys(db));
+  let filesP: ReturnType<typeof toConfirmRowsFor> | null = null;
+  const toConfirmFilesOf = () => (filesP ??= toConfirmRowsFor([...byOrder.keys()], db));
   const one = async (oid: number, nos: (string | null)[]) => {
-    refs.set(oid, await approvedRefs(nos, oid, db));
-    states.set(oid, await toConfirmState(oid, db).catch(() => EMPTY_TO_CONFIRM));
+    refs.set(oid, await approvedRefs(nos, oid, db, shared));
+    states.set(oid, await toConfirmState(oid, db, known, toConfirmFilesOf).catch(() => EMPTY_TO_CONFIRM));
   };
   // Speed (23-12-2026, Neon ≈ 85 ms a round trip): orders together on the app pool; one by one inside a transaction.
   if (db === prisma) await Promise.all([...byOrder].map(([oid, nos]) => one(oid, nos)));

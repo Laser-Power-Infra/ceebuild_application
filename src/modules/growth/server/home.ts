@@ -25,9 +25,10 @@ export interface QuoteFollowup {
   value: number | null;
 }
 
-export async function followupLists(today = istToday()) {
+/** `pipeline`: an already started pipelineRows() (growth home shares its own – Speed 24-12-2026: was read twice). */
+export async function followupLists(today = istToday(), pipeline?: ReturnType<typeof pipelineRows>) {
   const [{ rows, laserPatterns }, s, logs, orders] = await Promise.all([
-    pipelineRows(),
+    pipeline ?? pipelineRows(),
     getGrowthSettings(),
     prisma.growthFollowup.findMany({ select: { kind: true, refKey: true, step: true, doneAt: true, note: true, byName: true }, orderBy: { doneAt: 'desc' } }),
     prisma.order.findMany({ where: { cancelStatus: null, orderType: { not: 'REWORK' } }, select: { client: true, poDate: true, contractValue: true, docket: { select: { partyName: true } } } }),
@@ -81,11 +82,12 @@ export async function growthHome(): Promise<GrowthHome> {
   const today = istToday();
   const s = await getGrowthSettings();
   const cs = await getCockpitSettings();
+  const pipeline = pipelineRows();
   const [book, avgKg, { rows, laserPatterns }, fu, regs, prospects, creds, camps, posts, lost, fyOrders] = await Promise.all([
     pendingOrders(today).catch(() => []),
     avgDailyOutputKg(cs.outputWindowDays).catch(() => null),
-    pipelineRows(),
-    followupLists(today),
+    pipeline,
+    followupLists(today, pipeline),
     prisma.vendorRegistration.findMany({ where: { deletedAt: null }, select: { status: true, validTo: true } }),
     prisma.growthProspect.findMany({ where: { deletedAt: null }, select: { source: true, createdAt: true } }),
     prisma.growthCredential.findMany({ where: { deletedAt: null }, select: { kind: true, status: true } }),

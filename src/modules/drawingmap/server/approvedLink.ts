@@ -1,6 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { memoRead } from './readMemo';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { isAdminRole } from '@/lib/auth/session';
@@ -47,8 +48,10 @@ export function toConfirmMeta(meta: unknown): ToConfirmMeta | null {
 }
 
 /** Library keys (approved drawings master) – a stored file whose drawing no. is one of these is clear. */
-async function libraryKeys(db: Db): Promise<Set<string>> {
-  return new Set((await db.approvedDrawing.findMany({ select: { drawingNo: true } })).map((d) => drawingKey(d.drawingNo)));
+export async function libraryKeys(db: Db = prisma): Promise<Set<string>> {
+  const read = async () => new Set((await db.approvedDrawing.findMany({ select: { drawingNo: true } })).map((d) => drawingKey(d.drawingNo)));
+  // Speed 24-12-2026: read once per list build (readMemo), not once per order.
+  return db === prisma ? memoRead('dm:libraryKeys', read) : read();
 }
 
 /** Link context of an order: assembly prefix -> approved sheet nos.; the order's clear approved drawing nos. */
@@ -119,11 +122,23 @@ async function validationConfirmsFor(orderId: number, toConfirm: ConfirmFileRow[
  * under their file name (kind APPROVED, no clear drawing no.) – shown amber next to the marks, never counted approved –
  * except for the marks whose current part drawing was validated against the file (grandfather, fix 10-12-2026).
  */
-export async function toConfirmState(orderId: number, db: Db = prisma): Promise<ToConfirmState> {
-  const rows = await db.drawingFile.findMany({ where: { orderId, status: 'CURRENT', kind: { in: [TO_CONFIRM_KIND, 'APPROVED'] } }, orderBy: { id: 'asc' }, select: { id: true, kind: true, drawingNo: true, revision: true, fileName: true, source: true, meta: true } });
+const TO_CONFIRM_FILE_SELECT = { id: true, kind: true, drawingNo: true, revision: true, fileName: true, source: true, meta: true } as const;
+type ToConfirmFileDb = Prisma.DrawingFileGetPayload<{ select: typeof TO_CONFIRM_FILE_SELECT }>;
+/** Speed 24-12-2026: toConfirmState's file read for several orders in one query (same filter, same id order per order). */
+export async function toConfirmRowsFor(orderIds: number[], db: Db = prisma): Promise<Map<number, ToConfirmFileDb[]>> {
+  const ids = [...new Set(orderIds)];
+  const rows = ids.length ? await db.drawingFile.findMany({ where: { orderId: { in: ids }, status: 'CURRENT', kind: { in: [TO_CONFIRM_KIND, 'APPROVED'] } }, orderBy: { id: 'asc' }, select: { ...TO_CONFIRM_FILE_SELECT, orderId: true } }) : [];
+  const out = new Map<number, ToConfirmFileDb[]>(ids.map((id) => [id, []]));
+  for (const { orderId, ...r } of rows) if (orderId !== null) out.get(orderId)?.push(r);
+  return out;
+}
+
+export async function toConfirmState(orderId: number, db: Db = prisma, known_?: () => Promise<Set<string>>, rows_?: () => Promise<Map<number, ToConfirmFileDb[]>>): Promise<ToConfirmState> {
+  const rows = (rows_ ? (await rows_()).get(orderId) : undefined) ?? (await db.drawingFile.findMany({ where: { orderId, status: 'CURRENT', kind: { in: [TO_CONFIRM_KIND, 'APPROVED'] } }, orderBy: { id: 'asc' }, select: TO_CONFIRM_FILE_SELECT }));
   const orderFiles: ConfirmFileRow[] = rows.map((r) => ({ id: r.id, kind: r.kind, drawingNo: r.drawingNo, revision: r.revision, fileName: r.fileName }));
   if (!rows.length) return { files: [], confirms: new Map(), orderFiles };
-  const known = await libraryKeys(db);
+  // Speed 24-12-2026: library drawing nos. may come read once for several orders (cardLinesApproved).
+  const known = known_ ? await known_() : await libraryKeys(db);
   const out: ToConfirmFile[] = [];
   for (const r of rows) {
     const m = toConfirmMeta(r.meta);

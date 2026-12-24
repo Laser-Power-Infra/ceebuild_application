@@ -48,6 +48,13 @@ async function cardInfo(cardId: number): Promise<CardInfo> {
   const c = await prisma.planCard.findUnique({ where: { id: cardId }, select: { id: true, cardNo: true, sectionKey: true, sectionLabel: true, barLengthMm: true, barsUsed: true, cuttingPattern: true, lines: { select: { id: true, orderId: true, markNo: true, cutLengthMm: true, plannedPcs: true, approvedDrawingNo: true, processRoute: true } } } });
   if (!c) throw new UserError('Card not found.');
   const [s, ps] = await Promise.all([prisma.sectionMaster.findUnique({ where: { sectionKey: c.sectionKey }, select: { kgPerM: true, sectionType: true, label: true } }), getPlanSettings()]);
+  return toCardInfo(c, s, ps.minOffcutMm);
+}
+
+type CardRow = { id: number; cardNo: string; sectionKey: string; sectionLabel: string | null; barLengthMm: number; barsUsed: number; cuttingPattern: unknown; lines: { id: number; orderId: number; markNo: string; cutLengthMm: number; plannedPcs: number; approvedDrawingNo: string | null; processRoute: unknown }[] };
+type SectionRow = { kgPerM: unknown; sectionType: string | null; label: string | null } | null;
+
+function toCardInfo(c: CardRow, s: SectionRow, minOffcutMm: number): CardInfo {
   const pattern = (Array.isArray(c.cuttingPattern) ? c.cuttingPattern : []) as unknown as { bars: number; scrapMm: number }[];
   return {
     cardId: c.id,
@@ -59,10 +66,22 @@ async function cardInfo(cardId: number): Promise<CardInfo> {
     plannedBars: c.barsUsed,
     // Standard kg/m of the section (weights are standard, never typed) – the same figure for bars in and pieces out.
     kgPerM: s ? Number(s.kgPerM) : null,
-    offcutMmPerBar: offcutPerBar(pattern, ps.minOffcutMm),
+    offcutMmPerBar: offcutPerBar(pattern, minOffcutMm),
     plannedMm: c.lines.reduce((t, l) => t + l.plannedPcs * l.cutLengthMm, 0),
     lines: new Map(c.lines.map((l) => [l.id, { id: l.id, orderId: l.orderId, markNo: l.markNo, cutLengthMm: l.cutLengthMm, approvedDrawingNo: l.approvedDrawingNo, route: ((l.processRoute as { op: string }[]) ?? []).map((r) => String(r.op)) }])),
   };
+}
+
+// Speed 24-12-2026: cards + sections + plan settings read once for many cards (was cardInfo per card = 7 queries each).
+async function cardInfos(cardIds: number[]): Promise<Map<number, CardInfo>> {
+  const out = new Map<number, CardInfo>();
+  if (!cardIds.length) return out;
+  const cs = await prisma.planCard.findMany({ where: { id: { in: cardIds } }, select: { id: true, cardNo: true, sectionKey: true, sectionLabel: true, barLengthMm: true, barsUsed: true, cuttingPattern: true, lines: { select: { id: true, orderId: true, markNo: true, cutLengthMm: true, plannedPcs: true, approvedDrawingNo: true, processRoute: true } } } });
+  if (!cs.length) return out;
+  const [secs, ps] = await Promise.all([prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(cs.map((c) => c.sectionKey))] } }, select: { sectionKey: true, kgPerM: true, sectionType: true, label: true } }), getPlanSettings()]);
+  const secBy = new Map(secs.map((x) => [x.sectionKey, x]));
+  for (const c of cs) out.set(c.id, toCardInfo(c, secBy.get(c.sectionKey) ?? null, ps.minOffcutMm));
+  return out;
 }
 
 export interface CutSplit {
@@ -397,8 +416,7 @@ export async function barSplitCheck(opts: { from?: string | null; /** Rule 241: 
         FROM scrap_entries WHERE deleted_at IS NULL AND source = 'STAGE_AUTO' AND stage = 'CUTTING' AND card_id IN (${Prisma.join([...new Set(allEntries.map((e) => e.cardId!))])})`)
     : [];
   const byEntry = new Map(scrap.filter((s) => s.pe).map((s) => [s.pe!, s]));
-  const cards = new Map<number, CardInfo>();
-  for (const id of new Set(allEntries.map((e) => e.cardId!))) cards.set(id, await cardInfo(id).catch(() => null as never));
+  const cards = await cardInfos([...new Set(allEntries.map((e) => e.cardId!))]);
   const orderNos = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set(scrap.map((s) => s.order_id ?? 0))] } }, select: { id: true, poNumber: true } })).map((o) => [o.id, opts.wo ? worksOrderNo(o.id) : o.poNumber]));
   // One save = the scrap group (inline "+ Entry"), else the entry alone.
   const saves = new Map<string, { cardId: number; cardNo: string; date: string; entries: typeof entries; scrap: S[] }>();

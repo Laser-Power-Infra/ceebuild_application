@@ -34,9 +34,17 @@ export type SteelRecon = SteelReconResult & { stockFrom: string; from: string; t
 export const steelReconView = cache(async (): Promise<SteelRecon> => {
   const from = TALLY_FROM_DATE;
   // Saved Tally item mappings first (Fix "map the item"), then the name rule.
+  // Speed 24-12-2026: the reads that do not depend on each other start together (were one after another).
+  const stockDateP = prisma.tlStock.aggregate({ _max: { asOnDate: true } }).catch(() => null);
+  const freshP = tallyFreshness().catch(() => null);
+  const chkP = stockCheckView();
+  const kgpmP = prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } });
+  // Read later in order; a failure still surfaces at its own await (no unhandled rejection meanwhile).
+  chkP.catch(() => {});
+  kgpmP.catch(() => {});
   const [isRm, states] = await Promise.all([rmItemTest(), fixStates('steel')]);
   // Tally book stock: latest stock summary date, RM steel items only (same filter as Management Review).
-  const stockDate = await prisma.tlStock.aggregate({ _max: { asOnDate: true } }).catch(() => null);
+  const stockDate = await stockDateP;
   const asOn = ymd(stockDate?._max.asOnDate ?? null);
   let tallyKg: number | null = null;
   if (asOn) {
@@ -53,7 +61,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     }
     tallyKg = any ? kg : null;
   }
-  const fresh = await tallyFreshness().catch(() => null);
+  const fresh = await freshP;
   const to = asOn ?? new Date().toISOString().slice(0, 10);
   const range = { gte: new Date(from), lte: new Date(to) };
 
@@ -81,12 +89,12 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
   // rest is all stock): store, received uncut, cut pieces, fabricated not dispatched, scrap yard, at galvanisers / job
   // workers. Same figures as the Stock check and Management Review "Steel stock now".
   void summary;
-  const chk = await stockCheckView();
+  const chk = await chkP;
   const factoryParts = (Object.keys(STOCK_GROUP_LABEL) as StockGroup[]).filter((g) => chk.summary.groups[g].kg > 0).map((g) => ({ label: STOCK_GROUP_LABEL[g], kg: Math.round(chk.summary.groups[g].kg) }));
   const factoryKg = chk.summary.totalKg;
 
   // Factory receipts (accepted lots).
-  const kgpm = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((s) => [s.sectionKey, Number(s.kgPerM)]));
+  const kgpm = new Map((await kgpmP).map((s) => [s.sectionKey, Number(s.kgPerM)]));
   const receipts: FactoryReceipt[] = receiptsRaw.map((r) => ({
     id: r.id,
     receiptNo: r.receiptNo,

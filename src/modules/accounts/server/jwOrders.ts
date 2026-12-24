@@ -14,7 +14,7 @@ import { parseLegacyDate } from '@/lib/legacy/history';
 import { legacyAmount } from '@/lib/legacy/s6Map';
 import { tradingTest } from '@/lib/orders/trading';
 import { accSettings, dec, sNum, sText, ymd } from './common';
-import { partyIdForTally } from './partyMap';
+import { partyIdsForTally } from './partyMap';
 
 // Job-work / galvanising bills (Tally T06) -> app orders (Puja 06-12-2026). Links live in tl_order_links
 // (tl_table 'tl_jobwork', one row per bill line); "no order" (repairs, trials, own use) is a Fix record of list
@@ -207,14 +207,13 @@ export async function loadJwoData(): Promise<JwoData> {
   }
   const rows: JwoRow[] = [];
   const onHold = new Set<string>();
-  const pidCache = new Map<string, Promise<number | null>>();
+  // Speed 24-12-2026: app party of every bill's Tally party read in one go (was one read per party inside this loop).
+  const pidOf = await partyIdsForTally([...groups.values()].map((g) => ({ name: g.party, gstin: g.gstin })));
   for (const g of groups.values()) {
     const { refs } = billChallanRefs([...g.challans], [...g.narrs]);
     g.refs = refs;
     g.galv = /galv|zinc|hdg|hot\s*dip/i.test(`${g.process} ${g.party}`);
-    const pk = `${g.party.toUpperCase().trim()}|${g.gstin ?? ''}`;
-    if (!pidCache.has(pk)) pidCache.set(pk, partyIdForTally(g.party, g.gstin).catch(() => null));
-    g.partyId = await pidCache.get(pk)!;
+    g.partyId = pidOf(g.party, g.gstin);
     g.receipt = receiptOf(inward.get(billKey(g.billNo)), g.date, (p) => sameParty(p, g.party), settings.windowDays);
     const l = g.lineIds.map((id) => linkBy.get(id)).find(Boolean);
     if (l) {
