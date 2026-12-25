@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Server restart once a day, not on every push (Puja: "restart hone ka provision off kar do")
+- `.github/workflows/deploy.yml`: a push to main builds the image only; the server restarts at 21:30 IST daily (latest main) or on Actions › Run workflow.
+- Test: push → run shows "Deploy to Server" skipped; the 21:30 run restarts and health-checks as before.
+
+## 25-12-2026 – Tally mapping run survives a deploy (rule 314, "upay nikalo")
+- The mapping run line is opened RUNNING at the start and updated after every step (Admin › Scheduler shows how far it got).
+- On app start, a run left RUNNING by the earlier process (cut by a deploy / restart) is closed STOPPED and the whole chain runs again; linked records are never re-matched, so the re-run only does what was left.
+- Test: Admin › Scheduler › tally-mapping › Run now, deploy while it runs → after start the cut row is STOPPED and a new "again after app restart" line follows.
 ## 25-12-2026 – Puja's instructions list
 - /admin/instructions lists every instruction with status; job puja-instructions re-checks pending ones every 30 min and sends Puja one WhatsApp summary a day after 19:00. Seeded with today's instructions. Test: open /admin/instructions.
 

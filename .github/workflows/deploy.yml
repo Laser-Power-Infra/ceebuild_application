@@ -1,9 +1,14 @@
 name: Build and Deploy CEEBUILD Dashboard
 
+# Puja 25-12-2026 ("app restart hone ka provision off kar do, app baad mein restart hoga ek saath"): a push to main only
+# builds and pushes the image; the server is restarted ONCE a day at 21:30 IST (schedule, latest main) or by hand
+# (Actions › Run workflow) when something is urgent. Running work (Tally mapping, jobs) is no longer cut by every push.
 on:
   push:
     branches:
       - main
+  schedule:
+    - cron: '0 16 * * *'
   workflow_dispatch:
 
 permissions:
@@ -67,6 +72,8 @@ jobs:
     name: Deploy to Server
     # Waits for the CI image of this commit (12-12-2026: it used to restart the server before the image existed).
     needs: build-and-push
+    # Restart only on the daily schedule or a manual run, never on a push (Puja 25-12-2026).
+    if: github.event_name != 'push'
     runs-on: self-hosted
     timeout-minutes: 30
     steps:
