@@ -87,3 +87,19 @@ export function reportMissing(d: ReportData): string[] {
   if (!d.materials?.length || d.materials.some((m) => m.accepted === null || m.accepted === undefined)) out.push('Quantity accepted');
   return out;
 }
+
+/** "86-102" of the readings; one value when all are the same; null without a reading. */
+export function micronRange(readings: number[]): string | null {
+  const xs = readings.filter((x) => Number.isFinite(x) && x > 0);
+  if (!xs.length) return null;
+  const lo = Math.min(...xs);
+  const hi = Math.max(...xs);
+  return lo === hi ? String(lo) : `${lo}-${hi}`;
+}
+
+/** The report as it stands: what is typed on the report page wins, else what is entered elsewhere in the app. */
+export function withLive(d: ReportData, live: ReportData): ReportData {
+  const out: ReportData = { ...d, results: { ...live.results, ...d.results } };
+  for (const [k] of REPORT_FIELDS) out[k] = d[k]?.trim() || live[k];
+  return out;
+}

@@ -20,6 +20,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 25-12-2026 – Inspection report (F-13) in the old accepted format
 - `/qc-print?kind=f13&order=<id>` prints Site Offer, Joint Inspection Report, BOM Annexure-1, Weight and Dimension Report, Routine Test Report per material and the list of calibrated equipments, as in the SBPDCL report of 18-08-2026. Orders inspected together (UA26Y-00011 + UA25Y-00013) are on one report.
 - Details and results are typed on the same page (`inspection_report_details`, edit_logs); results and accepted qty print only after they are entered.
+- The format stands ready for every order: nothing ready = DRAFT with every mark and blank quantities. Quantities, zinc readings (galvanising sample, F-07), dimension / final checks, lab results, inspector, dates and accepted qty fill in from their own entries (`reportLive.ts`); an open report reads again every minute.
 - Test: open the report of order 162, 29 and 2 (Lanarsy = not made, nothing ready).
 
 ## 25-12-2026 – Supplier PO emails + purchase PO auto-send

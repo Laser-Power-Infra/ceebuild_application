@@ -179,3 +179,14 @@ export async function reportMaterials(): Promise<string[]> {
   }
   return [`Sasaram: ${mats.map((m) => `${m.name} ${m.callQty} ${m.unit}`).join('; ')}`, `33 sets: ${o ? 'one set item' : 'order not found'}`];
 }
+
+/** Lanarsy (SBPDCL): the report format stands ready for the inspection of 28-12-2026 (Puja); qty comes with the entries. */
+export async function lanarsyReport(): Promise<string[]> {
+  const { reportDetails, saveReportDetails } = await import('@/modules/inspection/server/reportDetails');
+  const o = await prisma.order.findUnique({ where: { id: 2 }, select: { poNumber: true, poDate: true } });
+  if (!o || !/^LIL\/SBPDCL\//.test(o.poNumber)) return [`skipped: order 2 is ${o?.poNumber ?? 'missing'}`];
+  const d = await reportDetails(2);
+  if (d.data.inspectionDate) return ['already filled'];
+  await saveReportDetails([2], { ...d.data, inspectionDate: '28.12.2026' }, { id: null, name: BY.name });
+  return ['Lanarsy: report draft ready, inspection date 28.12.2026'];
+}

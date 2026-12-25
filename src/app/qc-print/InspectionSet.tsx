@@ -3,8 +3,11 @@ import { PrintButton } from '@/app/job-card/[id]/PrintButton';
 import { saveInspectionReportAction } from '@/app/actions/inspectionReport';
 import { isNotFabricated } from '@/lib/bom/checks';
 import { reportGate } from '@/lib/inspection/reportRows';
-import { materialOf, offeredOf, rowsOffered, REPORT_FIELDS, reportMissing, RESULT_KEYS, RESULT_TEXT, type OfferMark, type ReportMaterial } from '@/lib/inspection/reportFormat';
+import { materialOf, offeredOf, rowsOffered, REPORT_FIELDS, reportMissing, RESULT_KEYS, RESULT_TEXT, withLive, type OfferMark, type ReportMaterial } from '@/lib/inspection/reportFormat';
 import { reportDetails } from '@/modules/inspection/server/reportDetails';
+import { liveReport } from '@/modules/inspection/server/reportLive';
+import { itcLabFeed } from '@/modules/qa/server/labLots';
+import { AutoRefresh } from './AutoRefresh';
 import { calibratedInstrumentList } from '@/modules/factory/server/lab';
 
 // F-13 inspection report in the old accepted format (Puja 25-12-2026: "main report to wahi rakhni padegi"): Site Offer, Joint
@@ -18,7 +21,9 @@ const fmt = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 3 
 
 export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: string }) {
   const det = await reportDetails(orderId);
-  const d = det.data;
+  const live = await liveReport(det.orderIds).catch((e: Error) => (console.error('[inspection report] live entries', e.message), { data: {}, accepted: null, failed: ['entries could not be read – reload the page'] }));
+  const typed = det.data;
+  const d = withLive(typed, live.data);
   const calls = await import('@/modules/inspection/server/calls');
   const orders = await prisma.order.findMany({ where: { id: { in: det.orderIds } }, select: { id: true, poNumber: true, client: true, endClient: true, project: true, scheme: true } });
   const marks: OfferMark[] = [];
@@ -44,7 +49,6 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
       marks.push({ orderId: id, markNo: p.markNo!.trim(), description: p.description ?? '', section: p.section ?? '', lengthMm: p.lengthMm, unitWtKg: m?.unitWtKg ?? (p.unitWtKg === null ? null : Number(p.unitWtKg)), bomQty, offered });
     }
   }
-  const rows = marks.filter((m) => m.offered > 0);
   const main = orders.find((o) => o.id === det.orderIds[0]);
   // Without a saved material list: one line per order, qty as offered.
   const materials: ReportMaterial[] = d.materials?.length
@@ -52,8 +56,15 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
     : orders.map((o) => ({ name: 'Galvanized Pre-Fabricated Steel items', orderId: o.id, unit: 'MT', callQty: 0 }));
   // Marks of no material of this report (e.g. the stay sets of the pipe earth order) are not part of it.
   const gate = reportGate(gates.filter((g) => materialOf({ orderId: Number(g.markNo.split('|')[0]), markNo: g.markNo.slice(g.markNo.indexOf('|') + 1) }, materials) >= 0));
-  const of = materials.map((m, i) => rowsOffered(m, rows.filter((r) => materialOf(r, materials) === i)));
+  // Nothing ready yet: the whole format stands ready as a draft with every mark, qty blank until the entries come (rule 364).
+  const draft = gate.blocked;
+  const rows = draft ? marks : marks.filter((m) => m.offered > 0);
+  const of = materials.map((m, i) => (draft ? (r: OfferMark[]) => r.map((x) => ({ ...x, offered: 0 })) : (r: OfferMark[]) => rowsOffered(m, r))(rows.filter((r) => materialOf(r, materials) === i)));
   const offered = materials.map((m, i) => offeredOf(m, of[i]));
+  const qty = (n: number) => (draft ? '' : fmt(n));
+  const acceptedOf = (m: ReportMaterial, i: number) =>
+    m.accepted ?? (live.accepted ? offeredOf(m, of[i].map((r) => ({ ...r, offered: live.accepted!.get(`${r.orderId}|${key(r.markNo)}`) ?? 0 }))) : null);
+  const labs = (await Promise.all(det.orderIds.map((id) => itcLabFeed(id).catch(() => null)))).flatMap((x) => x?.rows ?? []);
   const drawings = await prisma.drawingFile.findMany({ where: { orderId: { in: det.orderIds }, kind: 'APPROVED', status: 'CURRENT' }, select: { drawingNo: true, revision: true }, distinct: ['drawingNo'] });
   const customer = d.customer || main?.endClient || '';
   const contractor = d.contractor || (main?.client ? `M/s ${main.client.replace(/^M\/s\.?\s*/i, '')}` : '');
@@ -62,8 +73,8 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
   const onDate = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(d.inspectionDate ?? '');
   const instruments = await calibratedInstrumentList(onDate ? `${onDate[3]}-${onDate[2]}-${onDate[1]}` : undefined).catch(() => []);
   const pending = gate.pending.map((p) => `${p.markNo.split('|')[1]} ${p.ready}/${p.bomQty}`).join(', ');
-  const missing = reportMissing({ ...d, materials });
-  const allOk = missing.length === 0;
+  const missing = reportMissing({ ...d, materials: materials.map((m, i) => ({ ...m, accepted: acceptedOf(m, i) })) });
+  const allOk = !draft && missing.length === 0;
   const num = (f: (m: ReportMaterial, i: number) => string) => materials.map((m, i) => <div key={i}>{materials.length > 1 ? `${i + 1}) ` : ''}{f(m, i)}</div>);
   const partyRows: [string, string][] = [
     ['Client:', customer], ['Contractor:', contractor], ['Manufacturer:', MAKER], ['Project:', project],
@@ -91,11 +102,11 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
     ['Place of Inspection', PLACE], ['Date of Inspection', d.inspectionDate],
     ['Material Description', num((m) => m.name)],
     ['Quantity as per Inspection Call', num((m) => (m.callQty ? `${fmt(m.callQty)} ${m.unit}` : ''))],
-    ['Quantity Offered for Inspection', num((m, i) => `${fmt(offered[i])} ${m.unit} (as per Annexure-I)`)],
+    ['Quantity Offered for Inspection', num((m, i) => draft ? '' : `${fmt(offered[i])} ${m.unit} (as per Annexure-I)`)],
     ['Test Reference', testRef], ['Sample Selection', 'Randomly selected 2 Nos. samples of each Lot.'],
   ];
   const jir2: [string, React.ReactNode][] = [
-    ['Quantity Accepted', num((m) => `${m.name}${m.accepted === null || m.accepted === undefined ? ' -' : ` - ${fmt(m.accepted)} ${m.unit} (as per BOM, Annexure-I)`}`)],
+    ['Quantity Accepted', num((m, i) => `${m.name}${acceptedOf(m, i) === null ? ' -' : ` - ${fmt(acceptedOf(m, i)!)} ${m.unit} (as per BOM, Annexure-I)`}`)],
     ['Sealing Detail', d.sealing], ['Deviation any', d.deviation],
     ['Conclusion', allOk ? `The offered material was found satisfactory as per the requirements of the approved drawing. Hence, the offered material is accepted. The firm is advised to contact the competent authority of ${customer} for further instruction.` : ''],
     ['Note', <ol key="n" className="list-decimal pl-4"><li>Any queries regarding inspection should be informed to the inspecting agency within 30 days from the date of inspection report or before the issue of dispatch instruction, whichever is earlier.</li><li>All testing equipment has been provided by respective firm. For any deviation is found later, the firm shall be solely responsible.</li></ol>],
@@ -104,6 +115,7 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
     <tr key={n}><td className={`${c} w-8 text-center`}>{n}</td><td className={`${c} w-48 font-bold`}>{l}</td><td className={`${c} h-7`}>{v}</td></tr>
   );
   const page = 'break-after-page pt-4 print:pt-0';
+  const draftLine = draft ? <p className="border border-red-700 p-1 text-center font-bold text-red-700">DRAFT – material not ready; quantities fill in when the production, internal check and galvanising entries are made</p> : null;
   const totalKg = (xs: OfferMark[]) => xs.reduce((t, r) => t + r.offered * (r.unitWtKg ?? 0), 0);
 
   return (
@@ -111,6 +123,9 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
       <style>{`@page { size: A4; margin: 10mm } @media print { .no-print { display: none } }`}</style>
       <div className="no-print mb-4 space-y-2 border border-slate-300 bg-slate-50 p-3">
         <div className="flex items-center justify-between"><b>Inspection report (F-13)</b><PrintButton /></div>
+        <AutoRefresh />
+        <p className="text-slate-600">Fills by itself from the production, stage check, galvanising, dimension, lab and inspection call entries. A value typed below replaces the entry.</p>
+        {live.failed.length > 0 && <p className="font-semibold text-red-700">Not on the report: {live.failed.join(', ')}</p>}
         {msg && <p className="font-semibold">{msg}</p>}
         {noBom.length > 0 && <p className="font-semibold text-red-700" /* party-ok: client document */>No BOM: {noBom.join(', ')}</p>}
         {pending && <p className="text-amber-700">Not ready / short, not offered (ready / order qty): {pending}</p>}
@@ -119,24 +134,25 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
           <input type="hidden" name="order" value={orderId} />
           <div className="grid grid-cols-2 gap-2">
             {REPORT_FIELDS.map(([k, l]) => (
-              <label key={k} className="block">{l}<input name={k} defaultValue={d[k] ?? ''} className="w-full rounded border border-slate-300 px-1.5 py-1" /></label>
+              <label key={k} className="block">{l}<input name={k} defaultValue={typed[k] ?? ''} placeholder={live.data[k] ?? ''} className="w-full rounded border border-slate-300 px-1.5 py-1" /></label>
             ))}
-            {(d.materials ?? []).map((m, i) => (
+            {(typed.materials ?? []).map((m, i) => (
               <label key={i} className="block">Accepted: {m.name} ({m.unit})<input name={`acc_${i}`} defaultValue={m.accepted ?? ''} className="w-full rounded border border-slate-300 px-1.5 py-1" /></label>
             ))}
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-4">
-            {RESULT_KEYS.map((k) => <label key={k}><input type="checkbox" name={`r_${k}`} value="OK" defaultChecked={d.results?.[k] === 'OK'} /> {RESULT_TEXT[k].test}: found satisfactory</label>)}
+            {RESULT_KEYS.map((k) => <label key={k}><input type="checkbox" name={`r_${k}`} value="OK" defaultChecked={typed.results?.[k] === 'OK'} /> {RESULT_TEXT[k].test}: found satisfactory</label>)}
             <button className="rounded bg-slate-800 px-3 py-1 font-semibold text-white">Save</button>
           </div>
         </form>
       </div>
 
-      {gate.blocked || noBom.length === det.orderIds.length ? (
-        <p className="font-semibold text-red-700">Inspection report not made: production entry / internal check is not complete for any mark of this order (rule 364).</p>
+      {noBom.length === det.orderIds.length ? (
+        <p className="font-semibold text-red-700">No BOM on this order: the report needs the mark list first.</p>
       ) : (
         <>
           <section className={page}>
+            {draftLine}
             {letterhead}
             <h2 className="mt-3 text-center font-bold underline">Site Offer</h2>
             <p className="mt-3">Dated: {d.offerDate}</p>
@@ -145,11 +161,12 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
             <p className="mt-2"><b>Ref.</b><br />NOA No. : {d.noaNo}<br />Letter No : {d.inspectionRef}{d.authorizationNo ? <><br />Auth. Letter No : {d.authorizationNo}</> : null}</p>
             <p className="mt-3">With reference to the above, we are pleased to offer the following materials for your necessary inspection and testing.</p>
             <table className="mt-2 w-full border-collapse"><thead><tr><th className={c}>Sl No.</th><th className={c}>Description of the Materials</th><th className={c}>Quantity</th></tr></thead>
-              <tbody>{materials.map((m, i) => <tr key={i}><td className={`${c} text-center`}>{i + 1}</td><td className={c}>{m.name}</td><td className={`${c} text-center`}>{fmt(offered[i])} {m.unit}</td></tr>)}</tbody></table>
+              <tbody>{materials.map((m, i) => <tr key={i}><td className={`${c} text-center`}>{i + 1}</td><td className={c}>{m.name}</td><td className={`${c} text-center`}>{qty(offered[i])} {m.unit}</td></tr>)}</tbody></table>
             <p className="mt-6">Thanking You</p><p className="mt-4">Yours faithfully,<br />For Ceebuild Company Pvt. Ltd.</p><p className="mt-12">(Authorised Signatory)</p>
           </section>
 
           <section className={page}>
+            {draftLine}
             <h2 className="text-center text-base font-bold">JOINT INSPECTION REPORT</h2>
             <table className="mt-2 w-full border-collapse"><tbody>{jir.map(([l, v], i) => line(i + 1, l, v))}</tbody></table>
             <h3 className="mt-3 font-bold">15. Acceptance Tests</h3>
@@ -172,8 +189,8 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
               <table key={i} className="mt-2 w-full border-collapse text-[9px]">
                 <thead><tr>{['SL. NO.', 'PO TYPE', 'PROJECT DETAILS', 'Item Description', 'Drg Mark No', 'Section', 'Length mm', 'Unit Wt per Pc', 'OFFER QTY (NOS)', 'OFFER QTY (KG)'].map((h) => <th key={h} className={c}>{h}</th>)}</tr></thead>
                 <tbody>
-                  {of[i].map((r, n) => <tr key={r.markNo}><td className={`${c} text-center`}>{n + 1}</td><td className={c}>{m.poType ?? ''}</td><td className={c}>{project}</td><td className={c}>{r.description}</td><td className={c}>{r.markNo}</td><td className={c}>{r.section}</td><td className={`${c} text-right`}>{r.lengthMm || ''}</td><td className={`${c} text-right`}>{r.unitWtKg ?? ''}</td><td className={`${c} text-right`}>{r.offered}</td><td className={`${c} text-right`}>{r.unitWtKg === null ? '' : fmt(r.offered * r.unitWtKg)}</td></tr>)}
-                  <tr className="font-bold"><td className={`${c} text-right`} colSpan={9}>TOTAL</td><td className={`${c} text-right`}>{fmt(totalKg(of[i]))}</td></tr>
+                  {of[i].map((r, n) => <tr key={r.markNo}><td className={`${c} text-center`}>{n + 1}</td><td className={c}>{m.poType ?? ''}</td><td className={c}>{project}</td><td className={c}>{r.description}</td><td className={c}>{r.markNo}</td><td className={c}>{r.section}</td><td className={`${c} text-right`}>{r.lengthMm || ''}</td><td className={`${c} text-right`}>{r.unitWtKg ?? ''}</td><td className={`${c} text-right`}>{draft ? '' : r.offered}</td><td className={`${c} text-right`}>{draft || r.unitWtKg === null ? '' : fmt(r.offered * r.unitWtKg)}</td></tr>)}
+                  <tr className="font-bold"><td className={`${c} text-right`} colSpan={9}>TOTAL</td><td className={`${c} text-right`}>{qty(totalKg(of[i]))}</td></tr>
                 </tbody>
               </table>
             ))}
@@ -188,7 +205,7 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
               <table key={i} className="mt-2 w-full border-collapse text-[9px]">
                 <thead><tr>{['SL. NO.', 'Item Description', 'Drg Mark No', 'Section', 'Length mm', 'Unit Wt per Pc', 'OFFER QTY (NOS)', 'OFFER QTY (KG)', "SAMPLE QTY (No's)", 'DRG. DIMENSION (MM)', 'WEIGHT', 'REMARKS'].map((h) => <th key={h} className={c}>{h}</th>)}</tr></thead>
                 <tbody>
-                  {of[i].map((r, n) => <tr key={r.markNo}><td className={`${c} text-center`}>{n + 1}</td><td className={c}>{r.description}</td><td className={c}>{r.markNo}</td><td className={c}>{r.section}</td><td className={`${c} text-right`}>{r.lengthMm || ''}</td><td className={`${c} text-right`}>{r.unitWtKg ?? ''}</td><td className={`${c} text-right`}>{r.offered}</td><td className={`${c} text-right`}>{r.unitWtKg === null ? '' : fmt(r.offered * r.unitWtKg)}</td><td className={`${c} text-center`}>{Math.min(2, r.offered)}</td><td className={c}>{d.results?.dimension === 'OK' ? 'FOUND SATISFACTORY' : ''}</td><td className={c}>{d.results?.weight === 'OK' ? 'As per Approved Drawing' : ''}</td><td className={c}>{d.results?.dimension === 'OK' && d.results?.weight === 'OK' ? 'Satisfactory' : ''}</td></tr>)}
+                  {of[i].map((r, n) => <tr key={r.markNo}><td className={`${c} text-center`}>{n + 1}</td><td className={c}>{r.description}</td><td className={c}>{r.markNo}</td><td className={c}>{r.section}</td><td className={`${c} text-right`}>{r.lengthMm || ''}</td><td className={`${c} text-right`}>{r.unitWtKg ?? ''}</td><td className={`${c} text-right`}>{draft ? '' : r.offered}</td><td className={`${c} text-right`}>{draft || r.unitWtKg === null ? '' : fmt(r.offered * r.unitWtKg)}</td><td className={`${c} text-center`}>{draft ? '' : Math.min(2, r.offered)}</td><td className={c}>{d.results?.dimension === 'OK' ? 'FOUND SATISFACTORY' : ''}</td><td className={c}>{d.results?.weight === 'OK' ? 'As per Approved Drawing' : ''}</td><td className={c}>{d.results?.dimension === 'OK' && d.results?.weight === 'OK' ? 'Satisfactory' : ''}</td></tr>)}
                 </tbody>
               </table>
             ))}
@@ -203,7 +220,7 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
                 <h3 className="mt-2 border-y border-black py-1 text-center font-bold">ROUTINE TEST REPORT</h3>
                 <p className="mt-1 text-right font-bold">Date- {d.routineDate}</p>
                 <table className="mt-2 w-full"><tbody>
-                  {([['CONTRACTOR', contractor], ['MANUFACTURER', MAKER], ['LOA No:', d.noaNo ?? ''], ['PROJECT NAME', project], ['ITEM DESCRIPTION', m.name], ['INSPECTION QUANTITY', `${fmt(offered[i])} ${m.unit}`]] as const).map(([l, v]) => <tr key={l}><td className="w-52 py-0.5 font-bold">{l}</td><td>: {v}</td></tr>)}
+                  {([['CONTRACTOR', contractor], ['MANUFACTURER', MAKER], ['LOA No:', d.noaNo ?? ''], ['PROJECT NAME', project], ['ITEM DESCRIPTION', m.name], ['INSPECTION QUANTITY', draft ? '' : `${fmt(offered[i])} ${m.unit}`]] as const).map(([l, v]) => <tr key={l}><td className="w-52 py-0.5 font-bold">{l}</td><td>: {v}</td></tr>)}
                 </tbody></table>
                 <p className="mt-3 font-bold">Examined and Tested As Follows:</p>
                 <table className="mt-1 w-full"><tbody>
@@ -219,6 +236,19 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
               </div>
             </section>
           ))}
+
+          {labs.length > 0 && (
+            <section className={page}>
+              {letterhead}
+              <h2 className="mt-1 text-center font-bold">MECHANICAL AND CHEMICAL TEST RESULTS</h2>
+              {party}
+              <table className="mt-2 w-full border-collapse text-[9px]">
+                <thead><tr>{['SL. NO.', 'Test', 'Section', 'Heat No.', 'Marks', 'Values', 'Date', 'Source'].map((h) => <th key={h} className={c}>{h}</th>)}</tr></thead>
+                <tbody>{labs.map((r, n) => <tr key={n}><td className={`${c} text-center`}>{n + 1}</td><td className={c}>{r.kind === 'CHEM' ? 'Chemical' : 'Mechanical'}</td><td className={c}>{r.section}</td><td className={c}>{r.heat ?? ''}</td><td className={c}>{r.marks}</td><td className={c}>{r.values}</td><td className={c}>{r.date ?? ''}</td><td className={c}>{r.source}</td></tr>)}</tbody>
+              </table>
+              {signs}
+            </section>
+          )}
 
           <section>
             <h2 className="text-center text-base font-bold">Ceebuild Company Pvt Ltd</h2>

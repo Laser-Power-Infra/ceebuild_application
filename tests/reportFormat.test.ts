@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { materialOf, offeredOf, reportMissing, rowsOffered, type OfferMark, type ReportMaterial } from '../src/lib/inspection/reportFormat';
+import { materialOf, offeredOf, reportMissing, rowsOffered, micronRange, withLive, type OfferMark, type ReportMaterial } from '../src/lib/inspection/reportFormat';
 const mats: ReportMaterial[] = [
   { name: 'Billable', orderId: 1, unit: 'MT', callQty: 10 },
   { name: 'Non billable', orderId: 1, unit: 'MT', callQty: 5, marks: ['8DCL-1'] },
@@ -25,4 +25,12 @@ test('per set: bought parts follow the complete sets, counted on the sets of the
   const rows = [m({ markNo: 'PI', bomQty: 805, offered: 600 }), m({ markNo: 'HBN', bomQty: 1610, offered: 1610 })];
   assert.equal(offeredOf(pipe, rows), 600);
   assert.deepEqual(rowsOffered(pipe, rows).map((r) => r.offered), [600, 1200]);
+});
+test('readings fill the report; a typed value wins; no reading stays blank', () => {
+  assert.equal(micronRange([102, 86, NaN, 0, 95]), '86-102');
+  assert.equal(micronRange([]), null);
+  const d = withLive({ officer: 'A', zincMicron: '' }, { officer: 'B', zincMicron: '86-102' });
+  assert.equal(d.officer, 'A');
+  assert.equal(d.zincMicron, '86-102');
+  assert.equal(withLive({}, {}).zincMicron, undefined);
 });
