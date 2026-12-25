@@ -25,6 +25,47 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261225_wb_old_approved_drawing', 'Puja 25-12 (voice): WB #166 / #167 – old approved drawing (earlier supply AJ26Y-00002) fetched from the mailbox and attached as APPROVED_DRAWING, read on arrival', async () => {
+    const out: string[] = [];
+    const { mailboxConfigured, searchMailbox, downloadAttachmentByName } = await import('@/lib/mailbox');
+    if (!mailboxConfigured()) return ['mailbox not connected'];
+    const { archiveFile } = await import('@/lib/s3');
+    const { readOnArrival } = await import('@/modules/drawingCapture/server/autoReadHook');
+    const orders = await prisma.order.findMany({ where: { id: { in: [166, 167] } }, select: { id: true, poNumber: true } });
+    const terms = ['AJ26Y-00002', ...orders.map((o) => o.poNumber)];
+    const seen = new Set<string>();
+    for (const t of terms) {
+      const mails = await searchMailbox(`"${t}" has:attachment`).catch(() => []);
+      for (const m of mails) {
+        const approvedMail = /approv/i.test(`${m.subject} ${m.snippet}`);
+        for (const a of m.attachments) {
+          if (!/\.(pdf|dwg|dxf|jpe?g|png|tiff?)$/i.test(a.fileName)) continue;
+          if (!(/approv/i.test(a.fileName) || (approvedMail && /dr(g|awing)|dwg/i.test(a.fileName)))) continue;
+          if (/invoice|challan|\bdi\b|mc\b|po[_ -]?copy|test.?cert|\btc\b/i.test(a.fileName)) continue;
+          const k = a.fileName.toLowerCase();
+          if (seen.has(k)) continue;
+          seen.add(k);
+          const f = await downloadAttachmentByName(m.id, a.fileName).catch(() => null);
+          if (!f) continue;
+          for (const o of orders) {
+            if (await prisma.orderDocument.findFirst({ where: { orderId: o.id, fileName: f.fileName }, select: { id: true } })) continue;
+            const s3Key = await archiveFile(`orders/${o.id}/drawings`, f.fileName, f.data, f.mimeType);
+            if (!s3Key) return [...out, 'S3 not configured'];
+            const doc = await prisma.orderDocument.create({ data: { orderId: o.id, kind: 'APPROVED_DRAWING', fileName: f.fileName, s3Key, mimeType: f.mimeType, sizeBytes: f.data.length, source: 'MAILBOX', gmailMessageId: m.id, uploadedByName: BY_PUJA.name } });
+            await prisma.editLog.create({ data: { tableName: 'order_documents', recordId: doc.id, fieldName: 'APPROVED_DRAWING', oldValue: null, newValue: `from mail "${f.subject}" (${t}) – old approved drawing of the earlier supply, Puja 25-12-2026`.slice(0, 1000), userName: BY_PUJA.name } });
+            readOnArrival({ kind: 'ORDER_DOCUMENT', documentId: doc.id, why: 'old approved drawing from the mailbox (Puja 25-12-2026)' });
+            out.push(`#${o.id}: ${f.fileName} (mail: ${f.subject.slice(0, 60)})`);
+          }
+        }
+      }
+    }
+    return out.length ? out : [`no approved drawing attachment found in the mailbox for ${terms.join(', ')}`];
+  }, { refId: null });
+  await once('once_20261225_items_auto_verify', 'Puja 25-12 (voice): item master "To verify" rows supplied before are confirmed when the standard weight and the earlier supply agree (double validation) – e.g. WB #166 CB-0396 / CB-0400', async () => {
+    const keys = (await prisma.itemMaster.findMany({ where: { status: 'TO_VERIFY' }, select: { itemKey: true } })).map((x) => x.itemKey);
+    const r = await (await import('@/modules/rm/server/itemAutoVerify')).autoVerifyItems(keys);
+    return [`verified ${r.verified.length}: ${r.verified.slice(0, 15).join('; ')}`, `left ${r.left.length}: ${r.left.filter((x) => /CB-0396|CB-0400/.test(x)).join('; ') || r.left.slice(0, 5).join('; ')}`];
+  }, { refId: null });
   await once('once_20261225_bom_rev_recompare', 'Puja 25-12 (voice): drawing vs BOM differences re-compared – same steel written two ways (FLAT 475x25 = PL 475×475×25 / PL 25, ISMC ×2 back to back) is no difference; older revisions of the same drawing set superseded', async () => {
     const { recheckOpenDifferences } = await import('@/modules/orderMails/server/bomRevision');
     const r = await recheckOpenDifferences();
