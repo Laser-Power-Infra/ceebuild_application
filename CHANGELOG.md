@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – BOM from the PO / MC mail always loaded; indent job checks stock first
+- A spreadsheet that came with the PO / MC mail is loaded as the BOM even when it was filed as OTHER / PO / MC (it was skipped before, so sets were missing – WB AH26Y-00009). The PO indent job now goes stock-first: free stock is matched before the draft indent, only the balance is indented. Test: order #167 job note shows the sheet loaded and the stock check line.
+
 ## 25-12-2026 – Old material at scrap value, gate rods 7, stay set drawing, two dispatches (Puja, voice)
 - Finance > order profit (/finance/orders/<id>): new cost head "Old material at scrap value": + on the order using it, − on the order it was bought for with its loss; only orders started from 20-11-2026 (rule 311).
 - Drawing links check the voltage (rule 312); every stock line shows an order (rule 313).

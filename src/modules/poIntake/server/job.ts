@@ -161,7 +161,7 @@ const fromPo = (p: PoBomPiece): PieceIn => ({ ...p });
  */
 export async function loadBom(orderId: number, user: AuthUser, steps: string[]) {
   const [docs, uploads, order] = await Promise.all([
-    prisma.orderDocument.findMany({ where: { orderId, kind: { in: ['BOM', 'DRAWING', 'PO'] } }, orderBy: { id: 'asc' } }),
+    prisma.orderDocument.findMany({ where: { orderId, kind: { in: ['BOM', 'DRAWING', 'PO', 'MC', 'OTHER'] } }, orderBy: { id: 'asc' } }),
     prisma.bomUpload.findMany({ where: { orderId }, select: { fileName: true, source: true, status: true } }),
     prisma.order.findUnique({ where: { id: orderId }, select: { poExtract: true } }),
   ]);
@@ -171,7 +171,9 @@ export async function loadBom(orderId: number, user: AuthUser, steps: string[]) 
     steps.push('BOM: a BOM is already marked correct, the PO file is not re-loaded.');
     return;
   }
-  const sheet = docs.find((d) => d.kind === 'BOM' && SHEET_RE.test(d.fileName));
+  // Puja 25-12-2026 ("BOM hamesha PO / MC ke saath aata hai"): a spreadsheet that came with the PO / MC mail is the BOM even
+  // when it was filed as OTHER / PO / MC (WB PM PK-09: "LT & HT_Final" xlsx was never loaded, sets were then missing).
+  const sheet = docs.find((d) => d.kind === 'BOM' && SHEET_RE.test(d.fileName)) ?? docs.find((d) => d.kind !== 'DRAWING' && SHEET_RE.test(d.fileName));
   if (sheet) {
     if (loaded.has(sheet.fileName)) {
       steps.push(`BOM: ${sheet.fileName} already loaded.`);
@@ -201,7 +203,7 @@ export async function loadBom(orderId: number, user: AuthUser, steps: string[]) 
   }
   const extract = order?.poExtract as unknown as PoExtraction | null;
   const pieces = extract?.bomPieces ?? [];
-  const names = docs.filter((d) => d.kind !== "BOM").map((d) => d.fileName).join("; ");
+  const names = [...new Set(docs.filter((d) => d.kind !== "BOM" && d.kind !== "OTHER").map((d) => d.fileName))].join("; ");
   const fileName = names ? `BOM read from the PO documents (${names})` : "BOM read from the PO documents";
   if (pieces.length && !uploads.some((u) => u.source === 'PO_COPY')) {
     const r = await saveBomPieces(orderId, pieces.map(fromPo), { fileName, source: 'PO_COPY', s3Key: null, note: 'Piece list read by AI from the PO / drawing. Check it against the drawing.' }, user);
