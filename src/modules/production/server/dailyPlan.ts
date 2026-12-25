@@ -35,7 +35,7 @@ import { checkNextStage } from '@/lib/outsideJob/rules';
 import { partFor, type PartIndex } from '@/lib/assembly/partNo';
 import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { clearedForLine, createCardsForPlan, marksNeedingOutside, outsideInfoForLines, type MarkOutside } from '@/modules/outsideJob/server/service';
-import { checkOther, checkSplit, parseEntryHeader, sourceFromBar, validationGate, cleanListFilters, type EntryHeader } from '@/lib/planning/entryDetails';
+import { checkOther, checkSplit, parseEntryHeader, sourceFromBar, cleanListFilters, type EntryHeader } from '@/lib/planning/entryDetails';
 import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
 import { CUT_STAGES, entryUrl, finishedPieces, markStages, offCardStageInput, orderRoute, parseRouteEdit, plannedRoute, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing, waitingOffCard } from '@/lib/planning/prodStages';
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
@@ -785,8 +785,8 @@ export async function setOperationMachine(opId: number, machineId: number, user:
 }
 
 /**
- * Satya (Production role) validates a production card of a draft plan before it is issued (Puja 30-11 /
- * 01-12-2026: "validation by Satya before issue"). `undo` takes the validation back. Logged.
+ * System check mark on a card of a draft plan (one-time card checks). Not a release gate and no screen step since
+ * 25-12-2026 (Puja: "satya ka validation hatao"). `undo` takes the validation back. Logged.
  * Regenerating the cards removes them (new cards = not validated); a machine change resets it.
  */
 export async function validateCard(cardId: number, user: AuthUser, opts: { undo?: boolean; note?: string } = {}) {
@@ -811,9 +811,9 @@ export async function validateCard(cardId: number, user: AuthUser, opts: { undo?
 
 /**
  * Release: cards go to the factory; the day's machine plan is logged (who, when, machine / card / op / pcs / kg).
- * Every card must be validated by Satya; otherwise an Admin releases only with an override reason (logged).
+ * No card validation step (Puja 25-12-2026): machine, approved drawing and drawing validation are the gates.
  */
-export async function releasePlan(planId: number, user: AuthUser, overrideReason: string | null = null) {
+export async function releasePlan(planId: number, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
     await lockPlans(tx);
     const plan = await tx.dailyPlan.findUnique({ where: { id: planId }, include: { cards: { include: { ops: true } } } });
@@ -832,20 +832,17 @@ export async function releasePlan(planId: number, user: AuthUser, overrideReason
     const dGates = await markGates(cardLines.map((l) => ({ orderId: l.orderId, markNo: l.markNo })), tx);
     const dBlocked = [...new Set(cardLines.filter((l) => dGates.get(`${l.orderId}|${upper(l.markNo)}`)?.ok === false).map((l) => `${l.cardNo}: ${dGates.get(`${l.orderId}|${upper(l.markNo)}`)!.reason}`))];
     if (dBlocked.length) throw new UserError(`Drawing not validated – ${dBlocked.slice(0, 4).join(' ')}${dBlocked.length > 4 ? ` (+${dBlocked.length - 4} more)` : ''}`);
-    const gate = validationGate(plan.cards.map((c) => ({ cardNo: c.cardNo, validatedAt: c.validatedAt })), user.role, overrideReason);
-    if (gate.error) throw new UserError(gate.error);
     const now = new Date();
     await tx.dailyPlan.update({
       where: { id: planId },
-      data: { status: 'RELEASED', releasedBy: user.name, releasedAt: now, ...(gate.override ? { validationOverrideBy: user.name, validationOverrideAt: now, validationOverrideReason: String(overrideReason).trim().slice(0, 500) } : {}) },
+      data: { status: 'RELEASED', releasedBy: user.name, releasedAt: now },
     });
-    if (gate.override) await audit(tx, user, 'daily_plan', planId, 'VALIDATION OVERRIDE (released without Satya)', gate.pending.join(', '), String(overrideReason).trim());
     const mp = plan.cards.flatMap((c) => c.ops.map((o) => `${o.machineCode}|${c.cardNo}|${o.operation}|#${o.sequence}|${o.plannedPcs} pcs|${num(o.plannedKg) ?? '?'} kg`));
     await audit(tx, user, 'daily_plan', planId, 'status', 'DRAFT', 'RELEASED');
     await audit(tx, user, 'daily_plan', planId, 'MACHINE PLAN (released)', null, mp);
     // Outside job-work cards (threading at G.M. Dalui) for the card lines routed outside after cutting.
     const outsideCards = await createCardsForPlan(tx, planId, user);
-    return { planNo: plan.planNo, releasedAt: now.toISOString(), operations: mp.length, outsideCards, validationOverride: gate.override ? gate.pending : [] };
+    return { planNo: plan.planNo, releasedAt: now.toISOString(), operations: mp.length, outsideCards };
   });
 }
 
@@ -1380,7 +1377,7 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
   if (!l) throw new UserError('Card line not found.');
   // Puja 07-12-2026: "drawing validation pending" must not stop the entry – a draft (not yet released) card takes it too.
   if (l.card.plan.status !== 'RELEASED' && l.card.plan.status !== 'DRAFT') throw new UserError(`Card ${l.cardNo} is ${l.card.plan.status.toLowerCase()}.`);
-  const beforeRelease = l.card.plan.status === 'DRAFT' ? ' (before release – validation pending)' : '';
+  const beforeRelease = l.card.plan.status === 'DRAFT' ? ' (before release)' : '';
   const op = l.card.ops.find((o) => o.operation === operation);
   if (!op) throw new UserError(`${opLabel(operation)} is not on card ${l.cardNo}.`);
   const m = await tx.machine.findUnique({ where: { id: machineId } });

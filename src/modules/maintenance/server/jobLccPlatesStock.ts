@@ -541,7 +541,7 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
   async function tryRelease(planId: number): Promise<string> {
     const { releasePlan } = await import('@/modules/production/server/dailyPlan');
     try {
-      const r = await releasePlan(planId, au!, null);
+      const r = await releasePlan(planId, au!);
       return `released ${r.releasedAt.slice(0, 16).replace('T', ' ')}`;
     } catch (e) {
       return `NOT released – ${(e as Error).message}`;

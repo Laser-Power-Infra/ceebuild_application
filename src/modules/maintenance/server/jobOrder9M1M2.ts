@@ -622,9 +622,9 @@ export async function runOrder9M1M2(ctx: JobCtx): Promise<JobReport> {
       done.push({ item: `Card ${c.card.cardNo} part drawings`, value: `not attached: ${(e as Error).message}` });
     }
     try {
-      await releasePlan(c.plan.id, admin, reason);
+      await releasePlan(c.plan.id, admin);
       released.add(c.plan.id);
-      done.push({ item: `Plan ${c.plan.planNo}`, value: 'RELEASED (validation override reason logged)' });
+      done.push({ item: `Plan ${c.plan.planNo}`, value: 'RELEASED' });
     } catch (e) {
       done.push({ item: `Plan ${c.plan.planNo}`, value: `stays DRAFT – ${(e as Error).message} (the entries still map onto a draft card; the OUT list counts them)` });
     }

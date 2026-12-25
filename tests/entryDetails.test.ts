@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkOther, checkSplit, cleanListFilters, contractorLabourDue, labourLabel, parseEntryHeader, parseLabour, resolveContractor, proposeSplit, rankCardLines, sourceFromBar, validationGate } from '../src/lib/planning/entryDetails';
+import { checkOther, checkSplit, cleanListFilters, contractorLabourDue, labourLabel, parseEntryHeader, parseLabour, resolveContractor, proposeSplit, rankCardLines, sourceFromBar } from '../src/lib/planning/entryDetails';
 
 // Production Entry details, split confirmation, manual "to be mapped" and Satya's card validation
 // (Puja build guide 01-12-2026, messages 1-4).
@@ -61,19 +61,6 @@ test('mapping candidates: same order + operation, mark / length / section ranked
   assert.match(r[0].why, /mark \(prefix\) \+ length/);
   // No mark typed: every line of the order with the operation.
   assert.deepEqual(rankCardLines({ orderId: 5, markNo: null, lengthMm: null, sectionKey: null, operation: 'PUNCHING' }, lines).map((x) => x.cardLineId).sort(), [1, 4]);
-});
-
-test('release gate: all cards validated, else Admin with a reason (override)', () => {
-  const cards = [
-    { cardNo: 'PC-261202-001', validatedAt: '2026-12-02T04:00:00Z' },
-    { cardNo: 'PC-261202-002', validatedAt: null },
-  ];
-  assert.deepEqual(validationGate([cards[0]], 'Admin', null), { error: null, override: false, pending: [] });
-  const g = validationGate(cards, 'Admin', '');
-  assert.match(g.error!, /Not validated by Satya: PC-261202-002/);
-  assert.match(g.error!, /override reason/);
-  assert.deepEqual(validationGate(cards, 'Admin', 'Satya on leave, checked by Puja'), { error: null, override: true, pending: ['PC-261202-002'] });
-  assert.ok(validationGate(cards, 'Production', 'any reason').error);
 });
 
 test('list filters: range defaults, from <= to, max 92 days, machine / order', () => {

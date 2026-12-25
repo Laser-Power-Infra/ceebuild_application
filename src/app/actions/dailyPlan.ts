@@ -17,7 +17,6 @@ import {
   attachEntryPhoto,
   mapManualEntry,
   saveSplit,
-  validateCard,
   machineLines,
   orderMarkStages,
   planOptions,
@@ -87,25 +86,9 @@ export async function lotsAwaitingDecisionAction() {
 export async function setOperationMachineAction(opId: unknown, machineId: unknown) {
   return write((user) => setOperationMachine(toId(opId, 'operation'), toId(machineId, 'machine'), user), { roles: [...ADMIN] });
 }
-/** Release; `overrideReason` only when a card is not validated by Satya (Admin override, logged). */
-export async function releasePlanAction(planId: unknown, overrideReason?: unknown) {
-  return write((user) => releasePlan(toId(planId, 'plan'), user, typeof overrideReason === 'string' ? overrideReason : null), { roles: [...ADMIN], fallback: 'Could not release the plan' });
-}
-/** Satya (Production role) validates a production card before issue; undo = take it back. */
-export async function validateCardAction(cardId: unknown, undo?: unknown, note?: unknown) {
-  return write(
-    async (user) => {
-      const id = toId(cardId, 'card');
-      const r = await validateCard(id, user, { undo: undo === true, note: typeof note === 'string' ? note : '' });
-      if (undo === true) return r;
-      // Rule 237: a met-from-stock plan is released through the normal release path once every gate passes (never overridden).
-      const released = await (await import('@/modules/production/server/metFromStock')).releaseAfterValidation(id).catch(() => null);
-      // Rule 244: an MC waiting for these cards – production order state re-tried (background).
-      (await import('@/modules/orders/server/mcRelease')).retryMcReleaseLater({ cardId: id, why: 'card validated by Satya' });
-      return { ...r, released };
-    },
-    { roles: rolesWith('production.edit'), fallback: 'Could not validate the card' },
-  );
+/** Release: machine, approved drawing and drawing validation are the gates (no card validation, Puja 25-12-2026). */
+export async function releasePlanAction(planId: unknown) {
+  return write((user) => releasePlan(toId(planId, 'plan'), user), { roles: [...ADMIN], fallback: 'Could not release the plan' });
 }
 /** Job allocation per card stage (Puja 07-12-2026): may this login allocate, contractor list, migration applied. */
 export async function cardJobContextAction() {

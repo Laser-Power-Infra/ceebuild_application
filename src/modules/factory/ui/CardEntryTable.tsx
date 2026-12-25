@@ -58,7 +58,7 @@ export function CardEntryTable({
   const cell = { padding: '6px 8px', borderTop: '1px solid #e5e7eb', verticalAlign: 'top' } as const;
   const box = { border: '1px solid #cbd5e1', borderRadius: 6, padding: '3px 6px', fontSize: 13 } as const;
   if (!cards.length && filtered) return <p className="small muted">No bar card for this section / cut length – clear the filter to see all cards.</p>;
-  if (!cards.length) return <p className="small muted">No card for this stage. Cards come from the Daily plan (Generate cards), are validated by Satya and released.</p>;
+  if (!cards.length) return <p className="small muted">No card for this stage. Cards come from the Daily plan (Generate cards) and are released there.</p>;
   const { active, completed } = stageBuckets(cards, (c) => ({ balance: c.completed ? 0 : 1, doneDay: c.doneDay }), today);
   const shown = sortRows(active);
   const open = active.filter((c) => !c.completed);

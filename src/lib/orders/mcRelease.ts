@@ -190,7 +190,7 @@ export interface PlanReportIn {
 }
 
 /**
- * Production order outcome: every open card released = RELEASED; a card held Draft (Satya's validation, machine,
+ * Production order outcome: every open card released = RELEASED; a card held Draft (machine,
  * approved drawing, drawing validation), a Draft BOM (Provisional) or marks left off for drawing validation = WAITING
  * with the reasons; no card at all = NO_STOCK (nothing allocated to cut from stock yet – the cards come with the RM
  * receipt, Plan from received material); order not live = SKIPPED.
@@ -320,7 +320,7 @@ export function indentTaskText(s: Pick<McReleaseState, 'mcId' | 'mc' | 'po' | 'i
 export function prodTaskText(s: Pick<McReleaseState, 'mcId' | 'mc' | 'po' | 'prod'>): { title: string; details: string } {
   const why = s.prod.reasons.join('; ') || '–';
   return {
-    title: clip(`Validate / release cards of ${s.po} (MC ${s.mc})`, 200),
-    details: clip(`MC ${s.mc} received for PO ${s.po}: production order waiting – ${why}. Validate the cards (Factory › Production plan & machines); they are released through the normal gates only, never overridden (${MC_RELEASE_RULE}). ${mcTaskMarker(s.mcId)}`, 2000),
+    title: clip(`Release cards of ${s.po} (MC ${s.mc})`, 200),
+    details: clip(`MC ${s.mc} received for PO ${s.po}: production order waiting – ${why}. Clear the reason (Factory › Production plan & machines); the cards are released through the normal gates only, never overridden (${MC_RELEASE_RULE}). ${mcTaskMarker(s.mcId)}`, 2000),
   };
 }

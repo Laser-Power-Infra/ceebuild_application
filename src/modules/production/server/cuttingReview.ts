@@ -867,7 +867,7 @@ async function applyRemnantFill(p: Record<string, unknown>, admin: AuthUser, req
         outside = Array.isArray(made) ? made.length : 0;
       }
       return {
-        text: `${c.cardNo}: +${added} pcs on ${changes.reduce((a, x) => a + x.bars, 0)} bar(s) – ${parts.join(', ')}; scrap ${st.scrapPct} %${reval ? '; Satya validates the card again' : c.planStatus === 'RELEASED' ? '; re-print the card' : ''}${outside ? `; ${outside} outside job-work card(s)` : ''}`,
+        text: `${c.cardNo}: +${added} pcs on ${changes.reduce((a, x) => a + x.bars, 0)} bar(s) – ${parts.join(', ')}; scrap ${st.scrapPct} %${reval ? '' : c.planStatus === 'RELEASED' ? '; re-print the card' : ''}${outside ? `; ${outside} outside job-work card(s)` : ''}`,
         orderIds: [...byOrder.keys()],
         cardId: c.id,
       };
@@ -935,7 +935,7 @@ async function applyToleranceFill(p: Record<string, unknown>, admin: AuthUser, r
         await tx.execPlanLog.create({ data: { orderId: r.orderId, kind: 'PLAN', status: 'TOLERANCE_FILL', recipient: 'Puja', refId: requestId, message: `${c.cardNo}: ${n}`.slice(0, 1000), createdByName: admin.name } });
       }
       const reval = await resetValidation(tx, c, admin, 'cut lengths changed by the drawing tolerance fill');
-      return `${c.cardNo}: ${parts.join(', ')} – ${r2(kg)} kg billable gained within the approved drawing tolerance; scrap ${st.scrapPct} %${reval ? '; Satya validates the card again' : c.planStatus === 'RELEASED' ? '; re-print the card' : ''}`;
+      return `${c.cardNo}: ${parts.join(', ')} – ${r2(kg)} kg billable gained within the approved drawing tolerance; scrap ${st.scrapPct} %${reval ? '' : c.planStatus === 'RELEASED' ? '; re-print the card' : ''}`;
     },
     { timeout: 120_000, maxWait: 10_000 },
   );

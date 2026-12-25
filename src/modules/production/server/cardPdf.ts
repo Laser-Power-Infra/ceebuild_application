@@ -109,7 +109,7 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
     page.drawText(safe(c.drawingOverride ? `Approved drawing not available for ${gaps} item(s) - released on Admin override by ${c.drawingOverride.by} (${c.drawingOverride.at.slice(0, 10)}): ${c.drawingOverride.reason ?? ''}`.slice(0, 150) : `Approved drawing not available for ${gaps} item(s) - card cannot be released without Admin override`), { x: 30, y, size: 9, font: bold, color: red });
     y -= 14;
   }
-  text(c.validated ? `Validated by ${c.validated.by} ${c.validated.at.slice(0, 10)}` : 'NOT validated by Satya', 30, 9);
+  if (c.validated) text(`Checked by ${c.validated.by} ${c.validated.at.slice(0, 10)}`, 30, 9);
   y -= 14;
   text(await orderMcHeader({ orderIds: c.lines.map((l) => l.orderId) }), 30, 9, bold); // "MC: <no> dt <date>" / "MC pending" (Puja 10-12-2026)
   y -= 14;

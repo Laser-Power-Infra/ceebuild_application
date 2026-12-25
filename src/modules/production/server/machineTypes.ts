@@ -137,7 +137,7 @@ export async function machineTypeBoard(): Promise<MachineTypeBoardData> {
  * "Release selected cards": the existing release (releasePlan) for every draft plan holding a selected card.
  * A plan is released as a whole – the other cards of the same plan go with it (listed in the message).
  */
-export async function releaseSelectedCards(cardIds: number[], user: AuthUser, overrideReason: string | null) {
+export async function releaseSelectedCards(cardIds: number[], user: AuthUser) {
   const ids = [...new Set(cardIds.filter((x) => Number.isSafeInteger(x) && x > 0))];
   if (!ids.length) throw new UserError('Tick at least one card line to release.');
   const cards = await prisma.planCard.findMany({ where: { id: { in: ids } }, select: { id: true, cardNo: true, planId: true, plan: { select: { planNo: true, status: true } } } });
@@ -150,8 +150,8 @@ export async function releaseSelectedCards(cardIds: number[], user: AuthUser, ov
     const picked = cards.filter((c) => c.planId === planId).map((c) => c.cardNo);
     const others = (await prisma.planCard.findMany({ where: { planId, id: { notIn: ids } }, select: { cardNo: true } })).map((c) => c.cardNo);
     try {
-      const r = await releasePlan(planId, user, overrideReason);
-      done.push(`${r.planNo} released (${picked.join(', ')}${others.length ? `; with it ${others.join(', ')}` : ''}): ${r.operations} machine operation(s) logged${r.validationOverride.length ? `, released without validation of ${r.validationOverride.join(', ')} (override logged)` : ''}${r.outsideCards.length ? `, outside job-work card(s) ${r.outsideCards.join(', ')}` : ''}.`);
+      const r = await releasePlan(planId, user);
+      done.push(`${r.planNo} released (${picked.join(', ')}${others.length ? `; with it ${others.join(', ')}` : ''}): ${r.operations} machine operation(s) logged${r.outsideCards.length ? `, outside job-work card(s) ${r.outsideCards.join(', ')}` : ''}.`);
     } catch (e) {
       failed.push(`${cards.find((c) => c.planId === planId)?.plan.planNo ?? `plan #${planId}`}: ${e instanceof Error ? e.message : String(e)}`);
     }

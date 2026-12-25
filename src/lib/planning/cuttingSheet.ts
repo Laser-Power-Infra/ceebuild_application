@@ -47,7 +47,7 @@ export function buildCuttingSheet(cards: SheetCardIn[]): SheetSection[] {
     if (!lines.length) continue;
     const planned = c.lines.reduce((s, l) => s + l.planned, 0);
     const balancePcs = lines.reduce((s, l) => s + l.balance, 0);
-    const card: SheetCard = { cardNo: c.cardNo, planNo: c.planNo, cardDate: c.cardDate, approved: c.validated || c.planStatus === 'RELEASED', pattern: patternText(c.pattern), barsPlanned: c.barsPlanned, barsLeft: barsLeft(c.barsPlanned, planned, balancePcs), lines: lines.sort((a, b) => b.cutLengthMm - a.cutLengthMm || a.order.localeCompare(b.order) || a.markNo.localeCompare(b.markNo)), balancePcs };
+    const card: SheetCard = { cardNo: c.cardNo, planNo: c.planNo, cardDate: c.cardDate, approved: c.planStatus === 'RELEASED', pattern: patternText(c.pattern), barsPlanned: c.barsPlanned, barsLeft: barsLeft(c.barsPlanned, planned, balancePcs), lines: lines.sort((a, b) => b.cutLengthMm - a.cutLengthMm || a.order.localeCompare(b.order) || a.markNo.localeCompare(b.markNo)), balancePcs };
     const sec = secs.get(c.sectionKey) ?? { sectionKey: c.sectionKey, section: c.sectionLabel || c.sectionKey, bars: [], barsLeft: 0, balancePcs: 0 };
     const type = barTypeOf(c.barSource);
     let bar = sec.bars.find((b) => b.barLengthMm === c.barLengthMm && b.barType === type);

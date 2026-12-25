@@ -50,7 +50,7 @@ export async function releaseSelectedCardsFormAction(fd: FormData): Promise<void
     async (u) => {
       const { releaseSelectedCards } = await import('@/modules/production/server/machineTypes');
       const ids = fd.getAll('cardId').map((v) => Number(v));
-      return releaseSelectedCards(ids, u, str(fd, 'reason', 500) || null);
+      return releaseSelectedCards(ids, u);
     },
     { roles: ['Admin'], fallback: 'Could not release the cards' },
   );

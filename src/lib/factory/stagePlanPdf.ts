@@ -98,7 +98,7 @@ export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[],
         for (const [k, l] of c.lines.entries()) rows.push([...(k ? ['', '', '', ''] : [`${bar.barLengthMm} (${bar.barType})`, `${c.cardNo}${c.approved ? '' : ' *'}`, shortPattern(c.pattern), String(c.barsLeft)]), l.order, l.markNo, String(l.cutLengthMm), String(l.balance)]);
     table([{ h: 'Bar mm', w: 62 }, { h: 'Card', w: 66 }, { h: 'Pattern', w: 122 }, { h: 'Bars left', w: 38 }, { h: 'Order', w: 36 }, { h: 'Mark', w: 132 }, { h: 'Cut mm', w: 36 }, { h: 'Pcs', w: 30 }], rows);
   }
-  if (sections.some((s) => s.bars.some((bar) => bar.cards.some((c) => !c.approved)))) { need(14); page.drawText('* card approval pending', { x: M, y: y - 8, size: 7, font: f }); y -= 14; }
+  if (sections.some((s) => s.bars.some((bar) => bar.cards.some((c) => !c.approved)))) { need(14); page.drawText('* plan not released yet', { x: M, y: y - 8, size: 7, font: f }); y -= 14; }
 
   plans.forEach((p, i) => {
     const ready = p.lines.filter((l) => l.ready > 0).sort((a, c) => a.order.localeCompare(c.order) || a.markNo.localeCompare(c.markNo));

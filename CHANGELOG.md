@@ -11,6 +11,12 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 25-12-2026 – BOM check fix: double-check before any question
 - Finish not stated: the app now checks item wording, enquiry line / text, the party's earlier quotes of the same product, every earlier quote of it, and two AI readers that must agree and quote the enquiry words. Only then an internal task (one per docket, listing what was checked) – never a question to the party by the app.
 
+## 25-12-2026 – Card validation by Satya removed (Puja: "satya ka validation hatao")
+- A cutting plan is released without the per-card validation step (and without its override reason). The other gates stay: a machine per operation, the approved drawing, the drawing validation per mark. Release stays with Admin; the automatic releases (rules 237 / 244) no longer wait for a card validation.
+- Screens: Factory › Production plan & machines (no Validate button), cutting sheet / daily stage plan ("not released" instead of "approval pending"), printed card, factory attention list. Entries on a plan not released are noted "(before release)".
+- Kept: old validation / override marks on cards and plans, the system card check. No business data changed.
+- Test: tests/entryDetails.test.ts, metFromStock, mcRelease, cuttingSheet; release a draft plan with a machine and validated drawings.
+
 ## 25-12-2026 – One check before every WhatsApp (Puja, rule 310)
 - Right before a queued message goes, the record behind it is read again (approval, task, stock allocation, pending input, vendor notice, DI / order): decided / closed / withdrawn / order cancelled = not sent, row closed with the reason (Admin › WhatsApp › Closed). A message with no record to look at is not sent when its text is over 72 h old.
 - The same text to the same chat within 20 h is not sent again, whoever sends it (outbox, scheduler jobs, client follow-ups, Admin group text). Only the date in the text changed = the same text. PDFs are outside this check.

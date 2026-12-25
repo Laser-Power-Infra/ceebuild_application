@@ -28,7 +28,7 @@ import { attachPartDrawings, barStock, lockPlans, openDemand, releasePlan, write
 //     cutting: they are booked as cut ("From stock" entries) and go to the next stage.
 //  3. Release through the normal path (releasePlan, no override) only when every card passes every gate: Satya's
 //     validation, a machine per operation, approved drawing (or the Admin's card override), drawing validation. A gated
-//     card stays Draft with the reason; Satya's validation of the last card releases it (validateCardAction).
+//     card stays Draft with the reason; re-tried by itself (rule 244, hourly).
 // Idempotent: a re-run only adds what is missing (open demand and bars already planned are netted) and re-tries release.
 
 const sql = Prisma.sql;
@@ -130,7 +130,6 @@ async function gateRows(orderId: number): Promise<{ planId: number; planNo: stri
     const dg = drafts.length ? await markGates(drafts.flatMap((c) => c.lines.map((l) => ({ orderId: l.orderId, markNo: l.markNo })))) : new Map();
     const gates: CardGateIn[] = drafts.map((c) => ({
       cardNo: c.cardNo,
-      validated: !!c.validatedAt,
       noMachine: c.ops.filter((o) => !o.machineId).map((o) => opLabel(o.operation)),
       drawingGaps: gaps.get(c.id) ?? [],
       drawingOverride: !!c.drawingOverrideAt,
@@ -160,7 +159,7 @@ export async function releaseMfsPlans(orderId: number, opts: { dry?: boolean; pl
     let fail: string | null = null;
     if (st.release && !opts.dry) {
       try {
-        await releasePlan(p.planId, await ruleActor(), null);
+        await releasePlan(p.planId, await ruleActor());
         released = true;
       } catch (e) {
         fail = (e as Error).message.slice(0, 300);
@@ -172,16 +171,6 @@ export async function releaseMfsPlans(orderId: number, opts: { dry?: boolean; pl
     }
   }
   return out;
-}
-
-/** Satya validated a card: when it is on a met-from-stock draft plan and every gate now passes, the plan is released. */
-export async function releaseAfterValidation(cardId: number): Promise<string | null> {
-  const c = await prisma.planCard.findUnique({ where: { id: cardId }, select: { planId: true, plan: { select: { note: true, status: true, planNo: true } } } });
-  const orderId = parseMfsMarker(c?.plan.note);
-  if (!c || !orderId || c.plan.status !== 'DRAFT') return null;
-  const rows = await releaseMfsPlans(orderId, { planId: c.planId });
-  if (rows.length && rows.every((r) => r.status === 'Released')) return `${c.plan.planNo} released (met from stock, all cards validated – ${MFS_RULE}).`;
-  return null;
 }
 
 /**
