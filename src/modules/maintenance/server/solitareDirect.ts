@@ -44,5 +44,15 @@ export async function solitareDirect(): Promise<string[]> {
     const first = new Date(Math.min(...pick.map((b) => b.dt.getTime())));
     out.push(`965 + 981 + 780 together (${Math.round(tot)} kg): ${combos(tot, first, mv).join(' | ') || 'no sale / DN combination within 3 %'}`.slice(0, 700));
   }
+  // Puja 25-12-2026: Solitare 571 / 572 (AD Report remark "Sent to Laser for KGN sales lorry") vs the KGN sales –
+  // exact dates, kg and value side by side.
+  const sk = await prisma.$queryRaw<{ inv: string; dt: Date; kg: number; amt: number }[]>(sql`
+    SELECT supplier_invoice_no AS inv, min(voucher_date) AS dt, sum(qty_kg)::float AS kg, sum(amount)::float AS amt FROM tl_jobwork
+    WHERE party_name ~* 'SOLITA' AND supplier_invoice_no ~ '(^|[^0-9])(571|572)([^0-9]|$)' GROUP BY 1 ORDER BY 2`).catch(() => []);
+  const kgn = await prisma.$queryRaw<{ dt: Date; no: string | null; item: string | null; kg: number; val: number }[]>(sql`
+    SELECT voucher_date AS dt, voucher_no AS no, string_agg(DISTINCT left(item_name, 25), ', ') AS item,
+           sum(CASE WHEN uom ~* '^K' THEN qty WHEN uom ~* '^(MT|TON)' THEN qty * 1000 ELSE 0 END)::float AS kg, sum(taxable_value)::float AS val
+      FROM tl_sales WHERE party_name ~* 'K\\.?\\s*G\\.?\\s*N' GROUP BY 1, 2 ORDER BY 1`).catch(() => []);
+  out.push(`SOLITARE 571/572: ${sk.map((b) => `${b.inv} ${d(b.dt)} ${Math.round(b.kg)} kg Rs ${Math.round(b.amt)}`).join('; ') || 'not in Tally job work'} | KGN SALES: ${kgn.map((k) => `${d(k.dt)} ${k.no ?? ''} ${Math.round(k.kg)} kg Rs ${Math.round(k.val)} [${k.item ?? ''}]`).join('; ') || 'none'}`.slice(0, 1800));
   return out;
 }
