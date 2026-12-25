@@ -5,7 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { planBars, sortOpen, type BarPatternOut, type CutPlanOut } from '@/lib/planning/dailyPlan';
 import {
-  capGroups, defaultWindow, fillOffcuts, groupReceiptBars, lotClass, nextWorkingDay, offcutTag, receiptMarker, shortBarFits, tagsOf, waLink, type BarGroup, type LotClass,
+  capGroups, defaultWindow, fillOffcuts, groupReceiptBars, lotClass, nextWorkingDay, offcutTag, receiptMarker, shortBarFits, tagsOf, type BarGroup, type LotClass,
 } from '@/lib/planning/receiptPlan';
 import { PRIORITY_LABEL } from '@/lib/planning/prodStages';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
@@ -557,10 +557,10 @@ export async function askPujaPlanExtra(i: unknown, user: AuthUser) {
   const { createApprovalRequest } = await import('@/modules/approvalRequests/server');
   const reason = `Plan from received material (${preview.vendorName ?? 'all vendors'}, ${p.from} to ${p.to}): spare bars can cut pieces of other orders – ${[...new Set(items.map((x) => x.poNumber))].join(', ')}.`.slice(0, 1000);
   const r = await createApprovalRequest({ type: 'PLAN_EXTRA_ORDERS', orderId: null, reason, payload: { planDate, vendorId: p.vendorId, from: p.from, to: p.to, items, kg, bars, orders: preview.needsApproval.map((n) => ({ orderId: n.orderId, poNumber: n.poNumber, section: n.sectionLabel, barLengthMm: n.barLengthMm, bars: n.bars, pcs: n.pcs, kg: n.kg })) } }, user);
-  const { getSatyaSettings } = await import('@/modules/satya/server/settings');
-  const mobile = (await getSatyaSettings().catch(() => null))?.pujaMobile ?? '';
-  const text = `Approval #${r.id}: plan ${planDate.split('-').reverse().join('-')} from received material – ${items.reduce((a, x) => a + x.pcs, 0)} pcs / ${Math.round(kg)} kg of ${[...new Set(items.map((x) => x.poNumber))].slice(0, 4).join(', ')} from ${bars} spare bar(s). Approve: ${appBaseUrl()}/approvals`;
-  return { id: r.id, text, link: waLink(mobile, text) };
+  // Rule 369 (Puja 25-12-2026): "goes to Puja" = one by one via Arpan – the request is in the approval queue and the
+  // Arpan relay (puja-approval-relay) sends it; no WhatsApp link straight to Puja any more.
+  const text = `Approval #${r.id}: plan ${planDate.split('-').reverse().join('-')} from received material – ${items.reduce((a, x) => a + x.pcs, 0)} pcs / ${Math.round(kg)} kg of ${[...new Set(items.map((x) => x.poNumber))].slice(0, 4).join(', ')} from ${bars} spare bar(s). Goes to Puja via Arpan (approval relay). ${appBaseUrl()}/approvals`;
+  return { id: r.id, text, link: null as string | null };
 }
 
 /** Approve of a PLAN_EXTRA_ORDERS request: regenerate that date's draft plan from received material (if any). */

@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Approvals only via Arpan; contract review GST / qty variation / delivery state
+- No approval goes straight to Puja: PLAN_EXTRA_ORDERS and cutting-review WhatsApp links removed, BOM-check Approve / Send back mail replaced by the queue (mailStatus VIA_ARPAN) – the Arpan relay sends them one by one (rule 369).
+- Contract review compares GST, quantity variation and delivery state with our offer (exec_settings OFFER_GST_PCT, OFFER_QTY_VAR_PCT; docket delivery state); on Submit the differences go as one approval item per order via Arpan (approve / return applied to the review). Rule texts naming Satya as validator reworded (rule 359).
+- Test: submit a contract review with a deviation -> Approvals shows 'Contract review <PO>' and the relay sends it to Arpan.
+
 ## 25-12-2026 – Courier freight below 1 MT
 - Costing: when the docket's despatch weight (galvanised weight for HDG) is below Costing Master COURIER_RULE MAX_KG (1000 kg, migration 20261225180000_courier_freight), freight = FREIGHT_COURIER Rs/kg of the destination state (else DEFAULT) × kg, at least COURIER_RULE MIN_CHARGE; working shown "Courier (below 1 MT)". No courier rate = "Courier rate missing – freight not included" (blocked). At / above 1 MT the truck logic is unchanged. Screens: Costing Master (two new kinds), item costing, costing sheet PDF. Test: tests/costing.test.ts courier tests.
 ## 25-12-2026 – Enquiry mails: no limit per run; generic item = docket + BOM request; Arpan's number

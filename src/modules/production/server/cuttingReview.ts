@@ -13,7 +13,6 @@ import { isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 import { matchOpenStock, type Allocation, type UncoveredNeed } from '@/lib/satya/openStock';
 import { boolSetting, numSetting, textSetting } from '@/lib/orderExec/settings';
 import { recipientList } from '@/lib/scheduler/delivery';
-import { waLink } from '@/lib/planning/receiptPlan';
 import {
   addedNote,
   applyPatternAdds,
@@ -573,8 +572,6 @@ export async function runCuttingReview(opts: { date?: unknown; dryRun?: boolean;
   const link = `${appBaseUrl()}${REVIEW_HREF}`;
   const text = reviewSummaryText(totals, link);
   const wa = dryRun ? { status: 'DRY_RUN', to: [] as string[], error: null as string | null } : await sendSummary(text, s.waFrom);
-  const { getSatyaSettings } = await import('@/modules/satya/server/settings');
-  const pujaMobile = (await getSatyaSettings().catch(() => null))?.pujaMobile ?? '';
   const result: ReviewResult = {
     reviewId,
     date,
@@ -586,7 +583,8 @@ export async function runCuttingReview(opts: { date?: unknown; dryRun?: boolean;
     offcuts,
     flags: [...flags.values()],
     text,
-    wa: { ...wa, link: waRecipients([pujaMobile], s.waFrom).length ? waLink(pujaMobile, text) : null },
+    // Rule 369: review proposals are approval requests relayed to Puja via Arpan – no direct WhatsApp link to Puja.
+    wa: { ...wa, link: null },
   };
   if (reviewId) await finishReview(reviewId, result, user);
   return result;

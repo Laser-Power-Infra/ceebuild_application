@@ -16,6 +16,7 @@ import type { PiAction } from '@/lib/controls/pendingInputs';
 // Drawing validation (spec section 2): applies Puja's decision on a client query letter at once.
 import '@/modules/drawingValidation/server/register';
 import '@/modules/offer/server/registerChange';
+import '@/modules/orderExec/server/registerContractReview';
 
 const SIGNED_IN: Role[] = ['Admin', 'User', 'Production'];
 const OFFICE: Role[] = ['Admin', 'User'];

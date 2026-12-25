@@ -255,3 +255,57 @@ export function additionalOpen(rows: { label: string; decision: string | null; a
   const open = rows.filter((r) => r.additional && !r.decision);
   return open.length ? `Decide the additional points (not in our offer) first: ${open.map((r) => r.label).join(', ')}.` : null;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Contract review – GST, quantity variation and delivery state vs our offer (rule 77, Puja 25-12-2026: the PO is
+// checked against every term of the offer, not only the rate). Offer side: GST % and allowed qty variation from
+// exec_settings (OFFER_GST_PCT, OFFER_QTY_VAR_PCT), delivery state / place from the docket (freight was costed to it).
+export interface ExtraTermInput {
+  poGstPct: string | null;
+  poQtyVariation: string | null;
+  poState: string | null;
+  poDeliveryAddress: string | null;
+  offerGstPct: number | null;
+  offerQtyVarPct: number | null;
+  offerDeliveryState: string | null;
+  offerDeliveryLocation: string | null;
+}
+export interface ExtraTermRow {
+  paramKey: 'gstPct' | 'qtyVariation' | 'deliveryState';
+  label: string;
+  poValue: string | null;
+  offerValue: string | null;
+  match: OfferMatch;
+  note: string | null;
+}
+const pctOf = (v: string | null) => {
+  const m = String(v ?? '').match(/(\d+(?:\.\d+)?)\s*%?/);
+  return m ? Number(m[1]) : null;
+};
+const stateKey = (v: string | null) => String(v ?? '').toUpperCase().replace(/[^A-Z]/g, '');
+export function extraContractTerms(x: ExtraTermInput): ExtraTermRow[] {
+  const rows: ExtraTermRow[] = [];
+  {
+    const po = pctOf(x.poGstPct);
+    const off = x.offerGstPct;
+    const offerValue = off === null ? null : `GST ${off}% extra`;
+    const match: OfferMatch = po === null ? 'PO_SILENT' : off === null ? 'NOT_IN_OFFER' : Math.abs(po - off) < 0.01 ? 'SAME' : 'DIFFERS';
+    rows.push({ paramKey: 'gstPct', label: 'GST', poValue: x.poGstPct, offerValue, match, note: match === 'DIFFERS' ? `PO GST ${po}%, our offer ${off}%` : null });
+  }
+  {
+    const po = pctOf(x.poQtyVariation);
+    const off = x.offerQtyVarPct;
+    const offerValue = off === null ? null : `±${off}%`;
+    const match: OfferMatch = po === null ? 'PO_SILENT' : off === null ? 'NOT_IN_OFFER' : po <= off + 1e-9 ? 'SAME' : 'DIFFERS';
+    rows.push({ paramKey: 'qtyVariation', label: 'Quantity variation', poValue: x.poQtyVariation, offerValue, match, note: match === 'DIFFERS' ? `PO allows ±${po}%, our offer ±${off}%` : null });
+  }
+  {
+    const po = x.poState || null;
+    const off = x.offerDeliveryState || null;
+    const offerValue = [off, x.offerDeliveryLocation].filter(Boolean).join(' – ') || null;
+    const poValue = [po, x.poDeliveryAddress].filter(Boolean).join(' – ') || null;
+    const match: OfferMatch = !po ? 'PO_SILENT' : !off ? 'NOT_IN_OFFER' : stateKey(po) === stateKey(off) ? 'SAME' : 'DIFFERS';
+    rows.push({ paramKey: 'deliveryState', label: 'Delivery destination / state', poValue, offerValue, match, note: match === 'DIFFERS' ? `PO delivers to ${po}, our offer (freight) to ${off} – re-check freight` : null });
+  }
+  return rows;
+}
