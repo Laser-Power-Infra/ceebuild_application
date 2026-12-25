@@ -51,6 +51,10 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Receipt plan: bars bought on a clubbed indent cut the sharing order's pieces too (follows the merged plan).
 - Purchase enquiry: every line needs its size; part drawing no. printed per line.
 - Screens: RM indent issue, Orders › Drawing follow-ups, Finance › order profit, Factory › plan from received material, Purchase › enquiry. Test: tests/indentRules2512.test.ts.
+## 25-12-2026 – Ceebuild WhatsApp messages go from Puja's own number (Puja, voice)
+- With EVOLUTION_SEND_INSTANCE + EVOLUTION_SEND_KEY in `.env.production`, every text, tagged group message, document and reply of the app goes from 88200 44755 (`src/lib/wa/sender.ts`). Empty = the AI Team number as before. A message to Puja herself stays on the AI Team number.
+- Replies in one-to-one chats are read from her number only for people the app wrote to in the last 3 days, from the app's first message on; her other chats are never read or stored. Her instance's webhook is NOT to be pointed at the app.
+- Test: `tests/waSender.test.ts`; after the two values are set, send one test from Admin › WhatsApp and check the number it came from.
 
 ## 25-12-2026 – BOM from the PO / MC mail always loaded; indent job checks stock first
 - A spreadsheet that came with the PO / MC mail is loaded as the BOM even when it was filed as OTHER / PO / MC (it was skipped before, so sets were missing – WB AH26Y-00009). The PO indent job now goes stock-first: free stock is matched before the draft indent, only the balance is indented. Test: order #167 job note shows the sheet loaded and the stock check line.

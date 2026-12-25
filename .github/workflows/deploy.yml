@@ -249,7 +249,7 @@ jobs:
             # Key check (yes / no only – values are never printed): is each key in .env.production, and does the
             # running container see it? Shows in the run summary.
             # 23-12-2026: + the file store keys – files kept only on MinIO did not open and nothing showed whether the container had its S3 keys.
-            $keys = @('CLAUDE_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'EVOLUTION_API_KEY', 'VENDOR_NOTIFY', 'WHATSAPP_BUSINESS_TOKEN', 'FILE_DB_URL', 'S3_ACCESS_KEY', 'S3_SECRET_KEY', 'S3_ENDPOINT_URL', 'S3_BUCKET', 'FILE_STORE', 'GOOGLE_DRIVE_SA_KEY', 'DRIVE_ROOT_FOLDER_ID')
+            $keys = @('CLAUDE_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'EVOLUTION_API_KEY', 'EVOLUTION_SEND_INSTANCE', 'EVOLUTION_SEND_KEY', 'VENDOR_NOTIFY', 'WHATSAPP_BUSINESS_TOKEN', 'FILE_DB_URL', 'S3_ACCESS_KEY', 'S3_SECRET_KEY', 'S3_ENDPOINT_URL', 'S3_BUCKET', 'FILE_STORE', 'GOOGLE_DRIVE_SA_KEY', 'DRIVE_ROOT_FOLDER_ID')
             $envFile = Join-Path $env:APP_DIR '.env.production'
             $fileLines = if (Test-Path $envFile) { Get-Content $envFile } else { @() }
             $inside = (docker exec ceebuild-dashboard printenv 2>$null | Out-String) -split "`r?`n"
