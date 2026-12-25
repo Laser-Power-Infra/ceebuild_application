@@ -563,17 +563,6 @@ export async function runOnceFixes() {
   // Puja 25-12-2026 "teenon chaaron milaakar bhi koi aisa dispatch nahi gaya?" – report only.
   await once('once_20261225_solitare_direct', 'Report: Solitare 965 / 981 / 780 / 959 / 952 – sales and delivery notes after each bill, combinations of up to 4 within 3 %', async () => (await import('./solitareDirect')).solitareDirect(), { refId: null });
   // Puja 25-12-2026 "sab saath mein run karo": the whole connected mapping chain once now (repeats while it links more).
-  // Puja 25-12-2026 "review ke liye double validation laga do AI ke through – ye khali one time hai, past data pe": the
-  // connected mapping runs once more (the 25-12 run was cut by a restart), then every rule-made link of the mapping on past
-  // data is read by two AI readers; both agree = kept and recorded, else it goes to Approvals ("Tally link to check").
-  await once('once_20261225_mapping_ai_review', 'Connected mapping run + one-time AI double review of the links it made (past data)', async () => {
-    const BY_MAP = { id: 0, username: 'system', name: 'Connected mapping + AI review 25-12 (system, for Puja)', role: 'Admin' } as AuthUser;
-    const { runTallyMapping } = await import('@/modules/finance/server/tallyMapping');
-    let run = await runTallyMapping({ trigger: 'Puja 25-12-2026 connected run + AI review', by: 'Connected mapping 25-12 (system, for Puja)' });
-    if (run.queued) run = await runTallyMapping({ trigger: 'Puja 25-12-2026 connected run + AI review (after the run in progress)', by: 'Connected mapping 25-12 (system, for Puja)' });
-    const review = await (await import('@/modules/finance/server/mappingAiReview')).reviewMappingLinks(BY_MAP, new Date('2025-04-01T00:00:00+05:30'));
-    return [run.line, ...review];
-  }, { by: { id: 0, username: 'system', name: 'Connected mapping + AI review 25-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
   await once('once_20261225_connected_mapping', 'All mappings in one connected run (Tally, indent, legacy, job-work, contractor, daily ops)', async () => [(await (await import('@/modules/finance/server/tallyMapping')).runTallyMapping({ trigger: 'Puja 25-12-2026 connected run', by: 'Connected mapping 25-12 (system, for Puja)' })).line], { refId: null });
   // Puja 25-12-2026 "BRS complete kro, clarity aayegi": bank auto-match (existing rules) + Shree Krishna payments vs Tally and bank.
   await once('once_20261225_brs_shree_krishna', 'BRS auto-match run + Shree Krishna payments checked in Tally (vouchers, payables, notes, ledgers) and the bank statement', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaBrs({ id: 0, username: 'system', name: 'BRS check 25-12 (system, for Puja)', role: 'Admin' } as AuthUser), { by: { id: 0, username: 'system', name: 'BRS check 25-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
@@ -1823,6 +1812,20 @@ export async function runOnceFixes() {
     const { flatCardsWaitSample } = await import('./cuttingPlan2312');
     return flatCardsWaitSample({ id: 0, username: 'system', name: 'Puja Agarwal instruction 22-12-2026 (entered by system)', role: 'Admin' } as AuthUser);
   }, { by: { id: 0, username: 'system', name: 'Puja Agarwal instruction 22-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: 2 });
+  // Last in the line (Puja 25-12-2026, "abhi lagao"): it runs long and must not hold the short corrections back. Cut by a
+  // restart (claimed, no result written) = claimed free again and run anew; links already read are not read twice.
+  await prisma.$executeRaw`DELETE FROM app_maintenance_migrations WHERE name = 'once_20261225_mapping_ai_review' AND NOT EXISTS (SELECT 1 FROM "edit-logs" WHERE table_name = 'app_maintenance' AND field_name = 'once_20261225_mapping_ai_review')`.catch((e: unknown) => console.error('[once] mapping review', msg(e)));
+  // Puja 25-12-2026 "review ke liye double validation laga do AI ke through – ye khali one time hai, past data pe": the
+  // connected mapping runs once more (the 25-12 run was cut by a restart), then every rule-made link of the mapping on past
+  // data is read by two AI readers; both agree = kept and recorded, else it goes to Approvals ("Tally link to check").
+  await once('once_20261225_mapping_ai_review', 'Connected mapping run + one-time AI double review of the links it made (past data)', async () => {
+    const BY_MAP = { id: 0, username: 'system', name: 'Connected mapping + AI review 25-12 (system, for Puja)', role: 'Admin' } as AuthUser;
+    const { runTallyMapping } = await import('@/modules/finance/server/tallyMapping');
+    let run = await runTallyMapping({ trigger: 'Puja 25-12-2026 connected run + AI review', by: 'Connected mapping 25-12 (system, for Puja)' });
+    if (run.queued) run = await runTallyMapping({ trigger: 'Puja 25-12-2026 connected run + AI review (after the run in progress)', by: 'Connected mapping 25-12 (system, for Puja)' });
+    const review = await (await import('@/modules/finance/server/mappingAiReview')).reviewMappingLinks(BY_MAP, new Date('2025-04-01T00:00:00+05:30'));
+    return [run.line, ...review];
+  }, { by: { id: 0, username: 'system', name: 'Connected mapping + AI review 25-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
 }
 
 const orderOk = async () => {
