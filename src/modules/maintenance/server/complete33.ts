@@ -190,3 +190,23 @@ export async function lanarsyReport(): Promise<string[]> {
   await saveReportDetails([2], { ...d.data, inspectionDate: '28.12.2026' }, { id: null, name: BY.name });
   return ['Lanarsy: report draft ready, inspection date 28.12.2026'];
 }
+
+/** Puja 25-12-2026: "satya ko only view access do, baki sab hatao – wo bhi only factory level ka". */
+export async function satyaViewOnly(): Promise<string[]> {
+  const us = await prisma.user.findMany({ where: { isActive: true, name: { startsWith: 'satya', mode: 'insensitive' } }, select: { id: true, username: true, name: true, role: true, drawingEditor: true } });
+  if (!us.length) return ['no active login named Satya found'];
+  const out: string[] = [];
+  for (const u of us) {
+    if (!/nayak/i.test(u.name) && us.length > 1) {
+      out.push(`${u.username} (${u.name}, ${u.role}): other person – not changed`);
+      continue;
+    }
+    // sessionVersion + 1: an open session ends, the next sign-in has the new rights.
+    await prisma.user.update({ where: { id: u.id }, data: { role: 'FactoryView', drawingEditor: false, isAdminExempt: false, sessionVersion: { increment: 1 } } });
+    await prisma.editLog.create({ data: { tableName: 'users', recordId: u.id, fieldName: 'role', oldValue: `${u.role}${u.drawingEditor ? ' + drawing editor' : ''}`, newValue: 'FactoryView (Puja 25-12-2026: factory, view only)', userId: null, userName: BY.name } });
+    out.push(`${u.username} (${u.name}): ${u.role} -> Factory (view only)`);
+  }
+  const left = await prisma.user.findMany({ where: { isActive: true, role: { contains: 'Production' } }, select: { name: true, role: true } });
+  out.push(`logins that can still make factory entries: ${left.map((x) => `${x.name} (${x.role})`).join(', ') || 'none besides Admin'}`);
+  return out;
+}

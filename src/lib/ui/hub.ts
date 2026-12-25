@@ -10,7 +10,7 @@ export type HubScreen =
 
 // Keep it very simple (Puja): about 6 screens per role, one per job – each role sees only its own screens.
 // Seven roles (Puja 06-12-2026): Marketing / Execution merged into Office (stored "Execution" = Office).
-export type HubRole = 'admin' | 'office' | 'production' | 'qc' | 'purchase' | 'accounts' | 'management';
+export type HubRole = 'admin' | 'office' | 'production' | 'qc' | 'purchase' | 'accounts' | 'management' | 'factoryView';
 export type Lang = 'en' | 'hi' | 'bn' | 'or';
 export const LANGS: Record<Lang, string> = { en: 'English', hi: 'हिन्दी Hindi', bn: 'বাংলা Bengali', or: 'ଓଡ଼ିଆ Odia' };
 export const isLang = (x: unknown): x is Lang => x === 'en' || x === 'hi' || x === 'bn' || x === 'or';
@@ -58,6 +58,8 @@ export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home:
   // Puja 06-12-2026 Factory menu: the QC lab section (Tests & lab) is the QC role's – Factory keeps the floor QC pages
   // (Inspections: QC order-wise, quality registers, inspector register, QAP).
   production: { label: 'Factory', screens: ['receive', 'inspection', 'dispatch'], home: 'receive' },
+  // Puja 25-12-2026 (Satya): the Factory section only, view only.
+  factoryView: { label: 'Factory (view only)', screens: ['receive'], home: 'receive' },
   // Puja 06-12-2026: the Accounts tab shows accounts pages only (Tally, billing, payments, receivables).
   // Puja 06-12-2026: starts with Today (My tasks); the Accounts button = the Accounts dashboard.
   accounts: { label: 'Accounts', screens: ['home', 'money'], home: 'money' },
@@ -92,7 +94,7 @@ export function hubRoleOf(role: string | null | undefined): HubRole {
 }
 
 // Puja 06-12-2026: a stored "Execution" (Marketing / Execution, merged) is Office.
-const HUB_OF: Record<string, HubRole> = { Admin: 'admin', Production: 'production', Accounts: 'accounts', Purchase: 'purchase', Management: 'management', Execution: 'office', QC: 'qc' };
+const HUB_OF: Record<string, HubRole> = { Admin: 'admin', Production: 'production', FactoryView: 'factoryView', Accounts: 'accounts', Purchase: 'purchase', Management: 'management', Execution: 'office', QC: 'qc' };
 /** Shell roles of a login (several roles "Accounts+Execution" -> both); User / Viewer = office. */
 export function hubRolesOf(role: string | null | undefined): HubRole[] {
   const parts = String(role ?? '').split('+').map((r) => r.trim()).filter(Boolean);

@@ -26,15 +26,15 @@
 // Purchase; Admin above them. User / Viewer stay for existing office logins.
 // Costing (Puja 07-12-2026): add-on right "Costing access" – cost calculation is seen only by Admin, Management and the
 // logins given this tick (Tanmay, Arpan). It is held together with the person's department role ("User+Costing").
-export const ROLES = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Management', 'Execution', 'QC', 'Costing'] as const;
+export const ROLES = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Management', 'Execution', 'QC', 'Costing', 'FactoryView'] as const;
 /** One role, or several held by one login joined with "+" (e.g. "Accounts+Execution"; Admin is never combined). */
 export type Role = (typeof ROLES)[number];
 /** Roles a login may hold together (Puja 05-12-2026: "one login can hold more than one role"). */
 export const COMBINABLE_ROLES = ['Management', 'Accounts', 'Execution', 'Production', 'QC', 'Purchase', 'User', 'Viewer', 'Costing'] as const;
 /** Display name of a role (Production = Factory; Execution = the old Marketing / Execution, now Office). */
-export const ROLE_LABEL: Record<string, string> = { Production: 'Factory', Execution: 'Office (was Marketing / Execution)', User: 'Office', Viewer: 'Office (view only)', Costing: 'Costing access (cost calculation)' };
+export const ROLE_LABEL: Record<string, string> = { Production: 'Factory', Execution: 'Office (was Marketing / Execution)', User: 'Office', Viewer: 'Office (view only)', Costing: 'Costing access (cost calculation)', FactoryView: 'Factory (view only)' };
 /** Roles offered when giving a login its roles – seven roles (Puja 06-12-2026): Execution is no longer given. */
-export const OFFERED_ROLES = ['Admin', 'User', 'Viewer', 'Production', 'QC', 'Purchase', 'Accounts', 'Management', 'Costing'] as const;
+export const OFFERED_ROLES = ['Admin', 'User', 'Viewer', 'Production', 'FactoryView', 'QC', 'Purchase', 'Accounts', 'Management', 'Costing'] as const;
 /** Seven roles (Puja 06-12-2026): Marketing / Execution merged into Office – "Execution" becomes "User". */
 export function mergedOfficeRole(role: string): string {
   const parts = roleParts(role);
