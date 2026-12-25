@@ -90,6 +90,8 @@ export const RATE_KINDS = [
   // Welding content (Puja 06-12-2026): cost of the welded portion, and the basis slab / re-price tolerance.
   'WELD_COST',
   'WELD_BASIS',
+  // Puja 25-12-2026: extra fabrication Rs/kg for substation / transmission line structures (material bringing, handling).
+  'FAB_EXTRA',
 ] as const;
 export type RateKind = (typeof RATE_KINDS)[number];
 
@@ -98,6 +100,7 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   RM_RATE: { label: 'RM rate', units: ['Rs/kg'], subject: 'RM purchase item', perSubject: true },
   WASTAGE_PCT: { label: 'Wastage % (override of cutting plan)', units: ['%'], subject: 'RM purchase item or DEFAULT', perSubject: true },
   FAB_RATE: { label: 'Fabrication / conversion', units: ['Rs/kg', 'Rs/pc'], subject: 'Fabrication category (job-work chart)', perSubject: true },
+  FAB_EXTRA: { label: 'Extra fabrication (material bringing / handling) by item category', units: ['Rs/kg'], subject: 'SUBSTATION_TX (substation / transmission structures) or DISTRIBUTION', perSubject: true },
   // Item 26: DEFAULT = the default galvaniser used by the costing (Sinha); other galvanisers as
   // GALVANISER|CLASS (STRUCTURAL / THIN / PIPE / RE_GI) for reference and comparison.
   GALV_RATE: { label: 'Galvanising labour', units: ['Rs/kg black', 'Rs/kg galv'], subject: 'DEFAULT (default galvaniser) or GALVANISER|CLASS, e.g. SOLITARE|STRUCTURAL', perSubject: true },
@@ -261,6 +264,8 @@ export interface CostInput {
   lines: CostLineInput[];
   /** Unit of the quote (= the enquiry unit, quoteUnit()): any unit other than KG / MT takes VA_PCT_NON_KG as the default VA. */
   quoteUnit?: string | null;
+  /** Item category (Puja 25-12-2026): SUBSTATION_TX adds Costing Master FAB_EXTRA per kg to every fabricated line. */
+  fabCategory?: string | null;
   galvanised: boolean;
   billingBasis: BillingBasis;
   destState: string | null;
@@ -981,7 +986,8 @@ export function computeCosting(input: CostInput): CostResult {
     const scrapCredit = black * (wastagePct / 100) * scrapRate;
     const rm = black * rmRate.value * (1 + wastagePct / 100) - scrapCredit;
     // Per-kg rates on the black weight, per-piece rates on the BOM qty.
-    const fab = fabRateRow.unit === 'Rs/pc' ? qty * fabRateRow.value : black * fabRateRow.value;
+    const fabExtraRow = input.fabCategory && l.fabCat !== 'NO_FAB' ? take('FAB_EXTRA', input.fabCategory, false) : null;
+    const fab = (fabRateRow.unit === 'Rs/pc' ? qty * fabRateRow.value : black * fabRateRow.value) + (fabExtraRow ? black * fabExtraRow.value : 0);
     const rmInterim = isInterim(rmRate);
     if (rmInterim) interimLines.push(label(l));
     // GI cost: labour + zinc issue % x zinc rate + transport (Rev 2 §4.3).

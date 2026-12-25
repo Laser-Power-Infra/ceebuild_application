@@ -536,6 +536,23 @@ export async function runOnceFixes() {
     }
     return [`closed ${closed} line tasks, made ${made} docket tasks`];
   }, { refId: null });
+  await once('once_20261225_fab_category_backfill', 'Puja 25-12 (voice): every docket item (old offers too) given its fabrication category DISTRIBUTION / SUBSTATION_TX from the wording – substation / transmission structures carry Rs 10/kg extra fabrication', async () => {
+    const { classifyFabCategory } = await import('@/lib/costing/fabCategory');
+    const items = await prisma.itemTable.findMany({ where: { fabCategory: null }, select: { id: true, itemNameParty: true, docketNoQtnNo: true } });
+    const dks = await prisma.dockerPartyName.findMany({ select: { docketNoQtnNo: true, utility: true, deliveryLocation: true } });
+    const dk = new Map(dks.map((d) => [d.docketNoQtnNo, d]));
+    const sub: string[] = [];
+    let n = 0;
+    for (const i of items) {
+      const d = dk.get(i.docketNoQtnNo ?? '');
+      const c = classifyFabCategory(i.itemNameParty, d?.utility, d?.deliveryLocation);
+      await prisma.itemTable.update({ where: { id: i.id }, data: { fabCategory: c, fabCategorySource: 'AUTO (wording)' } });
+      n++;
+      if (c === 'SUBSTATION_TX') sub.push(`${i.docketNoQtnNo} #${i.id} ${(i.itemNameParty ?? '').slice(0, 50)}`);
+    }
+    await prisma.editLog.create({ data: { tableName: 'iteam-table', recordId: 0, fieldName: 'fab_category', oldValue: 'none', newValue: `${n} items classified; SUBSTATION_TX ${sub.length} (Puja 25-12-2026)`, userName: BY_PUJA.name } });
+    return [`items classified ${n}; DISTRIBUTION ${n - sub.length}; SUBSTATION_TX ${sub.length}`, ...sub.slice(0, 40)];
+  }, { refId: null });
   await once('once_20261225_pending_offers_fix', 'Puja 25-12 ("fix krk sabko send krwao"): CEE-000550 / 553 / 543 – BOM, finish, costing fixed from the records, BOM check re-run, offer by the offer rules', async () => {
     const out: string[] = [];
     const { N8N_USER } = await import('@/lib/n8n');

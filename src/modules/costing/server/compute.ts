@@ -13,6 +13,7 @@ import { computeCosting, pickRate, setsFromItem, wastageFromPlan, type BillingBa
 import { manualVa, offerRate, quoteUnit, ratePerSet, setsForSqm, unitCheck, type OfferRate, type UnitCheck } from '@/lib/costing/units';
 import { manualPrices, type ManualPrice } from '@/lib/manualPrice';
 import { classifyFab } from '@/lib/costing/fab';
+import { classifyFabCategory } from '@/lib/costing/fabCategory';
 import { freightOfItem, type ItemFreight } from '@/lib/freight/itemFreight';
 import { buildPlaceIndex, DEST_MISSING, destinationOf, isExWorksBasis, type Destination } from '@/lib/freight/destination';
 import { planIndent, type PlanPiece, type SectionInfo } from '@/lib/planning/cutting';
@@ -216,6 +217,8 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     rmRegulars: (await rmPlanSettings()).regulars,
     stdBarMm: settings.stdBarMm,
     quoteUnit: quoteUnit(item.uom),
+    // Puja 25-12-2026: substation / transmission structures carry FAB_EXTRA per kg.
+    fabCategory: item.fabCategory ?? classifyFabCategory(item.itemNameParty, bom.structureType, docket?.utility, docket?.deliveryLocation),
   };
   const qty = toNum(item.qty);
   const uomU = String(item.uom ?? '').trim().toUpperCase().replace(/[.s]/g, '');

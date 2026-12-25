@@ -202,6 +202,7 @@ export async function finishFromRecords(docketId: number, docketNo: string, part
     try {
       const { readerA, readerB } = await import('@/modules/aiGuard/server/twoReaders');
       type R = { finish: 'HDG' | 'MS' | 'PAINTED' | 'NOT_STATED'; quote: string };
+      const MAP = { HDG: 'HDG', MS: 'MS_BLACK', PAINTED: 'PRIMER_PAINTED' } as const;
       const q = {
         prompt: `Enquiry record (subject + what was read from the mail and its files):\n${JSON.stringify(intakes).slice(0, 12000)}\n\nLine: "${i.itemNameParty ?? ''}".\nWhat finish does the ENQUIRY itself state for this line: HDG (hot-dip galvanised / GI), MS (black / plain), PAINTED, or NOT_STATED? Answer NOT_STATED unless words in the record say it; quote those exact words in "quote".`,
         schema: { type: 'object', properties: { finish: { type: 'string', enum: ['HDG', 'MS', 'PAINTED', 'NOT_STATED'] }, quote: { type: 'string' } }, required: ['finish', 'quote'] },
@@ -212,7 +213,7 @@ export async function finishFromRecords(docketId: number, docketNo: string, part
       const [a, b] = await Promise.all([readerA<R>(q), readerB<R>(q)]);
       const rec = JSON.stringify(intakes).toLowerCase();
       const ok = (x: R | null) => !!x && x.finish !== 'NOT_STATED' && !!x.quote && rec.includes(x.quote.toLowerCase().slice(0, 40));
-      if (ok(a.r) && ok(b.r) && a.r!.finish === b.r!.finish) return { finish: a.r!.finish as 'HDG' | 'MS' | 'PAINTED', from: `enquiry says "${a.r!.quote.slice(0, 80)}" (two AI readers agree)`, checked };
+      if (ok(a.r) && ok(b.r) && a.r!.finish === b.r!.finish) return { finish: MAP[a.r!.finish as 'HDG' | 'MS' | 'PAINTED'] as never, from: `enquiry says "${a.r!.quote.slice(0, 80)}" (two AI readers agree)`, checked };
     } catch {
       checked.push('(AI readers not available)');
     }

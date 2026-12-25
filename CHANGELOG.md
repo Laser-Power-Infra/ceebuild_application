@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Fabrication category + Rs 10/kg for substation / transmission
+- Items are DISTRIBUTION or SUBSTATION_TX (item fab_category, from the wording; Admin can set). SUBSTATION_TX costings add Costing Master FAB_EXTRA SUBSTATION_TX (Rs 10/kg from 25-12-2026) to every fabricated line; plain supply excluded. All existing items classified. Screens: Costing Master (new kind), BOM & costing. Test: a gantry / 132 kV item costs Rs 10/kg more fabrication than before.
+
 ## 25-12-2026 – Client query reminders, WhatsApp record, stock origin by indent, private code (Puja, voice)
 - Client query reminders: the group is read right before every reminder; the client wrote after our last one = follow-up On hold with the message in the reason (mark the answered points, then Resume). Messages not readable = not sent.
 - WhatsApp record: incoming messages had stopped being recorded on 22-12 15:23, so replies no longer closed their items. The app now reads the newest messages from the WhatsApp server itself before every outbox run.
