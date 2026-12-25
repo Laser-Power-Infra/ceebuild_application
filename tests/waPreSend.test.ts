@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { itemText } from '@/lib/wa/outboxRules';
+import { registerMessage, totalsOf } from '@/lib/factory/cutRegister';
 import { sourceStop, waKey } from '@/lib/wa/preSendRules';
 
 const now = new Date('2026-12-25T05:00:00Z');
@@ -31,4 +32,10 @@ test('an open item already sent keeps its reminders; Tally loaded closes the Tal
 
 test('information (AI alert) has no pending list and asks for no reply', () => {
   assert.equal(itemText({ id: 51, body: 'AI alert', toNumber: '919123835780', toName: null }, [{ id: 36, body: 'Tally' }], false, { info: true }), '#51\nAI alert');
+});
+
+test('cut register message: the work first, no dispatch figure when none is recorded', () => {
+  const m = registerMessage({ day: '2026-12-25', names: ['Souren', 'Pandeyji'], lines: 141, toCheck: 36, totals: totalsOf([]) });
+  assert.match(m, /25-12-2026\nSouren & Pandeyji: .*36 lines/);
+  assert.doesNotMatch(m, /dispatch/);
 });

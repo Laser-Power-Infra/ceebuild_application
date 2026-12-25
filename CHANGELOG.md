@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Cut pieces register message (Puja)
+- The daily reminder carried the figures and file of 21-12. The register is now built again before every send (text + xlsx); the xlsx opens with "Lines to check" only; a new week's list closes the earlier one; nothing to check = task closed, no message. Text in Hinglish, work first; dispatch shown only when recorded mark-wise.
+
 ## 25-12-2026 – One check before every WhatsApp (Puja, rule 310)
 - Right before a queued message goes, the record behind it is read again (approval, task, stock allocation, pending input, vendor notice, DI / order): decided / closed / withdrawn / order cancelled = not sent, row closed with the reason (Admin › WhatsApp › Closed). A message with no record to look at is not sent when its text is over 72 h old.
 - The same text to the same chat within 20 h is not sent again, whoever sends it (outbox, scheduler jobs, client follow-ups, Admin group text). Only the date in the text changed = the same text. PDFs are outside this check.

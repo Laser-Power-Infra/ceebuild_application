@@ -129,43 +129,63 @@ export async function mentionsByName(groupJid: string, names: string[]): Promise
   return out;
 }
 
-/**
- * Weekly cut pieces register to the factory group (Puja 20-12-2026: "every week basis ye updated list jaegi", Souren and
- * Pandeyji tagged to validate): xlsx with totals + average sale per week, one open task "Validate cut pieces register"
- * (the outbox reminds until it is closed), one outbox row to exec_settings WA_GROUP_FACTORY within staff hours.
- */
-export async function queueWeeklyCutRegister(byName = 'Scheduler (automatic)') {
+/** The register as it stands now: xlsx (first sheet = only the lines to check) in the file store + the message text. */
+async function buildCutRegisterMessage(names: string[]) {
   const XLSX = await import('xlsx');
-  const { REGISTER_HEAD, registerRow, totalsOf, totalsRows } = await import('@/lib/factory/cutRegister');
+  const { REGISTER_HEAD, registerRow, totalsOf, totalsRows, registerMessage } = await import('@/lib/factory/cutRegister');
   const { putObject } = await import('@/lib/s3');
-  const { execSettings } = await import('@/modules/orderExec/server/common');
-  const ex = (await execSettings().catch(() => ({}))) as Record<string, string>;
-  const all = await cutRegister();
-  const rows = all.filter((r) => r.cutEntries > 0 || r.booked > 0 || r.dispatchedPcs > 0);
+  const rows = (await cutRegister()).filter((r) => r.cutEntries > 0 || r.booked > 0 || r.dispatchedPcs > 0);
+  const toCheck = rows.filter((r) => r.check);
   const t = totalsOf(rows);
   const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
-  const ws = XLSX.utils.aoa_to_sheet([REGISTER_HEAD, ...rows.map(registerRow), [], ...totalsRows(t)]);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Cut pieces register');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([REGISTER_HEAD, ...toCheck.map(registerRow)]), 'Lines to check');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([REGISTER_HEAD, ...rows.map(registerRow), [], ...totalsRows(t)]), 'Cut pieces register');
   const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
   const fileName = `Cut_pieces_register_${day}.xlsx`;
   const key = `reports/cut-register/${fileName}`;
   await putObject(key, buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  const route = String(ex.WA_ROUTE_CUT_REGISTER ?? 'Souren: | Pandeyji:');
-  const names = route.split('|').map((x) => x.split(':')[0].trim()).filter(Boolean);
+  return { rows, toCheck, totals: t, day, fileName, key, body: registerMessage({ day, names, lines: rows.length, toCheck: toCheck.length, totals: t }) };
+}
+const registerNames = (ex: Record<string, string>) => String(ex.WA_ROUTE_CUT_REGISTER ?? 'Souren: | Pandeyji:').split('|').map((x) => x.split(':')[0].trim()).filter(Boolean);
+
+/**
+ * Weekly cut pieces register to the factory group (Puja 20-12-2026: "every week basis ye updated list jaegi", Souren and
+ * Pandeyji tagged to validate): one open task "Validate cut pieces register" (the outbox reminds until it is closed), one
+ * outbox row to exec_settings WA_GROUP_FACTORY within staff hours. The new week's list closes the earlier one; nothing to
+ * check = no message (25-12-2026).
+ */
+export async function queueWeeklyCutRegister(byName = 'Scheduler (automatic)') {
+  const { execSettings } = await import('@/modules/orderExec/server/common');
+  const ex = (await execSettings().catch(() => ({}))) as Record<string, string>;
+  const names = registerNames(ex);
+  const m = await buildCutRegisterMessage(names);
+  const older = await prisma.adminTask.updateMany({ where: { source: 'CUT_REGISTER', status: 'OPEN' }, data: { status: 'CLOSED', closedAt: new Date(), closedByName: `${byName} – replaced by the list of ${m.day}` } });
+  if (!m.toCheck.length) return { lines: m.rows.length, toCheck: 0, olderClosed: older.count, note: 'nothing to check – no message' };
+  const t = m.totals;
   const task = await prisma.adminTask.create({
-    data: { title: `Validate cut pieces register ${day}`, details: `Count / confirm the lines with a Check note and reply in the factory group. ${rows.length} lines; order ${t.orderPcs} pcs / ${t.orderKg} kg; cut ${t.cutPcs} pcs / ${t.cutKg} kg; dispatched ${t.dispatchedPcs} pcs / ${t.dispatchedKg} kg.`, status: 'OPEN', source: 'CUT_REGISTER', createdByName: byName, assignedToName: names.join(', ') },
+    data: { title: `Validate cut pieces register ${m.day}`, details: `Count / confirm the ${m.toCheck.length} lines with a Check note and reply in the factory group. ${m.rows.length} lines; order ${t.orderPcs} pcs / ${t.orderKg} kg; cut ${t.cutPcs} pcs / ${t.cutKg} kg; balance ${t.balancePcs} pcs.`, status: 'OPEN', source: 'CUT_REGISTER', createdByName: byName, assignedToName: names.join(', ') },
   });
-  const body = [
-    `Cut pieces register – ${day} (weekly). ${names.join(' & ')}: please validate – count / confirm the lines with a "Check" note and reply here.`,
-    `Lines ${rows.length} · Order ${t.orderPcs} pcs / ${t.orderKg} kg · Cut ${t.cutPcs} pcs / ${t.cutKg} kg · Balance ${t.balancePcs} pcs`,
-    `Dispatched ${t.dispatchedPcs} pcs / ${t.dispatchedKg} kg · Average sale per week ${t.avgPcsPerWeek} pcs / ${t.avgKgPerWeek} kg (${t.weeks} wk)`,
-    `Lines to check: ${rows.filter((r) => r.check).length}. App: Factory › Stock › Cut pieces register.`,
-  ].join('\n');
   const row = await prisma.waOutbox.create({
-    data: { kind: 'FACTORY_CUT_REGISTER', toNumber: null, toName: names.join(' & '), body, lang: 'en', refTable: 'admin_tasks', refId: task.id, status: 'QUEUED', createdByName: byName, groupName: ex.WA_GROUP_FACTORY ?? 'CEEBUILD FACTORY', attachmentKey: key, attachmentName: fileName },
+    data: { kind: 'FACTORY_CUT_REGISTER', toNumber: null, toName: names.join(' & '), body: m.body, lang: 'en', refTable: 'admin_tasks', refId: task.id, status: 'QUEUED', createdByName: byName, groupName: ex.WA_GROUP_FACTORY ?? 'CEEBUILD FACTORY', attachmentKey: m.key, attachmentName: m.fileName },
   });
-  return { lines: rows.length, task: task.id, outbox: row.id, file: fileName, totals: t };
+  return { lines: m.rows.length, toCheck: m.toCheck.length, task: task.id, outbox: row.id, file: m.fileName, totals: t, olderClosed: older.count };
+}
+
+/**
+ * Before the register goes again (Puja 25-12-2026: the reminder of 25-12 still carried the figures and file of 21-12): the
+ * register is built again, text and file replaced; nothing left to check = task closed, null = do not send.
+ */
+export async function refreshCutRegisterMessage(outboxId: number, taskId: number | null) {
+  const { execSettings } = await import('@/modules/orderExec/server/common');
+  const m = await buildCutRegisterMessage(registerNames((await execSettings().catch(() => ({}))) as Record<string, string>));
+  if (!m.toCheck.length) {
+    if (taskId) await prisma.adminTask.updateMany({ where: { id: taskId, status: 'OPEN' }, data: { status: 'CLOSED', closedAt: new Date(), closedByName: 'App – no line left to check' } });
+    return null;
+  }
+  const data = { body: m.body, attachmentKey: m.key, attachmentName: m.fileName };
+  await prisma.waOutbox.update({ where: { id: outboxId }, data });
+  return data;
 }
 
 /**

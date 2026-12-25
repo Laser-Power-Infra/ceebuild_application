@@ -186,6 +186,15 @@ export async function flushOutbox(limit = 200, key?: string | null) {
   const { waEvent: stopEvent } = await import('@/lib/wa/events');
   const stopped = async (r: (typeof rows)[number]) => {
     const s = await outboxStop(r);
+    if (!s && r.kind === 'FACTORY_CUT_REGISTER') {
+      // The register of today, not the figures and file of the day it was first queued.
+      const fresh = await import('@/modules/factory/server/cutRegister').then((m) => m.refreshCutRegisterMessage(r.id, r.refId)).catch((e: Error) => { console.error('[cut register refresh]', e.message); return undefined; });
+      if (fresh === undefined) return true; // could not be built now – next run
+      if (fresh) { Object.assign(r, fresh); return false; }
+      await prisma.waOutbox.update({ where: { id: r.id }, data: { status: 'DONE', error: 'Not sent – no line left to check' } });
+      await stopEvent([r.id], 'CLOSED', { detail: 'no line left to check' });
+      return true;
+    }
     if (!s) return false;
     if (s.wait) return true; // stays queued for the next run
     await prisma.waOutbox.update({ where: { id: r.id }, data: { status: s.duplicate ? 'CANCELLED' : 'DONE', error: s.why.slice(0, 500) } });

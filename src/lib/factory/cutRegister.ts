@@ -125,3 +125,15 @@ export function toCsv(rows: CutRegisterRow[], today = new Date()): string {
     .map((l) => l.map(esc).join(','))
     .join('\n');
 }
+
+/** The group message: first what has to be done (only the lines to check), then the totals. Dispatch only when recorded mark-wise. */
+export function registerMessage(o: { day: string; names: string[]; lines: number; toCheck: number; totals: CutRegisterTotals }): string {
+  const t = o.totals;
+  const kg = (v: number) => Math.round(v).toLocaleString('en-IN');
+  return [
+    `Kate hue pieces ki ginti – ${o.day.split('-').reverse().join('-')}`,
+    `${o.names.join(' & ')}: file ki pehli sheet "Lines to check" mein ${o.toCheck} lines hain. In pieces ko store mein gin kar har line ki asli ginti likhein aur yahin reply karein. Baaki lines theek hain.`,
+    `App mein: ${o.lines} lines · order ${kg(t.orderPcs)} pcs · kate ${kg(t.cutPcs)} pcs / ${kg(t.cutKg)} kg · katna baaki ${kg(t.balancePcs)} pcs${t.dispatchedPcs ? ` · dispatch ${kg(t.dispatchedPcs)} pcs / ${kg(t.dispatchedKg)} kg` : ''}.`,
+    'App: Factory › Stock › Cut pieces register.',
+  ].join('\n');
+}
