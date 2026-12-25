@@ -148,6 +148,10 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const r = await (await import('@/modules/bomCheck/server/autoFix')).autoFixBacklog({ ...N8N_USER, username: 'scheduler', name: BY });
     return { runs: r.runs, fixed: r.fixed, tasks: r.tasks };
   },
+  // Puja 25-12-2026: Puja approvals one at a time to Arpan on WhatsApp, decided in her name (entered by Arpan).
+  'puja-approval-relay': async () => (await import('@/modules/controls/server/arpanRelay')).runPujaApprovalRelay(),
+  'offer-reservations': async () => (await import('@/modules/offer/server/offerRules')).offerReservationsJob(),
+  'regular-item-rate-enquiry': async () => (await import('@/modules/costing/server/regularItems')).runRegularItemEnquiry(),
   'enquiry-reminders': async () => (await import('@/modules/enquiry/server/intake')).enquiryReminders(),
   // Puja 06-12-2026: enquiries / offers past their due date by more than plan_settings.enquiry_auto_lost_days are
   // closed as "Lost – no response (auto)" (logged, reopen on the enquiry list) and drop out of approvals / My tasks.

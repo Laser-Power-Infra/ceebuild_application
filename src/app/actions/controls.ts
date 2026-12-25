@@ -15,6 +15,7 @@ import { addFollowUpItem, closeFollowUpItem } from '@/modules/controls/server/fo
 import type { PiAction } from '@/lib/controls/pendingInputs';
 // Drawing validation (spec section 2): applies Puja's decision on a client query letter at once.
 import '@/modules/drawingValidation/server/register';
+import '@/modules/offer/server/registerChange';
 
 const SIGNED_IN: Role[] = ['Admin', 'User', 'Production'];
 const OFFICE: Role[] = ['Admin', 'User'];
@@ -45,7 +46,12 @@ async function run(f: FormData, fallback: string, roles: Role[], fn: (user: Auth
 // ---------------------------------------------------------------- approval queue
 
 export async function decideQueueAction(f: FormData) {
-  await run(f, '/approvals', [...OFFICE, 'Management'], async (u) => decideQueueItem(str(f, 'key'), str(f, 'decision') === 'APPROVE', str(f, 'remark'), u));
+  // Puja 25-12-2026: "on behalf of Puja" (Arpan takes her approval and enters it) = recorded in Puja's name, entered by the user.
+  await run(f, '/approvals', [...OFFICE, 'Management'], async (u) => {
+    if (str(f, 'onBehalf') !== 'PUJA' || /puja/i.test(u.name)) return decideQueueItem(str(f, 'key'), str(f, 'decision') === 'APPROVE', str(f, 'remark'), u);
+    const { PUJA_NAME, onBehalfRemark } = await import('@/modules/controls/server/arpanRelay');
+    return decideQueueItem(str(f, 'key'), str(f, 'decision') === 'APPROVE', onBehalfRemark(str(f, 'remark'), u.name), { ...u, name: PUJA_NAME });
+  });
 }
 
 /** Send the one-tap approve / return link to the routed approver on WhatsApp (link shown if it cannot be sent). */

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError } from '@/components/Modal';
-import { offerPanelAction, releaseHeldOfferAction, setDocketOfferHoldAction, setOfferAutoSendAction, setOfferEmailAction, setPartyOfferHoldAction } from '@/app/actions/offer';
+import { markBomChangeAskedByAction, offerPanelAction, releaseHeldOfferAction, setDocketOfferHoldAction, setOfferAutoSendAction, setOfferEmailAction, setPartyOfferHoldAction } from '@/app/actions/offer';
 import { Badge, card, td, th } from '@/modules/costing/ui/shared';
 
 // Offer auto-send (Puja 01-12-2026) on the docket costing page: global switch, Hold for Puja (docket /
@@ -55,6 +55,39 @@ export function OfferAutoSendPanel({ docketId, isAdmin, canEdit }: { docketId: n
         All BOM checks pass = the offer PDF is generated and mailed to the party automatically (Puja&apos;s approval not needed). Any failed check = held for Puja; her Approve generates and sends it. While OFFER_AUTO_SEND is OFF nothing is mailed: the offer is generated and logged as &quot;would send&quot;.
         {p.mailGuard ? ` Mail on this server: ${p.mailGuard}.` : ''}
       </p>
+      {p.validity && (
+        <div className="mb-2 rounded border border-slate-200 bg-slate-50 p-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">Offer still valid?</span>
+            <Badge tone={p.validity.valid ? 'green' : 'red'}>{p.validity.valid ? `Yes – till ${p.validity.validTill}` : `No – expired ${p.validity.validTill}`}</Badge>
+            <span className="text-slate-600">({p.validity.days} days from {when(p.validity.sentAt)})</span>
+          </div>
+          {p.changeReview && (
+            <div className="mt-1">
+              BOM change after the offer – {p.changeReview.askedBy === 'PARTY' ? 'party request' : 'our side'}: <b>{p.changeReview.outcome}</b>
+              {p.changeReview.newVaPct !== null ? ` · VA now ${p.changeReview.newVaPct}%` : ''} – {p.changeReview.note}
+              {p.changeReview.options.length > 0 && (
+                <ul className="ml-4 list-disc">
+                  {p.changeReview.options.slice(0, 8).map((o) => (
+                    <li key={o}>{o}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {canEdit && (
+            <div className="mt-1 flex flex-wrap gap-2">
+              <span className="text-slate-600">Next BOM change asked by:</span>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => markBomChangeAskedByAction(docketId, 'PARTY', ''))}>
+                Party request (revised offer)
+              </Button>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => markBomChangeAskedByAction(docketId, 'OUR_SIDE', ''))}>
+                Our side (offer kept, re-cost)
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
       <div className="mb-2 flex flex-wrap items-end gap-2 text-xs">
         <label className="flex flex-col">
           Party mail {p.to.length ? `(now: ${p.to.join(', ')} – ${p.toSource})` : '(none found – add it)'}

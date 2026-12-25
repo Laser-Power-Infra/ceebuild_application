@@ -92,6 +92,13 @@ export function pdfLines(items: OfferLine[]): OfferPdfLine[] {
   }));
 }
 
+/** Offer validity printed on every offer (Puja 25-12-2026: never more than 7 days). */
+async function validityTerm() {
+  const { offerValidityDays } = await import('./offerRules');
+  const { validityTermText } = await import('@/lib/offer/offerRules');
+  return { label: 'Validity :', text: validityTermText(await offerValidityDays()) };
+}
+
 /** Server-rendered offer PDF of a docket (preview / send). */
 export async function offerPdf(docketId: number) {
   const data = await loadOfferData(docketId);
@@ -101,7 +108,7 @@ export async function offerPdf(docketId: number) {
     docket: { id: d.id, docketNo: d.docketNoQtnNo, partyName: d.partyName, address: d.address, utility: d.utility, deliveryLocation: d.deliveryLocation, price: d.price, payment: d.payment, delivery: d.delivery, warranty: d.warranty, approval: d.approval, inspection: d.inspection },
     lines: pdfLines(data.items),
     logoPng: logoBytes(),
-    extraTerms: [...(data.approvalTerm ? [data.approvalTerm] : []), ...data.weldTerms],
+    extraTerms: [...(data.approvalTerm ? [data.approvalTerm] : []), ...data.weldTerms, await validityTerm()],
   });
   return { bytes, fileName: offerPdfName({ docketNo: d.docketNoQtnNo, id: d.id, partyName: d.partyName }), data };
 }
@@ -342,7 +349,11 @@ export async function offerPanel(docketId: number) {
     partyEmails(docketId, d.offerEmail),
     prisma.offerSend.findMany({ where: { docketId }, orderBy: { id: 'desc' }, take: 30 }),
   ]);
+  // Puja 25-12-2026: offer validity + the latest BOM-change review (party request / our side, VA, ways to cut cost).
+  const change = await (await import('./offerRules')).offerChangeStatus(docketId).catch(() => ({ last: null, review: null }));
   return {
+    validity: change.last ? { sentAt: change.last.sentAt.toISOString(), validTill: change.last.validTill, valid: change.last.valid, days: change.last.days } : null,
+    changeReview: change.review ? { askedBy: change.review.asked_by, outcome: change.review.outcome, note: change.review.note, newVaPct: change.review.new_va_pct, options: Array.isArray(change.review.options) ? change.review.options.map(String) : [], at: change.review.created_at.toISOString() } : null,
     globalOn,
     mailGuard: offerMailGuard(),
     docketHold: d.offerHoldForPuja,

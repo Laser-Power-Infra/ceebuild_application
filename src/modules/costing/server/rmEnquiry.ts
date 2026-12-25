@@ -156,7 +156,7 @@ async function quotes(where: { status?: string[]; ids?: number[]; limit?: number
 }
 
 /** E-mail of a supplier from the vendor master (party_master.email_po), matched on the first word of the name. */
-async function supplierEmails(suppliers: string[]): Promise<Map<string, string | null>> {
+export async function supplierEmails(suppliers: string[]): Promise<Map<string, string | null>> {
   const rows = await prisma.$queryRaw<{ name: string; email_po: string | null }[]>`SELECT name, email_po FROM party_master WHERE active AND email_po IS NOT NULL AND btrim(email_po) <> ''`.catch(() => []);
   return new Map(suppliers.map((s) => [s, rows.find((r) => isRegularSupplier(r.name, [s]))?.email_po?.trim() ?? null]));
 }
@@ -303,6 +303,11 @@ export async function ingestRmQuote(body: QuoteIn, who: Who) {
     }
   }
   if (!supplier) throw new UserError('Supplier is needed (name, or the reply sender matching the enquiry mail).');
+  // Puja 25-12-2026: a reply to a regular-items enquiry (same [CB-RATE-<id>] tag, same n8n path) goes to its own check.
+  if (enquiryId) {
+    const fam = await prisma.$queryRaw<{ families: string[] }[]>`SELECT families FROM rm_rate_enquiries WHERE id = ${enquiryId}`.catch(() => []);
+    if (fam[0]?.families.includes('REGULAR_ITEMS')) return (await import('./regularItems')).ingestRegularQuote(enquiryId, supplier, mailId, body, who);
+  }
   const date = (body.date ? parseFeedDate(body.date) : null) ?? c.today;
   if (date > c.today) throw new UserError(`Date ${date} is in the future.`);
   const via = ['MAIL', 'WHATSAPP', 'MANUAL'].includes(String(body.via ?? '').toUpperCase()) ? String(body.via).toUpperCase() : 'MAIL';

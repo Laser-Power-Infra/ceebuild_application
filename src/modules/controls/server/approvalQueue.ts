@@ -489,7 +489,8 @@ export async function resolveToken(token: string): Promise<{ ok: true; key: stri
  * Decide through a WhatsApp link. The actor is the linked user (must be active); a matrix row without a
  * linked user acts as "<approver> (WhatsApp link)" with Admin rights for this one item only.
  */
-export async function decideByToken(token: string, approve: boolean, remark: unknown): Promise<string> {
+export async function decideByToken(token: string, approve: boolean, remarkIn: unknown): Promise<string> {
+  let remark: unknown = remarkIn;
   const r = await resolveToken(token);
   if (!r.ok) throw new UserError(r.error);
   const t = (await prisma.approvalToken.findUnique({ where: { tokenHash: hash(token) } }))!;
@@ -499,7 +500,10 @@ export async function decideByToken(token: string, approve: boolean, remark: unk
     if (!u || !u.isActive) throw new UserError('The approver account of this link is not active.');
     actor = { id: u.id, username: u.username, name: u.name, role: u.role as AuthUser['role'] };
   } else {
-    actor = { id: 0, username: 'whatsapp-link', name: `${t.approverName ?? 'Approver'} (WhatsApp link)`, role: 'Admin' };
+    // Puja 25-12-2026: a relay link (Puja's approval entered by Arpan) is recorded in Puja's name, with who entered it.
+    const relay = (await import('./arpanRelay')).parseRelayApprover(t.approverName);
+    actor = relay ? { id: 0, username: 'puja-relay', name: relay.onBehalfOf, role: 'Admin' } : { id: 0, username: 'whatsapp-link', name: `${t.approverName ?? 'Approver'} (WhatsApp link)`, role: 'Admin' };
+    if (relay) remark = (await import('./arpanRelay')).onBehalfRemark(String(remark ?? '').trim(), relay.enteredBy);
   }
   const claimed = await prisma.approvalToken.updateMany({ where: { id: t.id, usedAt: null }, data: { usedAt: new Date(), usedAction: approve ? 'APPROVE' : 'REJECT' } });
   if (!claimed.count) throw new UserError('This link was already used.');

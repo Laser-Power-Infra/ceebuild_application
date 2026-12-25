@@ -4,6 +4,12 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 
 ## 25-12-2026 – Order files from the mail archive; enquiry dockets never empty, shared numbers repaired daily
 - PO / MC / BOM files of an order are read from the file store, else from their mail-archive (Drive) copy (stored again); only the CURRENT BOM being ✓ Correct stops loading the sheet that came with the PO / MC. An enquiry without an item list never gets an empty docket (waits for the party's BOM / drawings). Daily (enquiry-auto-lost job): intakes sharing a docket number / with a missing docket get their own docket, or become a request on the existing order. Test: #166 / #167 job notes; CEE-000543.
+## 25-12-2026 – Puja's rule decisions (voice): approvals via Arpan, offer validity, BOM change after offer, regular item rates
+- Approvals that need Puja go one at a time on WhatsApp to Arpan (exec_settings WA_ROUTE_PUJA_APPROVALS) with a one-tap link; his decision is recorded in Puja's name, "entered by Arpan Pal"; Approvals page has "On behalf of Puja". Job puja-approval-relay (every 30 min, office hours). Rule 320.
+- Offer validity max 7 days (OFFER_VALIDITY_DAYS) printed on the offer; stock / offcut relied on reserved for the offer until validity, then released or moved to the order (job offer-reservations). Rule 321.
+- BOM change after a sent offer: offer panel shows validity + who asked; party request = revised offer by the usual rules; our side = offer kept, re-costed at today's rates with ways to cut cost; below min VA = approval (Approve keep / Return revised). Rule 322.
+- Regular non-kg items list on the Costing Master; monthly rate enquiry (job regular-item-rate-enquiry) through the steel enquiry n8n path; replies passing checks update the Costing Master automatically. Rule 323.
+- Test: tests/pujaRules2512.test.ts; Approvals page checkbox; docket costing › Offer panel; Costing Master › Regular items.
 
 ## 25-12-2026 – BOM from the PO / MC mail always loaded; indent job checks stock first
 - A spreadsheet that came with the PO / MC mail is loaded as the BOM even when it was filed as OTHER / PO / MC (it was skipped before, so sets were missing – WB AH26Y-00009). The PO indent job now goes stock-first: free stock is matched before the draft indent, only the balance is indented. Test: order #167 job note shows the sheet loaded and the stock check line.
