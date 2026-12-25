@@ -25,6 +25,11 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261225_bom_rev_recompare', 'Puja 25-12 (voice): drawing vs BOM differences re-compared – same steel written two ways (FLAT 475x25 = PL 475×475×25 / PL 25, ISMC ×2 back to back) is no difference; older revisions of the same drawing set superseded', async () => {
+    const { recheckOpenDifferences } = await import('@/modules/orderMails/server/bomRevision');
+    const r = await recheckOpenDifferences();
+    return r.length ? r : ['nothing changed'];
+  }, { refId: null });
   await once('once_20261225_annealing_dry_run', 'Puja 25-12 17:27 (voice, "abhi"): WhatsApp to the factory – annealing machine dry run; sent at once (office-hours queue skipped on her instruction)', async () => {
     const out: string[] = [];
     const msg = "Puja ma'am ka nirdesh: factory ki annealing machine ka aaj/kal dry run karke batayein – machine chalu hui ya nahi, temperature kitna pahuncha, koi problem ho to photo ke saath reply karein.";
