@@ -120,7 +120,7 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
     oldItems.push({
       date: m.date, ref: m.ref, party: other, amount: taken ? value : -value, kg: m.kg,
       note: `${m.what}: ${r2(m.kg!)} kg × scrap Rs ${rate}/kg${taken ? '' : loss === null ? '; loss here not known (own purchase rate not loaded)' : `; bought at Rs ${buyRate}/kg – loss of this order Rs ${loss}`}`,
-      href: `/orders/${taken ? (m.fromOrderId ?? order.id) : m.toOrderId}?tab=finance`, source: 'Stock moved between orders',
+      href: `/finance/orders/${taken ? (m.fromOrderId ?? order.id) : m.toOrderId}`, source: 'Stock moved between orders',
     });
   }
   heads.push(head('OLD_MATERIAL', null, oldItems, 'Stock allocations / assignments × Costing Master SCRAP_RATE', oldItems.length ? null : 'No old material moved'));
