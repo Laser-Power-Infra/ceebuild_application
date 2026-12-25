@@ -58,7 +58,11 @@ export async function relayForToken(token: string) {
 export async function runPujaApprovalRelay(opts: { dryRun?: boolean } = {}) {
   const r = await relayPerson();
   const q = await loadApprovalQueue();
-  const pujaItems = q.items.filter((i) => (RULE_BREAK_SOURCES as readonly string[]).includes(i.source) || i.approvalType.startsWith('PUJA_') || /puja/i.test(i.approver ?? ''));
+  const allPuja = q.items.filter((i) => (RULE_BREAK_SOURCES as readonly string[]).includes(i.source) || i.approvalType.startsWith('PUJA_') || /puja/i.test(i.approver ?? ''));
+  // Puja 25-12-2026 ("ye to automated h fir kyun messages"): BOM checks are automatic – a hard fail cannot be approved
+  // (only corrected: auto fix, else a My task for the BOM owner / party), and a soft fail goes to Arpan only after the
+  // auto fix has had its try and left it. Those never reach Arpan / Puja (an open relay of one closes by itself).
+  const pujaItems = await withoutAutomaticBomChecks(allPuja);
   const pending = new Set(pujaItems.map((i) => i.key));
   const open = await prisma.$queryRaw<{ item_key: string; sent_at: Date }[]>(sql`SELECT item_key, sent_at FROM puja_approval_relay WHERE closed_at IS NULL`).catch(() => null);
   if (open === null) return { status: 'not migrated', sent: null };
@@ -83,4 +87,20 @@ export async function runPujaApprovalRelay(opts: { dryRun?: boolean } = {}) {
   await prisma.$executeRaw(sql`INSERT INTO puja_approval_relay (item_key, relay_name, relay_mobile, token_hash, outbox_ref, sent_at) VALUES (${next.key}, ${r.name}, ${r.mobile}, ${hash(token)}, ${res[0]?.id ?? null}, now()) ON CONFLICT (item_key) DO NOTHING`);
   await prisma.approvalAction.create({ data: { itemKey: next.key, source: next.source, approvalType: next.approvalType, action: 'LINK_SENT', via: 'APP', byName: 'Puja approval relay (automatic)', remark: `to ${r.name} ${r.mobile}: ${res.every((x) => x.ok) ? 'queued' : 'FAILED'}`, amount: next.amount, requestedAt: new Date(next.requestedAt) } });
   return { status: 'sent', closed, sent: next.key, to: r.name, pending: pujaItems.length };
+}
+
+/** Drop BOM-check items the automation handles: hard fails (send back only) and runs not yet tried by the auto fix. */
+export async function withoutAutomaticBomChecks<T extends { source: string; key: string }>(items: T[]): Promise<T[]> {
+  const ids = items.filter((i) => i.source === 'bomcheck').map((i) => Number(i.key.split(':')[1])).filter((n) => Number.isFinite(n));
+  if (!ids.length) return items;
+  const runs = await prisma.bomCheckRun.findMany({ where: { id: { in: ids } }, select: { id: true, hardFail: true, createdAt: true } }).catch(() => []);
+  const hard = new Set(runs.filter((r) => r.hardFail).map((r) => r.id));
+  // a run the auto fix never takes up (e.g. docket already has an order) still reaches Arpan after a day
+  const old = new Set(runs.filter((r) => Date.now() - r.createdAt.getTime() > 26 * 3600_000).map((r) => r.id));
+  const tried = new Set((await prisma.editLog.findMany({ where: { tableName: 'bom_check_runs', fieldName: 'auto_fix', recordId: { in: ids } }, select: { recordId: true } }).catch(() => [])).map((e) => e.recordId));
+  return items.filter((i) => {
+    if (i.source !== 'bomcheck') return true;
+    const id = Number(i.key.split(':')[1]);
+    return !hard.has(id) && (tried.has(id) || old.has(id));
+  });
 }
