@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – One-time AI double review of mapping links (past data, rule 314)
+- Once-fix `once_20261225_mapping_ai_review`: runs the connected mapping again, then every rule-made Tally -> order link since 01-04-2025 (not hand links, not already AI-checked) is read by two AI readers (cap acc_settings MAPPING_AI_REVIEW_MAX, 500). Both "fits" = kept, edit_log "AI double-checked OK"; otherwise the link stays and goes to Approvals ("Tally link to check", source mapreview).
+- Result at /admin/audit?q=once_20261225_mapping_ai_review after the next restart.
+
 ## 25-12-2026 – Server restart once a day, not on every push (Puja: "restart hone ka provision off kar do")
 - `.github/workflows/deploy.yml`: a push to main builds the image only; the server restarts at 21:30 IST daily (latest main) or on Actions › Run workflow.
 - Test: push → run shows "Deploy to Server" skipped; the 21:30 run restarts and health-checks as before.
