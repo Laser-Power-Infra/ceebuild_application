@@ -13,3 +13,27 @@ export async function register() {
   // Speed 23-12-2026: Home's heavy reads are computed once now, not by the first person who opens Home.
   void import('./modules/cockpit/server/homeCache').then((m) => m.warmHomeCache()).catch((e: Error) => console.error('[cache]', e.message));
 }
+
+/**
+ * Server errors of pages / actions put on record (Puja 25-12-2026, error after each stage entry): edit_logs table
+ * app_errors with the path, route and the real message (the browser only gets a reference).
+ */
+export async function onRequestError(err: unknown, request: { path?: string; method?: string }, context: { routePath?: string; routeType?: string; renderSource?: string }) {
+  if (process.env.NEXT_RUNTIME !== 'nodejs') return;
+  try {
+    const e = err as Error & { digest?: string };
+    const { prisma } = await import('./lib/prisma');
+    await prisma.editLog.create({
+      data: {
+        tableName: 'app_errors',
+        recordId: 0,
+        fieldName: `${request?.method ?? ''} ${request?.path ?? ''}`.slice(0, 300),
+        oldValue: `server ${context?.routeType ?? ''} ${context?.routePath ?? ''} ${context?.renderSource ?? ''} ref ${e?.digest ?? ''}`.slice(0, 300),
+        newValue: `${String(e?.message ?? err).slice(0, 1500)}\n${String(e?.stack ?? '').slice(0, 2500)}`,
+        userName: 'server',
+      },
+    });
+  } catch {
+    // never fail the request on logging
+  }
+}

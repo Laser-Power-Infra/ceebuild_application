@@ -39,3 +39,26 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Failed to fetch logs' }, { status: 500 });
   }
 }
+
+// Page errors seen in the browser (Puja 25-12-2026: "har entry ke baad ye issue"): the error screen posts the error so it is
+// on record (edit_logs table app_errors, path + message + reference) – the server hides its own error text otherwise.
+export async function POST(req: Request) {
+  const auth = await requireUser();
+  if (auth.error) return auth.error;
+  try {
+    const b = (await req.json().catch(() => ({}))) as { path?: string; message?: string; digest?: string; stack?: string };
+    await prisma.editLog.create({
+      data: {
+        tableName: 'app_errors',
+        recordId: 0,
+        fieldName: String(b.path ?? '').slice(0, 300),
+        oldValue: b.digest ? `ref ${String(b.digest).slice(0, 60)}` : 'client',
+        newValue: `${String(b.message ?? '').slice(0, 1500)}\n${String(b.stack ?? '').slice(0, 2000)}`,
+        userName: auth.user.name,
+      },
+    });
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ ok: false }, { status: 200 });
+  }
+}

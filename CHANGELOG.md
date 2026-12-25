@@ -2,11 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
-## 25-12-2026 – One check before every WhatsApp (Puja, rule 308)
+## 25-12-2026 – One check before every WhatsApp (Puja, rule 310)
 - Right before a queued message goes, the record behind it is read again (approval, task, stock allocation, pending input, vendor notice, DI / order): decided / closed / withdrawn / order cancelled = not sent, row closed with the reason (Admin › WhatsApp › Closed). A message with no record to look at is not sent when its text is over 72 h old.
 - The same text to the same chat within 20 h is not sent again, whoever sends it (outbox, scheduler jobs, client follow-ups, Admin group text). Only the date in the text changed = the same text. PDFs are outside this check.
 - Pending list under a message shows only work: AI alerts, digests and other information are left out and no longer say "reply when done" (#36 to Minmoy listed 12 AI alerts). The Tally request to Minmoy closes by itself once a voucher dated 17-12-2026 or later is loaded.
 - Test: tests/waPreSend.test.ts.
+
+## 25-12-2026 – Error after a stage entry: recorded + page drawn again by itself
+- Every page error is now on record (edit_logs table app_errors: path, real server message via onRequestError, browser message / reference via the error screen). The error screen draws the page again by itself once per page per minute when the database answers, so a hiccup right after a save does not stop the next entry. Screens: all app pages (error screen), Factory › Stage entry. Test: audit search app_errors after an entry.
 
 ## 25-12-2026 – BOM check auto fix
 - A BOM check that is not passed is fixed by the app where records settle it: finish from the enquiry wording (C2), BOM from an earlier same-item BOM or made on the IS basis (count per set, item-wise remarks in the BOM note) (C1), then the check runs again. What needs the party / a person becomes a task in My tasks (admin_tasks BOM_CHECK_FIX). Each run tried once; daily job bom-check-autofix (07:20). Rule 307. Test: a docket held on C1/C2 – after the job, the BOM / finish is filled and a new check run shows, or a task is in My tasks.
@@ -22,6 +25,13 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 
 ## 24-12-2026 – Plain section supply: no fabrication charge
 - A plain GI flat / strip supplied as rolled (plain-supply BOM) gets fabrication category NO_FAB: no fabrication rate, cost 0, no old-rate flag for it (Puja: "GI flat me kya fabrication cost aega?"). "Strip of size 50x6" is now read as a plain section. Screens: BOM & costing. Test: CEE-000556 costing shows no fabrication line.
+## 24-12-2026 – Salary & wages from the biometric punches (Puja, rule 310)
+- Attendance has new tabs (no new page): Salary & wages, Employee master, Check with HR, Salary settings. Only Puja's login opens them (VAULT_OWNER_EMAILS, as the digital assets vault; Puja 25-12-2026); every other login, Admin included, sees the daily register only.
+- PUNCH.TXT of the Savior machine is read on the Daily register tab (valid punches only; "Invalid Finger" lines are skipped).
+- Salary by HR's own formulas (Labour Wages computation, Salary sheet); checked against HR's Oct-26 and Nov-26 files.
+- Employee master = upload of HR's three files. No names, rates or bank details are in the code or the audit log (it says only that something was saved).
+- Migration 20261231150000_payroll (new tables only, applied when the app starts).
+- Test: tests/payroll.test.ts; Employee master > upload HR's files; Daily register > upload PUNCH.TXT; Salary & wages; Check with HR for 2026-11.
 
 ## 24-12-2026 – WBSEDCL POs booked after rate check
 - AJ26Y-00011 (Howrah PK-07) and AH26Y-00009 (P. Midnapur PK-09): dockets CEE-000554 / CEE-000555 made against the POs, BOM from the earlier orders of the same project, costed at today's rates (Rs 67.19 / 67.87 per kg vs PO Rs 85 – VA 26.5 % / 25.2 %, min 8 %), booked as orders #166 / #167. Test: Orders page, both orders with remarks; audit q=once_20261224_wb_docket_book.

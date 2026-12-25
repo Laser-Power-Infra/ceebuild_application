@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { DbWait } from '@/components/DbWait';
 
 /**
@@ -21,6 +22,33 @@ export default function OpsError({ error, reset }: { error: Error & { digest?: s
     };
   }, [error]);
   const ready = useCallback(() => reset(), [reset]);
+  const router = useRouter();
+  // Puja 25-12-2026 ("har entry ke baad ye issue, multiple entries me dikkat"): the error is put on record (edit_logs
+  // app_errors) and, once the database answers, the page is drawn again by itself – once per page per minute, so a
+  // passing hiccup right after a save never stops the next entry; a real fault still shows this screen.
+  const [retrying, setRetrying] = useState(false);
+  useEffect(() => {
+    const path = `${window.location.pathname}${window.location.search}`;
+    void fetch('/api/logs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, message: error?.message, digest: error?.digest, stack: error?.stack }) }).catch(() => undefined);
+  }, [error]);
+  useEffect(() => {
+    if (db !== 'ok') return;
+    const key = `cb-err-retry:${window.location.pathname}`;
+    let last = 0;
+    try {
+      last = Number(sessionStorage.getItem(key) || 0);
+    } catch {}
+    if (Date.now() - last < 60_000) return;
+    try {
+      sessionStorage.setItem(key, String(Date.now()));
+    } catch {}
+    setRetrying(true);
+    const t = setTimeout(() => {
+      router.refresh();
+      reset();
+    }, 800);
+    return () => clearTimeout(t);
+  }, [db, reset, router]);
 
   const box: React.CSSProperties = { maxWidth: 560, margin: '48px auto', padding: 20, borderRadius: 12, border: '1px solid #e2e8f0', background: '#fff', fontSize: 14, lineHeight: 1.5 };
   if (db === 'down') {
@@ -37,7 +65,7 @@ export default function OpsError({ error, reset }: { error: Error & { digest?: s
   return (
     <div style={box} role="alert">
       <b>Something went wrong on this page</b>
-      <p style={{ margin: '6px 0' }}>{db === 'checking' ? 'Checking…' : 'Please try again. If it keeps happening, tell the administrator.'}</p>
+      <p style={{ margin: '6px 0' }}>{db === 'checking' ? 'Checking…' : retrying ? 'Loading the page again…' : 'Please try again. If it keeps happening, tell the administrator.'}</p>
       {error.digest && <p className="small muted" style={{ margin: '0 0 8px' }}>Reference: {error.digest}</p>}
       <button type="button" onClick={() => reset()} style={{ padding: '6px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc', cursor: 'pointer' }}>
         Try again
