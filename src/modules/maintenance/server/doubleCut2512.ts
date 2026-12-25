@@ -6,12 +6,14 @@ import { fitPattern, takeExcess } from '@/lib/planning/doubleCut';
 import { cutPiecesByMark, CUT_OPERATIONS } from '@/modules/production/server/cutSoFar';
 
 // Puja 25-12-2026 ("check krk thik kro"): Lanarsy PO …/112, Angle 50x50x6. Pieces booked as cut on the 17-12 cards (24 / 25-12)
-// and the 1737 mm of 18-12 were still "to cut" on the 23-12 cards (load of the planning sheet 24-12, 11:10). The balance
-// of the open draft lines comes down to BOM − cut. No production entry is touched; if Pandeyji's count of the 1737 mm
-// (342 pcs of 18-12) is lower, correcting those entries opens the need again by itself.
+// were still "to cut" on the 23-12 cards. The balance
+// of the open draft lines comes down to BOM − cut. No production entry is touched.
 const sql = Prisma.sql;
 const up = (s: string) => s.trim().toUpperCase();
-const MAX_PCS = 900; // found 785 on 25-12; clearly more = the data is not what was checked, nothing is changed
+// Factory list "Planning no. 112" (Puja 25-12, 11:41): HT-029/910 = 69 pcs cut, HT-029/909 entered over its BOM. Their entries
+// count the same pieces twice, so BOM − cut would close pieces not cut yet – left open until the entries are settled.
+const ENTRIES_DOUBTFUL = ['EPC-PD-2023-HT-029/910', 'EPC-PD-2023-HT-029/909'];
+const MAX_PCS = 600; // found 482 on 25-12, 11:45; clearly more = the data is not what was checked, nothing is changed
 
 export async function doubleCut2512(by: AuthUser, orderId: number, sectionKey: string): Promise<string[]> {
   const { lockPlans } = await import('@/modules/production/server/dailyPlan');
@@ -29,7 +31,7 @@ export async function doubleCut2512(by: AuthUser, orderId: number, sectionKey: s
       (await tx.$queryRaw<{ mark: string; qty: number | null }[]>(sql`SELECT upper(btrim(mark_no)) AS mark, CASE WHEN count(*) = count(total_qty) THEN sum(total_qty)::float END AS qty FROM bom_pieces
         WHERE upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = ${orderId}) AND NOT scope_removed AND mark_no IS NOT NULL GROUP BY 1`)).map((r) => [r.mark, r.qty]),
     );
-    const lines = cards.flatMap((c) => c.lines.filter((l) => l.orderId === orderId).map((l) => ({ id: l.id, mark: up(l.markNo), planned: l.plannedPcs, made: made.get(l.id) ?? 0, draft: c.plan.status === 'DRAFT' })));
+    const lines = cards.flatMap((c) => c.lines.filter((l) => l.orderId === orderId && !ENTRIES_DOUBTFUL.includes(up(l.markNo))).map((l) => ({ id: l.id, mark: up(l.markNo), planned: l.plannedPcs, made: made.get(l.id) ?? 0, draft: c.plan.status === 'DRAFT' })));
     const plan = takeExcess(lines, cut, bom);
     const total = [...plan.values()].reduce((a, n) => a + n, 0);
     if (!total) return ['nothing planned twice – no change'];

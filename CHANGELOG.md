@@ -6,7 +6,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - No WhatsApp alert on the number of AI calls in an hour any more (setting ai_burst_max_per_hour = 0; a number > 0 switches it on again). Monthly spend, repeated refusals and unknown purposes still alert.
 
 ## 25-12-2026 – Double cutting: Lanarsy cards corrected, entry goes to the card with the balance (Puja: "check krk thik kro")
-- 785 pcs of Angle 50x50x6 (PO …/112) were booked as cut on older cards and still "to cut" on DP-261223-1. once_20261225_lanarsy_double_cut brings the open lines down to BOM − cut, with the bars; no production entry is changed. The 342 pcs of 1737 mm (entries of 18-12) still need Pandeyji's count: a corrected entry opens the need again by itself.
+- About 480 pcs of Angle 50x50x6 (PO …/112) were booked as cut on older cards and still "to cut" on DP-261223-1. once_20261225_lanarsy_double_cut brings the open lines down to BOM − cut, with the bars; no production entry is changed. HT-029/910 and HT-029/909 are left as they are: their entries count pieces twice (1737 mm entered on 18-12 and again on 25-12).
 - A cutting entry on a card line without balance is refused when the same order + mark is open on another card; the message names that card.
 - Test: tests/doubleCut.test.ts; /admin/audit?q=once_20261225_lanarsy_double_cut; /cutting-sheet.
 
