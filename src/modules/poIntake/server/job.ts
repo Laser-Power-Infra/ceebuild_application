@@ -15,7 +15,6 @@ import { resolveSection } from '@/lib/costing/mixedBom';
 import type { PoBomPiece, PoExtraction } from '@/lib/po/fields';
 import { extractFromSheet } from '@/modules/costing/server/extract';
 import { confirmBom, importBom, previewBom } from '@/modules/bom/server/mutations';
-import { generateIndent } from '@/modules/rm/server/indents';
 import { bomFullyDispatched, dispatchDoneNote, type DispatchCover } from '@/lib/orders/dispatchDone';
 import { DRAWING_READ_SOURCE, isDraftBomIndent } from '@/lib/drawingCapture/autoRead';
 
@@ -262,10 +261,15 @@ export async function runIndentJob(orderId: number, user: AuthUser): Promise<Job
     const tol = (await reconSettings().catch(() => null))?.qtyTolPct ?? 1;
     if (bomFullyDispatched(cover, tol)) return await record(orderId, { status: 'DISPATCHED', note: dispatchDoneNote(cover), steps }, user);
 
-    const ind = await generateIndent(orderId, 'MIXED', 'Made by the indent job when the order was confirmed from the PO copy.', user);
+    // Puja 25-12-2026: process the BOM, then first check what is already in stock – only the balance is indented.
+    const { generateIndentStockFirst } = await import('@/modules/rm/server/stockFirst');
+    const sf = await generateIndentStockFirst(orderId, 'MIXED', 'Made by the indent job when the order was confirmed from the PO copy (stock checked first).', user);
+    steps.push(`Stock check: ${sf.message}`);
+    if (!sf.indent) return await record(orderId, { status: 'INDENT_DRAFTED', note: sf.message, steps }, user);
+    const ind = sf.indent;
     const { cancelReplacedDrafts } = await import('@/modules/rm/server/draftBomIndent');
     for (const no of await cancelReplacedDrafts(stale, ind.indentNo, 'planned while the BOM was a draft; made from the ✓ Correct BOM (rule 242)', user)) steps.push(`Draft ${no} (planned on the draft BOM) cancelled.`);
-    return await record(orderId, { status: 'INDENT_DRAFTED', note: `Draft indent ${ind.indentNo} made (Mixed: custom + 6 m). Check and issue it on the RM Indent tab.`, steps }, user);
+    return await record(orderId, { status: 'INDENT_DRAFTED', note: `${sf.message} Draft indent ${ind.indentNo} (Mixed: custom + 6 m) – check and issue it on the RM Indent tab.`, steps }, user);
   } catch (e) {
     const msg = e instanceof UserError ? e.message : 'Unexpected error, see the server log.';
     if (!(e instanceof UserError)) console.error('[indent job]', e);
