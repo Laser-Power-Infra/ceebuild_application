@@ -448,6 +448,8 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
     return { id };
   }, PLAN_TX);
   autoPartDrawingsOnEvent({ kind: 'INDENT_ISSUED', orderId }); // backlog 1.9: after the commit, in the background
+  // Rule 370 (Puja 25-12-2026): our purchase PO(s) for the issued indent, in the background (never fails the issue).
+  if (!process.env.NODE_TEST_CONTEXT) void import('@/modules/purchase/server/appPo').then((m) => m.makePosForIndent(id, { id: user.id, name: user.name })).catch((e: Error) => console.error('[app po]', e.message));
   // Rule 244 (new MC): the caller plans production itself right after (same planning, capped to the MC quantity).
   if (opts.skipPlan) return { ...out, metFromStock: allocated || null };
   // Rule 237: the pieces met from stock (allocated stock, the indent's store bars reserved just now, received bars given

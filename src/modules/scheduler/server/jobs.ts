@@ -161,6 +161,11 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     return { ...f, acks: a };
   },
   // Puja 25-12-2026: Puja approvals one at a time to Arpan on WhatsApp, decided in her name (entered by Arpan).
+  // Puja 25-12-2026 (rule 372): purchase POs made in the app – make, send, Tally link, supplier follow-up.
+  'purchase-po-daily': async () => {
+    const r = await (await import('@/modules/purchase/server/appPo')).runPurchasePoDaily();
+    return { made: r.made.length, sent: r.sent.length, linked: r.linked, flagged: r.flagged, followups: r.followups.length };
+  },
   'puja-approval-relay': async () => (await import('@/modules/controls/server/arpanRelay')).runPujaApprovalRelay(),
   'offer-reservations': async () => (await import('@/modules/offer/server/offerRules')).offerReservationsJob(),
   'regular-item-rate-enquiry': async () => (await import('@/modules/costing/server/regularItems')).runRegularItemEnquiry(),

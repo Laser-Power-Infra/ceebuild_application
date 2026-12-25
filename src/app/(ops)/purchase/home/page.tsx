@@ -10,6 +10,8 @@ import { SteelRatePanel } from '@/modules/costing/ui/SteelRatePanel';
 import { Msg } from '@/modules/stores/ui/kit';
 import { purchasePositionByIndent } from '@/modules/orderExec/server/purchase';
 import { indentRegisterHref } from '@/lib/rm/indentRegisterFilter';
+import { appPoPanel } from '@/modules/purchase/server/appPo';
+import { AppPoPanel } from '@/modules/purchase/ui/AppPoPanel';
 
 export const metadata = { title: 'Purchase · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -138,6 +140,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           />
         </Card>
       )}
+      <AppPoPanel rows={await appPoPanel()} canEdit={!!user && can(user.role, 'purchase.edit')} />
       {steel && <SteelRatePanel p={steel} canEdit={!!user && can(user.role, 'purchase.edit')} offerMailId={sp.offer ? Number(sp.offer) || null : null} />}
     </Screen>
   );
