@@ -162,6 +162,18 @@ export async function autoFixBacklog(user: AuthUser, limit = 40, opts: { force?:
     SELECT * FROM (SELECT DISTINCT ON (r.docket_id) r.id, r.status FROM bom_check_runs r
       WHERE r.superseded_by_id IS NULL AND ${DOCKET_NOT_CLOSED(Prisma.sql`r.docket_id`)} ORDER BY r.docket_id, r.id DESC) x
     WHERE x.status NOT LIKE 'APPROVED%'`);
+  // Puja 25-12-2026: purchase enquiries first, then tender, then the rest (exec_settings ENQUIRY_PRIORITY_ORDER).
+  const { enquiryKind, kindRank } = await import('@/lib/enquiry/priority');
+  const { execSettings } = await import('@/modules/orderExec/server/common');
+  const ex = (await execSettings().catch(() => ({}))) as Record<string, string>;
+  const meta = runs.length
+    ? await prisma.$queryRaw<{ id: number; subject: string | null; sender: string | null }[]>(Prisma.sql`
+        SELECT r.id, (SELECT i.subject FROM enquiry_intakes i WHERE i.docket_id = r.docket_id ORDER BY i.id LIMIT 1) AS subject,
+               (SELECT i.sender FROM enquiry_intakes i WHERE i.docket_id = r.docket_id ORDER BY i.id LIMIT 1) AS sender
+        FROM bom_check_runs r WHERE r.id IN (${Prisma.join(runs.map((r) => r.id))})`).catch(() => [])
+    : [];
+  const rk = new Map(meta.map((m) => [m.id, kindRank(enquiryKind(m.subject, null, m.sender), ex)]));
+  runs.sort((a, b) => (rk.get(a.id) ?? 9) - (rk.get(b.id) ?? 9) || a.id - b.id);
   const out: AutoFixResult[] = [];
   for (const r of runs) {
     if (out.length >= limit) break;

@@ -123,8 +123,12 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // Puja 25-12-2026: the RM indent is issued only after the client's drawing approval (draft allowed before).
   INDENT_AFTER_DRAWING_APPROVAL: 'true',
   WA_PAUSED_KINDS: 'HOURLY,PART_DRAWING,FACTORY_APPROVAL',
-  // Puja 24-12-2026: mails whose subject / sender / text has one of these words are read as enquiries first (urgent).
+  // Puja 24-12-2026: mails whose subject / sender / text has one of these words are always taken as enquiries (classifier
+  // override only – Puja 25-12-2026: priority is never by party name, see ENQUIRY_PRIORITY_ORDER).
   ENQUIRY_FORCE_MATCH: 'universal mep,universal m.e.p,universalmep',
+  // Puja 25-12-2026: enquiry order by kind – direct tender (identified automatically) first, then purchase, then tender
+  // through contractors, then the rest (oldest first within a kind).
+  ENQUIRY_PRIORITY_ORDER: 'DIRECT_TENDER,PURCHASE,TENDER,OTHER',
   WA_DONE_NOTE_TAG: '8820044755',
   // Doer via coordinator, tagged together: "Name:mobile | Name:mobile".
   WA_ROUTE_STOCK_CHECK: 'Abhijit:6291116483 | Pandeyji:6394349347',

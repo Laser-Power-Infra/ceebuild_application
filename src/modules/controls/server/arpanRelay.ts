@@ -27,7 +27,7 @@ export function parseRelayApprover(name: string | null | undefined): { onBehalfO
 /** Remark kept on an on-behalf decision. */
 export const onBehalfRemark = (remark: string, enteredBy: string) => `${remark ? `${remark} – ` : ''}entered by ${enteredBy} (on behalf of ${PUJA_NAME})`.slice(0, 1000);
 
-async function relayPerson(): Promise<{ name: string; mobile: string | null; on: boolean }> {
+export async function relayPerson(): Promise<{ name: string; mobile: string | null; on: boolean }> {
   const ex = await execSettings();
   const on = String(ex.PUJA_APPROVAL_RELAY_ON ?? 'true').toLowerCase() !== 'false';
   const p = parseRoute(ex.WA_ROUTE_PUJA_APPROVALS || 'Arpan Pal:')[0] ?? { name: 'Arpan Pal', mobile: '' };
@@ -36,6 +36,14 @@ async function relayPerson(): Promise<{ name: string; mobile: string | null; on:
     const first = p.name.split(/\s+/)[0];
     const per = await prisma.person.findFirst({ where: { name: { startsWith: first, mode: 'insensitive' }, status: 'ACTIVE' }, select: { whatsapp: true, mobile: true } }).catch(() => null);
     mobile = per?.whatsapp?.trim() || per?.mobile?.trim() || null;
+  }
+  // Puja 25-12-2026 ("Arpan ko itna message bhejte ho, number nahi hai?"): the same number the app already uses for
+  // Arpan's inspection notices – Satya settings INSPECTION_NOTICE_MOBILE, else the inspection contact mobile.
+  if (!mobile && /arpan/i.test(p.name)) {
+    const { getSatyaSettings } = await import('@/modules/satya/server/settings');
+    const s = await getSatyaSettings().catch(() => null);
+    const insp = (await prisma.inspectionSettings.findUnique({ where: { id: 1 }, select: { contactMobile: true } }).catch(() => null))?.contactMobile?.trim();
+    mobile = s?.noticeMobile?.trim() || insp || null;
   }
   return { name: p.name, mobile, on };
 }

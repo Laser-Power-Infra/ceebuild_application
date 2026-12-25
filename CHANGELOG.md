@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Enquiry mails: no limit per run; generic item = docket + BOM request; Arpan's number
+- /api/n8n/enquiry-mails ignores the limit n8n sends (limit=3): every fresh enquiry mail is read each run (AI-down pause kept).
+- A mail naming its item only generically ("GI fabricated items") gets a docket with that line and one BOM / drawing request reply (bomRequest.ts, ceebuild-send-mail-laser, only while OFFER_AUTO_SEND is on; logged in edit_logs enquiry_intakes bom_request / bom_request_draft). A mail with no item at all still waits without a docket.
+- Enquiry priority by kind (src/lib/enquiry/priority.ts): direct tender (auto-identified: NIT from a utility / GeM / e-procurement / EMD) > purchase > tender via contractor > rest (exec_settings ENQUIRY_PRIORITY_ORDER); used for mail reading and the BOM-check auto-fix backlog. ENQUIRY_FORCE_MATCH no longer puts a party first (classifier override only).
+- Approvals relay (rule 320): Arpan's mobile falls back to the inspection-notice mobile already used for his notices (INSPECTION_NOTICE_MOBILE, else the inspection contact).
 ## 25-12-2026 – Rule book: PO booking checks all terms (rule 77); "goes to Puja" = via Arpan (rule 369)
 - Rule 77 rewritten as one PO-booking rule: the PO is checked against every term of our offer (not only rates), extra clauses get an AI accept / raise decision, differences go for approval via Arpan; what the app does not check yet is listed in the note (GST, qty variation, destination / state vs offer; LD / PBG / galv spec vs standards; extra-clause AI per clause; contract-review items not in the Arpan queue). Rule 369: every "goes to Puja / Puja approves" in any rule means one by one via Arpan, recorded in Puja's name. Rule text only.
 
