@@ -1825,6 +1825,18 @@ export async function runOnceFixes() {
   // Last in the line (Puja 25-12-2026, "abhi lagao"): it runs long and must not hold the short corrections back. Cut by a
   // restart (claimed, no result written) = claimed free again and run anew; links already read are not read twice.
   await prisma.$executeRaw`DELETE FROM app_maintenance_migrations WHERE name = 'once_20261225_mapping_ai_review' AND NOT EXISTS (SELECT 1 FROM "edit-logs" WHERE table_name = 'app_maintenance' AND field_name = 'once_20261225_mapping_ai_review')`.catch((e: unknown) => console.error('[once] mapping review', msg(e)));
+  // v2 25-12-2026: the first AI review flagged 483 of 500 links wrongly (date after PO / part of an order read as
+  // contradictions). Its open "Tally link to check" items are withdrawn (logged) and the links read again with fixed rules.
+  await once('once_20261225_mapping_ai_review_v2', 'AI review of mapping links again with fixed rules (first run withdrawn)', async () => {
+    const BY_MAP = { id: 0, username: 'system', name: 'AI review v2 25-12 (system, for Puja)', role: 'Admin' } as AuthUser;
+    const open = await prisma.approvalQueueItem.findMany({ where: { source: 'mapreview', status: 'PENDING' }, select: { id: true } });
+    if (open.length) {
+      await prisma.approvalQueueItem.updateMany({ where: { id: { in: open.map((o) => o.id) }, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedByName: BY_MAP.name, decidedAt: new Date(), remark: 'first AI review read normal cases as contradictions – read again (v2)' } });
+      await prisma.editLog.create({ data: { tableName: 'approval_queue_items', recordId: 0, fieldName: 'mapreview withdrawn', oldValue: `${open.length} PENDING`, newValue: 'WITHDRAWN – AI review v2', userName: BY_MAP.name } });
+    }
+    const review = await (await import('@/modules/finance/server/mappingAiReview')).reviewMappingLinks(BY_MAP, new Date('2025-04-01T00:00:00+05:30'));
+    return [`withdrawn first-run items: ${open.length}`, ...review];
+  }, { by: { id: 0, username: 'system', name: 'AI review v2 25-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
   // Puja 25-12-2026 "review ke liye double validation laga do AI ke through – ye khali one time hai, past data pe": the
   // connected mapping runs once more (the 25-12 run was cut by a restart), then every rule-made link of the mapping on past
   // data is read by two AI readers; both agree = kept and recorded, else it goes to Approvals ("Tally link to check").

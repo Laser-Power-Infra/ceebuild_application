@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – AI review of mapping links v2 (fixed rules)
+- First run flagged 483 of 500 links (reader B called "dated after the PO" and "part of an order" contradictions). Once-fix `once_20261225_mapping_ai_review_v2` withdraws those open "Tally link to check" items (logged) and reads the links again; both readers now get the same rules: only a different party / state / PO ref, a date before the PO, an amount above the order or a clearly different item is a "no".
+
 ## 25-12-2026 – One-time AI double review of mapping links (past data, rule 314)
 - Once-fix `once_20261225_mapping_ai_review`: runs the connected mapping again, then every rule-made Tally -> order link since 01-04-2025 (not hand links, not already AI-checked) is read by two AI readers (cap acc_settings MAPPING_AI_REVIEW_MAX, 500). Both "fits" = kept, edit_log "AI double-checked OK"; otherwise the link stays and goes to Approvals ("Tally link to check", source mapreview).
 - Result at /admin/audit?q=once_20261225_mapping_ai_review after the next restart.
