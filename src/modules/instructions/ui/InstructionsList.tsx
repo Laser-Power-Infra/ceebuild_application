@@ -1,14 +1,10 @@
-import { pageRequires } from '@/lib/useCanEdit';
 import { listInstructions } from '@/modules/instructions/server/tracker';
 
-export const metadata = { title: "Puja's instructions · Ceebuild" };
-export const dynamic = 'force-dynamic';
 
 const LABEL: Record<string, string> = { BLOCKED: 'Blocked', IN_PROGRESS: 'In progress', PENDING: 'Pending', DONE: 'Done' };
 const TONE: Record<string, string> = { BLOCKED: 'text-red-700', IN_PROGRESS: 'text-amber-700', PENDING: 'text-amber-700', DONE: 'text-green-700' };
 
-export default async function Page() {
-  await pageRequires('users.manage');
+export async function InstructionsList() {
   const rows = await listInstructions();
   const count = (s: string) => rows.filter((r) => r.status === s).length;
   return (
