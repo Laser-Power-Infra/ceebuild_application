@@ -375,7 +375,7 @@ export async function submitReview(orderId: number, user: AuthUser) {
     if (diff.length) {
       const detail = diff.map((r) => `${r.label}: PO "${(r.poValue ?? '–').slice(0, 120)}"${r.standardValue ? ` vs offer "${r.standardValue.slice(0, 80)}"` : ''} – ${r.decision ?? adviceFor(r, ctx).advice.label}${r.aiComment ? ` (${r.aiComment.slice(0, 120)})` : ''}`).join('\n').slice(0, 3800);
       const { submitForApproval } = await import('@/modules/controls/server/approvalQueue');
-      await submitForApproval({ source: 'contractreview', approvalType: 'PUJA_CONTRACT_REVIEW', title: `Contract review ${o?.poNumber ?? orderId}: ${diff.length} point(s) differ from our offer`, detail, refTable: 'order_setup', refId: orderId, orderId, party: o?.client ?? null, href: `/orders/${orderId}?tab=setup` });
+      await submitForApproval({ source: 'contractreview', approvalType: 'PUJA_CONTRACT_REVIEW', title: `Contract review ${o?.poNumber ?? orderId}: ${diff.length} point(s) differ from our offer`, detail, refTable: 'order_setup', refId: orderId, orderId, party: o?.client ?? null, href: `/orders/${orderId}?tab=setup` }, { id: user.id, name: user.name });
     }
   } catch (e) {
     console.error('[contract review] queue', orderId, (e as Error).message);
