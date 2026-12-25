@@ -478,6 +478,8 @@ export async function runOnceFixes() {
   }, { refId: null, by: BY_SYS_CB });
   // Puja 21-12-2026 "k": old daily operation sheet rows -> orders through their GI challans.
   // Puja 23-12-2026 "code ke through mapping fix karo, according to the rules": kg-guessed job-work links through the rules again.
+  // Puja 25-12-2026 "Shree Krishna ke 47 bills thik se check kro" – report only.
+  await once('once_20261225_shree_krishna_check', 'Report: Shree Krishna loading bills – Tally, AD Report, app bills, rate contract, payments, Rs per MT by month', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaCheck(), { refId: null });
   // Puja 24-12-2026 "waha jo krna h kro": open points of the 17-12 bill check into Approvals (were only in a chat Excel).
   await once('once_20261224_bill_check_queue', 'Bill check 17-12-2026: open points (Maa Bhagabati, Sudarshan, Shree Krishna, galvaniser bills without return entry) into Approvals', async () => (await import('./billCheckQueue')).billCheckToApprovals({ id: 0, username: 'system', name: 'Bill check 17-12 (system, for Puja)', role: 'Admin' } as AuthUser), { by: { id: 0, username: 'system', name: 'Bill check 17-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
   await once('once_20261223_jw_guess_recheck', 'Job-work bill links guessed from kg (sales / running) checked again by Tally ref > challan > material movement', async () => (await import('@/modules/accounts/server/jwOrders')).recheckGuessedLinks({ id: 0, username: 'system', name: 'Rules recheck 23-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser), { by: { id: 0, username: 'system', name: 'Rules recheck 23-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
