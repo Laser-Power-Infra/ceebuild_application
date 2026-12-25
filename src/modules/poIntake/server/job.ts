@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getObject } from '@/lib/s3';
+import { outOfScopeRows, SHEET_SCOPE_NOTE, dedupePieces, derivedSets } from '@/lib/bom/sheetScope';
 import { sectionKey } from '@/lib/bom/parse';
 import { checkPieces, type SectionStd } from '@/lib/bom/checks';
 import { afterBomRead } from '@/lib/bom/scopeDb';
@@ -92,6 +93,7 @@ export async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { 
   const sale = tagSalePieces(built, await loadSaleItemRules());
   const rows = sale.pieces.map((r) => ({ ...r, raw: r.raw as Prisma.InputJsonValue }));
   const flags = checkPieces(rows, master);
+  const outScope = outOfScopeRows(rows);
   const res = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw(Prisma.sql`SELECT id FROM orders WHERE id = ${orderId} FOR UPDATE`);
     const upload = await tx.bomUpload.create({
@@ -106,7 +108,7 @@ export async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { 
         uploadedByName: user.name,
       },
     });
-    await tx.bomPiece.createMany({ data: rows.map((r, i) => ({ ...r, uploadId: upload.id, orderId, ...flags[i] })) });
+    await tx.bomPiece.createMany({ data: rows.map((r, i) => (outScope.has(i) ? { ...r, raw: { ...(r.raw as Record<string, unknown>), scopeNote: SHEET_SCOPE_NOTE } as Prisma.InputJsonValue, scopeRemoved: true, uploadId: upload.id, orderId } : { ...r, uploadId: upload.id, orderId, ...flags[i] })) });
     // Rule 228: decisions of the previous BOM carried over + scope check against the PO's BOQ (amber, never a block).
     const scope = await afterBomRead(tx, upload.id, user);
     if (scope.carried) await (await import('@/modules/bom/server/mutations')).recheckUpload(tx, upload.id);
@@ -208,7 +210,7 @@ export async function loadBom(orderId: number, user: AuthUser, steps: string[]) 
   const names = [...new Set(docs.filter((d) => d.kind !== "BOM" && d.kind !== "OTHER").map((d) => d.fileName))].join("; ");
   const fileName = names ? `BOM read from the PO documents (${names})` : "BOM read from the PO documents";
   if (pieces.length && !uploads.some((u) => u.source === 'PO_COPY')) {
-    const r = await saveBomPieces(orderId, pieces.map(fromPo), { fileName, source: 'PO_COPY', s3Key: null, note: 'Piece list read by AI from the PO / drawing. Check it against the drawing.' }, user);
+    const r = await saveBomPieces(orderId, await withPoSets(orderId, dedupePieces(pieces.map(fromPo)), steps), { fileName, source: 'PO_COPY', s3Key: null, note: 'Piece list read by AI from the PO / drawing. Check it against the drawing.' }, user);
     steps.push(`BOM: ${r.rows} piece rows read from the PO / drawing, ${r.flagged} flagged.`);
     return;
   }
@@ -263,6 +265,29 @@ export async function readOrderDoc(doc: { id: number; s3Key: string | null; file
   } catch {
     return null;
   }
+}
+
+/**
+ * Puja 25-12-2026 ("BOM hamesha PO / MC ke saath aata hai" – never ask her for sets): pieces read from the PO documents
+ * without sets take them from the PO itself – a single PO line in MT / KG: PO kg ÷ BOM kg per set, whole sets, marked
+ * "Derived" (no sets printed in the PO / MC / BOM). Printed sets are never overwritten.
+ */
+export async function withPoSets(orderId: number, pieces: PieceIn[], steps: string[]): Promise<PieceIn[]> {
+  if (!pieces.length || pieces.some((p) => p.sets !== null || p.totalQty !== null)) return pieces;
+  const lines = await prisma.orderPoLine.findMany({ where: { orderId }, select: { unit: true, qty: true } });
+  if (lines.length !== 1) return pieces;
+  const u = String(lines[0].unit ?? '').toUpperCase().replace(/[^A-Z]/g, '');
+  const q = lines[0].qty?.toNumber() ?? null;
+  const poKg = q === null ? null : /^(MT|MTS|TON|TONNE|TONNES)$/.test(u) ? q * 1000 : /^(KG|KGS)$/.test(u) ? q : null;
+  const std = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((x) => [x.sectionKey, x.kgPerM.toNumber()]));
+  const perSet = pieces.reduce((a, p) => {
+    const kgm = std.get(sectionKey(p.section) ?? '') ?? (p.unitWtKg && p.lengthMm ? p.unitWtKg / (p.lengthMm / 1000) : 0);
+    return a + (kgm && p.lengthMm && p.qtyPerSet ? (kgm * p.lengthMm * p.qtyPerSet) / 1000 : 0);
+  }, 0);
+  const sets = derivedSets(poKg, perSet);
+  if (!sets) return pieces;
+  steps.push(`BOM: no sets printed in the PO / MC / BOM – Derived ${sets} sets = PO ${poKg} kg ÷ ${Math.round(perSet * 100) / 100} kg per set.`);
+  return pieces.map((p) => ({ ...p, sets, description: p.description ? `${p.description} [sets Derived: PO kg ÷ kg/set]`.slice(0, 500) : '[sets Derived: PO kg ÷ kg/set]' }));
 }
 
 async function record(orderId: number, result: JobResult, user: AuthUser) {

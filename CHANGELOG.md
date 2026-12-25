@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Client BOM sheet scope; sets from the PO weight when none printed
+- Project mark-list sheet: marks with qty 0 / blank are scope removed (not flagged, not indented). BOM read from the PO documents: duplicate rows kept once; no sets printed anywhere = sets derived from the PO weight ÷ BOM kg per set (marked Derived). Rule book 334 / 335. Test: #167 BOM tab, #166 job note.
+
 ## 25-12-2026 – Order files from the mail archive; enquiry dockets never empty, shared numbers repaired daily
 - PO / MC / BOM files of an order are read from the file store, else from their mail-archive (Drive) copy (stored again); only the CURRENT BOM being ✓ Correct stops loading the sheet that came with the PO / MC. An enquiry without an item list never gets an empty docket (waits for the party's BOM / drawings). Daily (enquiry-auto-lost job): intakes sharing a docket number / with a missing docket get their own docket, or become a request on the existing order. Test: #166 / #167 job notes; CEE-000543.
 ## 25-12-2026 – Puja's rule decisions (voice): approvals via Arpan, offer validity, BOM change after offer, regular item rates

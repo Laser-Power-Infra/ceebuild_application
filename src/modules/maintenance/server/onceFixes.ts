@@ -712,6 +712,43 @@ export async function runOnceFixes() {
     out.push(`CEE-000557: ${items.length} items (finish set ${items.filter((i) => i.finish).length}); BOM check ${run ? `#${run.id} ${run.status}` : 'not run yet'}; offer ${send ? `#${send.id} ${send.status}` : 'none yet'}`);
     return out;
   }, { refId: null });
+  await once('once_20261225_wb_bom_scope_sets', 'Puja 25-12 ("BOM PO / MC ke saath aata hai – mujhse mat poochho"): #167 – marks with qty 0 / blank in the PM PK-09 sheet set out of scope; #166 – PO-read BOM de-duplicated, sets derived from the PO weight (none printed); jobs re-run with the stock check', async () => {
+    const out: string[] = [];
+    const { outOfScopeRows, SHEET_SCOPE_NOTE, dedupePieces } = await import('@/lib/bom/sheetScope');
+    const { runIndentJob, saveBomPieces, withPoSets } = await import('@/modules/poIntake/server/job');
+    const n = (d: { toNumber(): number } | null) => (d ? d.toNumber() : null);
+    for (const id of [167, 166]) {
+      try {
+        const up = await prisma.bomUpload.findFirst({ where: { orderId: id }, orderBy: { id: 'desc' }, select: { id: true, source: true, fileName: true, s3Key: true } });
+        if (!up) { out.push(`#${id}: no BOM`); continue; }
+        const pcs = await prisma.bomPiece.findMany({ where: { uploadId: up.id }, orderBy: { rowNo: 'asc' } });
+        if (id === 167) {
+          const off = outOfScopeRows(pcs.map((p) => ({ markNo: p.markNo, totalQty: n(p.totalQty), qtyPerSet: n(p.qtyPerSet), sets: n(p.sets) })));
+          for (const i of off) {
+            const p = pcs[i];
+            await prisma.bomPiece.update({ where: { id: p.id }, data: { scopeRemoved: true, flagMarkLength: false, flagBlankQty: false, flagKgm: false, flagFractionalSets: false, flagSection: false, raw: { ...((p.raw ?? {}) as Record<string, unknown>), scopeNote: SHEET_SCOPE_NOTE } } });
+          }
+          await prisma.editLog.create({ data: { tableName: 'bom_uploads', recordId: up.id, fieldName: 'scope_removed', oldValue: '', newValue: `${off.size} of ${pcs.length} rows: ${SHEET_SCOPE_NOTE} (Puja 25-12-2026)`, userName: BY_PUJA.name } });
+          const keep = pcs.filter((_, i) => !off.has(i));
+          const kg = keep.reduce((a, p) => a + (n(p.totalWtKg) ?? 0), 0);
+          out.push(`#167 BOM #${up.id}: ${off.size} rows out of scope, ${keep.length} in this order (${Math.round(kg)} kg): ${keep.filter((p) => p.markNo).slice(0, 25).map((p) => `${p.markNo} x${n(p.totalQty) ?? '-'}`).join(', ')}`);
+        } else if (up.source === 'PO_COPY') {
+          const steps: string[] = [];
+          const base = dedupePieces(pcs.map((p) => ({ markNo: p.markNo, description: p.description, section: p.section, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: null as number | null, totalQty: null as number | null, unitWtKg: n(p.unitWtKg), structure: null as string | null })));
+          const withSets = await withPoSets(id, base, steps);
+          const r = await saveBomPieces(id, withSets, { fileName: `${up.fileName}`.slice(0, 250), source: 'PO_COPY', s3Key: up.s3Key, note: `Puja 25-12-2026: rows read twice kept once (${pcs.length} -> ${base.length}); ${steps.join(' ') || 'sets not derivable'}` }, BY_PUJA);
+          out.push(`#166 BOM rows ${pcs.length} -> ${base.length}; ${steps.join(' ') || 'sets not derivable'}; saved ${r.rows} rows, ${r.flagged} flagged`);
+        }
+        const res = await runIndentJob(id, BY_PUJA);
+        out.push(`  #${id} job ${res.status} – ${res.note.slice(0, 300)} | ${res.steps.join(' / ').slice(0, 400)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    const items = await prisma.itemTable.count({ where: { docketNoQtnNo: 'CEE-000557' } });
+    const run = await prisma.bomCheckRun.findFirst({ where: { docketNo: 'CEE-000557' }, orderBy: { id: 'desc' }, select: { id: true, status: true } }).catch(() => null);
+    const send = await prisma.offerSend.findFirst({ where: { docketNo: 'CEE-000557' }, orderBy: { id: 'desc' }, select: { id: true, status: true } }).catch(() => null);
+    out.unshift(`CEE-000557 (Laser 33 kV line, own docket): ${items} items; BOM check ${run ? `#${run.id} ${run.status}` : 'not run yet'}; offer ${send ? `#${send.id} ${send.status}` : 'none yet'}`);
+    return out;
+  }, { refId: null });
   await once('once_20261225_fab_category_backfill', 'Puja 25-12 (voice): every docket item (old offers too) given its fabrication category DISTRIBUTION / SUBSTATION_TX from the wording – substation / transmission structures carry Rs 10/kg extra fabrication', async () => {
     const { classifyFabCategory } = await import('@/lib/costing/fabCategory');
     const items = await prisma.itemTable.findMany({ where: { fabCategory: null }, select: { id: true, itemNameParty: true, docketNoQtnNo: true } });
