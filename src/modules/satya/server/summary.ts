@@ -7,7 +7,7 @@ import { isSquareBar } from '@/lib/outsideJob/rules';
 import { stockRemark } from '@/lib/factory/stockFigures';
 import { cutPieceUse, holdReasonOf, isGalvanisedPiece } from '@/lib/factory/readyParts';
 import { cutKgOf, loadOrderFacts, type OrderFacts } from './facts';
-import { assignedOrderId, reservationOrderId, uncutLotKg } from '@/lib/stores/stockReservation';
+import { assignedEnquiryNo, reservationLabel, assignedOrderId, reservationOrderId, uncutLotKg } from '@/lib/stores/stockReservation';
 import { normaliseClientName } from '@/lib/orders/clientRef';
 import { getSatyaSettings, vehicleLoads } from './settings';
 import { istDay, markEntryChunks, markGroupDates, uncutLotsSince, type MarkStockGroup } from '@/lib/factory/stockDates';
@@ -187,11 +187,12 @@ export async function summaryData(role: string): Promise<SummaryData> {
     const orderId = reservationOrderId(f.reservedIndentNo);
     const fo = orderId ? factsBy.get(orderId) : undefined;
     const ro = orderId ? resOrders.get(orderId) : undefined;
-    const poNumber = fo?.poNumber ?? ro?.poNumber ?? f.reservedIndentNo;
+    const enq = assignedEnquiryNo(f.reservedIndentNo);
+    const poNumber = fo?.poNumber ?? ro?.poNumber ?? (enq ? `Enquiry ${enq}` : f.reservedIndentNo);
     const party = fo?.party ?? ro?.party ?? null;
     const remark = stockRemark({ notToCut: f.notToCut, assignPending: assignHeld.has(f.id), deletePending: deleteHeld.has(f.id) });
     items.push({ group: 'UNCUT_ASSIGNED', orderId, poNumber, party, kg, valueRs: stockValue(kg, fo?.lotsRate ?? secRate(f.sectionKey), false, s) });
-    const how = assignedOrderId(f.reservedIndentNo) ? 'Assigned from store stock (approved)' : `Kept for indent ${f.reservedIndentNo}`;
+    const how = reservationLabel(f.reservedIndentNo);
     rows.push({ key: `STORE|${f.id}`, group: 'UNCUT_ASSIGNED', remark, orderId, poNumber, party, markNo: null, partCode: null, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, kg, stage: f.kind === 'OFFCUT' ? 'Offcut' : 'Uncut bar', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: kg, status: remark ?? how, canGoTo: [], sourceId: f.id, note: [f.location, f.note].filter(Boolean).join(' · ') || null, keyway: isSquareBar(f.sectionKey, m?.sectionType), ...storeDatesOf(f.id) });
   }
   for (const c of cutPieces) {

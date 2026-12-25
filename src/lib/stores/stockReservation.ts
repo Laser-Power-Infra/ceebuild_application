@@ -8,6 +8,25 @@
  * A row reserved to one order is never picked for another.
  */
 
+/**
+ * Stock assigned to an ENQUIRY (Puja 25-12-2026, "hold mat lagana, assigned declare karke rakhna, assigned to enquiry
+ * number"): free stock / offcut that a kept offer rate relies on is assigned to that docket until the offer validity
+ * ends (released) or a PO comes (moved to the order). Code OFFER:<docket no.>; never Free, never "on hold".
+ */
+export const enquiryAssignCode = (docketNo: string) => `OFFER:${docketNo}`.slice(0, 60);
+/** Docket no. of an OFFER:<docket> code; null for anything else. */
+export function assignedEnquiryNo(code: string | null | undefined): string | null {
+  const m = /^OFFER:(.+)$/i.exec(String(code ?? '').trim());
+  return m ? m[1].trim() : null;
+}
+/** How a reserved store row is shown: "Assigned to enquiry CEE-…", "Assigned from store stock (approved)" or "Kept for indent …". */
+export function reservationLabel(code: string | null | undefined): string {
+  const enq = assignedEnquiryNo(code);
+  if (enq) return `Assigned to enquiry ${enq} (till the offer validity)`;
+  if (assignedOrderId(code)) return 'Assigned from store stock (approved)';
+  return `Kept for indent ${code ?? ''}`.trim();
+}
+
 /** Reservation code of stock assigned to an order (approved stock assign / allocation). */
 export const assignedIndentNo = (orderId: number) => `IND-${orderId}-STOCK`;
 

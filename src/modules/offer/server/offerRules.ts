@@ -5,6 +5,7 @@ import { pickRate } from '@/lib/costing/calc';
 import { allRates } from '@/modules/costing/server/master';
 import { execSettings } from '@/modules/orderExec/server/common';
 import { offerValidityDays as validityOf, offerValidTill, decideChangeOutcome, type ChangeAskedBy } from '@/lib/offer/offerRules';
+import { enquiryAssignCode } from '@/lib/stores/stockReservation';
 
 // Puja 25-12-2026 (voice, rule discussion):
 // - Offer validity never more than a week (exec_settings OFFER_VALIDITY_DAYS, capped at 7); printed on the offer.
@@ -125,7 +126,7 @@ async function reviewOurSideChange(docketId: number, runId: number, last: NonNul
   if (outcome === 'KEPT_WITH_SAVINGS' && last.valid) reserved = await reserveForOffer(docketId, last.docketNo ?? docket?.docketNoQtnNo ?? `#${docketId}`, opts.stockIds, last.validTill, byName);
   const id = await saveReview({
     docketId, offerSendId: last.id, runId, askedBy: 'OUR_SIDE', askedWhy: why, validTill: last.validTill, valid: last.valid, quoted, newCost: Math.round(cost), newVaPct: va, minVaPct: minVa, outcome, options: [...opts.lines, ...notes], reserved,
-    note: outcome === 'UNCHANGED' ? `Offer unchanged: VA ${va}% at today's rates (min ${minVa}%).` : outcome === 'KEPT_WITH_SAVINGS' ? `Offer kept: VA ${va}% alone, ${vaWithSavings}% with the free stock reserved for this offer till ${last.validTill}.` : outcome === 'EXPIRED' ? `Offer expired on ${last.validTill}: nothing sent to the party; re-offer only when they ask.` : `VA ${va ?? '–'}% at today's rates is below the minimum ${minVa}% – Puja decides: bear it, or revised offer with the reason.`,
+    note: outcome === 'UNCHANGED' ? `Offer unchanged: VA ${va}% at today's rates (min ${minVa}%).` : outcome === 'KEPT_WITH_SAVINGS' ? `Offer kept: VA ${va}% alone, ${vaWithSavings}% with the free stock assigned to this enquiry till ${last.validTill}.` : outcome === 'EXPIRED' ? `Offer expired on ${last.validTill}: nothing sent to the party; re-offer only when they ask.` : `VA ${va ?? '–'}% at today's rates is below the minimum ${minVa}% – Puja decides: bear it, or revised offer with the reason.`,
     byName,
   });
   if (outcome === 'APPROVAL') {
@@ -171,15 +172,15 @@ async function costCutOptions(docketId: number, sections: Map<string, number>, t
   return { lines, stockSavingRs: Math.round(stockSavingRs), stockIds };
 }
 
-/** Reserve free store rows for an offer till its validity (reservedIndentNo "OFFER:<docket>", excluded from free stock). */
+/** Assign free store rows to the enquiry till its offer validity ("Assigned to enquiry <docket>", code OFFER:<docket>; never Free, never on hold). */
 export async function reserveForOffer(docketId: number, docketNo: string, storeIds: number[], validTill: string, byName: string): Promise<number[]> {
   const done: number[] = [];
   for (const id of storeIds) {
-    const n = await prisma.rmStoreStock.updateMany({ where: { id, active: true, reservedIndentNo: null, notToCut: null }, data: { reservedIndentNo: `OFFER:${docketNo}`.slice(0, 60), updatedByName: byName } });
+    const n = await prisma.rmStoreStock.updateMany({ where: { id, active: true, reservedIndentNo: null, notToCut: null }, data: { reservedIndentNo: enquiryAssignCode(docketNo), updatedByName: byName } });
     if (!n.count) continue;
     done.push(id);
     await prisma.$executeRaw(sql`INSERT INTO offer_reservations (docket_id, docket_no, store_id, valid_till, status, created_by_name) VALUES (${docketId}, ${docketNo}, ${id}, ${validTill}::date, 'ACTIVE', ${byName})`);
-    await prisma.editLog.create({ data: { tableName: 'rm_store_stock', recordId: id, fieldName: 'reserved_indent_no', oldValue: null, newValue: `OFFER:${docketNo} – reserved for the offer till ${validTill} (Puja 25-12-2026)`, userName: byName } });
+    await prisma.editLog.create({ data: { tableName: 'rm_store_stock', recordId: id, fieldName: 'reserved_indent_no', oldValue: null, newValue: `${enquiryAssignCode(docketNo)} – assigned to enquiry ${docketNo} till the offer validity ${validTill} (Puja 25-12-2026)`, userName: byName } });
   }
   return done;
 }
@@ -193,7 +194,7 @@ export async function offerReservationsJob(byName = 'Offer reservations (automat
   for (const r of rows) {
     const order = await prisma.order.findFirst({ where: { docketId: r.docket_id }, orderBy: { id: 'asc' }, select: { id: true, createdAt: true } });
     const till = r.valid_till.toISOString().slice(0, 10);
-    const code = `OFFER:${r.docket_no}`.slice(0, 60);
+    const code = enquiryAssignCode(r.docket_no);
     if (order && ymd(order.createdAt) <= till) {
       const n = await prisma.rmStoreStock.updateMany({ where: { id: r.store_id, reservedIndentNo: code }, data: { reservedIndentNo: `IND-${order.id}-STOCK`, updatedByName: byName } });
       await prisma.$executeRaw(sql`UPDATE offer_reservations SET status = 'MOVED_TO_ORDER', order_id = ${order.id}, closed_at = now() WHERE id = ${r.id}`);

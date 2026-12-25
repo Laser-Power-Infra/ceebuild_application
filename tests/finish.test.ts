@@ -148,3 +148,11 @@ test('MS costing: no galvanising cost, no zinc weight addition, billed on black 
   assert.ok(gi.lines[0].galv > 0);
   assert.ok(ms.structure.cost < gi.structure.cost);
 });
+
+test('assumed / records finish needs no Admin confirmation and prints the assumption (Puja 25-12-2026)', async () => {
+  const f = await import('../src/lib/finish');
+  assert.equal(f.finishSettled('ASSUMED'), true);
+  assert.equal(f.finishSettled('RECORDS'), true);
+  assert.equal(f.finishSettled('MANUAL'), false);
+  assert.equal(f.offerFinishText('HDG', f.FINISH_ASSUMED_NOTE), f.FINISH_ASSUMED_TEXT);
+});

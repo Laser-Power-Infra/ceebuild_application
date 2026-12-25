@@ -2,7 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
-import { detectFinish, isFinish } from '@/lib/finish';
+import { detectFinish, FINISH_ASSUMED_NOTE, isFinish } from '@/lib/finish';
 import { isStructureItem } from '@/lib/offerBom';
 import { sameProduct } from '@/lib/costing/productMatch';
 
@@ -98,11 +98,16 @@ export async function autoFixBomCheck(runId: number, user: AuthUser, opts: { for
     for (const i of items.filter((x) => !isFinish(x.finish))) {
       const found = await finishFromRecords(docket.id, docket.docketNoQtnNo, party, i);
       if (found.finish) {
-        await prisma.itemTable.update({ where: { id: i.id }, data: { finish: found.finish, finishSource: 'ENQUIRY', finishNote: `Auto (BOM check fix): ${found.from}`.slice(0, 500) } });
+        await prisma.itemTable.update({ where: { id: i.id }, data: { finish: found.finish, finishSource: 'RECORDS', finishNote: `Auto (BOM check fix): ${found.from}`.slice(0, 500) } });
         await prisma.editLog.create({ data: { tableName: 'item-table', recordId: i.id, fieldName: 'finish', oldValue: i.finish ?? '–', newValue: `${found.finish} – ${found.from} (BOM check C2 auto fix, run #${runId})`.slice(0, 1000), ...auditUser(user) } });
         out.fixed.push(`${label(i)}: finish ${found.finish} (${found.from.slice(0, 80)})`);
-      } else if (await openTask(docket.id, docket.docketNoQtnNo, `${docket.docketNoQtnNo}: finish not found in the records – ${label(i)}`, `Checked: ${found.checked.join('; ')}. Look at the enquiry drawings / specs once more; only if they do not say it, confirm with the party (not by the app).`, user))
-        out.tasks.push(`${label(i)}: finish – not in the records (checked ${found.checked.length} sources)`);
+      } else {
+        // Puja 25-12-2026: not stated in the enquiry nor in the records = assumed hot-dip galvanised; the assumption is
+        // written in the item's remark (finish note) and printed on the offer line.
+        await prisma.itemTable.update({ where: { id: i.id }, data: { finish: 'HDG', finishSource: 'ASSUMED', finishNote: FINISH_ASSUMED_NOTE } });
+        await prisma.editLog.create({ data: { tableName: 'item-table', recordId: i.id, fieldName: 'finish', oldValue: i.finish ?? '–', newValue: `HDG – Assumed – not stated in enquiry or records (Puja 25-12-2026); checked: ${found.checked.join('; ')} (BOM check C2 auto fix, run #${runId})`.slice(0, 1000), ...auditUser(user) } });
+        out.fixed.push(`${label(i)}: finish assumed HDG (not in enquiry or records; in the item remark and on the offer)`);
+      }
     }
   }
 

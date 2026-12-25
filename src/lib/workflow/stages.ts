@@ -37,7 +37,7 @@ export const STAGES: FlowStage[] = [
     rules: [
       'Every enquiry gets an offer.',
       'Finish (black, painted, galvanised) is taken from the enquiry wording – never defaulted to galvanised.',
-      'Finish not stated = "Finish not specified – confirm with party", offer blocked.',
+      'Finish not stated in the enquiry nor the records = assumed hot-dip galvanised, written in the item remark and printed on the offer (Puja 25-12-2026).',
     ],
     links: [
       { label: 'Enquiries', href: '/costing/enquiries' },
