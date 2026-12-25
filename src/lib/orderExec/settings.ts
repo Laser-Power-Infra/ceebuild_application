@@ -118,7 +118,10 @@ export const EXEC_DEFAULTS: SettingsMap = {
   WA_PART_DRAWING_ON: 'false',
   // Puja 22-12-2026: factory-group entry questions and part drawing / factory approval messages paused (kinds, comma list; empty = none).
   // Puja 22-12-2026: client query reminders – no reminder to these clients (words in follow-up title / group).
-  CLIENT_REMIND_SKIP: 'LCC,Chelligada',
+  // 25-12-2026: one rule for all parties – a reminder goes wherever an approval is pending (the LCC hold is removed).
+  CLIENT_REMIND_SKIP: '',
+  // Puja 25-12-2026: the RM indent is issued only after the client's drawing approval (draft allowed before).
+  INDENT_AFTER_DRAWING_APPROVAL: 'true',
   WA_PAUSED_KINDS: 'HOURLY,PART_DRAWING,FACTORY_APPROVAL',
   // Puja 24-12-2026: mails whose subject / sender / text has one of these words are read as enquiries first (urgent).
   ENQUIRY_FORCE_MATCH: 'universal mep,universal m.e.p,universalmep',

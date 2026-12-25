@@ -34,7 +34,7 @@ import { allocateTally, matchContext, tallyLoaded, type OrderTally } from './tal
 import { tallyStatus } from './tallyImport';
 import { getPayablesSummary, getReceivablesSummary } from './outstanding';
 import { bankChargeRowsByOrder } from '@/modules/accounts/server/banking';
-import { buyRateOf, lossOnOld, scrapValue, type OldMove } from '@/lib/finance/oldMaterial';
+import { buyRateOf, lossOnOld, moveRate, scrapValue, type OldMove } from '@/lib/finance/oldMaterial';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
 import { oldMaterial } from './oldMaterial';
 
@@ -82,6 +82,8 @@ interface Shared {
   trading?: Set<number>;
   /** Old material moved between orders at scrap value (rule 311). */
   oldMoves: OldMove[];
+  /** Steel Rs/kg each order paid (Tally RM purchase lines) – old purchase rate of a full bar moved on (Puja 25-12-2026). */
+  buyRates?: Map<number, number | null>;
 }
 
 function computeOrder(order: { id: number; poNumber: string; client: string | null; project: string | null }, base: PoProgressResult, t: OrderTally, s: Shared, outstanding?: { receivable: number | null; payable: number | null; recNote: string | null; payNote: string | null }): OrderProfit {
@@ -109,17 +111,20 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
   for (const m of s.oldMoves) {
     const taken = m.toOrderId === order.id;
     if (!taken && m.fromOrderId !== order.id) continue;
-    const rate = pickRate(s.rates, 'SCRAP_RATE', null, m.date)?.value ?? null;
+    const scrap = pickRate(s.rates, 'SCRAP_RATE', null, m.date)?.value ?? null;
+    const todayRm = pickRate(s.rates, 'RM_RATE', m.section, m.date)?.value ?? null;
+    const oldRm = m.fromOrderId ? (s.buyRates?.get(m.fromOrderId) ?? null) : null;
+    const { rate, basis } = moveRate(m.kind, scrap, todayRm, oldRm);
     const value = scrapValue(m.kg, rate);
     if (value === null) {
-      incomplete.push(`Old material ${m.what}: ${m.kg === null ? 'standard kg/m not in the section master' : 'Costing Master SCRAP_RATE not set'}`);
+      incomplete.push(`Old material ${m.what}: ${m.kg === null ? 'standard kg/m not in the section master' : m.kind === 'BAR' ? 'RM rate of the section and the old purchase rate not known' : 'Costing Master SCRAP_RATE not set'}`);
       continue;
     }
     const loss = taken ? null : lossOnOld(m.kg!, buyRate, rate!);
     const other = taken ? (m.fromOrderId ? `from ${worksOrderNo(m.fromOrderId)}` : 'from old stock (order not traced)') : `to ${worksOrderNo(m.toOrderId)}`;
     oldItems.push({
       date: m.date, ref: m.ref, party: other, amount: taken ? value : -value, kg: m.kg,
-      note: `${m.what}: ${r2(m.kg!)} kg × scrap Rs ${rate}/kg${taken ? '' : loss === null ? '; loss here not known (own purchase rate not loaded)' : `; bought at Rs ${buyRate}/kg – loss of this order Rs ${loss}`}`,
+      note: `${m.what}: ${r2(m.kg!)} kg × ${basis} Rs ${rate}/kg${taken ? '' : loss === null ? '; loss here not known (own purchase rate not loaded)' : `; bought at Rs ${buyRate}/kg – loss of this order Rs ${loss}`}`,
       href: `/finance/orders/${taken ? (m.fromOrderId ?? order.id) : m.toOrderId}`, source: 'Stock moved between orders',
     });
   }
@@ -263,6 +268,13 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
   };
 }
 
+/** Steel Rs/kg per order from its Tally RM purchase lines (old purchase rate of a full bar moved on). */
+function buyRatesOf(alloc: Map<number, OrderTally>): Map<number, number | null> {
+  const out = new Map<number, number | null>();
+  for (const [id, t] of alloc) out.set(id, buyRateOf(t.purchase.filter((p) => p.head === 'RM')));
+  return out;
+}
+
 async function shared(orderIds: number[]): Promise<Shared> {
   const [loaded, rates, contracts] = await Promise.all([tallyLoaded(), allRates(), contractorLines()]);
   const unitBases = new Set(contracts.map((c) => (c.rateBasis ?? 'KG').toUpperCase()).filter((b) => b !== 'KG'));
@@ -282,6 +294,7 @@ export async function getOrderProfit(orderId: number): Promise<OrderProfit> {
   if (!base) throw new UserError('Order not found.');
   s.trading = ctx.trading;
   const alloc = await allocateTally(ctx);
+  s.buyRates = buyRatesOf(alloc);
   const mine = <T extends { orderId: number | null; amount: number }>(rows: T[]) => r2(rows.filter((r) => r.orderId === orderId).reduce((a, r) => a + r.amount, 0));
   // Display label (Laser: State – project ref · PO dt); this view is per order, nothing is grouped by it.
   return computeOrder({ ...order, client: orderClientLabel(order) }, base, alloc.get(orderId) ?? EMPTY, s, {
@@ -302,6 +315,7 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
   const [s, ctx, baseMap, status] = await Promise.all([shared(orders.map((o) => o.id)), matchContext(), getPoProgressMany(orders.map((o) => o.id)), tallyStatus()]);
   s.trading = ctx.trading;
   const alloc = await allocateTally(ctx);
+  s.buyRates = buyRatesOf(alloc);
   const rows: FinanceOverview['orders'] = [];
   const trend: TrendEntry[] = [];
   const rawClient = new Map<number, string | null>();

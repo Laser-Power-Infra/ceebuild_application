@@ -601,6 +601,25 @@ export function issueBlockers(rows: MappingRow[], validation: { state: IndentVal
   return out;
 }
 
+/**
+ * Puja 25-12-2026: the RM indent is ISSUED only after the client's drawing approval (a draft may exist before). Blockers:
+ * BOM lines with no approved drawing linked (MAPPING_MISSING with "approved drawing") or a revised drawing, and the
+ * order's drawings / ADs sent to the client still awaiting approval (approval_register Sent / Rejected). `on` =
+ * exec_settings INDENT_AFTER_DRAWING_APPROVAL; an Admin override remark issues anyway (logged by the caller).
+ */
+export function approvalBlockers(rows: MappingRow[], pendingDocs: string[], on: boolean, override: boolean): string[] {
+  if (!on || override) return [];
+  const out: string[] = [];
+  const noApproved = rows.filter((r) => r.flags.some((f) => (f.code === 'MAPPING_MISSING' && /approved drawing/.test(f.text)) || f.code === 'REVISED'));
+  if (noApproved.length)
+    out.push(`Drawing approval awaited for ${noApproved.length} BOM line(s) (e.g. ${[...new Set(noApproved.map((r) => r.markNo))].slice(0, 5).join(', ')}) – the drawing set is with the client for approval; the indent is issued once it is approved.`);
+  if (pendingDocs.length) out.push(`Drawings sent for approval, not approved yet: ${pendingDocs.slice(0, 5).join(', ')}${pendingDocs.length > 5 ? ` +${pendingDocs.length - 5}` : ''}.`);
+  return out;
+}
+
+/** Drawing / AD rows of the approval register still waiting for the client (Sent / Rejected). */
+export const APPROVAL_PENDING_STATUSES = ['Sent', 'Rejected'] as const;
+
 // ------------------------------------------------------------------ file names
 
 /**

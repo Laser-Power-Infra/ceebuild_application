@@ -46,6 +46,7 @@ async function read(): Promise<OldMaterialRead> {
   const label = (key: string) => kgm.get(key.toUpperCase())?.label ?? key;
   const all: OldMove[] = allocs.map((a) => ({
     ref: `ALLOC:${a.id}`, date: ymd(a.at), toOrderId: a.order_id, fromOrderId: a.from_order, section: a.section_key, kg: wt(a.section_key, a.source_length_mm, a.bars),
+    kind: a.source_kind === 'CUT_PIECE' ? 'CUT_PIECE' : a.source_kind === 'OFFCUT' ? 'OFFCUT' : 'BAR',
     what: `${a.bars} ${a.source_kind === 'CUT_PIECE' ? 'cut piece(s)' : a.source_kind === 'OFFCUT' ? 'offcut(s)' : 'bar(s)'} ${label(a.section_key)} × ${a.source_length_mm} mm for ${a.mark_no}`, how: a.how,
   }));
   // The last assignment of the same bars counts: bars moved on from one order to another leave the first one.
@@ -67,7 +68,7 @@ async function read(): Promise<OldMaterialRead> {
     const bars = (cur?.bars ?? 0) + n;
     open.set(k, { bars, key: e.section_key, len: e.length_mm, m: { ref: `ASSIGN:${e.id}`, date: ymd(e.at), toOrderId: to, fromOrderId: e.from_order, section: e.section_key, kg: null, what: '', how: e.how } });
   }
-  for (const x of open.values()) all.push({ ...x.m, kg: wt(x.key, x.len, x.bars), what: `${x.bars} bar(s) ${label(x.key)} × ${x.len} mm` });
+  for (const x of open.values()) all.push({ ...x.m, kind: 'BAR', kg: wt(x.key, x.len, x.bars), what: `${x.bars} bar(s) ${label(x.key)} × ${x.len} mm` });
   const startOf = new Map(started.map((s) => [s.order_id, s.d]));
   const out: OldMaterialRead = { moves: [], skipped: [], from };
   for (const m of all) {

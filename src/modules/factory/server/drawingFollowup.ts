@@ -48,7 +48,7 @@ export async function runDrawingFollowup(opts: { dryRun?: boolean } = {}) {
   const mobile = s.noticeMobile || ((await prisma.inspectionSettings.findUnique({ where: { id: 1 }, select: { contactMobile: true } }).catch(() => null))?.contactMobile ?? '').trim();
   const num = mobile ? waNumber(mobile) : null;
   const { execSettings } = await import('@/modules/orderExec/server/common');
-  const { ask, left } = gapsToAsk(await drawingGaps(), String((await execSettings()).CLIENT_REMIND_SKIP ?? 'LCC,Chelligada'));
+  const { ask, left } = gapsToAsk(await drawingGaps(), String((await execSettings()).CLIENT_REMIND_SKIP ?? ''));
   const text = drawingFollowupText(ask, day, num ? num.replace(/@.*$/, '') : null);
   if (!text) return { sent: 0, note: left.length ? 'nothing to ask' : 'no approved drawing missing', left };
   const j = await prisma.scheduledJob.findUnique({ where: { jobKey: 'approved-drawing-followup' }, select: { autoSend: true, whatsappTo: true } });

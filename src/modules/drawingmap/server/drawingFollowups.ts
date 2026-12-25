@@ -82,7 +82,7 @@ export async function followupsReady(): Promise<boolean> {
 async function settings() {
   const { execSettings } = await import('@/modules/orderExec/server/common');
   const s = await execSettings();
-  return { autoSend: boolSetting(s, 'DRAWING_FOLLOWUP_AUTO_SEND'), sendTime: textSetting(s, 'DRAWING_FOLLOWUP_SEND_TIME') || '10:00', skip: String(s.CLIENT_REMIND_SKIP ?? 'LCC,Chelligada') };
+  return { autoSend: boolSetting(s, 'DRAWING_FOLLOWUP_AUTO_SEND'), sendTime: textSetting(s, 'DRAWING_FOLLOWUP_SEND_TIME') || '10:00', skip: String(s.CLIENT_REMIND_SKIP ?? '') };
 }
 
 // ---------------------------------------------------------------- gaps of an order
@@ -92,7 +92,7 @@ async function settings() {
  * letter and that have no file attached to confirm (grouped by drawing no., else "approved drawing / GA for <item>");
  * TO_CONFIRM = the client files attached "to confirm".
  */
-export async function orderFollowupGaps(orderId: number): Promise<{ notAvailable: FollowupItem[]; toConfirm: FollowupFile[] }> {
+export async function orderFollowupGaps(orderId: number): Promise<{ notAvailable: FollowupItem[]; toConfirm: FollowupFile[]; revalidate: FollowupItem[]; revalidateFiles: FollowupFile[] }> {
   const { approvedForOrderMarks, toConfirmFiles } = await import('./approvedLink');
   const [marks, tcf, poLines] = await Promise.all([
     approvedForOrderMarks(orderId),
@@ -101,9 +101,19 @@ export async function orderFollowupGaps(orderId: number): Promise<{ notAvailable
   ]);
   const itemText = poLines.map((l) => l.description.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 3).join('; ').slice(0, 200) || null;
   const groups = new Map<string, FollowupItem>();
+  // Puja 25-12-2026 (complete set): marks whose approved drawing we hold go in the same mail for re-validation.
+  const reval = new Map<string, FollowupItem>();
+  const revalFileIds = new Set<number>();
   for (const m of marks.values()) {
     const r = m.ref;
-    if (r?.state === 'AVAILABLE' || approvedByLetter(r ? { ...r, ref: approvalRefText(r) } : null)) continue;
+    if (r?.state === 'AVAILABLE' || approvedByLetter(r ? { ...r, ref: approvalRefText(r) } : null)) {
+      const k = m.drawingNo ? drawingKey(m.drawingNo) : '';
+      const g = reval.get(k) ?? { drawingNo: m.drawingNo, item: null, marks: [], purpose: 'REVALIDATE' as const };
+      g.marks.push(m.markNo);
+      reval.set(k, g);
+      if (r?.fileId) revalFileIds.add(r.fileId);
+      continue;
+    }
     if (m.toConfirm.length) continue; // asked in the TO_CONFIRM mail
     const k = m.drawingNo ? drawingKey(m.drawingNo) : '';
     const g = groups.get(k) ?? { drawingNo: m.drawingNo, item: m.drawingNo ? null : itemText, marks: [] };
@@ -114,7 +124,17 @@ export async function orderFollowupGaps(orderId: number): Promise<{ notAvailable
   const stillNeeded = new Set([...marks.values()].flatMap((m) => m.toConfirm.map((f) => f.fileId)));
   const asked = tcf.filter((t) => !t.confirmedMarks?.length || !marks.size || stillNeeded.has(t.fileId));
   const sizes = asked.length ? new Map((await prisma.drawingFile.findMany({ where: { id: { in: asked.map((t) => t.fileId) } }, select: { id: true, sizeBytes: true } })).map((f) => [f.id, f.sizeBytes])) : new Map<number, number | null>();
+  // Our fabrication / part drawings already made for the marks without an approved drawing go for approval.
+  const needMarks = [...groups.values()].flatMap((g) => g.marks);
+  const ours = needMarks.length ? await prisma.generatedDrawing.findMany({ where: { orderId, markNo: { in: needMarks }, supersededAt: null }, select: { markNo: true, drawingNo: true } }).catch(() => []) : [];
+  for (const g of groups.values()) {
+    const nos = [...new Set(ours.filter((o) => o.markNo && g.marks.includes(o.markNo)).map((o) => o.drawingNo))];
+    if (nos.length) g.ourDrawings = nos.slice(0, 6);
+  }
+  const rf = revalFileIds.size ? await prisma.drawingFile.findMany({ where: { id: { in: [...revalFileIds] } }, select: { id: true, fileName: true, sizeBytes: true } }) : [];
   return {
+    revalidate: [...reval.values()].sort((a, b) => (a.drawingNo ?? '~').localeCompare(b.drawingNo ?? '~', undefined, { numeric: true })),
+    revalidateFiles: rf.map((f) => ({ fileId: f.id, fileName: f.fileName, sizeBytes: f.sizeBytes, marks: [] })),
     notAvailable: [...groups.values()].sort((a, b) => (a.drawingNo ?? '~').localeCompare(b.drawingNo ?? '~', undefined, { numeric: true })),
     toConfirm: asked.map((t) => ({ fileId: t.fileId, fileName: t.fileName, sizeBytes: sizes.get(t.fileId) ?? null, marks: t.scope === 'ORDER' ? [] : t.marks.filter((mk) => !(t.confirmedMarks ?? []).includes(mk)) })),
   };
@@ -167,11 +187,13 @@ export async function runDrawingFollowups(by = BY, now = new Date()) {
     const rec = await recipientsFor(o.id);
     for (const kind of ['NOT_AVAILABLE', 'TO_CONFIRM'] as FollowupKind[]) {
       const cur = byKey.get(`${o.id}|${kind}`) ?? null;
-      const items = kind === 'NOT_AVAILABLE' ? gaps.notAvailable : [];
-      const files = kind === 'TO_CONFIRM' ? gaps.toConfirm : [];
+      // Puja 25-12-2026: the mail goes only for a gap, but then carries the complete set (re-validation part included).
+      const hasGap = kind === 'NOT_AVAILABLE' ? gaps.notAvailable.length > 0 : gaps.toConfirm.length > 0;
+      const items = kind === 'NOT_AVAILABLE' ? (hasGap ? [...gaps.notAvailable, ...gaps.revalidate] : []) : [];
+      const files = kind === 'TO_CONFIRM' ? gaps.toConfirm : hasGap ? gaps.revalidateFiles : [];
       const to = cur?.recipients_edited ? (cur.to_emails ?? '') : rec.to.join(', ');
       const d = followupDecision({
-        gaps: items.length > 0 || files.length > 0,
+        gaps: hasGap,
         current: cur ? { status: cur.status, lastSentOn: ymd(cur.last_sent_on), queuedOn: ymd(cur.queued_on) } : null,
         autoSend: s.autoSend,
         templateApproved: DRAWING_FOLLOWUP_TEMPLATE.approved,

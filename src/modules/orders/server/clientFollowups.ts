@@ -208,7 +208,7 @@ export async function runClientFollowups(opts: { dryRun?: boolean } = {}) {
   const job = await prisma.scheduledJob.findUnique({ where: { jobKey: 'client-query-followup' }, select: { autoSend: true } });
   // Puja 22-12-2026 ("client ko reminder din mein ek baar hi"): never twice on the same IST day, whatever the interval.
   // Puja 22-12-2026: "LCC ko koi reminder nahi jaega" – exec_settings CLIENT_REMIND_SKIP (words in title / group).
-  const skip = String(ex.CLIENT_REMIND_SKIP ?? 'LCC,Chelligada').split(/[,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const skip = String(ex.CLIENT_REMIND_SKIP ?? '').split(/[,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   const ist = (d: Date) => new Date(d.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const rows = (await prisma.clientQueryFollowup.findMany({ where: { status: 'OPEN' }, orderBy: { id: 'asc' } })).filter((r) => isDue({ ...r, items: parseItems(r.items) }, now) && !(r.lastSentAt && ist(r.lastSentAt) === ist(now)) && !skip.some((w) => `${r.title} ${r.groupName}`.toLowerCase().includes(w)));
   if (!rows.length) return { sent: 0, note: 'nothing due' };

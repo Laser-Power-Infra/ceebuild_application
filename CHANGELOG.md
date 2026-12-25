@@ -10,6 +10,12 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - BOM change after a sent offer: offer panel shows validity + who asked; party request = revised offer by the usual rules; our side = offer kept, re-costed at today's rates with ways to cut cost; below min VA = approval (Approve keep / Return revised). Rule 322.
 - Regular non-kg items list on the Costing Master; monthly rate enquiry (job regular-item-rate-enquiry) through the steel enquiry n8n path; replies passing checks update the Costing Master automatically. Rule 323.
 - Test: tests/pujaRules2512.test.ts; Approvals page checkbox; docket costing › Offer panel; Costing Master › Regular items.
+## 25-12-2026 – Indent after drawing approval, complete drawing set, old material rates, cutting follows merged plan, enquiry sizes (rules 330–333)
+- RM indent issued only once the client's drawing approval is in (BOM lines without an approved drawing / revised, approval register drawings / ADs Sent or Rejected = blocked; Admin override with remark). Drawing mail carries the complete set: missing marks (our part drawing named for approval) + the approved drawings we hold, attached for re-validation. Reminders: one rule for every party (LCC hold removed).
+- Old material: offcut / cut piece at scrap rate, full uncut bar at the lower of today's RM rate and the old purchase rate; no 60 % minimum yield for stock bars.
+- Receipt plan: bars bought on a clubbed indent cut the sharing order's pieces too (follows the merged plan).
+- Purchase enquiry: every line needs its size; part drawing no. printed per line.
+- Screens: RM indent issue, Orders › Drawing follow-ups, Finance › order profit, Factory › plan from received material, Purchase › enquiry. Test: tests/indentRules2512.test.ts.
 
 ## 25-12-2026 – BOM from the PO / MC mail always loaded; indent job checks stock first
 - A spreadsheet that came with the PO / MC mail is loaded as the BOM even when it was filed as OTHER / PO / MC (it was skipped before, so sets were missing – WB AH26Y-00009). The PO indent job now goes stock-first: free stock is matched before the draft indent, only the balance is indented. Test: order #167 job note shows the sheet loaded and the stock check line.

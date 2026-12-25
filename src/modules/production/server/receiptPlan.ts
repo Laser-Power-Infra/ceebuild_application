@@ -147,6 +147,28 @@ async function vendorList() {
 }
 
 /** The combined plan. `forCards`: offcut / extra pieces only from validated BOMs (cards rule). */
+/** owner order | section -> orders whose pieces the merged plan put on the owner's bars (and the reverse). */
+async function clubPartners(orderIds: number[]): Promise<Map<string, Set<number>>> {
+  const out = new Map<string, Set<number>>();
+  if (!orderIds.length) return out;
+  const inds = await prisma.rmIndent.findMany({ where: { orderId: { in: orderIds }, status: 'ISSUED' }, select: { orderId: true, indentNo: true, plan: true } });
+  type P = { patterns?: { sectionKey?: string; forOthers?: { indentNo: string }[] }[]; clubbed?: { sectionKey: string; fromOthers?: { homeIndent: string }[] }[] };
+  const want = new Map<string, Set<string>>();
+  for (const i of inds) {
+    const pl = (i.plan ?? {}) as P;
+    for (const pt of pl.patterns ?? []) for (const f of pt.forOthers ?? []) if (pt.sectionKey) want.set(`${i.orderId}|${pt.sectionKey}`, (want.get(`${i.orderId}|${pt.sectionKey}`) ?? new Set()).add(f.indentNo));
+    for (const c of pl.clubbed ?? []) for (const f of c.fromOthers ?? []) want.set(`${i.orderId}|${c.sectionKey}`, (want.get(`${i.orderId}|${c.sectionKey}`) ?? new Set()).add(f.homeIndent));
+  }
+  const nos = [...new Set([...want.values()].flatMap((x) => [...x]))];
+  if (!nos.length) return out;
+  const byNo = new Map((await prisma.rmIndent.findMany({ where: { indentNo: { in: nos } }, select: { indentNo: true, orderId: true } })).map((r) => [r.indentNo, r.orderId]));
+  for (const [k, set] of want) {
+    const ids = new Set([...set].map((n) => byNo.get(n)).filter((x): x is number => !!x && x !== Number(k.split('|')[0])));
+    if (ids.size) out.set(k, ids);
+  }
+  return out;
+}
+
 async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlanId: number | null; planDate: string; extra?: { bomPieceId: number; pcs: number }[] }): Promise<Computed> {
   const s = await getPlanSettings();
   const vendors = await vendorList();
@@ -239,6 +261,9 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
     out.push({ ownerId, sectionKey: g.sectionKey, barLengthMm: g.lengthMm, patterns, barsUsed: cut.barsUsed, alloc, lines, tags });
   };
 
+  // Puja 25-12-2026: cutting follows the merged (clubbed) purchase plan – bars bought on an indent that shares them with
+  // another order (rule 260 / 285, plan.patterns forOthers / clubbed fromOthers) cut that order's pieces too, no approval.
+  const partners = await clubPartners(receiptOrders);
   const needs: ApprovalNeed[] = [];
   for (const g of groupsIn) {
     const secRec = recLines.filter((d) => d.sectionKey === g.sectionKey);
@@ -247,7 +272,10 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
     const owners = [...g.byOrder.keys()].filter((x): x is number => x !== null).sort((a, b) => rank(a) - rank(b) || a - b);
     for (const id of owners) {
       const bars = g.byOrder.get(id) ?? 0;
-      const lines = remaining(secRec.filter((d) => d.orderId === id));
+      const club = partners.get(`${id}|${g.sectionKey}`);
+      const clubLines = club ? [...recLines, ...offLines, ...otherLines].filter((d) => d.sectionKey === g.sectionKey && club.has(d.orderId)) : [];
+      for (const d of clubLines) if (!roleOf.has(d.orderId)) roleOf.set(d.orderId, 'APPROVED');
+      const lines = remaining([...secRec.filter((d) => d.orderId === id), ...clubLines]);
       if (!bars) continue;
       if (!lines.length) {
         spare += bars;

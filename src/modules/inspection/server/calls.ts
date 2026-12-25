@@ -972,7 +972,7 @@ export async function raiseCall(id: number, overrideNote: unknown, user: AuthUse
 export async function sendInspectionReminders() {
   const calls = await prisma.inspectionCall.findMany({ where: { status: 'SENT', sentDate: { not: null }, scheduledDate: null }, select: { id: true, sentDate: true, remindersSent: true, callNo: true, toEmails: true, ccEmails: true, sentByName: true } });
   const { execSettings } = await import('@/modules/orderExec/server/common');
-  const skip = String((await execSettings()).CLIENT_REMIND_SKIP ?? 'LCC,Chelligada').split(/[,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const skip = String((await execSettings()).CLIENT_REMIND_SKIP ?? '').split(/[,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   const today = Date.parse(`${todayIst()}T00:00:00Z`);
   const out: { callNo: string | null; reminder: number; ok: boolean; error?: string }[] = [];
   for (const c of calls) {

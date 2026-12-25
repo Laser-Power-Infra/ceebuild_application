@@ -17,6 +17,9 @@ export interface OldMove {
   section: string;
   kg: number | null;
   what: string;
+  /** Puja 25-12-2026: BAR = a full uncut bar left from another order (lower of today's rate and its old PO rate);
+   * CUT_PIECE / OFFCUT = at scrap value (rule 311). Missing = CUT_PIECE (older callers). */
+  kind?: 'BAR' | 'CUT_PIECE' | 'OFFCUT';
   /** Words of the stock origin ("From purchase – only WO-5 bought …"). */
   how: string | null;
 }
@@ -52,4 +55,17 @@ export function buyRateOf(lines: { kg: number | null; amount: number }[]): numbe
   const w = lines.filter((l) => (l.kg ?? 0) > 0 && l.amount > 0);
   const kg = w.reduce((a, l) => a + l.kg!, 0);
   return kg > 0 ? r2(w.reduce((a, l) => a + l.amount, 0) / kg) : null;
+}
+
+/**
+ * Puja 25-12-2026 (rule discussion): Rs/kg a moved lot is taken at. Offcut / cut piece = scrap rate (rule 311). A full
+ * uncut bar bought for another order = the LOWER of today's rate (Costing Master RM rate of the section on the day) and
+ * its old purchase rate (that order's steel Rs/kg) – R51. A rate not known is left out; none known = null (never guessed).
+ */
+export function moveRate(kind: OldMove['kind'], scrapRate: number | null, todayRate: number | null, oldRate: number | null): { rate: number | null; basis: string } {
+  if (kind !== 'BAR') return { rate: scrapRate, basis: 'scrap' };
+  const known = [todayRate, oldRate].filter((x): x is number => x !== null && x > 0);
+  if (!known.length) return { rate: null, basis: 'bar – today / old rate not known' };
+  const rate = Math.min(...known);
+  return { rate, basis: rate === oldRate && known.length === 2 ? 'bar – old purchase rate (lower)' : todayRate !== null && rate === todayRate ? (known.length === 2 ? "bar – today's rate (lower)" : "bar – today's rate (old rate not known)") : 'bar – old purchase rate' };
 }

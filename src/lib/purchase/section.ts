@@ -223,3 +223,15 @@ export function indentMapping(lines: { src: LineSrc; indentNo: string | null; kg
 
 /** Weight of an RM line after an alternate size: same bars and length, new kg/m. */
 export const altWeight = (bars: number, barLengthMm: number, kgPerM: number) => r3((bars * barLengthMm * kgPerM) / 1000);
+
+/**
+ * Common indent enquiry rule (Puja 25-12-2026): every enquiry line to a supplier carries its full size (a line whose
+ * text has no figure at all cannot go) and the part drawing no. of its mark when one exists; never site / client /
+ * party names (leaksIn guard). Returns the lines without any dimension.
+ */
+export function linesWithoutSize(items: string[]): string[] {
+  return items.filter((t) => !/\d/.test(String(t ?? '')));
+}
+export function enquiryLine(item: string, drawingNo: string | null | undefined): string {
+  return drawingNo ? `${item} (part drawing ${drawingNo})` : item;
+}
