@@ -128,6 +128,8 @@ export async function queueWa(db: Db, m: { kind: string; to: string | null; toNa
  */
 export async function flushOutbox(limit = 200, key?: string | null) {
   const { planFlush, digits } = await import('@/lib/wa/outboxRules');
+  // 25-12-2026: replies are read from the WhatsApp server first – an answered item is closed before any reminder goes.
+  await import('./waLog').then((m) => m.catchUpMessages()).catch((e: Error) => console.error('[wa catch-up]', e.message));
   await closeAndRemind().catch((e: Error) => console.error('[wa-outbox close/remind]', e.message));
   await import('@/modules/satya/server/offcutCutWa').then((m) => m.releaseOffcutQueue()).catch((e: Error) => console.error('[offcut cut release]', e.message));
   // Puja 21-12-2026 ("Pandeyji ko reminder wale msgs double double ja rahe hain, group mein bhi"): the outbox is flushed

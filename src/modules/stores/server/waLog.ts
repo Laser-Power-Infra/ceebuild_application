@@ -66,6 +66,44 @@ export async function nameGroups(): Promise<number> {
   return n;
 }
 
+/** Messages stored on the WhatsApp server itself, newest first (a chat, or all chats). Throws when it cannot be read. */
+export async function serverMessages(o: { chatJid?: string; page?: number; size?: number } = {}): Promise<unknown[]> {
+  const clean = (v: string | undefined) => (v || '').replace(/^["']|["']$/g, '').trim();
+  const key = clean(process.env.EVOLUTION_API_KEY);
+  if (!key) throw new Error('EVOLUTION_API_KEY is not on the server.');
+  const base = (clean(process.env.EVOLUTION_URL) || 'http://192.168.1.190:6026').replace(/\/+$/, '');
+  const inst = clean(process.env.EVOLUTION_INSTANCE) || 'reminder-bot';
+  const size = o.size ?? 100;
+  const res = await fetch(`${base}/chat/findMessages/${encodeURIComponent(inst)}`, { method: 'POST', headers: { apikey: key, 'content-type': 'application/json' }, body: JSON.stringify({ where: o.chatJid ? { key: { remoteJid: o.chatJid } } : {}, page: o.page ?? 1, offset: size, limit: size }), signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`WhatsApp server answered ${res.status} for the messages`);
+  const j = (await res.json()) as unknown;
+  const m = (j as { messages?: unknown })?.messages ?? j;
+  const rows = Array.isArray(m) ? m : (m as { records?: unknown })?.records;
+  if (!Array.isArray(rows)) throw new Error('WhatsApp server: no message list in the answer');
+  return rows;
+}
+
+/**
+ * Catch-up of the message record (25-12-2026: nothing that came in after 22-12 15:23 was recorded, so replies never closed
+ * their items): the newest messages are read from the WhatsApp server itself until a page brings nothing new.
+ */
+export async function catchUpMessages(maxPages = 5): Promise<{ stored: number; replies: number; pages: number }> {
+  let stored = 0;
+  let replies = 0;
+  let pages = 0;
+  for (let page = 1; page <= maxPages; page++) {
+    const rows = await serverMessages({ page });
+    pages = page;
+    if (!rows.length) break;
+    const r = await recordWebhook({ data: rows });
+    stored += r.stored;
+    replies += r.replies;
+    if (!r.stored) break;
+  }
+  if (stored) await nameGroups().catch(() => 0);
+  return { stored, replies, pages };
+}
+
 /** Point the WhatsApp instance's webhook at the app (Admin › WhatsApp, "Connect message record"). */
 export async function connectWebhook(appBase: string): Promise<string> {
   const clean = (v: string | undefined) => (v || '').replace(/^["']|["']$/g, '').trim();

@@ -1402,6 +1402,25 @@ export async function runOnceFixes() {
     }
     return [`${checked} offers checked`, ...(out.length ? out : ['none counted twice'])];
   }, { refId: null });
+  // Puja 25-12-2026: messages that came in since 22-12 read back from the WhatsApp server; stock origin with the indents.
+  await once('once_20261225_wa_catchup', 'WhatsApp record: messages missed since 22-12-2026 read back', async () => {
+    const m = await import('@/modules/stores/server/waLog');
+    const r = await m.catchUpMessages(40);
+    const last = await prisma.$queryRaw<{ n: number; at: string | null }[]>`SELECT count(*)::int AS n, to_char(max(sent_at) AT TIME ZONE 'Asia/Kolkata', 'DD-MM-YYYY HH24:MI') AS at FROM wa_messages WHERE NOT from_me AND sent_at > '2026-12-22 15:30+05:30'`;
+    const hook = await m.connectWebhook('').catch((e: Error) => `webhook: ${e.message}`);
+    return [`${r.stored} messages added from ${r.pages} page(s), ${r.replies} item(s) closed by a reply`, `incoming since 22-12 15:30: ${last[0]?.n ?? 0}, latest ${last[0]?.at ?? '–'}`, hook];
+  }, { refId: null });
+  await once('once_20261225_stock_origin_indent', 'Stock origin: lines not traced looked up in the indents too', async () => {
+    const m = await import('@/modules/stores/server/stockOrigin');
+    const before = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM stock_origin WHERE basis = 'NOT_TRACED'`;
+    const rows = await m.computeStockOrigins();
+    await m.saveStockOrigins(rows, 'once 25-12-2026 (indents)');
+    const act = rows.filter((r) => r.active && r.pcs > 0);
+    const left = act.filter((r) => r.basis === 'NOT_TRACED');
+    const by = new Map<string, number>();
+    for (const r of left) by.set(r.section, (by.get(r.section) ?? 0) + 1);
+    return [`not traced before ${before[0]?.n ?? '?'} (all rows), now ${left.length} active of ${act.length}`, `found by indent: ${act.filter((r) => /^(From indent|Assumed – last indent)/.test(r.how)).length}`, `left: ${[...by].sort((x, y) => y[1] - x[1]).slice(0, 25).map(([k, n]) => `${k} x${n}`).join(', ')}`];
+  }, { refId: null });
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {

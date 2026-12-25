@@ -4,7 +4,7 @@
 import { prisma } from '@/lib/prisma';
 import { Prisma } from '@prisma/client';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
-import { indentOrder, noteRefs, pickBomMark, pickPurchase, type OriginResult, type PurchaseCandidate } from '@/lib/stores/stockOrigin';
+import { indentOrder, noteRefs, pickBomMark, pickIndent, pickPurchase, type OriginResult, type PurchaseCandidate } from '@/lib/stores/stockOrigin';
 import { sectionKeyWithMaster } from '@/lib/bom/parse';
 import { loadSectionMasterIndex } from '@/modules/sections/server/keys';
 
@@ -50,13 +50,27 @@ async function purchasesBySection(): Promise<Map<string, PurchaseCandidate[]>> {
   return out;
 }
 
+/** Indents per section: issued app indents, and the old register's indent lines (dated by the PO they belong to). */
+async function indentsBySection(): Promise<Map<string, PurchaseCandidate[]>> {
+  const out = new Map<string, PurchaseCandidate[]>();
+  const rows = await prisma.$queryRaw<{ section_key: string; order_id: number; d: Date; ref: string }[]>(Prisma.sql`
+    SELECT l.section_key, i.order_id, COALESCE(i.issued_at, i.created_at)::date AS d, i.indent_no AS ref
+      FROM rm_indent_lines l JOIN rm_indents i ON i.id = l.indent_id WHERE i.status = 'ISSUED'
+    UNION ALL
+    SELECT r.section_key, r.order_id, r.po_date AS d, r.indent_no AS ref
+      FROM register_lines r WHERE r.indent_kind = 'INDENT' AND r.order_id IS NOT NULL AND r.section_key IS NOT NULL AND r.po_date IS NOT NULL AND r.indent_no IS NOT NULL AND r.duplicate_of_id IS NULL`);
+  for (const r of rows) out.set(norm(r.section_key), [...(out.get(norm(r.section_key)) ?? []), { orderId: r.order_id, date: ymd(r.d), ref: `indent ${r.ref}` }]);
+  return out;
+}
+
 /** Works out the origin of every stock row (dry: nothing written). */
 export async function computeStockOrigins(): Promise<OriginRow[]> {
-  const [store, cuts, jobs, purchases, master] = await Promise.all([
+  const [store, cuts, jobs, purchases, indents, master] = await Promise.all([
     prisma.rmStoreStock.findMany({ select: { id: true, section: true, sectionKey: true, lengthMm: true, qty: true, kind: true, note: true, reservedIndentNo: true, active: true, createdAt: true } }),
     prisma.cutPieceStock.findMany({ select: { id: true, sectionKey: true, sectionLabel: true, lengthMm: true, pcs: true, markNo: true, fromOrderId: true, note: true, active: true, createdAt: true } }),
     prisma.productionJob.findMany({ select: { jobNo: true, orderId: true } }),
     purchasesBySection(),
+    indentsBySection(),
     prisma.sectionMaster.findMany({ select: { sectionKey: true } }),
   ]);
   const { canonicalStockKey } = await import('@/lib/stores/cutPieceKey');
@@ -78,7 +92,8 @@ export async function computeStockOrigins(): Promise<OriginRow[]> {
   }
   const byPurchase = (sectionKey: string, since: Date): OriginResult | null => {
     const c = purchases.get(canon(norm(sectionKey))) ?? purchases.get(norm(sectionKey)) ?? [];
-    return pickPurchase(c, ymd(since), wo);
+    const i = indents.get(canon(norm(sectionKey))) ?? indents.get(norm(sectionKey)) ?? [];
+    return pickPurchase(c, ymd(since), wo) ?? pickIndent(i.filter((x) => allOrders.has(x.orderId)), ymd(since), wo);
   };
   const storeById = new Map(store.map((s) => [s.id, s]));
   const okOrder = (id: number | null | undefined): id is number => !!id && allOrders.has(id);

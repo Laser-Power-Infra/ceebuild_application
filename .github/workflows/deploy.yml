@@ -111,6 +111,15 @@ jobs:
               Invoke-Checked git @('config', '--global', '--add', 'safe.directory', ($env:APP_DIR -replace '\\', '/'))
             }
 
+            # Private repository (Puja 25-12-2026): the fetch signs in with this run's own token, passed to git in the
+            # environment only (never on a command line, in a file or in the log).
+            $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$($env:GHCR_TOKEN)"))
+            Write-Host "::add-mask::$basic"
+            $env:GIT_CONFIG_COUNT = '1'
+            $env:GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader'
+            $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $basic"
+            $env:GIT_TERMINAL_PROMPT = '0'
+
             # Keep this server's own compose file (it builds locally and holds the server settings).
             $backup = Join-Path (Split-Path $env:APP_DIR -Parent) 'docker-compose.server-backup.yml'
             Copy-Item docker-compose.yml $backup -Force -ErrorAction Stop

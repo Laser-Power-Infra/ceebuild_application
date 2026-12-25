@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Client query reminders, WhatsApp record, stock origin by indent, private code (Puja, voice)
+- Client query reminders: the group is read right before every reminder; the client wrote after our last one = follow-up On hold with the message in the reason (mark the answered points, then Resume). Messages not readable = not sent.
+- WhatsApp record: incoming messages had stopped being recorded on 22-12 15:23, so replies no longer closed their items. The app now reads the newest messages from the WhatsApp server itself before every outbox run.
+- Stock origin: a line no purchase explains is looked up in the indents of its section (issued indents + old register).
+- Deploy: the server's code fetch signs in with the run's own token, so the repository can be private.
+- Test: tests/clientFollowup.test.ts, tests/stockOrigin.test.ts; results /admin/audit?q=once_20261225_wa_catchup and …_stock_origin_indent.
+
 ## 25-12-2026 – Offer: bolts / bought-out no longer counted twice (CEE-000550)
 - The offer PDF printed Rs 412.24/m for a costing of Rs 206.12/m: since 07-12 the costing's rate already carries nuts & bolts and bought-outs, and the offer added them again (in the rate, or as a separate line). They are now added only to older costings whose rate is the structure alone (`otherInRate`). Costing and VA logic unchanged.
 - Offers already made since 07-12 with the double amount: listed at /admin/audit?q=once_20261225_offer_double_boughtout. Test: tests/costingUnits.test.ts.

@@ -46,3 +46,12 @@ test('helpers', () => {
   assert.equal(it[1].key, 'b');
   assert.equal(it[1].askedOn, '2026-12-18');
 });
+
+test('a client message after our last reminder stops the next one; ours, our people and reactions do not', async () => {
+  const { clientReply } = await import('@/lib/orders/clientFollowup');
+  const since = new Date('2026-12-24T05:00:00Z');
+  const m = (o: Partial<{ fromMe: boolean; senderName: string; body: string; kind: string; at: string }>) => ({ fromMe: o.fromMe ?? false, senderName: o.senderName ?? 'Arun Parmar', body: o.body ?? 'ok', kind: o.kind ?? 'text', sentAt: new Date(o.at ?? '2026-12-24T07:00:00Z') });
+  assert.equal(clientReply([m({ at: '2026-12-24T04:00:00Z' })], since, []), null);
+  assert.equal(clientReply([m({ fromMe: true }), m({ kind: 'reaction' }), m({ senderName: 'Arpan Pal' })], since, ['Arpan Pal']), null);
+  assert.equal(clientReply([m({ body: '5500 is right' }), m({ body: 'noted', at: '2026-12-24T08:00:00Z' })], since, ['Arpan Pal'])?.body, 'noted');
+});
