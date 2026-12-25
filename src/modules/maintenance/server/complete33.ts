@@ -145,3 +145,22 @@ export async function checksAbhijit(): Promise<string[]> {
     `test papers without a record (33 sets): ${f ? f.flags.map((x) => `${x.label}${x.lotLabel ? ` – ${x.lotLabel}` : ''}`).join('; ').slice(0, 1200) || 'none' : 'not read'}`,
   ];
 }
+
+/** Sasaram, inspection 28-12-2026: details as in SBPDCL letter no. 1616 dated 23-12-2026; the pipe earth order is on the same report. */
+export async function sasaramReport(): Promise<string[]> {
+  const { reportDetails, saveReportDetails } = await import('@/modules/inspection/server/reportDetails');
+  const os = await prisma.order.findMany({ where: { id: { in: [162, 17] } }, select: { id: true, poNumber: true } });
+  if (os.find((o) => o.id === 162)?.poNumber !== 'UA26Y-00011' || os.find((o) => o.id === 17)?.poNumber !== 'UA25Y-00013') return [`skipped: orders are ${os.map((o) => `${o.id} ${o.poNumber}`).join(', ')}`];
+  if ((await reportDetails(162)).data.noaNo) return ['already filled'];
+  await saveReportDetails([162, 17], {
+    customer: 'South Bihar Power Distribution Co. Ltd.', contractor: 'M/s Laser Power & Infra Limited, Kolkata', project: 'RDSS - SASARAM',
+    noaNo: '2178 & 2179 dated 27.11.2024', inspectionRef: 'SB/P-II/Ongrid Electrification/Sasaram/Insp/455/2020, Letter No. 1616 dated 23.12.2026',
+    officerOrg: 'NPCC', inspectionDate: '28.12.2026',
+    materials: [
+      { name: 'Galvanized Pre-Fabricated Steel items (Billable)', poType: 'BILLABLE', orderId: 162, unit: 'MT', callQty: 10.981 },
+      { name: 'Galvanized Pre-Fabricated Steel items (Non-Billable)', poType: 'NON BILLABLE', orderId: 162, unit: 'MT', callQty: 18.287, marks: ['8DCL-1', '8ACL-1', '8ACL-2', 'STP-8DCL-1', 'STP-8ACL-1'] },
+      { name: '40 mm dia. 3000 mm long GI Pipe earth', poType: 'BILLABLE', orderId: 17, unit: 'Set', callQty: 600 },
+    ],
+  }, { id: null, name: 'SBPDCL letter 1616 (entered by system)' });
+  return ['UA26Y-00011 + UA25Y-00013: report details filled from SBPDCL letter 1616; officer name, readings and results are blank'];
+}

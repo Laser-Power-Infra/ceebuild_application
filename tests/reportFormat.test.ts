@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { materialOf, offeredOf, reportMissing, type OfferMark, type ReportMaterial } from '../src/lib/inspection/reportFormat';
+const mats: ReportMaterial[] = [
+  { name: 'Billable', orderId: 1, unit: 'MT', callQty: 10 },
+  { name: 'Non billable', orderId: 1, unit: 'MT', callQty: 5, marks: ['8DCL-1'] },
+  { name: 'Pipe earth', orderId: 2, unit: 'Set', callQty: 600 },
+];
+const m = (o: Partial<OfferMark>): OfferMark => ({ orderId: 1, markNo: 'X', description: '', section: '', lengthMm: 1, unitWtKg: 2, bomQty: 10, offered: 10, ...o });
+test('marks go to their material, else to the rest of the order', () => {
+  assert.equal(materialOf(m({ markNo: '8dcl-1' }), mats), 1);
+  assert.equal(materialOf(m({ markNo: 'DP-6' }), mats), 0);
+  assert.equal(materialOf(m({ orderId: 2 }), mats), 2);
+});
+test('offered qty: MT from pieces, sets only when complete', () => {
+  assert.equal(offeredOf(mats[0], [m({ offered: 500, unitWtKg: 2.5 })]), 1.25);
+  assert.equal(offeredOf(mats[2], [m({ bomQty: 600, offered: 600 }), m({ bomQty: 1200, offered: 1000 })]), 500);
+});
+test('a report without entered results is never complete', () => {
+  const miss = reportMissing({ noaNo: '1', materials: mats });
+  assert.ok(miss.includes('Visual Examination') && miss.includes('Quantity accepted') && miss.some((x) => x.includes('micron')));
+});

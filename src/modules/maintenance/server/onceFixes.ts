@@ -1740,6 +1740,7 @@ export async function runOnceFixes() {
   await once('once_20261225_complete_33', 'OZ26D08-001: all 33 sets made – stages and galvanising up to the BOM qty', async () => (await import('./complete33')).complete33(), { refId: 29 });
   await once('once_20261225_gi_without_production', 'Pieces sent for galvanising without a production entry: entered', async () => (await import('./complete33')).giWithoutProduction(), { refId: null });
   await once('once_20261225_checks_abhijit', 'Internal checks of the material sent for galvanising, in the name of Abhijit', async () => (await import('./complete33')).checksAbhijit(), { refId: null });
+  await once('once_20261225_sasaram_report', 'Sasaram inspection 28-12-2026: report details from SBPDCL letter 1616', async () => (await import('./complete33')).sasaramReport(), { refId: 162 });
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
