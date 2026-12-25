@@ -30,3 +30,12 @@ describe('Enquiry priority by kind (Puja 25-12-2026)', () => {
     assert.ok(kindRank('TENDER', s) < kindRank('OTHER', s));
   });
 });
+
+describe('BOM request goes as a reply in the party thread (Puja 25-12-2026)', () => {
+  it('sends threadId of the enquiry thread to the mailbox it came to; drawing reminders reply in their thread', () => {
+    const b = src('src/modules/enquiry/server/bomRequest.ts');
+    assert.match(b, /threadId: th\?\.threadId/);
+    assert.match(b, /'ceebuild-send-mail' : 'ceebuild-send-mail-laser'/);
+    assert.match(src('src/modules/drawingmap/server/drawingFollowups.ts'), /threadId: m\.threadId/);
+  });
+});

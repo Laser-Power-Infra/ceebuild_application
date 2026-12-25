@@ -322,6 +322,8 @@ export async function followupMailsForN8n(origin: string, now = new Date()) {
         subject: r.subject,
         body: `${r.body ?? ''}${named}`,
         reminderNo: r.send_count + 1,
+        // Puja 25-12-2026: a reminder goes as a reply in the thread of the first mail (n8n replies when threadId is set).
+        threadId: r.thread_id ?? null,
         attachments: plan.attach.map((f) => ({ fileName: f.fileName, sizeBytes: f.sizeBytes, url: `${origin}/api/n8n/drawing-followups?row=${r.id}&file=${f.fileId}` })),
       };
     }),
@@ -358,7 +360,7 @@ export async function sendDueFollowups(now = new Date()): Promise<{ sent: number
       }
       const res = await callN8n<{ ok?: boolean; messageId?: string; threadId?: string; error?: string }>(
         'ceebuild-send-mail-laser',
-        { from: 'puja.agarwal@laserpowerinfra.com', mailbox: 'laser', to: String(m.to ?? '').split(/[,;\s]+/).filter(Boolean), cc: m.cc ?? '', subject: m.subject, body: m.body, attachments, ref: { kind: 'DRAWING_FOLLOWUP', followupId: m.followupId, po: m.po } },
+        { from: 'puja.agarwal@laserpowerinfra.com', mailbox: 'laser', to: String(m.to ?? '').split(/[,;\s]+/).filter(Boolean), cc: m.cc ?? '', subject: m.subject, body: m.body, attachments, threadId: m.threadId, ref: { kind: 'DRAWING_FOLLOWUP', followupId: m.followupId, po: m.po } },
         AbortSignal.timeout(120_000),
       );
       if (!res || res.ok === false) throw new Error(res?.error || 'n8n did not send');

@@ -2,6 +2,8 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Party mails reply in their own thread
+- Generic-item BOM request now replies on the party's enquiry thread from the mailbox it came to; drawing follow-up reminders reply in the thread of the first mail. n8n ceebuild-send-mail and ceebuild-send-mail-laser take an optional threadId: they read the thread and send a real reply (In-Reply-To / References, To = party, CC = everyone on the thread minus our sending mailbox and Souvik / Samrat / laserentry); unreadable thread = new mail as before. Enquiry reader (n8n) reads every PDF / image attachment, no 8-file limit. Test: tests/enquiryGeneric.test.ts.
 ## 25-12-2026 – Approvals only via Arpan; contract review GST / qty variation / delivery state
 - No approval goes straight to Puja: PLAN_EXTRA_ORDERS and cutting-review WhatsApp links removed, BOM-check Approve / Send back mail replaced by the queue (mailStatus VIA_ARPAN) – the Arpan relay sends them one by one (rule 369).
 - Contract review compares GST, quantity variation and delivery state with our offer (exec_settings OFFER_GST_PCT, OFFER_QTY_VAR_PCT; docket delivery state); on Submit the differences go as one approval item per order via Arpan (approve / return applied to the review). Rule texts naming Satya as validator reworded (rule 359).
