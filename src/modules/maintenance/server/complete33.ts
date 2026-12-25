@@ -164,3 +164,18 @@ export async function sasaramReport(): Promise<string[]> {
   }, { id: null, name: 'SBPDCL letter 1616 (entered by system)' });
   return ['UA26Y-00011 + UA25Y-00013: report details filled from SBPDCL letter 1616; officer name, readings and results are blank'];
 }
+
+/** Pipe earth counted on the 805 sets of its order (600 offered now, stay sets not on this report); 33 sets as one set item. */
+export async function reportMaterials(): Promise<string[]> {
+  const { reportDetails, saveReportDetails } = await import('@/modules/inspection/server/reportDetails');
+  const by = { id: null, name: BY.name };
+  const s = await reportDetails(162);
+  const mats = (s.data.materials ?? []).map((m) => (m.orderId === 17 ? { ...m, orderQty: 805, marks: ['PI', 'PC', 'HBN', 'HBN M12X40MM', 'PW', 'PW M12', 'SW', 'SW M12'] } : m));
+  await saveReportDetails(s.orderIds, { ...s.data, materials: mats }, by);
+  const o = await prisma.order.findFirst({ where: { id: 29, poNumber: 'OZ26D08-001' }, select: { id: true } });
+  if (o) {
+    const d = await reportDetails(29);
+    if (!d.data.materials?.length) await saveReportDetails([29], { ...d.data, materials: [{ name: 'Goat Proof Security GI Fencing for DTR', orderId: 29, unit: 'Set', callQty: 33, orderQty: 33 }] }, by);
+  }
+  return [`Sasaram: ${mats.map((m) => `${m.name} ${m.callQty} ${m.unit}`).join('; ')}`, `33 sets: ${o ? 'one set item' : 'order not found'}`];
+}

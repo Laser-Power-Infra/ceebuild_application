@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { materialOf, offeredOf, reportMissing, type OfferMark, type ReportMaterial } from '../src/lib/inspection/reportFormat';
+import { materialOf, offeredOf, reportMissing, rowsOffered, type OfferMark, type ReportMaterial } from '../src/lib/inspection/reportFormat';
 const mats: ReportMaterial[] = [
   { name: 'Billable', orderId: 1, unit: 'MT', callQty: 10 },
   { name: 'Non billable', orderId: 1, unit: 'MT', callQty: 5, marks: ['8DCL-1'] },
@@ -19,4 +19,10 @@ test('offered qty: MT from pieces, sets only when complete', () => {
 test('a report without entered results is never complete', () => {
   const miss = reportMissing({ noaNo: '1', materials: mats });
   assert.ok(miss.includes('Visual Examination') && miss.includes('Quantity accepted') && miss.some((x) => x.includes('micron')));
+});
+test('per set: bought parts follow the complete sets, counted on the sets of the order', () => {
+  const pipe = { name: 'Pipe earth', orderId: 2, unit: 'Set', callQty: 600, orderQty: 805 };
+  const rows = [m({ markNo: 'PI', bomQty: 805, offered: 600 }), m({ markNo: 'HBN', bomQty: 1610, offered: 1610 })];
+  assert.equal(offeredOf(pipe, rows), 600);
+  assert.deepEqual(rowsOffered(pipe, rows).map((r) => r.offered), [600, 1200]);
 });

@@ -225,6 +225,8 @@ export async function runInspectionBackfill(ctx: JobCtx): Promise<JobReport> {
   const otherByDate = new Map<string, number>();
   for (const c of calls) {
     if (c.status === 'CANCELLED' || c.id === theCall?.id) continue;
+    // Ready only: the lot is still to be inspected – a call without a result (draft / raised) is this same lot, not another one.
+    if (inp.readyOnly && !['INSPECTED', 'ACCEPTED', 'REWORK', 'MICC_RECEIVED'].includes(c.status)) continue;
     const d = (c.inspectedDate ?? c.scheduledDate ?? c.callDate)?.toISOString().slice(0, 10) ?? null;
     for (const l of c.lines) {
       const q = l.acceptedQty ?? l.inspQty;

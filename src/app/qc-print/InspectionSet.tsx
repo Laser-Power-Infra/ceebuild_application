@@ -3,7 +3,7 @@ import { PrintButton } from '@/app/job-card/[id]/PrintButton';
 import { saveInspectionReportAction } from '@/app/actions/inspectionReport';
 import { isNotFabricated } from '@/lib/bom/checks';
 import { reportGate } from '@/lib/inspection/reportRows';
-import { materialOf, offeredOf, REPORT_FIELDS, reportMissing, RESULT_KEYS, RESULT_TEXT, type OfferMark, type ReportMaterial } from '@/lib/inspection/reportFormat';
+import { materialOf, offeredOf, rowsOffered, REPORT_FIELDS, reportMissing, RESULT_KEYS, RESULT_TEXT, type OfferMark, type ReportMaterial } from '@/lib/inspection/reportFormat';
 import { reportDetails } from '@/modules/inspection/server/reportDetails';
 import { calibratedInstrumentList } from '@/modules/factory/server/lab';
 
@@ -41,17 +41,18 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
       const bought = isNotFabricated(p.raw) || !!m?.saleItem;
       const offered = bought ? bomQty : Math.min(m?.ready ?? 0, bomQty);
       gates.push({ markNo: `${id}|${k}`, bomQty, ready: m?.ready ?? 0, bought });
-      marks.push({ orderId: id, markNo: p.markNo!.trim(), description: p.description ?? '', section: p.section ?? '', lengthMm: p.lengthMm, unitWtKg: p.unitWtKg === null ? null : Number(p.unitWtKg), bomQty, offered });
+      marks.push({ orderId: id, markNo: p.markNo!.trim(), description: p.description ?? '', section: p.section ?? '', lengthMm: p.lengthMm, unitWtKg: m?.unitWtKg ?? (p.unitWtKg === null ? null : Number(p.unitWtKg)), bomQty, offered });
     }
   }
-  const gate = reportGate(gates);
   const rows = marks.filter((m) => m.offered > 0);
   const main = orders.find((o) => o.id === det.orderIds[0]);
   // Without a saved material list: one line per order, qty as offered.
   const materials: ReportMaterial[] = d.materials?.length
     ? d.materials
     : orders.map((o) => ({ name: 'Galvanized Pre-Fabricated Steel items', orderId: o.id, unit: 'MT', callQty: 0 }));
-  const of = materials.map((_, i) => rows.filter((r) => materialOf(r, materials) === i));
+  // Marks of no material of this report (e.g. the stay sets of the pipe earth order) are not part of it.
+  const gate = reportGate(gates.filter((g) => materialOf({ orderId: Number(g.markNo.split('|')[0]), markNo: g.markNo.slice(g.markNo.indexOf('|') + 1) }, materials) >= 0));
+  const of = materials.map((m, i) => rowsOffered(m, rows.filter((r) => materialOf(r, materials) === i)));
   const offered = materials.map((m, i) => offeredOf(m, of[i]));
   const drawings = await prisma.drawingFile.findMany({ where: { orderId: { in: det.orderIds }, kind: 'APPROVED', status: 'CURRENT' }, select: { drawingNo: true, revision: true }, distinct: ['drawingNo'] });
   const customer = d.customer || main?.endClient || '';

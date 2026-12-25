@@ -27,6 +27,8 @@ export interface ReportMaterial {
   orderId: number;
   unit: string;
   callQty: number;
+  /** Sets of the whole order (the BOM is for these); empty = callQty. */
+  orderQty?: number;
   /** Marks of this material; empty = every other mark of the order. */
   marks?: string[];
   poType?: string;
@@ -66,7 +68,15 @@ export function materialOf(m: { orderId: number; markNo: string }, materials: Re
 export function offeredOf(mat: ReportMaterial, marks: OfferMark[]): number {
   if (/^MT$/i.test(mat.unit)) return Math.round(marks.reduce((t, m) => t + m.offered * (m.unitWtKg ?? 0), 0)) / 1000;
   const shares = marks.filter((m) => m.bomQty > 0).map((m) => m.offered / m.bomQty);
-  return shares.length ? Math.floor(Math.min(...shares, 1) * mat.callQty + 1e-6) : 0;
+  return shares.length ? Math.floor(Math.min(...shares, 1) * (mat.orderQty ?? mat.callQty) + 1e-6) : 0;
+}
+
+/** Rows of a material sold per set: only the pieces of the complete sets offered. */
+export function rowsOffered(mat: ReportMaterial, marks: OfferMark[]): OfferMark[] {
+  if (/^MT$/i.test(mat.unit)) return marks;
+  const sets = offeredOf(mat, marks);
+  const of = mat.orderQty ?? mat.callQty;
+  return of > 0 ? marks.map((m) => ({ ...m, offered: Math.min(m.offered, Math.round((m.bomQty * sets) / of)) })).filter((m) => m.offered > 0) : marks;
 }
 
 /** The report is complete once the officer, date, all results, the readings and every accepted qty are entered. */
