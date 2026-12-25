@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Material receipt checks (rule 370)
+- New daily job receipt-checks: bills not booked in Tally for 2+ days -> one notice a day to the Accounts WhatsApp group; receipts without a kanta slip and mill TC vs our own NABL / lab values (vs IS limit) -> factory group; vendor debit-note cases (after the supplier notice and the wait days / reply) -> approval queue via Arpan. A debit note can no longer be raised before the supplier notice + wait. Settings RECEIPT_TALLY_NOTICE_DAYS, VENDOR_DEBIT_WAIT_DAYS, TC_INTERNAL_TOL_PCT, auto-send switches. Test: run the job from Admin › Scheduler.
+
 ## 25-12-2026 – Party mails reply in their own thread
 - Generic-item BOM request now replies on the party's enquiry thread from the mailbox it came to; drawing follow-up reminders reply in the thread of the first mail. n8n ceebuild-send-mail and ceebuild-send-mail-laser take an optional threadId: they read the thread and send a real reply (In-Reply-To / References, To = party, CC = everyone on the thread minus our sending mailbox and Souvik / Samrat / laserentry); unreadable thread = new mail as before. Enquiry reader (n8n) reads every PDF / image attachment, no 8-file limit. Test: tests/enquiryGeneric.test.ts.
 ## 25-12-2026 – Approvals only via Arpan; contract review GST / qty variation / delivery state

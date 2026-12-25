@@ -129,6 +129,14 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // Puja 25-12-2026: enquiry order by kind – direct tender (identified automatically) first, then purchase, then tender
   // through contractors, then the rest (oldest first within a kind).
   ENQUIRY_PRIORITY_ORDER: 'DIRECT_TENDER,PURCHASE,TENDER,OTHER',
+  // Puja 25-12-2026 material receipt rule (src/modules/rm/server/receiptChecks.ts): bill not booked in Tally within these
+  // days -> notice to the Accounts WhatsApp group (once a day until booked); vendor debit note only after the supplier
+  // notice and this wait (or the supplier's reply); TC vs our own check tolerance (% difference); switches ON / OFF.
+  RECEIPT_TALLY_NOTICE_DAYS: '2',
+  RECEIPT_TALLY_NOTICE_AUTO_SEND: 'ON',
+  RECEIPT_KANTA_REMINDER_AUTO_SEND: 'ON',
+  VENDOR_DEBIT_WAIT_DAYS: '3',
+  TC_INTERNAL_TOL_PCT: '10',
   WA_DONE_NOTE_TAG: '8820044755',
   // Doer via coordinator, tagged together: "Name:mobile | Name:mobile".
   WA_ROUTE_STOCK_CHECK: 'Abhijit:6291116483 | Pandeyji:6394349347',

@@ -17,6 +17,7 @@ import type { PiAction } from '@/lib/controls/pendingInputs';
 import '@/modules/drawingValidation/server/register';
 import '@/modules/offer/server/registerChange';
 import '@/modules/orderExec/server/registerContractReview';
+import '@/modules/rm/server/receiptChecks';
 
 const SIGNED_IN: Role[] = ['Admin', 'User', 'Production'];
 const OFFICE: Role[] = ['Admin', 'User'];

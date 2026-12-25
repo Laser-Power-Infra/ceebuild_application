@@ -150,6 +150,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const r = await (await import('@/modules/bomCheck/server/autoFix')).autoFixBacklog({ ...N8N_USER, username: 'scheduler', name: BY });
     return { runs: r.runs, fixed: r.fixed, tasks: r.tasks };
   },
+  // Puja 25-12-2026 material receipt rule: Tally not booked in 2 days -> Accounts group, kanta slip / TC vs our check ->
+  // factory group, debit-note cases (after the supplier notice + wait) -> approval queue via Arpan.
+  'receipt-checks': async () => (await import('@/modules/rm/server/receiptChecks')).runReceiptChecks(),
   // Puja 25-12-2026: Puja approvals one at a time to Arpan on WhatsApp, decided in her name (entered by Arpan).
   'puja-approval-relay': async () => (await import('@/modules/controls/server/arpanRelay')).runPujaApprovalRelay(),
   'offer-reservations': async () => (await import('@/modules/offer/server/offerRules')).offerReservationsJob(),
