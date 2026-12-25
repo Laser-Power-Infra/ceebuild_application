@@ -25,6 +25,37 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261225_annealing_dry_run', 'Puja 25-12 17:27 (voice, "abhi"): WhatsApp to the factory – annealing machine dry run; sent at once (office-hours queue skipped on her instruction)', async () => {
+    const out: string[] = [];
+    const msg = "Puja ma'am ka nirdesh: factory ki annealing machine ka aaj/kal dry run karke batayein – machine chalu hui ya nahi, temperature kitna pahuncha, koi problem ho to photo ke saath reply karein.";
+    const { sendWhatsApp } = await import('@/lib/whatsapp');
+    const { groupJid } = await import('@/modules/factory/server/stagePlanWa');
+    const job = await prisma.scheduledJob.findUnique({ where: { jobKey: 'stage-plans-whatsapp' }, select: { whatsappTo: true } }).catch(() => null);
+    const groups = new Set<string>((job?.whatsappTo ?? '').split(/[,;]/).map((x) => x.trim()).filter((x) => /^group:/i.test(x)).map((x) => x.replace(/^group:/i, '')));
+    const { execSettings } = await import('@/modules/orderExec/server/common');
+    const ex = (await execSettings().catch(() => ({}))) as Record<string, string>;
+    groups.add(String(ex.WA_GROUP_FACTORY || 'CEEBUILD FACTORY'));
+    const to: { label: string; id: string }[] = [];
+    for (const g of groups) {
+      const id = await groupJid(g).catch(() => null);
+      if (id) to.push({ label: `group ${g}`, id });
+      else out.push(`group "${g}" not found`);
+    }
+    const t = await prisma.person.findFirst({ where: { name: { startsWith: 'Tanmay', mode: 'insensitive' }, status: 'ACTIVE' }, select: { name: true, whatsapp: true, mobile: true } }).catch(() => null);
+    const tn = t?.whatsapp?.trim() || t?.mobile?.trim() || '';
+    if (tn) to.push({ label: `${t!.name} (…${tn.replace(/\D/g, '').slice(-4)})`, id: tn });
+    else out.push('Tanmay: no number in the person master');
+    if (!to.length) return [...out, 'nothing sent'];
+    for (const x of to) {
+      const [r] = await sendWhatsApp([x.id], msg);
+      out.push(`${x.label}: ${r?.ok ? 'SENT' : `FAILED ${r?.error ?? ''}`}`);
+      await prisma.editLog.create({ data: { tableName: 'wa_outbox', recordId: 0, fieldName: 'annealing_dry_run', oldValue: null, newValue: `${x.label}: ${r?.ok ? 'sent now' : 'failed'} – Puja 25-12-2026 17:27 voice: send now (office-hours queue skipped)`, userName: BY_PUJA.name } }).catch(() => null);
+    }
+    const machines = await prisma.machine.findMany({ select: { code: true, name: true, operation: true, active: true } });
+    const ann = machines.filter((m) => /anneal/i.test(`${m.name} ${m.operation} ${m.code}`));
+    out.push(ann.length ? `machine master: ${ann.map((m) => `${m.code} ${m.name} op=${m.operation} active=${m.active}`).join('; ')}` : `machine master: NO annealing machine (operations: ${[...new Set(machines.map((m) => m.operation))].join(',')})`);
+    return out;
+  }, { refId: null });
   await once('once_20261216_wo29_galv', 'Assam 33 sets (OZ26D08-001): galvanising and L1 KIT-2 entries corrected', async () => {
     const out: string[] = [];
     for (const [label, step] of [['Solitare OUT', moveSolitareOut], ['L1 KIT-2 cutting', bookL1Kit2], ['Unique OUT', uniqueOut], ['Unique IN', uniqueIn]] as const) out.push(`${label}: ${await step().catch((e: unknown) => `NOT done – ${msg(e)}`)}`);
