@@ -1,0 +1,147 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import type { AuthUser } from '@/lib/auth/server';
+import { isNotFabricated } from '@/lib/bom/checks';
+import { OPERATION_LABELS, type Operation } from '@/lib/planning/machines';
+import { cutStep } from '@/lib/planning/jobSteps';
+import { BACKFILL_NO_PREFIX, BACKFILL_PREFIX } from '@/lib/inspection/inspectionBackfill';
+import { qcGaps, type MadeRow } from '@/lib/qa/stageQcStatement';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
+
+// Puja 25-12-2026 (voice): "ye 100% 33 set ban chuke hain, sare stage complete, inspection ka offer ja chuka hai"; material
+// that went for GI had passed the internal checks, enter those too, in Abhijit's name. Quantities come from the gate sheet /
+// BOM; what is not known (date, machine, kg, readings) is left out and said so on the row.
+const BY = { id: 0, username: 'system', name: 'Puja Agarwal statement 25-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+export const INSPECTOR = 'Abhijit';
+export const CHECK_NOTE = 'Internal check OK – Puja Agarwal 25-12-2026: material went for galvanising only after the check. Entered by the system in Abhijit\'s name on her statement; no reading was recorded, Abhijit to confirm.';
+const up = (s: string | null | undefined) => String(s ?? '').trim().toUpperCase();
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
+
+/** Two galvanising OUT challans in the AD Report gate sheet (IN-OUT rows 2942, 2944) that were never entered in the app. */
+const GATE_OUTS = [
+  { challan: 'CB/CHALLAN/26-27/265', vendor: 'SOLITARE METALLIC COMPANY', date: '2026-12-17', kg: 630, row: 2942, lines: [{ markNo: 'B2', pieces: 92 }] },
+  { challan: 'CB/CHALLAN/26-27/267', vendor: 'DC Power Products Private Limited', date: '2026-12-18', kg: 380, row: 2944, lines: [{ markNo: 'G-1 KIT-3', pieces: 70 }, { markNo: 'G-1', pieces: 30 }, { markNo: 'G-1 KIT-2', pieces: 20 }] },
+];
+
+export async function gateOuts33(): Promise<string[]> {
+  const o = await prisma.order.findFirst({ where: { id: 29, poNumber: 'OZ26D08-001' }, select: { id: true } });
+  if (!o) return ['order OZ26D08-001 not found'];
+  const { addRegisterEntry } = await import('@/modules/registers/server/mutations');
+  const out: string[] = [];
+  for (const g of GATE_OUTS) {
+    const had = await prisma.galvChallan.findFirst({ where: { direction: 'OUT', OR: [{ challanNo: g.challan }, { orderId: o.id, lines: { some: { markNo: { in: g.lines.map((l) => l.markNo), mode: 'insensitive' } } } }] }, select: { challanNo: true } });
+    if (had) {
+      out.push(`${g.challan}: already in the app as ${had.challanNo}`);
+      continue;
+    }
+    const v = await prisma.partyMaster.findMany({ where: { name: { equals: g.vendor, mode: 'insensitive' }, active: true }, select: { id: true } });
+    if (v.length !== 1) {
+      out.push(`${g.challan}: ${g.vendor} found ${v.length} times – not entered`);
+      continue;
+    }
+    const r = await addRegisterEntry('galv', o.id, { direction: 'OUT', challanNo: g.challan, date: g.date, vendorId: v[0].id, blackWtKg: g.kg, remarks: `From the gate movement report (AD Report, IN-OUT row ${g.row}): ${g.kg} kg`, lines: g.lines }, BY).catch((e: unknown) => ({ id: 0, warning: msg(e) }));
+    out.push(r.id ? `${g.challan} ${g.date} ${g.vendor}: ${g.lines.map((l) => `${l.markNo} ${l.pieces}`).join(', ')}, ${g.kg} kg entered` : `${g.challan}: NOT entered – ${r.warning}`);
+  }
+  return out;
+}
+
+async function bomOf(orderId: number) {
+  const u = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  return u ? prisma.bomPiece.findMany({ where: { uploadId: u.id, scopeRemoved: false, clientSupply: false }, orderBy: { rowNo: 'asc' }, select: { markNo: true, sectionKey: true, lengthMm: true, totalQty: true, raw: true, supplyHold: true } }) : [];
+}
+
+/** 33 sets: every stage and galvanising up to the BOM qty. */
+export async function complete33(): Promise<string[]> {
+  const o = await prisma.order.findFirst({ where: { id: 29, poNumber: 'OZ26D08-001' }, select: { id: true } });
+  if (!o) return ['order OZ26D08-001 not found'];
+  const out: string[] = [];
+  const pend = await prisma.approvalRequest.findMany({ where: { orderId: o.id, type: 'STOCK_ALLOCATION', status: 'PENDING' }, select: { id: true } });
+  // Approvals go one at a time via Arpan (rule 320): a waiting stock request is only named here, never decided.
+  if (pend.length) out.push(`stock requests still waiting for approval: ${pend.map((p) => `#${p.id}`).join(', ')}`);
+  const fab = (await bomOf(o.id)).filter((p) => p.markNo?.trim() && !p.supplyHold && !isNotFabricated(p.raw) && Number(p.totalQty) > 0);
+  const marks: Record<string, number> = {};
+  for (const p of fab) marks[up(p.markNo)] = (marks[up(p.markNo)] ?? 0) + Math.round(Number(p.totalQty));
+  const { runInspectionBackfill } = await import('./jobInspectionBackfill');
+  const input = { po: 'OZ26D08-001', ready: true, date: '2026-12-25', note: 'Inspection offered; Puja 25-12-2026: all 33 sets made, every stage complete', lines: [{ line: 1, item: 'Goat Proof Security GI Fencing for DTR', uom: 'SET', qty: 33, make: 'FAB', marks }] };
+  const rep = await runInspectionBackfill({ apply: true, user: { id: 0, name: 'system:maint#251225 (Puja Agarwal statement 25-12-2026)' }, files: {}, inputText: JSON.stringify(input), input });
+  for (const l of rep.Lines ?? []) out.push(`${String(l['Terminal result'] ?? '').slice(0, 900)}`);
+  const added = (rep.Trail ?? []).filter((t) => Number(t.Added) > 0);
+  out.push(`added: ${added.map((t) => `${t.Mark} ${String(t.Step).replace('Production – ', '')} ${t.Added}`).join(', ').slice(0, 1800) || 'nothing'}`);
+  return out;
+}
+
+/** Pieces sent for galvanising without a production entry, all live orders: entered up to the pieces sent. */
+export async function giWithoutProduction(): Promise<string[]> {
+  const sent = await prisma.$queryRaw<{ order_id: number; po: string; mark: string; pcs: number; d: Date; ch: string }[]>(Prisma.sql`
+    SELECT c.order_id, o.po_number AS po, upper(btrim(l.mark_no)) AS mark, sum(l.pieces)::int AS pcs, max(c.challan_date) AS d, string_agg(DISTINCT c.challan_no, ', ') AS ch
+      FROM galv_challan_lines l JOIN galv_challans c ON c.id = l.challan_id JOIN orders o ON o.id = c.order_id
+     WHERE c.direction = 'OUT' AND o.cancel_status IS NULL AND c.challan_no NOT LIKE ${`${BACKFILL_NO_PREFIX}%`} GROUP BY 1, 2, 3 ORDER BY 1, 3`);
+  const { markRoutesFor } = await import('@/modules/production/server/markRoutes');
+  const machines = await prisma.machine.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' }, select: { id: true, operation: true } });
+  const added: string[] = [];
+  const left: string[] = [];
+  let ok = 0;
+  for (const orderId of new Set(sent.map((s) => s.order_id))) {
+    const bom = await bomOf(orderId);
+    const routes = await markRoutesFor(orderId);
+    const done = await prisma.$queryRaw<{ mark: string; op: string; pcs: number }[]>(Prisma.sql`SELECT upper(btrim(mark_no)) AS mark, operation AS op, sum(pieces)::int AS pcs FROM production_entries WHERE order_id = ${orderId} GROUP BY 1, 2`);
+    for (const s of sent.filter((x) => x.order_id === orderId)) {
+      const b = bom.find((x) => up(x.markNo) === s.mark);
+      const ops: Operation[] = routes.get(s.mark)?.ops ?? (b ? [cutStep(b.sectionKey ?? '').op as Operation] : []);
+      const cutDone = Math.max(0, ...done.filter((d) => d.mark === s.mark && (d.op === 'CROPPING' || d.op === 'SHEARING')).map((d) => d.pcs));
+      const gaps = ops.map((op) => ({ op, pcs: s.pcs - (op === 'CROPPING' || op === 'SHEARING' ? cutDone : (done.find((d) => d.mark === s.mark && d.op === op)?.pcs ?? 0)) })).filter((g) => g.pcs > 0);
+      if (b && !gaps.length) {
+        ok++;
+        continue;
+      }
+      const why = !b ? 'mark not on the BOM' : isNotFabricated(b.raw) ? 'not made here' : /^O2\d{2}Y/i.test(s.po) ? 'direct dispatch order' : s.pcs > Number(b.totalQty) ? `sent ${s.pcs}, BOM ${b.totalQty}` : null;
+      if (why) {
+        left.push(`${worksOrderNo(orderId)} ${s.po} ${s.mark} ${s.pcs} pcs (${s.ch}): ${why}`);
+        continue;
+      }
+      for (const g of gaps) {
+        const m = machines.find((x) => x.operation === g.op);
+        if (!m) {
+          left.push(`${s.po} ${s.mark} ${g.op}: no active machine`);
+          continue;
+        }
+        const e = await prisma.productionEntry.create({ data: { orderId, entryDate: s.d, shift: 'A', machineId: m.id, operation: g.op, markNo: s.mark, pieces: g.pcs, labourBy: 'LEGACY', remarks: `${BACKFILL_PREFIX} not raised yet: made before it went for galvanising (${s.ch}); actual date / machine not known – no labour cost, no scrap booked`, createdById: null, createdByName: BY.name, sectionKey: null, lengthMm: b!.lengthMm, autoMapped: true } });
+        await prisma.editLog.create({ data: { tableName: 'production_entries', recordId: e.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: `${s.po} ${s.mark} ${g.op} ${g.pcs} – went for GI on ${s.ch}, not entered before`, userId: null, userName: BY.name } });
+        added.push(`${s.po} ${s.mark} ${g.op.toLowerCase()} ${g.pcs}`);
+      }
+    }
+  }
+  return [`marks sent for GI: ${sent.length}; production complete ${ok}; entries added ${added.length}; left for a person ${left.length}`, `added: ${added.join(', ').slice(0, 1500) || 'none'}`, `left: ${left.join('; ').slice(0, 2000) || 'none'}`];
+}
+
+/** Internal stage checks of everything that went for galvanising, in Abhijit's name on Puja's statement. No readings. */
+export async function checksAbhijit(): Promise<string[]> {
+  const made = await prisma.$queryRaw<MadeRow[]>`SELECT order_id AS "orderId", upper(btrim(mark_no)) AS "markNo", operation, sum(pieces)::int AS pieces, max(entry_date) AS "lastDate"
+    FROM production_entries WHERE pieces > 0 AND btrim(coalesce(mark_no, '')) <> '' GROUP BY 1, 2, 3`;
+  const acc = await prisma.$queryRaw<{ orderId: number; markNo: string; stage: string; accepted: number }[]>`SELECT order_id AS "orderId", upper(btrim(coalesce(mark_no, ''))) AS "markNo", upper(btrim(stage)) AS stage, sum(pieces_accepted)::int AS accepted FROM stage_inspections GROUP BY 1, 2, 3`;
+  const sent = new Map((await prisma.$queryRaw<{ k: string; n: number }[]>`SELECT c.order_id || '|' || upper(btrim(l.mark_no)) AS k, sum(l.pieces)::int AS n FROM galv_challan_lines l JOIN galv_challans c ON c.id = l.challan_id WHERE c.direction = 'OUT' GROUP BY 1`).map((r) => [r.k, r.n]));
+  const accBy = new Map(acc.map((a) => [`${a.orderId}|${a.markNo}|${a.stage}`, a.accepted]));
+  // Only the pieces that went for galvanising, less what was accepted already.
+  const gaps = qcGaps(made, acc, (op) => OPERATION_LABELS[op as Operation] ?? op)
+    .map((g) => ({ ...g, pieces: Math.min(g.pieces, Math.max(0, (sent.get(`${g.orderId}|${g.markNo}`) ?? 0) - (accBy.get(`${g.orderId}|${g.markNo}|${g.stage.toUpperCase()}`) ?? 0))) }))
+    .filter((g) => g.pieces > 0);
+  const rows = gaps.length
+    ? await prisma.stageInspection.createManyAndReturn({ data: gaps.map((g) => ({ orderId: g.orderId, inspectionDate: g.lastDate, stage: g.stage, markNo: g.markNo, piecesOffered: g.pieces, piecesAccepted: g.pieces, piecesRejected: 0, inspector: INSPECTOR, remarks: CHECK_NOTE, createdById: null, createdByName: BY.name })), select: { id: true, orderId: true, markNo: true, stage: true, piecesAccepted: true } })
+    : [];
+  await prisma.editLog.createMany({ data: rows.map((r) => ({ tableName: 'stage_inspections', recordId: r.id, fieldName: 'created', oldValue: null, newValue: `order ${r.orderId} · ${r.markNo} · ${r.stage} · accepted ${r.piecesAccepted} – ${CHECK_NOTE}`, userId: null, userName: BY.name })) });
+  // The checks written for the 33 sets today were on the statement without a checker's name.
+  const mine = await prisma.stageInspection.findMany({ where: { orderId: 29, inspector: 'Puja Agarwal (statement)' }, select: { id: true } });
+  await prisma.stageInspection.updateMany({ where: { id: { in: mine.map((x) => x.id) } }, data: { inspector: INSPECTOR, remarks: CHECK_NOTE } });
+  await prisma.editLog.createMany({ data: mine.map((x) => ({ tableName: 'stage_inspections', recordId: x.id, fieldName: 'inspector', oldValue: 'Puja Agarwal (statement)', newValue: `${INSPECTOR} – ${CHECK_NOTE}`, userId: null, userName: BY.name })) });
+  // Tests and papers of the 33 sets that have no record: listed, never made up.
+  const { orderQaFlags } = await import('@/modules/qa/server/service');
+  const f = await orderQaFlags(prisma, 29).catch(() => null);
+  const { getOrderInspection } = await import('@/modules/inspection/server/calls');
+  const v = await getOrderInspection(29).catch(() => null);
+  return [
+    `checks added ${rows.length} (${rows.reduce((t, r) => t + r.piecesAccepted, 0)} pcs, ${new Set(rows.map((r) => r.orderId)).size} orders); 33 sets: ${mine.length} checks now in ${INSPECTOR}'s name`,
+    `33 sets ready: ${v ? v.marks.map((m) => `${m.markNo} ${m.ready}/${m.bomQty}`).join(', ').slice(0, 900) : 'not read'}`,
+    `test papers without a record (33 sets): ${f ? f.flags.map((x) => `${x.label}${x.lotLabel ? ` – ${x.lotLabel}` : ''}`).join('; ').slice(0, 1200) || 'none' : 'not read'}`,
+  ];
+}

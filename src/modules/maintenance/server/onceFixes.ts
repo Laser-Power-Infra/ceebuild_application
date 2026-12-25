@@ -1735,6 +1735,11 @@ export async function runOnceFixes() {
   await once('once_20261225_gate_rod_weight', 'OZ26D08-001: G-1 KIT-3 total weight follows 7 per set', async () => (await import('./once2512b')).gateRodWeight(), { refId: 29 });
   await once('once_20261225_origin_left', 'Stock origin: lines no record explains', async () => (await import('./once2512b')).originLeft(), { refId: null });
   await once('once_20261225_register_check_2', 'BOM Register: lines not checked, drawings without a length / qty counted apart', async () => (await import('./once2512b')).registerCheck(), { refId: null });
+  // Puja 25-12-2026 (voice, 14:36-14:38): the 33 sets are complete, GI sends without entries, internal checks.
+  await once('once_20261225_gate_outs_33', 'OZ26D08-001: galvanising OUT challans 265 and 267 entered from the gate movement report', async () => (await import('./complete33')).gateOuts33(), { refId: 29 });
+  await once('once_20261225_complete_33', 'OZ26D08-001: all 33 sets made – stages and galvanising up to the BOM qty', async () => (await import('./complete33')).complete33(), { refId: 29 });
+  await once('once_20261225_gi_without_production', 'Pieces sent for galvanising without a production entry: entered', async () => (await import('./complete33')).giWithoutProduction(), { refId: null });
+  await once('once_20261225_checks_abhijit', 'Internal checks of the material sent for galvanising, in the name of Abhijit', async () => (await import('./complete33')).checksAbhijit(), { refId: null });
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {

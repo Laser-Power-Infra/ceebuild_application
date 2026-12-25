@@ -69,6 +69,11 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 25-12-2026 – BOM from the PO / MC mail always loaded; indent job checks stock first
 - A spreadsheet that came with the PO / MC mail is loaded as the BOM even when it was filed as OTHER / PO / MC (it was skipped before, so sets were missing – WB AH26Y-00009). The PO indent job now goes stock-first: free stock is matched before the draft indent, only the balance is indented. Test: order #167 job note shows the sheet loaded and the stock check line.
 
+## 25-12-2026 – 33 sets complete, GI sends without entries, internal checks, F-13 mark-wise (Puja, voice)
+- One-time: OZ26D08-001 GI OUT challans 265 / 267 from the gate movement report; all stages and galvanising up to the BOM qty on Puja's statement; other live orders: production entered for pieces sent for GI; stage checks in Abhijit's name on her statement, no readings, to be confirmed by him.
+- /qc-print?kind=f13: mark-wise table (drawing size, qty, passed in our check) with blank columns for the inspector; a mark without ready pieces is not on it, no ready mark = no report (rule 364).
+- Test: /admin/audit, search once_20261225; /qc-print?kind=f13&order=29.
+
 ## 25-12-2026 – Old material at scrap value, gate rods 7, stay set drawing, two dispatches (Puja, voice)
 - Finance > order profit (/finance/orders/<id>): new cost head "Old material at scrap value": + on the order using it, − on the order it was bought for with its loss; only orders started from 20-11-2026 (rule 311).
 - Drawing links check the voltage (rule 312); every stock line shows an order (rule 313).
