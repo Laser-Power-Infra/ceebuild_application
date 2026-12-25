@@ -219,6 +219,25 @@ export const RULES: [n: number, rule: string, status: RuleStatus, note?: string]
   [308, 'Salary & wages from the punches (Puja 24-12-2026): Savior PUNCH.TXT (factory reader 00014, by employee code) gives hours and days; the salary is worked out by HR\'s own two formulas. Labour: monthly rate for working days × 8 h, fewer hours = pro rata, extra hours = rate ÷ 30 ÷ 8 × 1.5. Staff: rate × paid days ÷ days of the month. PF 12 % of earned basic, ESIC 0.75 % rounded up (rate up to Rs 21,000), P.Tax by slab – all dated in Salary settings. Per day: punch, else manual register, else HR\'s attendance sheet; a working day with none of them is not paid until marked leave, and a card not in the employee master gets no salary but is listed. HR\'s result of the month is kept next to the app\'s with the reason of every difference. A closed month keeps its figures. Only Puja sees it (her own login, VAULT_OWNER_EMAILS; Puja 25-12-2026) – no other Admin, Management or Accounts login; bank, ESIC and UAN numbers are not stored', 'Built', '/attendance?tab=salary · src/lib/payroll · src/modules/payroll · tests/payroll.test.ts'],
   [304, 'Rule book by process (Puja 23-12-2026 "ek aur page rule book ka jo har process wise defined hoga aur interlinked hoga"): one process at a time from enquiry to collections plus masters and control – what comes in and from which process, its rules page by page with status, what goes out and to which process; each rule shows the rules it is linked to. Text and status are read from the Rule book, never written twice', 'Built', '/rules/process · src/lib/ui/ruleProcess.ts · tests/ruleProcess.test.ts'],
   [301, 'Cutting entry by bars (Puja 22-12-2026: "page shuru ho section ke selection se, kis length me katna tha wo dikhega, kitne bars cut hue wo entry, then jis length me kata wo auto dikhega, user OK karega aur entry save"): Stage entry › Cutting › + Add entry starts with the section; the open bar cards of that section are listed with bar length, cutting pattern (cut length × pcs per bar) and bars left; the user enters the bars cut, the pieces per cut length and order · mark are worked out from the card plan (same split as "Split by the card", never more than a mark\'s balance) and saved only after the user ticks OK. The old order · mark line form stays below it', 'Built', 'src/modules/factory/ui/BarCutEntry.tsx · src/app/(ops)/receive/page.tsx · saveCardEntryForm (splitBy = bars)'],
+  [350, "Offer drawings and the drawing master (Puja 24-12 / 25-12-2026): every offer goes with our drawing set – Ceebuild logo, title block with the client's project title. The drawing is taken from the drawing repository when the same item / cutting list is already there; a newly made drawing is saved to the drawing master at once and reused the next time the same item comes – only the title block changes, and the record says which drawing it was copied from. Never drawn again for the same item", "Built", "offer generation (src/modules/offer) · drawing repository / generated_drawings · rule 207 (part drawings copied between orders)"],
+  [351, "Documents to clients and dispatch documents (Puja 19-12 / 23-12-2026): every document sent to a client (MOM, drawings, letters) goes on company letterhead with the logo; delivery challan, packing list and guarantee certificate carry the Ceebuild logo; a packing list never says \"bought-out\" and its lines follow the party's DI / inspection report items (item no., description, unit)", "Partly", "Dispatch documents with logo built (dispatch documents rule). Pending – letterhead on MOM / drawing letters, packing list wording check"],
+  [352, "Tender enquiries are overlooked (Puja 20-12-2026): an enquiry that is a tender (e.g. railway EPC tenders) gets no offer", "Not checked", "Pending – enquiry intake to mark tenders and skip the offer"],
+  [353, "No estimates anywhere (Puja 22-12-2026 \"andaaza nahi\"): figures only from a source – approved drawing, app record, mail, master. A missing figure is shown as missing and fetched from the source, never guessed. The only allowed assumptions are the ones a rule names (IS-basis BOM, derived sets, assumed finish / bolts) – always marked \"Assumed / Derived\" and written in the item remarks", "Partly", "Applies to every module; assumption marking: rules 13 / 307 / 28"],
+  [354, "Mark numbers (Puja 19-12 / 21-12-2026): the mark is the full BOM mark \"approved drawing no. / ERE code\" (e.g. EPC-PD-2023-HT-008/R05); pieces are hard-stamped with drawing no. + code, never the short code alone; bent clamps carry \"ERE code-top length x height\" (e.g. 925-104x85) so same-code clamps of another shape are never mixed", "Not checked", "Pending – check mark format in BOM read-in / stamping / packing list"],
+  [355, "Galvanising send documents (Puja 22-12-2026): material sent for galvanising goes with mark no., qty and the kanta (weighbridge) weight only – never a BOM weight", "Partly", "Kanta slips on galv OUT built (galvanising lots rule); Pending – challan print check"],
+  [356, "Daily factory plans on WhatsApp (Puja 20-12 / 21-12 / 24-12-2026): the app itself (never n8n) sends every morning to CEEBUILD ORDERS and CEEBUILD FACTORY: one A4 portrait PDF per stage, \"valid only for today\", plus one combined PDF of the part drawings of all live marks sorted section-wise with a summary of all sections on page 1. Only this app plan is followed at the factory", "Partly", "job stage-plans-whatsapp, src/lib/factory/stagePlanPdf.ts (one PDF built 21-12). Pending – split per stage + combined part drawings (24-12)"],
+  [357, "Mail recipients (Puja 18-12 / 23-12-2026): every reply keeps everyone in To / CC (only a competitor copied by mistake is dropped); never a recipient: Souvik, Samrat Dey, laserentry.one@gmail.com", "Built", "mail send paths (offer, client query, inspection, drawings)"],
+  [358, "No foolish questions to a party (Puja 24-12 / 25-12-2026): before any question or reminder goes to a party, the app checks its own records first (mails received, drawings, earlier orders, two AI readers) – no reminder for something already received, no question the records answer", "Built", "rule 307 auto-fix double check · client query follow-ups · drawing reminders"],
+  [359, "Satya removed from every process (Puja 20-12-2026): no step, approval, validation or owner depends on Satya; office and client coordination = Arpan, factory-level work = Tanmay. A rule text that still names Satya is read this way until reworded", "Partly", "Pending – old rule texts / owner fields still naming Satya"],
+  [360, "Zinc accounting (Puja 17-12-2026): zinc is counted at the LOWER of the contract % and the % actually used, the difference shown for questioning; zinc for Re-GI is Ceebuild's own and is mapped like any other zinc", "Partly", "galvOverview / zinc map (rule on galvanising lots). Pending – lower-of check on the zinc due"],
+  [361, "Inter-company stock comes in at cost against a bill", "Not checked", "Pending – inter-company receipt costing check"],
+  [362, "Ask Ceebuild (the in-app assistant) runs on ChatGPT (Puja 20-12-2026)", "Built", "CHANGELOG 20-12-2026 \"Ask Ceebuild on ChatGPT\""],
+  [363, "One function in one place (Puja 20-12 / 21-12-2026): no new or duplicate page without Puja's approval; the same thing is never shown in two places; a page with several tables shows them as sub-tabs", "Partly", "rule 26 (tabs) · RAIL_SECTIONS one head per page"],
+  [364, "Inspection report only after production entry (Puja 25-12-2026): the internal check is complete only when the production entry of the marks is complete; no inspection report is made before that", "Not checked", "Pending – gate on inspection report generation"],
+  [365, "Unbilled dispatch only on extra load from the factory (Puja 19-12-2026); galvaniser sends are mapped both ways (return, or customer invoice when sent direct to site), offered as a fix to accept or not", "Built", "CHANGELOG 19-12-2026 · /dispatch/unbilled"],
+  [366, "Fixes run inside the app (Puja 20-12 / 25-12-2026): recurring fixes (BOM check failures, page errors, mappings) run automatically as app jobs; data corrections are code-driven and deployed, never left as manual steps or side sheets", "Built", "scheduler jobs (bom-check-autofix, card-auto-release …) · once fixes"],
+  [367, "Purchases mapped to the indent's order (Puja 21-12-2026): steel comes only because it was indented, so every purchase maps to the order its indent was for (indent date and qty around that date); a mark whose raw material arrived only after the mark had gone out gets no contractor work", "Partly", "Tally purchase ↔ indent mapping (finance reconcile). Pending – the 'RM after dispatch = no contractor work' check"],
+  [368, "Validation checks – one list (Puja 25-12-2026 \"validation rule ko bhi rule book me likho\"), all values from masters, never constants: (1) BOM check C1–C12 on every BOM version – scope, material / finish, unit, drawing match, assembly, section & weight, quantity, bought-outs, galvanising, history, supply length > 7 m, costing sanity – Costing Master BOM_CHECK: length ±2 mm, weight ±2 %, history 5 %, rate band ±5 % / 6 months; hard fails (finish, unit, drawing match, section missing) only corrected, never approved. (2) Double check: records first, then two AI readers that must agree; part drawings: two readers + Claude Fable tie-break (rules 13 / 307). (3) Offer vs enquiry per line – material, finish, section, unit, qty – \"Offer differs from enquiry\" blocks. (4) Weights only standard (IS 808 / flats w×t×0.00785 / IS 1239); a typed kg/m is flagged. (5) RM receipt: typed lot weight off length × nos × kg/m by more than BOM_CHECK RECEIPT_WT_PCT is refused; kanta net vs computed kg flagged over the same %. (6) Rate age: Costing Master RATE_AGE_DAYS – OK ≤ 7 days, amber above, red > 30 blocks the offer unless an Admin overrides with a reason; zinc rate older than 15 days flagged; freight lane without a trip in 6 months flagged. (7) Steel-rate replies: Rs 35–90, GST ÷ 1.18, ex-works + FREIGHT_MT, TC, qty ≥ enquiry MT, validity ≥ 3 days, within RM_AUTO_MAX_MOVE_PCT of the last firm rate – else to approval. (8) Tally reconciliation: recon_settings (±1 %, 15 days). (9) QA readings vs qa_check_lines – out of limit = automatic NCR. (10) Instruments: F-09 register, out of calibration = save refused (Admin override remark). (11) VA floor (rule 39). Only a failed check goes for approval (one by one via Arpan, rule 320)", "Built", "src/lib/bomCheck · src/modules/bomCheck (autoFix) · src/lib/drawingValidation/doubleCheck.ts · src/lib/costing/rateAge.ts · src/lib/costing/rmQuote.ts · src/modules/rm/server/receiptWeight.ts · src/lib/finance/reconcile.ts · src/lib/qa/limits.ts · src/lib/factory/instruments.ts"],
 ];
 
 /**
@@ -356,7 +375,7 @@ export const MERGED_INTO: Record<number, number> = {
  * Tag every new rule here in the same commit (tests/rulePages.test.ts fails on an untagged rule).
  */
 export const RULE_PAGES: [head: string, page: string, href: string | null, rules: number[]][] = [
-  ['all', 'Every page', null, [0, 23, 25, 26, 50, 57, 58, 139, 157, 203, 205, 243, 245, 279, 281, 310]],
+  ['all', 'Every page', null, [0, 23, 25, 26, 50, 57, 58, 139, 157, 203, 205, 243, 245, 279, 281, 310, 353, 357, 362, 358, 359, 363, 366, 368]],
 
   ['mgt', 'Home', '/home', [1, 153]],
   ['mgt', 'My tasks', '/my-tasks', [83]],
@@ -367,8 +386,8 @@ export const RULE_PAGES: [head: string, page: string, href: string | null, rules
   ['mgt', 'EBITDA, stock & order profit', '/finance/review', [45]],
   ['mgt', 'Order cost mapping', '/accounts/mapping', [70]],
 
-  ['sales', 'Enquiries', '/costing/enquiries', [24, 138, 163, 335]],
-  ['sales', 'Offers & costing', '/?tab=dockets', [2, 6, 110, 222, 305, 307, 309, 321, 322]],
+  ['sales', 'Enquiries', '/costing/enquiries', [24, 138, 163, 335, 352]],
+  ['sales', 'Offers & costing', '/?tab=dockets', [2, 6, 110, 222, 305, 307, 309, 321, 322, 350, 351]],
   ['sales', 'Follow-ups & pipeline', '/growth', [60]],
   ['sales', 'Project purchase history (Laser)', '/sales/laser-purchases', [63]],
 
@@ -379,7 +398,7 @@ export const RULE_PAGES: [head: string, page: string, href: string | null, rules
   ['office', 'Drawing follow-ups', '/orders/drawing-followups', [211]],
   ['office', 'Mails to confirm', '/orders/mails-to-confirm', [28]],
 
-  ['purchase', 'All Purchase pages', null, [240]],
+  ['purchase', 'All Purchase pages', null, [240, 361, 367]],
   ['purchase', 'RM indent', '/planning/indent', [46, 52, 74, 230, 233, 263, 272, 296, 333]],
   ['purchase', 'Merged plan (all indents)', '/planning/indent/merged', [260]],
   ['purchase', 'Rolling, delivery & unloading plan', '/purchase/rolling', [171]],
@@ -387,7 +406,7 @@ export const RULE_PAGES: [head: string, page: string, href: string | null, rules
   ['purchase', 'Indent lines to approve', '/planning/indent/approve', [152]],
   ['purchase', 'Purchase orders', '/purchase/section', [73]],
 
-  ['production', 'All Factory pages', null, [218, 225, 241]],
+  ['production', 'All Factory pages', null, [218, 225, 241, 354, 356]],
   ['production', 'Stage entry', '/receive?home=production', [21, 38, 95, 108, 143, 167, 209, 254, 301]],
   ['production', 'Scrap', '/factory/scrap', [66, 180]],
   ['production', 'Attendance (register + biometric)', '/attendance', [49, 308]],
@@ -404,18 +423,18 @@ export const RULE_PAGES: [head: string, page: string, href: string | null, rules
   ['production', 'Stores (consumables)', '/factory/stores', [82]],
   ['production', 'Machines & maintenance', '/receive?home=maint', [48, 85, 109]],
   ['production', 'Fabrication job work', '/production/outside', [142]],
-  ['production', 'Galvanising job work', '/factory/galvanising', [68, 107, 145, 190, 195, 196, 259]],
+  ['production', 'Galvanising job work', '/factory/galvanising', [68, 107, 145, 190, 195, 196, 259, 355, 360]],
 
   ['quality', 'Lot sampling / stage inspection', '/factory/qc', [22]],
   ['quality', 'Chemical / mechanical tests', '/inspection?view=chem', [86]],
   ['quality', 'NCR (faults)', '/production/ncr', [100]],
   ['quality', 'Instruments & calibration (F-09)', '/quality/lab', [147]],
-  ['quality', 'Inspection report · signed copy', '/inspection?view=report', [67]],
+  ['quality', 'Inspection report · signed copy', '/inspection?view=report', [67, 364]],
   ['quality', 'Internal TC', '/inspection?view=tc', [65]],
   ['quality', 'QAP', '/inspection?view=qap', [146]],
   ['quality', 'Inspection offer', '/inspection?view=offer', [183]],
 
-  ['dispatch', 'Dispatch & billing register', '/dispatch', [276]],
+  ['dispatch', 'Dispatch & billing register', '/dispatch', [276, 365]],
   ['dispatch', 'Dispatch by DI', '/execution/by-di', [277]],
   ['dispatch', 'Vehicles', '/logistics', [69]],
   ['dispatch', 'Packing & weight lists', '/execution/packing', [151]],

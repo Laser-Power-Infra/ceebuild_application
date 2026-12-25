@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Rule book: rules that were followed but not written (350–368)
+- Added to the rule book (Puja: "rule me nahi likhoge to chhootega"): offer drawings + drawing master reuse, client documents on letterhead / dispatch docs, tenders not offered, no estimates, mark no. format, galvanising send docs, daily factory plan PDFs, mail recipients, no foolish questions, Satya removed, zinc lower-of, inter-company stock, Ask Ceebuild on ChatGPT, one function one place, inspection report after production entry, unbilled dispatch on extra load, fixes run in the app, purchases mapped to the indent's order, and one list of all validation checks with tolerances (368). Rule text only; status shows Built / Partly / Pending. Screen: Admin › Rule book.
+
 ## 25-12-2026 – Rule book merged (duplicates + settled conflicts); cards released when made
 - Rule book: duplicates merged into one rule each (R164→R39 VA, R32→R333 indent enquiry, R334→R28 mail intake, R194→R13 BOM/drawing auto double validation, R8 one tolerance rule), settled conflicts written once (R51/R331→R311 old material, R330→R52 indent after drawing approval + R244 wording, R310 one reminder rule, R39 manual rate through the VA check, R293/R313 Assumed origin never a reservation), production card one rule R167 (R220, R273, R332 merged). CLAUDE.md lines tidied the same way.
 - Production cards (Puja 25-12-2026 "No Satya card validation"): released automatically when made from the plan from received material (`autoReleasePlans`, job `card-auto-release` retries held plans hourly, safety-check holds logged); no Satya validation / override prompt on Release; production entries only on released cards. Screens: Production › Daily plan, Stage entry. Test: make a plan from received material – it shows released and takes entries; an old draft card refuses an entry.
