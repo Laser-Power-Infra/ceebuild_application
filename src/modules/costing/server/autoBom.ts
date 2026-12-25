@@ -371,3 +371,57 @@ export async function autoItemBom(itemId: number, user: AuthUser, o: AutoBomOpts
     running.delete(itemId);
   }
 }
+
+/**
+ * BOM on the IS basis (Puja 25-12-2026: "agar purana BOM nahi hai to tum khud uska BOM banaoge IS ke basis pr, us case
+ * me BOM me only count, remarks me item wise"): an enquiry line with no earlier BOM (no repeat, not a plain section)
+ * gets a BOM made from the IS standard that governs the item – one lite AI call, text only (item wording + unit),
+ * cached by the AI guard. The BOM carries the components with their count per set (section / length only where the
+ * standard fixes them); what is included is written item-wise in the BOM note. Weights still come from the section
+ * master (never typed); the BOM check and costing then run as for any BOM. Nothing is made when the AI is not sure
+ * which standard applies, or names no component – the caller raises a task instead.
+ */
+export async function autoIsBom(itemId: number, user: AuthUser): Promise<{ bomId: number; note: string }> {
+  const item = await prisma.itemTable.findUnique({ where: { id: itemId }, select: { id: true, itemNameParty: true, uom: true, qty: true, finish: true, docketNoQtnNo: true } });
+  if (!item) return { bomId: 0, note: 'item not found' };
+  if (await prisma.itemBom.findFirst({ where: { itemId }, select: { id: true } })) return { bomId: 0, note: 'item already has a BOM' };
+  const { geminiJson, getGeminiLiteModel } = await import('@/lib/gemini');
+  type Ans = { standard: string; sure: boolean; components: { name: string; section?: string | null; lengthMm?: number | null; countPerSet: number; included: string }[] };
+  const prompt = [
+    'You make the bill of materials of one steel line-hardware / structure item quoted by an Indian fabricator, from the Indian Standard (IS) or the utility standard (REC / CEA) that governs it.',
+    `Item as written in the enquiry: "${item.itemNameParty ?? ''}". Unit: ${item.uom ?? '-'}. Finish: ${item.finish ?? 'not stated'}.`,
+    'Return: standard = the IS / standard number and title you used; sure = true only when that standard clearly covers this item;',
+    'components = every part of ONE unit of the item as the standard defines it (bolts, nuts, washers, plates, rods, clamps …), each with countPerSet (number per unit), section (e.g. "Flat 50x6", "ISA 50x50x6", "RB 16", "M16x40 bolt") and lengthMm only where the standard fixes them (else null), and included = one short remark of what this part is / does as per the standard.',
+    'Do not invent sizes the standard does not give. If you are not sure which standard applies, set sure=false and components=[].',
+  ].join('\n');
+  const schema = {
+    type: 'object',
+    properties: {
+      standard: { type: 'string' },
+      sure: { type: 'boolean' },
+      components: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, section: { type: 'string', nullable: true }, lengthMm: { type: 'number', nullable: true }, countPerSet: { type: 'number' }, included: { type: 'string' } }, required: ['name', 'countPerSet', 'included'] } },
+    },
+    required: ['standard', 'sure', 'components'],
+  };
+  const { data } = await geminiJson<Ans>({ files: [], prompt, schema, model: getGeminiLiteModel(), maxOutputTokens: 4096, timeoutMs: 90_000, purpose: 'bom_is_standard', refTable: 'item-table', refId: itemId });
+  const comps = (data?.components ?? []).filter((c) => c?.name && Number(c.countPerSet) > 0);
+  if (!data?.sure || !comps.length) return { bomId: 0, note: `no IS basis found${data?.standard ? ` (${data.standard})` : ''}` };
+  const remarks = comps.map((c, i) => `${i + 1}) ${c.name} – ${c.countPerSet} no./set: ${c.included}`).join('; ');
+  const note = `BOM made by the app on the IS basis – ${data.standard} (no earlier BOM of this item). Count per set only; included item-wise: ${remarks}`.slice(0, 1000);
+  const bom = await createBomFromLines(
+    itemId,
+    {
+      source: 'MANUAL',
+      structureType: `${(item.itemNameParty ?? '').slice(0, 60)} – IS basis`,
+      note,
+      lines: comps.map((c, i) => ({ markNo: `IS-${i + 1}`, description: `${c.name} (${data.standard})`.slice(0, 200), section: c.section ?? null, lengthMm: c.lengthMm ? Math.round(c.lengthMm) : null, qtyPerSet: Number(c.countPerSet) })),
+    },
+    user,
+  );
+  await prisma.editLog.create({
+    data: { tableName: 'item_boms', recordId: bom.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ itemId, auto: 'IS basis', standard: data.standard, components: comps.length }).slice(0, 4000), ...auditUser(user) },
+  });
+  await addMissingRmSections(bom.id, `auto: IS-basis BOM #${bom.id} of item #${itemId}`, user);
+  await checkAndCost(itemId, bom.id, item.docketNoQtnNo, `IS-basis BOM (${data.standard})`, user).catch((e) => console.error('IS BOM costing failed', e));
+  return { bomId: bom.id, note: data.standard };
+}

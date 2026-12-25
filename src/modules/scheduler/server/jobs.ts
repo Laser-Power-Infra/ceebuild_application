@@ -141,6 +141,13 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     return { created, openDrafts: open.length };
   },
   'accounts-due-reminders': async () => (await import('@/modules/accounts/server/dueItems')).accountsDueReminders(),
+  // Puja 25-12-2026: BOM checks not passed – one auto-fix try per run (finish from the enquiry, BOM from an earlier
+  // BOM / the IS basis, then re-check); what needs a person becomes My tasks (src/modules/bomCheck/server/autoFix.ts).
+  'bom-check-autofix': async () => {
+    const { N8N_USER } = await import('@/lib/n8n');
+    const r = await (await import('@/modules/bomCheck/server/autoFix')).autoFixBacklog({ ...N8N_USER, username: 'scheduler', name: BY });
+    return { runs: r.runs, fixed: r.fixed, tasks: r.tasks };
+  },
   'enquiry-reminders': async () => (await import('@/modules/enquiry/server/intake')).enquiryReminders(),
   // Puja 06-12-2026: enquiries / offers past their due date by more than plan_settings.enquiry_auto_lost_days are
   // closed as "Lost – no response (auto)" (logged, reopen on the enquiry list) and drop out of approvals / My tasks.

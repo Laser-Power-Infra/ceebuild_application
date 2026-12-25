@@ -176,6 +176,12 @@ export async function runBomCheck(docketId: number, o: RunOptions): Promise<RunS
   if (!o.skipOffer) {
     const { queueOffer } = await import('@/modules/offer/server/send');
     queueOffer(docketId, run.id, 'AUTO', by);
+    // Puja 25-12-2026: a run that is not passed – the app fixes what the records settle (finish from the
+    // enquiry, BOM from an earlier BOM / the IS basis) and re-runs; the rest becomes My tasks (autoFix.ts).
+    if (outcome.status === 'PENDING_PUJA') {
+      const runId = run.id;
+      void Promise.all([import('./autoFix'), import('@/lib/n8n')]).then(([m, n]) => m.autoFixBomCheck(runId, { ...n.N8N_USER, username: 'auto-fix', name: 'BOM check auto fix' })).catch((e) => console.error('BOM check auto fix failed', e));
+    }
   }
   return { docketId, docketNo: input.docketNo, runId: run.id, skipped: false, status: outcome.status, hardFail: outcome.hardFail, results: withExpl, aiCalls, aiDown: loaded.aiDown, fingerprint, mail };
 }

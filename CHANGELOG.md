@@ -2,11 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
-## 25-12-2026 – One check before every WhatsApp (Puja, rule 307)
+## 25-12-2026 – One check before every WhatsApp (Puja, rule 308)
 - Right before a queued message goes, the record behind it is read again (approval, task, stock allocation, pending input, vendor notice, DI / order): decided / closed / withdrawn / order cancelled = not sent, row closed with the reason (Admin › WhatsApp › Closed). A message with no record to look at is not sent when its text is over 72 h old.
 - The same text to the same chat within 20 h is not sent again, whoever sends it (outbox, scheduler jobs, client follow-ups, Admin group text). Only the date in the text changed = the same text. PDFs are outside this check.
 - Pending list under a message shows only work: AI alerts, digests and other information are left out and no longer say "reply when done" (#36 to Minmoy listed 12 AI alerts). The Tally request to Minmoy closes by itself once a voucher dated 17-12-2026 or later is loaded.
 - Test: tests/waPreSend.test.ts.
+
+## 25-12-2026 – BOM check auto fix
+- A BOM check that is not passed is fixed by the app where records settle it: finish from the enquiry wording (C2), BOM from an earlier same-item BOM or made on the IS basis (count per set, item-wise remarks in the BOM note) (C1), then the check runs again. What needs the party / a person becomes a task in My tasks (admin_tasks BOM_CHECK_FIX). Each run tried once; daily job bom-check-autofix (07:20). Rule 307. Test: a docket held on C1/C2 – after the job, the BOM / finish is filled and a new check run shows, or a task is in My tasks.
 
 ## 25-12-2026 – "Approved drawings pending" WhatsApp to Arpan stopped where the drawing is with us (Puja)
 - It asked daily for 29 marks (AKS, BD26Y-00023, LCC) although all three drawings were on record: production cards keep the drawing no. of the day they were made (empty), and a no. linked on the BOM later was not looked at. Cards now use the BOM line's drawing no. too (release gate, card views, stage entry).
