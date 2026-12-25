@@ -10,6 +10,7 @@ import { isOperation, OPERATION_LABELS, type Operation } from '@/lib/planning/ma
 import { autoSplit, barsConsumed, manualSplit, piecesKg, type Allocation, type MapCandidate, type MapResult } from '@/lib/planning/autoMap';
 import type { JobStep } from '@/lib/planning/jobSteps';
 import { cuttingGate } from '@/modules/fabdrawings/server/sets';
+import { cuttingGateNote } from '@/lib/planning/cuttingGateNote';
 import { audit, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { SHIFTS } from '../columns';
 import { parseLabour } from '@/lib/planning/entryDetails';
@@ -243,8 +244,8 @@ export async function saveAutoEntryIn(tx: Tx, i: Record<string, unknown>, user: 
           if (!g.ok) held.push(`PO ${used.find((s) => s.orderId === oid)!.poNumber}: ${g.reason}`);
         }
         if (held.length) {
-          if (!isAdminRole(user.role) || !overrideReason) throw new UserError(`Cutting held – ${held.join('; ')}${isAdminRole(user.role) ? ' Give an override reason to record it anyway.' : ' Until production confirms the drawing (or an Admin overrides with a reason).'}`);
-          gateNote = `${held.join('; ')} Override: ${overrideReason}`.slice(0, 1000);
+          // Never a block on the entry (Puja 25-12-2026) – logged only.
+          gateNote = cuttingGateNote(held, overrideReason);
         }
       }
       // QA phase 2 first-piece rule (orders with a QAP): per mark on this machine (setup).
@@ -298,7 +299,7 @@ export async function saveAutoEntryIn(tx: Tx, i: Record<string, unknown>, user: 
       if (r.edited) {
         await audit(tx, user, 'production_logs', log.id, 'SPLIT_CHANGED', auto.split.filter((s) => s.pieces > 0).map((s) => `${s.poNumber}/${s.markNo}:${s.pieces}`), used.map((s) => `${s.poNumber}/${s.markNo}:${s.pieces}`));
       }
-      if (gateNote) await audit(tx, user, 'production_logs', log.id, 'CUTTING_GATE_OVERRIDE', null, gateNote);
+      if (gateNote) await audit(tx, user, 'production_logs', log.id, 'CUTTING_GATE_NOTE', null, gateNote);
       if (firstPieceNote) await audit(tx, user, 'production_logs', log.id, 'FIRST_PIECE_OVERRIDE', null, firstPieceNote);
 
       const byId = new Map(rows.map((l) => [l.id, l]));

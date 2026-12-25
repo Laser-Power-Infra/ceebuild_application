@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Two entry blocks removed (Puja, voice "hatao usko")
+- Cutting entry on the order's Production tab / earlier daily entry screens: a fabrication drawing not confirmed by production no longer stops the entry. It is saved, an amber line shows and the open drawing is logged (CUTTING_GATE_NOTE).
+- Dispatch and invoice: orders where no QAP is required (Bihar, KESCo, Assam – QAP_NOT_REQUIRED_FOR) are not held for 7.1 / DCC even if a QAP was made earlier. Orders that need a QAP keep the hold.
+- Test: cutting entry as Production on an order with an unconfirmed drawing; dispatch entry on an Assam order with a QAP.
+
 ## 25-12-2026 – Fabrication category + Rs 10/kg for substation / transmission
 - Items are DISTRIBUTION or SUBSTATION_TX (item fab_category, from the wording; Admin can set). SUBSTATION_TX costings add Costing Master FAB_EXTRA SUBSTATION_TX (Rs 10/kg from 25-12-2026) to every fabricated line; plain supply excluded. All existing items classified. Screens: Costing Master (new kind), BOM & costing. Test: a gantry / 132 kV item costs Rs 10/kg more fabrication than before.
 

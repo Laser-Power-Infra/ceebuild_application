@@ -1,5 +1,6 @@
 'use client';
 
+import { drawingOpenText } from '@/lib/planning/cuttingGateNote';
 import { isAdminRole } from '@/lib/auth/session';
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
@@ -23,7 +24,7 @@ const kg = (v: number | null) => (v === null ? '–' : v.toLocaleString('en-IN',
  */
 export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: number; role: string; onClose: () => void; onSaved: (message: string) => void }) {
   const [opts, setOpts] = useState<AutoEntryOptions | null>(null);
-  const [v, setV] = useState({ machineId: '', sectionKey: '', lengthMm: '', pieces: '', operatorName: '', date: today(), shift: 'A', remarks: '', overrideReason: '' });
+  const [v, setV] = useState({ machineId: '', sectionKey: '', lengthMm: '', pieces: '', operatorName: '', date: today(), shift: 'A', remarks: '' });
   const [preview, setPreview] = useState<AutoEntryPreview | null>(null);
   const [split, setSplit] = useState<Record<number, string>>({});
   const [confirmExcess, setConfirmExcess] = useState(false);
@@ -40,7 +41,7 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
   const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const val = e.target.value;
     setV((s) => ({ ...s, [k]: val, ...(k === 'sectionKey' ? { lengthMm: '' } : {}) }));
-    if (k !== 'operatorName' && k !== 'remarks' && k !== 'overrideReason') setPreview(null);
+    if (k !== 'operatorName' && k !== 'remarks') setPreview(null);
   };
 
   const input = (withSplit: boolean) => ({
@@ -206,27 +207,11 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
                 </span>
               </label>
             )}
-            {preview.cuttingHeld.length > 0 && (
-              <div className="border-t border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800" role="alert">
-                <p className="font-semibold">Cutting held: {preview.cuttingHeld.join('; ')}</p>
-                {isAdminRole(role) && (
-                  <>
-                    <label className="mt-1 block font-semibold" htmlFor="ae-override">Admin override reason (logged)</label>
-                    <input id="ae-override" maxLength={500} className={fieldCls} value={v.overrideReason} onChange={set('overrideReason')} />
-                  </>
-                )}
-              </div>
-            )}
+            {preview.cuttingHeld.length > 0 && <p className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{drawingOpenText(preview.cuttingHeld)}</p>}
           </div>
         )}
         <LabourPicker value={labour} onChange={setLabour} idPrefix="ae" />
         <FormError error={error} />
-        {/FIRST PIECE INSPECTION/.test(error) && isAdminRole(role) && !preview?.cuttingHeld.length && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
-            <label className="block font-semibold" htmlFor="ae-fp-override">Admin first-piece override reason (logged)</label>
-            <input id="ae-fp-override" maxLength={500} className={fieldCls} value={v.overrideReason} onChange={set('overrideReason')} />
-          </div>
-        )}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
           <Button type="button" variant="outline" disabled={busy || !v.machineId || !v.sectionKey || !v.lengthMm || !v.pieces} onClick={() => void showSplit(!!preview && splitChanged)}>

@@ -7,6 +7,7 @@ import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { cuttingGate } from '@/modules/fabdrawings/server/sets';
+import { cuttingGateNote } from '@/lib/planning/cuttingGateNote';
 import { firstPieceState } from '@/modules/qa/server/phase2';
 import { firstPieceGate } from '@/lib/qa/limits';
 import { STAGES } from '@/lib/qa/forms';
@@ -165,16 +166,12 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
       if (rep) throw new UserError(repeatMessage('production entry', rep.id));
     }
 
-    // M14 part 2 cutting gate: cropping / shearing only after production confirmed the fabrication
-    // drawing (orders whose docket has drawings). Admin may override with a reason (audited).
-    let gateOverride: string | null = null;
+    // Cutting gate (fabrication drawing confirmed by production): never a block on the entry (Puja 25-12-2026 "hatao
+    // usko") – what is not confirmed is logged on the entry.
+    let gateNote: string | null = null;
     if (op === 'CROPPING' || op === 'SHEARING') {
       const gate = await cuttingGate(orderId);
-      if (!gate.ok) {
-        const why = String(i.overrideReason ?? '').trim();
-        if (!isAdminRole(user.role) || !why) throw new UserError(`${gate.reason} Cutting is held${isAdminRole(user.role) ? ' – give an override reason to record it anyway' : ' until production confirms the drawing (or an Admin overrides with a reason)'}.`);
-        gateOverride = `${gate.reason} Override: ${why}`.slice(0, 1000);
-      }
+      if (!gate.ok) gateNote = cuttingGateNote([gate.reason ?? ''], String(i.overrideReason ?? ''));
     }
 
     const bom = (await loadBoms([orderId])).get(orderId);
@@ -232,8 +229,8 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
         ...auditUser(user),
       },
     });
-    if (gateOverride) {
-      await tx.editLog.create({ data: { tableName: 'production_entries', recordId: row.id, fieldName: 'CUTTING_GATE_OVERRIDE', oldValue: null, newValue: gateOverride, ...auditUser(user) } });
+    if (gateNote) {
+      await tx.editLog.create({ data: { tableName: 'production_entries', recordId: row.id, fieldName: 'CUTTING_GATE_NOTE', oldValue: null, newValue: gateNote, ...auditUser(user) } });
     }
     if (firstPieceOverride) {
       await tx.editLog.create({ data: { tableName: 'production_entries', recordId: row.id, fieldName: 'FIRST_PIECE_OVERRIDE', oldValue: null, newValue: firstPieceOverride, ...auditUser(user) } });
