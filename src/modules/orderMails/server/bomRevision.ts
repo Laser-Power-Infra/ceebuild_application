@@ -136,6 +136,48 @@ export async function checkBomRevision(orderId: number, drawingFileId: number, m
   return { status, note: found ? `${diffs.length} difference(s) on ${compared ?? 0} mark(s) compared (${found.source})` : 'compare pending – capture needed' };
 }
 
+/**
+ * Puja 25-12-2026: open DIFFERS checks compared again with the current rules (same steel written two ways is no
+ * difference, sameSection); no difference left = SAME and its approval request withdrawn; fewer = check + request
+ * updated. An older revision of the same drawing set (name without _R<n> / rev / date) is superseded by a newer one.
+ */
+export async function recheckOpenDifferences(by: AuthUser = SYNC_USER): Promise<string[]> {
+  if (!(await syncTableReady('bom_revision_checks'))) return ['not migrated'];
+  const rows = await prisma.$queryRaw<CheckRow[]>(sql`SELECT * FROM bom_revision_checks WHERE status = 'DIFFERS' ORDER BY id`);
+  const out: string[] = [];
+  const setKey = (d: string | null) => String(d ?? '').toUpperCase().replace(/[_\s-]*(R|REV)\s*\d+\b/g, '').replace(/\d{1,2}[-.]\d{1,2}[-.]\d{2,4}/g, '').replace(/[^A-Z0-9]/g, '');
+  const revNo = (r: string | null, d: string | null) => Number(String(r ?? '').match(/\d+/)?.[0] ?? String(d ?? '').match(/_R(\d+)/i)?.[1] ?? 0);
+  for (const c of rows) {
+    const newer = rows.find((o) => o.id !== c.id && o.order_id === c.order_id && o.status === 'DIFFERS' && setKey(o.drawing_no) === setKey(c.drawing_no) && revNo(o.revision, o.drawing_no) > revNo(c.revision, c.drawing_no));
+    if (newer) {
+      await prisma.$executeRaw(sql`UPDATE bom_revision_checks SET status = 'SUPERSEDED', result = ${`newer revision of the same drawing set (check #${newer.id})`}, updated_at = now() WHERE id = ${c.id}`);
+      if (c.approval_request_id) await prisma.approvalRequest.updateMany({ where: { id: c.approval_request_id, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedByName: by.name, decidedAt: new Date(), result: `Superseded by check #${newer.id} (newer revision)` } });
+      c.status = 'SUPERSEDED';
+      out.push(`#${c.id} superseded by #${newer.id}`);
+      continue;
+    }
+    const df = await prisma.drawingFile.findUnique({ where: { id: c.drawing_file_id }, select: { id: true, drawingNo: true, revision: true, orderDocumentId: true, approvedDrawingId: true } });
+    if (!df) continue;
+    const found = await drawingLines(c.order_id, df, { threadId: null, mailDate: null, sender: null, orderDocumentId: df.orderDocumentId, approvedDrawingId: df.approvedDrawingId } as RevisionMeta).catch(() => null);
+    if (!found) continue;
+    const r = compareBomToDrawing(await bomRows(c.bom_upload_id), found.lines, { lengthTolMm: numSetting(await execSettings(), 'BOM_REV_LENGTH_TOL_MM'), drawingNo: df.drawingNo });
+    const before = Array.isArray(c.diffs) ? c.diffs.length : 0;
+    if (r.diffs.length >= before) continue;
+    const status = r.diffs.length ? 'DIFFERS' : 'SAME';
+    await prisma.$executeRaw(sql`UPDATE bom_revision_checks SET status = ${status}, diffs = ${JSON.stringify(r.diffs)}::jsonb, compared = ${r.compared}, updated_at = now() WHERE id = ${c.id}`);
+    await prisma.editLog.create({ data: { tableName: 'bom_revision_checks', recordId: c.id, fieldName: 'status', oldValue: `DIFFERS (${before})`, newValue: `${status} (${r.diffs.length}) – re-compared: same steel written two ways is not a difference (Puja 25-12-2026)`, ...auditUser(by) } });
+    if (c.approval_request_id) {
+      if (!r.diffs.length) await prisma.approvalRequest.updateMany({ where: { id: c.approval_request_id, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedByName: by.name, decidedAt: new Date(), result: 'No real difference left after re-compare (same steel written two ways)' } });
+      else {
+        const req = await prisma.approvalRequest.findUnique({ where: { id: c.approval_request_id }, select: { payload: true, status: true } });
+        if (req?.status === 'PENDING') await prisma.approvalRequest.update({ where: { id: c.approval_request_id }, data: { payload: { ...((req.payload as Record<string, unknown>) ?? {}), count: r.diffs.length, diffs: r.diffs.slice(0, 40).map(diffText) } } });
+      }
+    }
+    out.push(`#${c.id}: ${before} -> ${r.diffs.length}`);
+  }
+  return out;
+}
+
 /** Job part: COMPARE_PENDING checks compared again (a capture may exist now). */
 export async function recheckPendingRevisions(): Promise<{ checked: number; result: string[] } | string> {
   if (!(await syncTableReady('bom_revision_checks'))) return 'migration 20261219100000_order_mail_sync not applied';
@@ -147,6 +189,7 @@ export async function recheckPendingRevisions(): Promise<{ checked: number; resu
     const x = await checkBomRevision(r.order_id, r.drawing_file_id, { threadId: r.thread_id, mailDate: r.mail_date, sender: r.sender, orderDocumentId: r.order_document_id, approvedDrawingId: r.approved_drawing_id }).catch((e) => ({ status: 'FAILED', note: (e as Error).message }));
     if (x && x.status !== 'COMPARE_PENDING') result.push(`#${r.order_id}: ${x.status}`);
   }
+  result.push(...(await recheckOpenDifferences().catch((e: Error) => [`re-compare: ${e.message}`])));
   return { checked: rows.length, result };
 }
 

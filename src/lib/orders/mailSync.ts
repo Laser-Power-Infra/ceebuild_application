@@ -347,6 +347,32 @@ export interface RevDiff {
 }
 
 /**
+ * Puja 25-12-2026 ("ek jaisi cheez ko fark na maane"): the same steel written two ways is not a difference –
+ * FLAT 475x25 = PL 475×475×25 = PL 25 (same thickness, the drawing's width matches or is not given; plate length
+ * is the cut length); ISMC 200 = ISMC 200 ×2 back to back / B/B (the pair is the quantity, compared on its own).
+ */
+export function sameSection(a: string | null | undefined, b: string | null | undefined): boolean {
+  const clean = (x: string) =>
+    x.toUpperCase().replace(/[×*]/g, 'X').replace(/\(.*?\)/g, ' ').replace(/\bX\s*\d+\s*(NOS?\.?\s*)?(BACK\s*TO\s*BACK|B\s*\/\s*B|BTB)\b.*$/, '').replace(/\b(BACK\s*TO\s*BACK|B\s*\/\s*B)\b.*$/, '').trim();
+  const A = clean(String(a ?? '')), B = clean(String(b ?? ''));
+  if (!A || !B) return false;
+  const key = (x: string) => x.replace(/[^A-Z0-9.]/g, '');
+  if (key(A) === key(B)) return true;
+  const fam = (x: string) => (/^(FLAT|FL|FT|PL|PLATE|PLT|MS\s*PLATE|MS\s*FLAT)\b/.test(x) ? 'FLATPLATE' : (x.match(/^[A-Z]+/)?.[0] ?? ''));
+  const nums = (x: string) => (x.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  if (fam(A) === 'FLATPLATE' && fam(B) === 'FLATPLATE') {
+    const na = nums(A), nb = nums(B);
+    if (!na.length || !nb.length) return false;
+    const ta = na[na.length - 1], tb = nb[nb.length - 1];
+    if (Math.abs(ta - tb) > 0.01) return false;
+    const wa = na.slice(0, -1), wb = nb.slice(0, -1);
+    if (!wa.length || !wb.length) return true;
+    return wa.some((w) => wb.some((v) => Math.abs(w - v) < 0.5));
+  }
+  return fam(A) !== '' && fam(A) === fam(B) && key(A) === key(B);
+}
+
+/**
  * Mark by mark: section (key), length (beyond ±tol mm) and qty / set of the drawing's captured lines vs the BOM rows.
  * Marks only on the drawing = ADDED; BOM rows of this drawing no. whose mark is not on the drawing = REMOVED (rows of
  * other drawings are never compared). Values the drawing does not give are not compared.
@@ -371,7 +397,7 @@ export function compareBomToDrawing(bom: RevBomRow[], lines: RevDrawingLine[], o
     const r = rows.find((x) => x.lengthMm !== null && l.lengthMm !== null && Math.abs(x.lengthMm - l.lengthMm) <= opts.lengthTolMm) ?? rows[0];
     const bs = secOf(r.sectionKey, r.section);
     const ds = secOf(l.sectionKey, l.section);
-    if (bs && ds && bs !== ds) diffs.push({ mark: l.mark, kind: 'CHANGED', field: 'section', bom: r.section ?? r.sectionKey, drawing: l.section ?? l.sectionKey, bomRowId: r.id, line: l });
+    if (bs && ds && bs !== ds && !sameSection(r.section ?? r.sectionKey, l.section ?? l.sectionKey)) diffs.push({ mark: l.mark, kind: 'CHANGED', field: 'section', bom: r.section ?? r.sectionKey, drawing: l.section ?? l.sectionKey, bomRowId: r.id, line: l });
     if (r.lengthMm !== null && l.lengthMm !== null && Math.abs(r.lengthMm - l.lengthMm) > opts.lengthTolMm) diffs.push({ mark: l.mark, kind: 'CHANGED', field: 'length', bom: r.lengthMm, drawing: l.lengthMm, bomRowId: r.id, line: l });
     if (r.qtyPerSet !== null && l.qtyPerSet !== null && Math.abs(r.qtyPerSet - l.qtyPerSet) > 0.001) diffs.push({ mark: l.mark, kind: 'CHANGED', field: 'qtyPerSet', bom: r.qtyPerSet, drawing: l.qtyPerSet, bomRowId: r.id, line: l });
   }

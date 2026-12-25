@@ -134,7 +134,7 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
           <input type="hidden" name="order" value={orderId} />
           <div className="grid grid-cols-2 gap-2">
             {REPORT_FIELDS.map(([k, l]) => (
-              <label key={k} className="block">{l}<input name={k} defaultValue={typed[k] ?? ''} placeholder={live.data[k] ?? ''} className="w-full rounded border border-slate-300 px-1.5 py-1" /></label>
+              <label key={k} className="block">{l}<input name={k} defaultValue={typed[k] ?? ''} placeholder={(live.data as Record<string, string | undefined>)[k] ?? ''} className="w-full rounded border border-slate-300 px-1.5 py-1" /></label>
             ))}
             {(typed.materials ?? []).map((m, i) => (
               <label key={i} className="block">Accepted: {m.name} ({m.unit})<input name={`acc_${i}`} defaultValue={m.accepted ?? ''} className="w-full rounded border border-slate-300 px-1.5 py-1" /></label>
