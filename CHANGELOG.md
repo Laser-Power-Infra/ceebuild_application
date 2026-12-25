@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – BOM check auto fix
+- A BOM check that is not passed is fixed by the app where records settle it: finish from the enquiry wording (C2), BOM from an earlier same-item BOM or made on the IS basis (count per set, item-wise remarks in the BOM note) (C1), then the check runs again. What needs the party / a person becomes a task in My tasks (admin_tasks BOM_CHECK_FIX). Each run tried once; daily job bom-check-autofix (07:20). Rule 307. Test: a docket held on C1/C2 – after the job, the BOM / finish is filled and a new check run shows, or a task is in My tasks.
+
 ## 25-12-2026 – "Approved drawings pending" WhatsApp to Arpan stopped where the drawing is with us (Puja)
 - It asked daily for 29 marks (AKS, BD26Y-00023, LCC) although all three drawings were on record: production cards keep the drawing no. of the day they were made (empty), and a no. linked on the BOM later was not looked at. Cards now use the BOM line's drawing no. too (release gate, card views, stage entry).
 - Before each message: no reminder to LCC, nothing for an order whose client drawing is on the order (listed in the job result as our work), each mark asked for once – no daily repeat.

@@ -501,6 +501,16 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261225_bomcheck_autofix_backlog', 'Puja 25-12: BOM check auto fix run on the pending dockets now (finish from enquiry, BOM earlier / IS basis, tasks)', async () => {
+    const { N8N_USER } = await import('@/lib/n8n');
+    const r = await (await import('@/modules/bomCheck/server/autoFix')).autoFixBacklog({ ...N8N_USER, username: 'auto-fix', name: 'BOM check auto fix (Puja 25-12-2026)' });
+    const out = [`runs ${r.runs}, fixed ${r.fixed}, tasks ${r.tasks}`];
+    for (const d of r.detail) {
+      const run = await prisma.bomCheckRun.findUnique({ where: { id: d.runId }, select: { docketNo: true } });
+      out.push(`${run?.docketNo} #${d.runId}: FIXED ${d.fixed.join('; ').slice(0, 220) || '-'} | TASKS ${d.tasks.join('; ').slice(0, 200) || '-'}`);
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261225_bomcheck_issues', 'Puja 25-12 ("bom check m issue kya h"): latest BOM check of every open docket not approved – failed checks and reasons', async () => {
     const out: string[] = [];
     const runs = await prisma.$queryRaw<{ id: number; dk: string | null; st: string; hard: boolean; at: Date }[]>`
