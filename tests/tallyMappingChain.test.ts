@@ -103,3 +103,11 @@ test('run line: counts per mapping, failed steps named; queued runs merge', () =
   const q = mergeQueued<Q>(mergeQueued<Q>(null, { trigger: 'n8n tally-import T01', ai: true }), { trigger: 'tally-sync-load', ai: false });
   assert.deepEqual(q, { trigger: 'n8n tally-import T01 + tally-sync-load', ai: true });
 });
+
+test('a mapping run cut by a restart is seen and run again on start (Puja 25-12-2026 "upay nikalo")', () => {
+  const runner = src('src/modules/finance/server/tallyMapping.ts');
+  assert.match(runner, /export async function resumeCutTallyMapping/);
+  assert.match(runner, /status: 'RUNNING'/);
+  assert.match(runner, /process\.uptime\(\)/); // only runs left by an earlier process, never the one now running
+  assert.match(src('src/instrumentation.ts'), /resumeCutTallyMapping/);
+});
