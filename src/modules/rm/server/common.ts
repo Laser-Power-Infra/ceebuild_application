@@ -32,7 +32,7 @@ export async function assertItemsVerified(tx: Tx | typeof import('@/lib/prisma')
   const keys = [...new Set(pieces.map((p) => itemKey(p.markNo, p.sectionKey, p.lengthMm)))];
   if (!keys.length) return;
   // Puja 25-12-2026: items supplied before whose weight two sources agree on are confirmed by themselves first.
-  if (await tx.itemMaster.count({ where: { itemKey: { in: keys }, status: 'TO_VERIFY' } })) await (await import('./itemAutoVerify')).autoVerifyItems(keys).catch(() => null);
+  if (await tx.itemMaster.count({ where: { itemKey: { in: keys }, status: 'TO_VERIFY' } })) await (await import('./itemAutoVerify')).autoVerifyItems(keys, undefined, { noContinue: true }).catch(() => null);
   const blocked = await tx.itemMaster.findMany({ where: { itemKey: { in: keys }, status: 'TO_VERIFY' }, select: { itemCode: true, markNo: true, sectionLabel: true, lengthMm: true }, orderBy: { itemCode: 'asc' } });
   if (!blocked.length) return;
   const list = blocked.slice(0, 10).map((b) => `${b.itemCode} ${b.markNo} ${b.sectionLabel ?? ''} ${b.lengthMm ?? ''} mm`.replace(/\s+/g, ' '));
