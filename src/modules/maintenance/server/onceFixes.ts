@@ -536,6 +536,42 @@ export async function runOnceFixes() {
     }
     return [`closed ${closed} line tasks, made ${made} docket tasks`];
   }, { refId: null });
+  await once('once_20261225_pending_offers_fix', 'Puja 25-12 ("fix krk sabko send krwao"): CEE-000550 / 553 / 543 – BOM, finish, costing fixed from the records, BOM check re-run, offer by the offer rules', async () => {
+    const out: string[] = [];
+    const { N8N_USER } = await import('@/lib/n8n');
+    const by = { ...N8N_USER, username: 'auto-fix', name: 'BOM check auto fix (Puja 25-12-2026)' };
+    const { runBomCheck } = await import('@/modules/bomCheck/server/run');
+    const { autoFixBomCheck } = await import('@/modules/bomCheck/server/autoFix');
+    for (const no of ['CEE-000550', 'CEE-000553', 'CEE-000543']) {
+      try {
+        const d = await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: no }, select: { id: true, partyName: true, offerEmail: true } });
+        if (!d) { out.push(`${no}: not found`); continue; }
+        const ints = await prisma.enquiryIntake.findMany({ where: { docketId: d.id }, select: { id: true, partyName: true, subject: true, status: true } });
+        out.push(`== ${no} ${d.partyName ?? ''} mail ${d.offerEmail ?? '-'} | enquiries: ${ints.map((x) => `#${x.id} ${x.status} ${(x.partyName ?? '').slice(0, 20)} "${(x.subject ?? '').slice(0, 50)}"`).join(' ; ')}`);
+        const run = await runBomCheck(d.id, { trigger: 'MANUAL', triggerDetail: 'Puja 25-12-2026: fix and send the pending offers', byName: by.name, force: true });
+        out.push(`  check #${run.runId} ${run.status}`);
+        if (run.runId && !/APPROVED/.test(run.status)) {
+          const f = await autoFixBomCheck(run.runId, by, { force: true });
+          out.push(`  fixed: ${f.fixed.join('; ').slice(0, 300) || '-'} | open: ${f.tasks.join('; ').slice(0, 300) || '-'}`);
+        }
+        const items = await prisma.itemTable.findMany({ where: { docketNoQtnNo: no }, select: { id: true, itemNameParty: true, uom: true, qty: true, finish: true } });
+        for (const i of items.slice(0, 12)) {
+          const b = await prisma.itemBom.findFirst({ where: { itemId: i.id }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+          out.push(`  #${i.id} ${(i.itemNameParty ?? '').slice(0, 45)} | ${i.qty ?? ''} ${i.uom ?? ''} | finish ${i.finish ?? '-'} | BOM ${b ? `${b.id} ${b.status}` : 'none'}`);
+        }
+      } catch (e) { out.push(`${no}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    await new Promise((r) => setTimeout(r, 150_000));
+    for (const no of ['CEE-000550', 'CEE-000553', 'CEE-000543']) {
+      const d = await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: no }, select: { id: true } });
+      if (!d) continue;
+      const lr = await prisma.bomCheckRun.findFirst({ where: { docketId: d.id }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+      const res = lr ? await prisma.bomCheckResult.findMany({ where: { runId: lr.id, status: { in: ['FAIL', 'PENDING'] } }, select: { checkCode: true, reason: true } }) : [];
+      const os = await prisma.offerSend.findFirst({ where: { docketId: d.id }, orderBy: { id: 'desc' }, select: { id: true, status: true, reason: true } });
+      out.push(`>> ${no}: last check #${lr?.id} ${lr?.status} ${res.map((x) => `${x.checkCode}: ${x.reason.slice(0, 90)}`).join(' || ').slice(0, 400)} | offer ${os ? `#${os.id} ${os.status} ${(os.reason ?? '').slice(0, 160)}` : 'none'}`);
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261225_bomfix_doublecheck', 'Puja 25-12 ("ni puchna jab tak thik se double check ni krte"): BOM check fix tasks redone with the records double-checked first; pending enquiries listed', async () => {
     const out: string[] = [];
     const closed = await prisma.adminTask.updateMany({ where: { source: 'BOM_CHECK_FIX', status: 'OPEN' }, data: { status: 'CLOSED', closedAt: new Date(), closedByName: 'Redone after double-checking the records (Puja 25-12-2026)' } });
