@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Puja's instructions list
+- /admin/instructions lists every instruction with status; job puja-instructions re-checks pending ones every 30 min and sends Puja one WhatsApp summary a day after 19:00. Seeded with today's instructions. Test: open /admin/instructions.
+
 ## 25-12-2026 – Inspection report (F-13) in the old accepted format
 - `/qc-print?kind=f13&order=<id>` prints Site Offer, Joint Inspection Report, BOM Annexure-1, Weight and Dimension Report, Routine Test Report per material and the list of calibrated equipments, as in the SBPDCL report of 18-08-2026. Orders inspected together (UA26Y-00011 + UA25Y-00013) are on one report.
 - Details and results are typed on the same page (`inspection_report_details`, edit_logs); results and accepted qty print only after they are entered.

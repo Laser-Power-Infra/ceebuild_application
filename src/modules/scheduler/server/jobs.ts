@@ -152,6 +152,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   },
   // Puja 25-12-2026 material receipt rule: Tally not booked in 2 days -> Accounts group, kanta slip / TC vs our check ->
   // factory group, debit-note cases (after the supplier notice + wait) -> approval queue via Arpan.
+  // Puja 25-12-2026: her instructions list – pending ones re-checked against evidence, daily summary to her.
+  'puja-instructions': async () => (await import('@/modules/instructions/server/tracker')).runInstructionTracker(),
   'receipt-checks': async () => (await import('@/modules/rm/server/receiptChecks')).runReceiptChecks(),
   // Puja 25-12-2026: offer follow-up (buyer WhatsApp, 11:00 / 16:00 mails, Arpan list, keep open / close) + order acknowledgement.
   'offer-followups': async () => {
