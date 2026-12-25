@@ -156,7 +156,7 @@ export async function registerCheck(): Promise<string[]> {
   const rows = await prisma.$queryRaw<{ order_id: number; mark: string; section: string | null; length_mm: number | null; qty: number | null; po: string | null }[]>(Prisma.sql`
     SELECT r.order_id, r.mark, r.section, r.length_mm::float AS length_mm, r.qty_per_set::float AS qty, o.po_number AS po
       FROM bom_register_rows r LEFT JOIN orders o ON o.id = r.order_id WHERE r.check_vs_approved ~* 'not checked' ORDER BY r.order_id, r.sheet_row_no`);
-  const res = { same: 0, differ: [] as string[], noDrawing: new Map<string, number>(), noLine: 0 };
+  const res = { same: 0, differ: [] as string[], noDrawing: new Map<string, number>(), noLine: 0, blank: 0 };
   for (const orderId of new Set(rows.map((r) => r.order_id))) {
     const m = await loadMapping(orderId, { sync: false }).catch(() => null);
     for (const r of rows.filter((x) => x.order_id === orderId)) {
@@ -174,13 +174,36 @@ export async function registerCheck(): Promise<string[]> {
       const d: string[] = [];
       if (a.approved.lengthMm !== null && a.lengthMm !== null && a.approved.lengthMm !== a.lengthMm) d.push(`length ${a.lengthMm} / drawing ${a.approved.lengthMm}`);
       if (a.approved.qtyPerSet !== null && a.qtyPerSet !== null && Math.abs(a.approved.qtyPerSet - a.qtyPerSet) > 0.001) d.push(`qty ${a.qtyPerSet} / drawing ${a.approved.qtyPerSet}`);
-      if (d.length) res.differ.push(`${r.po} ${r.mark} ${d.join(', ')}`);
+      if (a.approved.lengthMm === null && a.approved.qtyPerSet === null) res.blank++;
+      else if (d.length) res.differ.push(`${r.po} ${r.mark} ${d.join(', ')}`);
       else res.same++;
     }
   }
   return [
-    `${rows.length} line(s) not checked; as per approved drawing ${res.same}, different ${res.differ.length}, drawing lines not readable ${[...res.noDrawing.values()].reduce((x, y) => x + y, 0)}, not in the app BOM ${res.noLine}`,
+    `${rows.length} line(s) not checked; as per approved drawing ${res.same}, different ${res.differ.length}, drawing lines not readable ${[...res.noDrawing.values()].reduce((x, y) => x + y, 0)}, not in the app BOM ${res.noLine}, drawing has the mark but no length / qty ${res.blank}`,
     ...res.differ.slice(0, 25),
     `no drawing side: ${[...res.noDrawing].sort((x, y) => y[1] - x[1]).slice(0, 20).map(([k, n]) => `${k} x${n}`).join('; ') || 'none'}`,
   ];
+}
+
+/** The total weight of the gate rod line did not follow the qty (no unit weight on the line). */
+export async function gateRodWeight(): Promise<string[]> {
+  const up = await prisma.bomUpload.findFirst({ where: { orderId: 29 }, orderBy: { id: 'desc' }, select: { id: true } });
+  const p = up ? await prisma.bomPiece.findFirst({ where: { uploadId: up.id, markNo: { equals: 'G-1 KIT-3', mode: 'insensitive' }, lengthMm: 1700 } }) : null;
+  if (!p || Number(p.qtyPerSet) !== 7 || Number(p.totalQty) !== 231) return ['G-1 KIT-3 is not 7 per set / 231 – nothing changed'];
+  if (Number(p.totalWtKg) !== 570.537) return [`weight is ${p.totalWtKg} kg – nothing changed`];
+  const kg = n3((570.537 * 231) / 297);
+  await prisma.$transaction(async (tx) => {
+    await tx.bomPiece.update({ where: { id: p.id }, data: { totalWtKg: kg } });
+    await log(tx, 'bom_pieces', p.id, 'total_wt_kg', p.totalWtKg, `${kg} – 231 pcs, 7 per set`);
+  });
+  return [`G-1 KIT-3 total weight 570.537 -> ${kg} kg`];
+}
+
+/** Stock lines no record explains: what they are, for a person to name the order. */
+export async function originLeft(): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ id: number; section: string; length_mm: number; qty: number; note: string | null; d: string }[]>(Prisma.sql`
+    SELECT r.id, r.section, r.length_mm, r.qty, r.note, to_char(r.created_at, 'DD-MM-YYYY') AS d FROM stock_origin s JOIN rm_store_stock r ON r.id = s.source_id
+     WHERE s.source_kind = 'STORE' AND s.basis = 'NOT_TRACED' AND r.qty > 0 ORDER BY r.section`);
+  return rows.map((r) => `#${r.id} ${r.section} ${r.length_mm} mm x ${r.qty}, in stock from ${r.d}${r.note ? `, ${r.note.slice(0, 120)}` : ''}`);
 }
