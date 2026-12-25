@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Rule book: PO booking checks all terms (rule 77); "goes to Puja" = via Arpan (rule 369)
+- Rule 77 rewritten as one PO-booking rule: the PO is checked against every term of our offer (not only rates), extra clauses get an AI accept / raise decision, differences go for approval via Arpan; what the app does not check yet is listed in the note (GST, qty variation, destination / state vs offer; LD / PBG / galv spec vs standards; extra-clause AI per clause; contract-review items not in the Arpan queue). Rule 369: every "goes to Puja / Puja approves" in any rule means one by one via Arpan, recorded in Puja's name. Rule text only.
+
 ## 25-12-2026 – Rule book: rules that were followed but not written (350–368)
 - Added to the rule book (Puja: "rule me nahi likhoge to chhootega"): offer drawings + drawing master reuse, client documents on letterhead / dispatch docs, tenders not offered, no estimates, mark no. format, galvanising send docs, daily factory plan PDFs, mail recipients, no foolish questions, Satya removed, zinc lower-of, inter-company stock, Ask Ceebuild on ChatGPT, one function one place, inspection report after production entry, unbilled dispatch on extra load, fixes run in the app, purchases mapped to the indent's order, and one list of all validation checks with tolerances (368). Rule text only; status shows Built / Partly / Pending. Screen: Admin › Rule book.
 
