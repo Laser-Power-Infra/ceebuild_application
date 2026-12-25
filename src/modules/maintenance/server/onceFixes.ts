@@ -479,6 +479,7 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "k": old daily operation sheet rows -> orders through their GI challans.
   // Puja 23-12-2026 "code ke through mapping fix karo, according to the rules": kg-guessed job-work links through the rules again.
   // Puja 25-12-2026 "Shree Krishna ke 47 bills thik se check kro" – report only.
+  await once('once_20261225_vendor_po_emails', 'Puja 25-12 (voice): supplier PO emails filled in the vendor master from records; purchase PO auto-send switched on', async () => (await import('./vendorPoEmails')).fillVendorPoEmails(), { refId: null });
   await once('once_20261225_shree_krishna_check', 'Report: Shree Krishna loading bills – Tally, AD Report, app bills, rate contract, payments, Rs per MT by month', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaCheck(), { refId: null });
   await once('once_20261225_shree_krishna_pay', 'Report: Shree Krishna – payments vs AD Report bills', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaPayments(), { refId: null });
   await once('once_20261225_shree_krishna_months', 'Report: steel moved per month (RM in, GI back, gate OUT, Tally sales)', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaMonths(), { refId: null });

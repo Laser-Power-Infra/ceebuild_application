@@ -219,6 +219,18 @@ export async function sendPo(id: number, who: Who): Promise<string> {
     } else return `${po.po_no}: waiting for Puja's approval (via Arpan)`;
   } else if (po.status !== 'APPROVED') return `${po.po_no}: ${po.status.toLowerCase()} – not sent`;
   const c = await cfg();
+  // Puja 25-12-2026: the vendor master's PO mail is read again at send time (filled after the PO was made).
+  if (!po.to_email) {
+    const [v] = await prisma.$queryRaw<{ email_po: string | null }[]>(sql`SELECT pm.email_po FROM purchase_pos p JOIN party_master pm ON pm.id = p.vendor_id WHERE p.id = ${id}`).catch(() => []);
+    if (v?.email_po) {
+      await prisma.$executeRaw(sql`UPDATE purchase_pos SET to_email = ${v.email_po}, updated_at = now() WHERE id = ${id}`);
+      po.to_email = v.email_po;
+    } else if (c.autoSend) {
+      const open = await prisma.adminTask.findFirst({ where: { source: 'VENDOR_PO_EMAIL', refTable: 'purchase_pos', refId: id, status: 'OPEN' }, select: { id: true } });
+      if (!open)
+        await prisma.adminTask.create({ data: { title: `${po.po_no}: add the PO mail of ${po.vendor_name} in the vendor master`, details: 'The PO is approved and auto-send is on, but the supplier has no PO email in the vendor master, so it was not mailed. Add the email (Vendor master) – the PO goes on the next run.', assignedToName: 'Purchase', source: 'VENDOR_PO_EMAIL', refTable: 'purchase_pos', refId: id, createdByName: 'system' } });
+    }
+  }
   const why = !c.autoSend ? 'PURCHASE_PO_AUTOSEND off' : !po.to_email ? 'no PO mail of the supplier in the vendor master' : process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === 'test' ? 'test' : null;
   const { n8nConfigured, callN8n } = await import('@/lib/n8n');
   if (why || !n8nConfigured()) {

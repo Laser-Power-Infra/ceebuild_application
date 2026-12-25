@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Supplier PO emails + purchase PO auto-send
+- One-time job once_20261225_vendor_po_emails fills party_master.email_po for active suppliers from records only (steel rate replies, vendor contacts, our rate-enquiry addresses, mail archive sender / From lines carrying the vendor's name), edit_logs per vendor with the source; suppliers with no email = one task to Purchase. PURCHASE_PO_AUTOSEND switched on. sendPo re-reads the vendor email at send time; no email with auto-send on = task to Purchase. Test: /admin/audit?q=once_20261225_vendor_po_emails.
+
 ## 25-12-2026 – Material receipt checks (rule 372)
 - New daily job receipt-checks: bills not booked in Tally for 2+ days -> one notice a day to the Accounts WhatsApp group; receipts without a kanta slip and mill TC vs our own NABL / lab values (vs IS limit) -> factory group; vendor debit-note cases (after the supplier notice and the wait days / reply) -> approval queue via Arpan. A debit note can no longer be raised before the supplier notice + wait. Settings RECEIPT_TALLY_NOTICE_DAYS, VENDOR_DEBIT_WAIT_DAYS, TC_INTERNAL_TOL_PCT, auto-send switches. Test: run the job from Admin › Scheduler.
 ## 25-12-2026 – Offer follow-up + order acknowledgement
