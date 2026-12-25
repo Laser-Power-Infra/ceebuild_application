@@ -513,6 +513,25 @@ export async function runOnceFixes() {
     }
     return out;
   }, { refId: null });
+  await once('once_20261225_bomcheck_tasks_grouped', 'Puja 25-12: BOM check tasks one per docket (not one per line); dockets with an order left out', async () => {
+    const t = await prisma.adminTask.findMany({ where: { source: 'BOM_CHECK_FIX', status: 'OPEN' }, select: { id: true, refId: true, title: true, details: true } });
+    const by = new Map<number, typeof t>();
+    for (const x of t) by.set(x.refId ?? 0, [...(by.get(x.refId ?? 0) ?? []), x]);
+    let made = 0;
+    let closed = 0;
+    for (const [docketId, list] of by) {
+      const d = await prisma.dockerPartyName.findUnique({ where: { id: docketId }, select: { docketNoQtnNo: true } });
+      const hasOrder = await prisma.order.findFirst({ where: { docketId }, select: { id: true } });
+      await prisma.adminTask.updateMany({ where: { id: { in: list.map((x) => x.id) } }, data: { status: 'CLOSED', closedAt: new Date(), closedByName: 'Grouped into one task per docket (Puja 25-12-2026)' } });
+      closed += list.length;
+      if (hasOrder || !d) continue;
+      const pts = list.map((x) => `• ${x.title.replace(`${d.docketNoQtnNo}: `, '')} – ${(x.details ?? '').slice(0, 300)}`);
+      const task = await prisma.adminTask.create({ data: { title: `${d.docketNoQtnNo}: BOM check – ${pts.length} point(s) to settle before the offer`, details: pts.join('\n').slice(0, 8000), assignedToName: 'Office (docket owner)', status: 'OPEN', source: 'BOM_CHECK_FIX', refTable: 'docket-party-name', refId: docketId, createdByName: BY_PUJA.name, dueDate: new Date(Date.now() + 86400000) } });
+      await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: task.id, fieldName: 'ALL_FIELDS', oldValue: `${list.length} task(s) closed`, newValue: task.title, userName: BY_PUJA.name } });
+      made++;
+    }
+    return [`closed ${closed} line tasks, made ${made} docket tasks`];
+  }, { refId: null });
   await once('once_20261225_bomcheck_issues', 'Puja 25-12 ("bom check m issue kya h"): latest BOM check of every open docket not approved – failed checks and reasons', async () => {
     const out: string[] = [];
     const runs = await prisma.$queryRaw<{ id: number; dk: string | null; st: string; hard: boolean; at: Date }[]>`

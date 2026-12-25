@@ -34,7 +34,7 @@ function addWorkingDays(d: Date, n: number) {
   return x;
 }
 
-async function openTask(docketId: number, docketNo: string | null, title: string, details: string, user: AuthUser): Promise<boolean> {
+async function openTaskOne(docketId: number, docketNo: string | null, title: string, details: string, user: AuthUser): Promise<boolean> {
   const has = await prisma.adminTask.findFirst({ where: { source: SOURCE, refTable: 'docket-party-name', refId: docketId, title, status: 'OPEN' }, select: { id: true } });
   if (has) return false;
   const t = await prisma.adminTask.create({
@@ -67,6 +67,8 @@ export async function autoFixBomCheck(runId: number, user: AuthUser): Promise<Au
   const run = await prisma.bomCheckRun.findUnique({ where: { id: runId }, select: { id: true, docketId: true, docketNo: true, status: true, supersededById: true } });
   if (!run || run.supersededById || /APPROVED/.test(run.status)) return out;
   if (await prisma.enquiryIntake.findFirst({ where: { docketId: run.docketId, outcome: { in: ['LOST', 'REGRET'] } }, select: { id: true } })) return out;
+  // Offer stage only: a docket with an order is past the offer (its order BOM has its own checks).
+  if (await prisma.order.findFirst({ where: { docketId: run.docketId }, select: { id: true } })) return out;
   const tried = await prisma.editLog.findFirst({ where: { tableName: 'bom_check_runs', recordId: runId, fieldName: 'auto_fix' }, select: { id: true } });
   if (tried) return out;
   const results = await prisma.bomCheckResult.findMany({ where: { runId, status: { in: ['FAIL', 'PENDING'] } }, select: { checkCode: true, status: true, reason: true, hardFail: true } });
@@ -77,6 +79,12 @@ export async function autoFixBomCheck(runId: number, user: AuthUser): Promise<Au
     select: { id: true, itemNameParty: true, uom: true, finish: true, hsn: true, ourItemName: true, ourItemNot: true },
   });
   const codes = new Set(results.map((r) => r.checkCode));
+  // One task per docket (Puja 25-12-2026: not one per line) – the open points listed inside it.
+  const points: string[] = [];
+  const openTask = async (_d: number, _n: string | null, title: string, details: string, _u: AuthUser) => {
+    points.push(`• ${title.replace(`${docket.docketNoQtnNo}: `, '')} – ${details.slice(0, 300)}`);
+    return true;
+  };
   const reasonOf = (code: string) => results.filter((r) => r.checkCode === code).map((r) => r.reason).join(' | ');
   const label = (i: { id: number; itemNameParty: string | null }) => `#${i.id} ${(i.itemNameParty ?? '').slice(0, 60)}`;
 
@@ -127,6 +135,11 @@ export async function autoFixBomCheck(runId: number, user: AuthUser): Promise<Au
     if (await openTask(docket.id, docket.docketNoQtnNo, `${docket.docketNoQtnNo}: BOM check ${code} – ${what}`, reasonOf(code).slice(0, 900), user)) out.tasks.push(`${code}: ${what}`);
   }
 
+  if (points.length) {
+    const title = `${docket.docketNoQtnNo}: BOM check – ${points.length} point(s) to settle before the offer`;
+    await prisma.adminTask.updateMany({ where: { source: SOURCE, refTable: 'docket-party-name', refId: docket.id, status: 'OPEN', NOT: { title } }, data: { status: 'CLOSED', closedAt: new Date(), closedByName: 'BOM check auto fix (replaced by the newer list)' } });
+    await openTaskOne(docket.id, docket.docketNoQtnNo, title, points.join('\n').slice(0, 8000), user);
+  }
   await prisma.editLog.create({
     data: { tableName: 'bom_check_runs', recordId: runId, fieldName: 'auto_fix', oldValue: run.status, newValue: JSON.stringify({ fixed: out.fixed, tasks: out.tasks }).slice(0, 4000), ...auditUser(user) },
   });
