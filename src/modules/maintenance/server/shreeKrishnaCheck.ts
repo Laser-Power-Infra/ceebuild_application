@@ -105,3 +105,37 @@ export async function shreeKrishnaMonths(): Promise<string[]> {
     SELECT coalesce(g.m, s.m) AS m, coalesce(g.rmin, 0) AS rmin, coalesce(g.gin, 0) AS gin, coalesce(g.gout, 0) AS gout, coalesce(s.sales, 0) AS sales FROM g FULL JOIN s ON s.m = g.m ORDER BY 1`).catch(() => []);
   return [`MONTH: RM in / GI back in / gate OUT / Tally sales (MT): ${mv.map((r) => `${r.m} ${r.rmin.toFixed(0)}/${r.gin.toFixed(0)}/${r.gout.toFixed(0)}/${r.sales.toFixed(0)}`).join('; ')}`.slice(0, 3000)];
 }
+
+/**
+ * Puja 25-12-2026 ("ruko, pehle dekho … Tally mein to hoga, double entry hai to hategi … BRS complete karo, clarity
+ * aayegi"): bank reconciliation run (the existing rule-based auto-match, logged) and the Shree Krishna payments checked
+ * from Tally itself – voucher by voucher, the bill-wise payables, debit / credit notes, ledgers of that name – and
+ * against the bank statement lines. Nothing else is changed.
+ */
+export async function shreeKrishnaBrs(by: import('@/lib/auth/server').AuthUser): Promise<string[]> {
+  const out: string[] = [];
+  const { autoMatch, bankGaps } = await import('@/modules/accounts/server/banking');
+  const matched = await autoMatch(by).catch((e) => `error ${String(e).slice(0, 80)}`);
+  const g = await bankGaps().catch(() => null);
+  const st = await prisma.$queryRaw<{ acct: number; n: number; lo: Date; hi: Date; um: number }[]>(sql`
+    SELECT bank_account_id AS acct, count(*)::int AS n, min(txn_date) AS lo, max(txn_date) AS hi, count(*) FILTER (WHERE status = 'UNMATCHED')::int AS um FROM acc_bank_statement_lines WHERE deleted_at IS NULL GROUP BY 1`).catch(() => []);
+  out.push(`BRS: auto-matched now ${matched}; statements ${st.map((s) => `acct#${s.acct} ${s.n} lines ${d(s.lo)}..${d(s.hi)} unmatched ${s.um}`).join('; ') || 'NONE LOADED'}; gaps: stmt-only ${g?.stmtOnly.length ?? '–'}, book-only ${g?.bookOnly.length ?? '–'}, matched ${g?.matched ?? '–'}`);
+  const pv = await prisma.$queryRaw<{ guid: string; vno: string | null; vt: string | null; dt: Date; ref: string | null; amt: number | null; mode: string | null; narr: string | null }[]>(sql`
+    SELECT guid, voucher_no AS vno, voucher_type AS vt, voucher_date AS dt, bill_ref AS ref, amount::float AS amt, mode, left(narration, 50) AS narr FROM tl_payments WHERE party_name ~* ${SK} ORDER BY voucher_date, voucher_no`).catch(() => []);
+  const want = new Set(['51963', '44423', '40000', '85776']);
+  out.push(`TALLY PAYMENT VOUCHERS (only the amounts in question): ${pv.filter((p) => want.has(String(Math.round(n(p.amt))))).map((p) => `${d(p.dt)} vch ${p.vno ?? '?'} ${p.vt ?? ''} ${p.mode ?? ''} Rs ${Math.round(n(p.amt))} ref ${p.ref ?? '-'} guid ${p.guid.slice(-8)}${p.narr ? ` "${p.narr}"` : ''}`).join(' | ') || 'none'}`.slice(0, 1400));
+  const bank = await prisma.$queryRaw<{ dt: Date; nar: string | null; ref: string | null; dr: number | null; st: string; mk: string | null; mr: string | null }[]>(sql`
+    SELECT txn_date AS dt, left(narration, 50) AS nar, ref, debit::float AS dr, status AS st, matched_kind AS mk, matched_ref AS mr FROM acc_bank_statement_lines
+    WHERE deleted_at IS NULL AND (narration ~* ${SK} OR round(debit) IN (51963, 44423, 40000, 85776)) ORDER BY 1`).catch(() => []);
+  out.push(`BANK LINES (Shree Krishna or those amounts): ${bank.map((b) => `${d(b.dt)} Rs ${Math.round(n(b.dr))} ${b.st}${b.mk ? ` ${b.mk}#${b.mr}` : ''} "${b.nar ?? ''}"`).join(' | ') || 'none'}`.slice(0, 900));
+  const pay = await prisma.$queryRaw<{ asof: Date; ref: string | null; bd: Date | null; amt: number | null; pend: number | null; grp: string | null }[]>(sql`
+    SELECT as_on_date AS asof, bill_ref AS ref, bill_date AS bd, bill_amount::float AS amt, pending_amount::float AS pend, ledger_group AS grp FROM tl_payables
+    WHERE party_name ~* ${SK} AND as_on_date = (SELECT max(as_on_date) FROM tl_payables) ORDER BY bill_date`).catch(() => []);
+  out.push(`TALLY PAYABLES (latest, bill-wise): ${pay.map((p) => `${p.ref ?? '-'} ${d(p.bd)} bill ${Math.round(n(p.amt))} pending ${Math.round(n(p.pend))}`).join('; ') || 'none'}${pay[0] ? ` (as on ${d(pay[0].asof)})` : ''}`.slice(0, 800));
+  const notes = await prisma.$queryRaw<{ dt: Date; vno: string | null; t: string | null; ag: string | null; amt: number | null }[]>(sql`
+    SELECT voucher_date AS dt, voucher_no AS vno, note_type AS t, against_ref AS ag, amount::float AS amt FROM tl_dr_cr_notes WHERE party_name ~* ${SK} ORDER BY 1`).catch(() => []);
+  out.push(`DR / CR NOTES: ${notes.map((x) => `${d(x.dt)} ${x.t ?? ''} ${x.vno ?? ''} Rs ${Math.round(n(x.amt))} vs ${x.ag ?? '-'}`).join('; ') || 'none'}`.slice(0, 500));
+  const led = await prisma.$queryRaw<{ name: string; grp: string | null; gstin: string | null }[]>(sql`SELECT ledger_name AS name, group_name AS grp, gstin FROM tl_ledger_master WHERE ledger_name ~* ${SK}`).catch(() => []);
+  out.push(`LEDGERS: ${led.map((l) => `${l.name} [${l.grp ?? ''}] ${l.gstin ?? ''}`).join('; ') || 'none'}`);
+  return out;
+}

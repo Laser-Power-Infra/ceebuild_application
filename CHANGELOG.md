@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-25 – BRS auto-match + Shree Krishna payments check
+- Once-fix once_20261225_brs_shree_krishna: runs the existing bank auto-match (rule-based, logged) and reports the Shree Krishna payments of the amounts in question (51,963 / 44,423 / 40,000 / 85,776) voucher by voucher, against the bank statement, Tally payables, debit / credit notes and ledgers. Nothing else changed.
+- Screens: Accounts › Banking. Result: /admin/audit?q=once_20261225_brs_shree_krishna.
+
 ## 25-12-2026 – AI calls per hour: limit removed (Puja "limit hata do")
 - No WhatsApp alert on the number of AI calls in an hour any more (setting ai_burst_max_per_hour = 0; a number > 0 switches it on again). Monthly spend, repeated refusals and unknown purposes still alert.
 
