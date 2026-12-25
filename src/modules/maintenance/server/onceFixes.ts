@@ -501,6 +501,23 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "krdo": CPL0000081 galvanised pieces not dispatched → store stock (count pending) + matches in live orders.
   await once('once_20261221_kgn_leftover_stock', 'KGN CPL0000081 galvanised pieces (not dispatched) → store stock, count pending; same section + length in live orders reported', async () => (await import('./kgnLink')).kgnLeftoverToStock(), { refId: null });
   // Puja 21-12-2026 09:31 "abhi krdo send": today's daily plan PDF to the WhatsApp groups now (same job as 08:00).
+  await once('once_20261225_bomcheck_issues', 'Puja 25-12 ("bom check m issue kya h"): latest BOM check of every open docket not approved – failed checks and reasons', async () => {
+    const out: string[] = [];
+    const runs = await prisma.$queryRaw<{ id: number; dk: string | null; st: string; hard: boolean; at: Date }[]>`
+      SELECT DISTINCT ON (r.docket_id) r.id, r.docket_no AS dk, r.status AS st, r.hard_fail AS hard, r.created_at AS at
+      FROM bom_check_runs r JOIN "docket-party-name" d ON d.id = r.docket_id
+      WHERE r.superseded_by_id IS NULL ORDER BY r.docket_id, r.id DESC`;
+    const open = runs.filter((r) => !/APPROVED/.test(r.st));
+    out.push(`dockets with a check: ${runs.length}; not approved: ${open.length}`);
+    const tally = new Map<string, number>();
+    for (const r of open) {
+      const res = await prisma.bomCheckResult.findMany({ where: { runId: r.id, status: { in: ['FAIL', 'PENDING'] } }, select: { checkCode: true, status: true, hardFail: true, reason: true } });
+      for (const x of res) tally.set(x.checkCode, (tally.get(x.checkCode) ?? 0) + 1);
+      out.push(`${r.dk} run#${r.id} ${r.st}${r.hard ? ' HARD' : ''} ${r.at.toISOString().slice(0, 10)}: ${res.map((x) => `${x.checkCode}${x.hardFail ? '!' : ''} ${x.status === 'PENDING' ? '(pending) ' : ''}${x.reason.replace(/\s+/g, ' ').slice(0, 110)}`).join(' || ')}`);
+    }
+    out.splice(1, 0, `by check: ${[...tally].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    return out;
+  }, { refId: null });
   await once('once_20261224_umpesl_recost_nofab', 'Puja 24-12 ("GI flat me fabrication cost nahi"): CEE-000556 re-costed at today\'s rates without fabrication, BOM check re-run, offer by the offer rules; auto-send status', async () => {
     const out: string[] = [];
     const set = await prisma.planSettings.findUnique({ where: { id: 1 }, select: { offerAutoSend: true } });
