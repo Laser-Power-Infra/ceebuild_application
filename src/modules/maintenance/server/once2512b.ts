@@ -148,3 +148,39 @@ export async function oldMaterialReport(): Promise<string[]> {
   const rate = await prisma.$queryRaw<{ value: number; d: string }[]>(Prisma.sql`SELECT value::float AS value, to_char(effective_from, 'DD-MM-YYYY') AS d FROM cost_rates WHERE kind = 'SCRAP_RATE' ORDER BY effective_from DESC LIMIT 1`).catch(() => []);
   return [`from ${r.from}: ${r.moves.length} move(s); left out ${[...why].map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}`, `scrap rate ${rate[0] ? `Rs ${rate[0].value}/kg from ${rate[0].d}` : 'not set'}`, ...[...by].sort((a, b) => b[1].kg - a[1].kg).slice(0, 30).map(([k, x]) => `${k}: ${x.n}, ${n3(x.kg)} kg${x.none ? ` (${x.none} without weight)` : ''}`)];
 }
+
+/** BOM Register lines "not checked" against the approved drawing: compared now by the app (rules only, no AI). */
+export async function registerCheck(): Promise<string[]> {
+  const { loadMapping } = await import('@/modules/drawingmap/server/load');
+  const { markKey } = await import('@/lib/factory/readyParts');
+  const rows = await prisma.$queryRaw<{ order_id: number; mark: string; section: string | null; length_mm: number | null; qty: number | null; po: string | null }[]>(Prisma.sql`
+    SELECT r.order_id, r.mark, r.section, r.length_mm::float AS length_mm, r.qty_per_set::float AS qty, o.po_number AS po
+      FROM bom_register_rows r LEFT JOIN orders o ON o.id = r.order_id WHERE r.check_vs_approved ~* 'not checked' ORDER BY r.order_id, r.sheet_row_no`);
+  const res = { same: 0, differ: [] as string[], noDrawing: new Map<string, number>(), noLine: 0 };
+  for (const orderId of new Set(rows.map((r) => r.order_id))) {
+    const m = await loadMapping(orderId, { sync: false }).catch(() => null);
+    for (const r of rows.filter((x) => x.order_id === orderId)) {
+      const hits = (m?.rows ?? []).filter((x) => markKey(x.markNo) === markKey(r.mark));
+      const a = hits.find((x) => x.lengthMm === r.length_mm) ?? hits[0];
+      if (!a) {
+        res.noLine++;
+        continue;
+      }
+      if (!a.approved) {
+        const k = `${r.po}: ${a.approvedNo ? `${a.approvedNo} (${a.approvedMiss ?? 'mark not read on the sheet'})` : 'no drawing no.'}`;
+        res.noDrawing.set(k, (res.noDrawing.get(k) ?? 0) + 1);
+        continue;
+      }
+      const d: string[] = [];
+      if (a.approved.lengthMm !== null && a.lengthMm !== null && a.approved.lengthMm !== a.lengthMm) d.push(`length ${a.lengthMm} / drawing ${a.approved.lengthMm}`);
+      if (a.approved.qtyPerSet !== null && a.qtyPerSet !== null && Math.abs(a.approved.qtyPerSet - a.qtyPerSet) > 0.001) d.push(`qty ${a.qtyPerSet} / drawing ${a.approved.qtyPerSet}`);
+      if (d.length) res.differ.push(`${r.po} ${r.mark} ${d.join(', ')}`);
+      else res.same++;
+    }
+  }
+  return [
+    `${rows.length} line(s) not checked; as per approved drawing ${res.same}, different ${res.differ.length}, drawing lines not readable ${[...res.noDrawing.values()].reduce((x, y) => x + y, 0)}, not in the app BOM ${res.noLine}`,
+    ...res.differ.slice(0, 25),
+    `no drawing side: ${[...res.noDrawing].sort((x, y) => y[1] - x[1]).slice(0, 20).map(([k, n]) => `${k} x${n}`).join('; ') || 'none'}`,
+  ];
+}
