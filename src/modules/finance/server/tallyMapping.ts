@@ -8,6 +8,7 @@ import {
   TALLY_MAPPING_LABEL,
   TALLY_MAPPING_SCHEDULE,
   TALLY_MAPPING_STEPS,
+  MAPPING_MAX_PASSES_DEFAULT,
   mappingRunLine,
   mergeQueued,
   type TallyMappingStepKey,
@@ -46,6 +47,12 @@ const DEFAULT_BY = 'Tally mapping (automatic)';
 
 /** One runner per step, typed on the step keys: a step cannot be left out of the chain. */
 const RUNNERS: Record<TallyMappingStepKey, (u: AuthUser, o: TallyMappingOptions) => Promise<unknown>> = {
+  legacyOrders: async (u) => (await import('@/modules/legacy/server/lgOrderLink')).linkLegacyOrdersByPo(u.name).then((r) => ({ linked: r.linked.length, unclear: r.twoOrders.length })),
+  obndSeries: async () => (await import('@/modules/orders/server/directDispatch')).flagObndSeriesOrders(),
+  purchaseOrders: async (u) => (await import('@/modules/maintenance/server/jobPurchaseOrderMap')).runPurchaseOrderMap({ apply: true, user: { id: u.id || 0, name: u.name }, files: {} }),
+  dailyOps: async () => (await import('@/modules/maintenance/server/dailyOpsChallanLink')).linkDailyOpsByChallan(),
+  jwAi: async (u) => (await import('@/modules/accounts/server/jwOrders')).runJwOrderAi(u),
+  contractorBills: async () => (await import('@/modules/accounts/server/contractorBillMarks')).recheckContractorBills().then((n) => ({ checked: n })),
   voucherSize: async (u) => (await import('@/modules/fix/server/voucherSize')).runVoucherSizeAutoSave(u),
   purchaseRecon: async () => (await import('./tallyLinks')).refreshTallyLinks(),
   sales: async (u, o) => (await import('./salesOrderMap')).runSalesOrderAutoLink(u, o.ai ? {} : { ai: false }),
@@ -62,8 +69,34 @@ const RUNNERS: Record<TallyMappingStepKey, (u: AuthUser, o: TallyMappingOptions)
   },
 };
 
+/** Links saved so far (orders on Tally rows, purchases on indents, legacy orders on app orders): a pass that raises it runs again. */
+async function linkCount(): Promise<number> {
+  const { prisma } = await import('@/lib/prisma');
+  const r = await prisma.$queryRaw<{ n: bigint }[]>`SELECT (SELECT count(*) FROM tl_order_links)
+    + coalesce((SELECT count(*) FILTER (WHERE order_id IS NOT NULL) FROM purchase_order_map), 0)
+    + (SELECT count(*) FROM lg_order WHERE order_id IS NOT NULL) AS n`.catch(() => [{ n: BigInt(-1) }]);
+  return Number(r[0]?.n ?? -1);
+}
+
 async function runOnce(o: TallyMappingOptions): Promise<TallyMappingRun> {
   const startedAt = new Date();
+  const maxPasses = MAPPING_MAX_PASSES_DEFAULT; // no setting may gate the chain (rule 243)
+  let steps: TallyMappingStepResult[] = [];
+  let before = await linkCount();
+  let pass = 1;
+  for (; pass <= maxPasses; pass++) {
+    steps = await runSteps(o);
+    const after = await linkCount();
+    if (after < 0 || after <= before) break;
+    before = after;
+  }
+  const line = `${mappingRunLine(o.trigger, steps)} · passes: ${Math.min(pass, maxPasses)}`;
+  const run: TallyMappingRun = { queued: false, ok: steps.every((s) => s.ok), line, steps, ms: Date.now() - startedAt.getTime() };
+  if (o.log !== false) await logMappingRun(o, startedAt, run).catch((e) => console.warn(`[tally mapping] run line not saved: ${(e as Error).message}`));
+  return run;
+}
+
+async function runSteps(o: TallyMappingOptions): Promise<TallyMappingStepResult[]> {
   const u: AuthUser = { ...N8N_USER, username: 'tally-mapping', name: o.by ?? DEFAULT_BY };
   const steps: TallyMappingStepResult[] = [];
   for (const s of TALLY_MAPPING_STEPS) {
@@ -76,9 +109,7 @@ async function runOnce(o: TallyMappingOptions): Promise<TallyMappingRun> {
       steps.push({ key: s.key, ok: false, ms: Date.now() - t, error: (e as Error)?.message ?? String(e) });
     }
   }
-  const run: TallyMappingRun = { queued: false, ok: steps.every((s) => s.ok), line: mappingRunLine(o.trigger, steps), steps, ms: Date.now() - startedAt.getTime() };
-  if (o.log !== false) await logMappingRun(o, startedAt, run).catch((e) => console.warn(`[tally mapping] run line not saved: ${(e as Error).message}`));
-  return run;
+  return steps;
 }
 
 type State = { running: Promise<TallyMappingRun> | null; queued: TallyMappingOptions | null };

@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-25 – All mappings in one connected chain (rule 314)
+- Tally mapping chain now also runs legacy orders, OBND series, purchases -> indent -> orders, daily operations, AI double check of job-work bills and contractor bill checks; the chain repeats while a pass links more (up to 3).
+- Screens: Admin › Scheduler (Tally mapping run line shows passes). Runs after every Tally load and daily 08:30.
+
 ## 25-12-2026 – Client BOM sheet scope; sets from the PO weight when none printed
 - Project mark-list sheet: marks with qty 0 / blank are scope removed (not flagged, not indented). BOM read from the PO documents: duplicate rows kept once; no sets printed anywhere = sets derived from the PO weight ÷ BOM kg per set (marked Derived). Rule book 334 / 335. Test: #167 BOM tab, #166 job note.
 
