@@ -235,3 +235,11 @@ test('unitCheck: enquiry in no. quoted per set without a weight = 1:1 (CEE-00054
   assert.equal(u.offerValue, 146200);
   assert.match(unitCheck({ qty: 10, enquiryUom: 'KG', price: 2150, quoteUom: 'SET' }).mismatch ?? '', /conversion missing/);
 });
+
+test('bolts / bought-out already inside the applied rate are not added again (CEE-000550)', async () => {
+  const { otherInRate } = await import('@/lib/costing/units');
+  assert.equal(otherInRate({ rate: 206.12, qty: 8721, sellTotal: 1797573, other: 1797573 }), true); // bought-out only
+  assert.equal(otherInRate({ rate: 1100, qty: 10, sellTotal: 11000, other: 1000 }), true); // complete rate since 07-12
+  assert.equal(otherInRate({ rate: 1000, qty: 10, sellTotal: 11000, other: 1000 }), false); // older costing: structure rate only
+  assert.equal(otherInRate({ rate: 1000, qty: null, sellTotal: 11000, other: 1000 }), false);
+});

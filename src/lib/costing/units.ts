@@ -282,6 +282,17 @@ export function offerRate(i: OfferRateInput): OfferRate {
 }
 
 /**
+ * Is the nuts & bolts / bought-out value of a costing already inside the rate on the item (25-12-2026, CEE-000550: the
+ * offer printed 412.24 for 206.12)? Costings since 07-12-2026 give the complete rate, older ones the structure rate only:
+ * rate x costed qty is compared with the item total and with the structure part, the nearer one decides.
+ */
+export function otherInRate(i: { rate: number | null; qty: number | null; sellTotal: number; other: number }): boolean {
+  if (i.rate === null || i.qty === null || !(i.qty > 0) || !(i.other > 0)) return false;
+  const v = i.rate * i.qty;
+  return Math.abs(v - i.sellTotal) <= Math.abs(v - (i.sellTotal - i.other));
+}
+
+/**
  * VA % of a manually priced line: (offer rate - cost) / cost, both per kg. Null when either is not
  * known. `belowMin` when under the minimum VA %.
  */

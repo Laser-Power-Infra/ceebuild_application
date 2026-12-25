@@ -2,7 +2,7 @@ import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { manualPrices } from '@/lib/manualPrice';
 import { normalizeDocketNo } from '@/lib/dockets';
-import { unitCheck } from '@/lib/costing/units';
+import { unitCheck, otherInRate } from '@/lib/costing/units';
 import { toNum } from '@/lib/bom/parse';
 import { offerApprovalMarks } from './approvalWording';
 import { isServiceLine, SERVICE_SAC } from '@/lib/offer/serviceLine';
@@ -118,6 +118,9 @@ export async function loadOfferData(docketId: number) {
       ];
       // Minmoy 08-12-2026: a manual price is the final all-in price – kept as typed, no N&B / bought-out added or listed.
       if (manual[item.id]) continue;
+      // 25-12-2026 (CEE-000550): the applied rate already carries them – nothing added or listed a second time.
+      const costedQty = Number((c.detail as { itemQty?: number | null } | null)?.itemQty ?? NaN);
+      if (otherInRate({ rate: toNum(item.price), qty: Number.isFinite(costedQty) ? costedQty : sQty, sellTotal: c.sellTotal.toNumber(), other: parts.reduce((a, p) => a + p[2], 0) })) continue;
       if (perSet && main.offer) {
         let rate = main.offer.rate!;
         const add: string[] = [];

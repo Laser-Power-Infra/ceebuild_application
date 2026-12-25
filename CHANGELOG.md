@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Offer: bolts / bought-out no longer counted twice (CEE-000550)
+- The offer PDF printed Rs 412.24/m for a costing of Rs 206.12/m: since 07-12 the costing's rate already carries nuts & bolts and bought-outs, and the offer added them again (in the rate, or as a separate line). They are now added only to older costings whose rate is the structure alone (`otherInRate`). Costing and VA logic unchanged.
+- Offers already made since 07-12 with the double amount: listed at /admin/audit?q=once_20261225_offer_double_boughtout. Test: tests/costingUnits.test.ts.
+
 ## 2026-12-25 – BRS auto-match + Shree Krishna payments check
 - Once-fix once_20261225_brs_shree_krishna: runs the existing bank auto-match (rule-based, logged) and reports the Shree Krishna payments of the amounts in question (51,963 / 44,423 / 40,000 / 85,776) voucher by voucher, against the bank statement, Tally payables, debit / credit notes and ledgers. Nothing else changed.
 - Screens: Accounts › Banking. Result: /admin/audit?q=once_20261225_brs_shree_krishna.

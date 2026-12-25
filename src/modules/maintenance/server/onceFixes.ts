@@ -1345,6 +1345,27 @@ export async function runOnceFixes() {
     await prisma.editLog.create({ data: { tableName: 'ai_guard_settings', recordId: 0, fieldName: 'ai_burst_max_per_hour', oldValue: r?.value ?? null, newValue: '0 (no limit)', ...auditUser(BY_PUJA) } });
     return [`AI calls per hour: ${r?.value ?? 'default'} -> no limit`];
   }, { by: BY_PUJA, refId: null });
+  // 25-12-2026: offers since 07-12 whose bolts / bought-out were added on top of a rate that already had them (report only).
+  await once('once_20261225_offer_double_boughtout', 'Offers printed with bolts / bought-out counted twice (CEE-000550) – list only', async () => {
+    const { loadOfferData } = await import('@/modules/offer/server/data');
+    const rows = await prisma.offerSend.findMany({ where: { createdAt: { gte: new Date('2026-12-07T12:00:00Z') }, status: { in: ['SENT', 'WOULD_SEND'] } }, orderBy: { id: 'asc' }, select: { id: true, docketId: true, docketNo: true, status: true, offerValue: true, sentAt: true, createdAt: true, toEmails: true } });
+    const out: string[] = [];
+    let checked = 0;
+    const cache = new Map<number, { now: number; costed: Date | null; extra: number }>();
+    for (const r of rows) {
+      let v = cache.get(r.docketId);
+      if (!v) {
+        const d = await loadOfferData(r.docketId);
+        const cs = await prisma.itemCosting.findMany({ where: { docketId: r.docketId, applied: true }, select: { nbSellTotal: true, boSellTotal: true, appliedAt: true } });
+        v = { now: Math.round((d?.items ?? []).reduce((t, i) => t + (i.offer?.value ?? 0), 0)), extra: Math.round(cs.reduce((t, c) => t + Number(c.nbSellTotal) + Number(c.boSellTotal), 0)), costed: cs.map((c) => c.appliedAt).filter((x): x is Date => !!x).sort((x, y) => y.getTime() - x.getTime())[0] ?? null };
+        cache.set(r.docketId, v);
+      }
+      checked++;
+      const was = Math.round(Number(r.offerValue ?? 0));
+      if (v.extra > 0 && was - v.now > 1) out.push(`${r.docketNo ?? r.docketId} #${r.id} ${r.status} ${r.createdAt.toISOString().slice(0, 10)}: Rs ${was} -> now Rs ${v.now} (bolts / bought-out Rs ${v.extra})${v.costed && v.costed > r.createdAt ? ' – re-costed since' : ''}`);
+    }
+    return [`${checked} offers checked`, ...(out.length ? out : ['none counted twice'])];
+  }, { refId: null });
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
