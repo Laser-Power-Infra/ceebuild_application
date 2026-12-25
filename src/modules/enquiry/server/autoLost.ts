@@ -91,7 +91,10 @@ export async function runEnquiryAutoLost(opts: { dryRun?: boolean; by?: string }
   const today = istToday();
   const { days } = await getAutoLostDays();
   const { rows, inputs } = await autoLostInputs();
-  const picks = autoLostPicks(inputs, today, days);
+  // Puja 25-12-2026: an enquiry whose offer was SENT is never auto-lost – the offer follow-up decides (keep open /
+  // close via Arpan on the validity end day); auto-lost stays only for enquiries never offered.
+  const sentDockets = new Set((await prisma.offerSend.findMany({ where: { status: 'SENT' }, select: { docketId: true }, distinct: ['docketId'] })).map((x) => x.docketId));
+  const picks = autoLostPicks(inputs, today, days).filter((p) => { const r = rows.find((x) => x.id === p.id); return !(r?.docketId && sentDockets.has(r.docketId)); });
   const byId = new Map(rows.map((r) => [r.id, r]));
   const out = picks.map((p) => ({ ...p, party: byId.get(p.id)?.partyName ?? null, subject: byId.get(p.id)?.subject ?? null, docketNo: byId.get(p.id)?.docketNo ?? null }));
   if (opts.dryRun) return { date: today, days, dryRun: true, closed: 0, picks: out };

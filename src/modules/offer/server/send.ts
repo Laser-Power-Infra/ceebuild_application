@@ -238,7 +238,7 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
   const isBasis = await asPerIsBasis(docketId);
   if (decision.action === 'SEND' && pdfBytes && fileName) {
     try {
-      const res = await callN8n<{ ok?: boolean; messageId?: string; error?: string }>(
+      const res = await callN8n<{ ok?: boolean; messageId?: string; threadId?: string; error?: string }>(
         'ceebuild-send-mail',
         {
           from: MAIL_FROM,
@@ -253,6 +253,8 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
       );
       if (!res || res.ok === false) throw new Error(res?.error ?? 'n8n refused');
       messageId = res.messageId ?? null;
+      // The offer mail's thread: follow-up mails reply in it (Puja 25-12-2026).
+      if (res.threadId) (report as Record<string, unknown>).mailThreadId = res.threadId;
       sentAt = new Date();
     } catch (e) {
       status = 'FAILED';
@@ -354,6 +356,7 @@ export async function offerPanel(docketId: number) {
   return {
     validity: change.last ? { sentAt: change.last.sentAt.toISOString(), validTill: change.last.validTill, valid: change.last.valid, days: change.last.days } : null,
     changeReview: change.review ? { askedBy: change.review.asked_by, outcome: change.review.outcome, note: change.review.note, newVaPct: change.review.new_va_pct, options: Array.isArray(change.review.options) ? change.review.options.map(String) : [], at: change.review.created_at.toISOString() } : null,
+    followups: await (await import('./followups')).followupsForDocket(docketId).catch(() => []),
     globalOn,
     mailGuard: offerMailGuard(),
     docketHold: d.offerHoldForPuja,

@@ -414,6 +414,8 @@ export async function decideReview(orderId: number, approve: boolean, remark: st
       : { reviewStatus: 'RETURNED', approvalRemark: remark.trim() },
   });
   await logEdit(user, 'order_setup', orderId, 'review_status', s.reviewStatus, approve ? 'APPROVED' : `RETURNED: ${remark.trim()}`);
+  // Puja 25-12-2026: order accepted = acknowledgement on the PO thread (OFFER_AUTO_SEND decides the mail; job catches up).
+  if (approve) void import('@/modules/offer/server/followups').then((m) => m.sendOrderAck(orderId, user.name)).catch((e) => console.error('[order ack]', orderId, e));
 }
 
 export async function setLock(orderId: number, locked: boolean, user: AuthUser) {

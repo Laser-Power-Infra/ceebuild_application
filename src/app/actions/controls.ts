@@ -18,6 +18,7 @@ import '@/modules/drawingValidation/server/register';
 import '@/modules/offer/server/registerChange';
 import '@/modules/orderExec/server/registerContractReview';
 import '@/modules/rm/server/receiptChecks';
+import '@/modules/offer/server/registerFollowups';
 
 const SIGNED_IN: Role[] = ['Admin', 'User', 'Production'];
 const OFFICE: Role[] = ['Admin', 'User'];

@@ -153,6 +153,13 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // Puja 25-12-2026 material receipt rule: Tally not booked in 2 days -> Accounts group, kanta slip / TC vs our check ->
   // factory group, debit-note cases (after the supplier notice + wait) -> approval queue via Arpan.
   'receipt-checks': async () => (await import('@/modules/rm/server/receiptChecks')).runReceiptChecks(),
+  // Puja 25-12-2026: offer follow-up (buyer WhatsApp, 11:00 / 16:00 mails, Arpan list, keep open / close) + order acknowledgement.
+  'offer-followups': async () => {
+    const m = await import('@/modules/offer/server/followups');
+    const f = await m.runOfferFollowups();
+    const a = await m.runOrderAcks();
+    return { ...f, acks: a };
+  },
   // Puja 25-12-2026: Puja approvals one at a time to Arpan on WhatsApp, decided in her name (entered by Arpan).
   'puja-approval-relay': async () => (await import('@/modules/controls/server/arpanRelay')).runPujaApprovalRelay(),
   'offer-reservations': async () => (await import('@/modules/offer/server/offerRules')).offerReservationsJob(),

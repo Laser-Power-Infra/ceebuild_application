@@ -55,6 +55,19 @@ export function OfferAutoSendPanel({ docketId, isAdmin, canEdit }: { docketId: n
         All BOM checks pass = the offer PDF is generated and mailed to the party automatically (Puja&apos;s approval not needed). Any failed check = held for Puja; her Approve generates and sends it. While OFFER_AUTO_SEND is OFF nothing is mailed: the offer is generated and logged as &quot;would send&quot;.
         {p.mailGuard ? ` Mail on this server: ${p.mailGuard}.` : ''}
       </p>
+      {p.followups.length > 0 && (
+        <div className="mb-2 rounded border border-slate-200 bg-slate-50 p-2 text-xs">
+          <div className="font-semibold">Follow-up (buyer WhatsApp → 11:00 mail → 16:00 mail → Arpan → validity decision)</div>
+          <ul className="ml-4 list-disc">
+            {p.followups.slice(0, 8).map((f) => (
+              <li key={`${f.offerSendId}-${f.step}`}>
+                {when(f.at)} · {f.step === 'ORDER_ACK' ? 'Order acknowledgement' : f.step} · <b>{f.status}</b>
+                {f.note ? ` – ${f.note.slice(0, 160)}` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {p.validity && (
         <div className="mb-2 rounded border border-slate-200 bg-slate-50 p-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">

@@ -137,6 +137,18 @@ export const EXEC_DEFAULTS: SettingsMap = {
   RECEIPT_KANTA_REMINDER_AUTO_SEND: 'ON',
   VENDOR_DEBIT_WAIT_DAYS: '3',
   TC_INTERNAL_TOL_PCT: '10',
+  // Puja 25-12-2026: offer follow-up (src/modules/offer/server/followups.ts) – offers sent on/after OFFER_FU_FROM only;
+  // texts editable ({placeholders}); party mails / WhatsApp only while OFFER_AUTO_SEND is on.
+  OFFER_FU_ON: 'true',
+  OFFER_FU_FROM: '2026-12-25',
+  OFFER_FU_BUYER_WA: '{salutation}\nGreetings from Ceebuild Company. Our offer against {ref} has been sent to your email {to} from {from}.\nFor any query, please contact Arpan Pal: {arpan}.\nRegards, Ceebuild Company',
+  OFFER_FU_MAIL1: '{salutation}\n\nHave you received our offer {docket} against {ref}, sent on {date}?\nKindly suggest if any modification or change in the enquiry is required.\n\nFor any query, please contact Arpan Pal: {arpan}.\n\nRegards,\nCeebuild Company',
+  OFFER_FU_MAIL2: '{salutation}\n\nFurther to our offer {docket} against {ref}, kindly let us know:\n1. By when you plan to finalise the order\n2. The delivery schedule you require\n3. Your standard payment terms\n\nThis helps us plan material and production for your requirement.\n\nRegards,\nCeebuild Company',
+  OFFER_FU_ARPAN_WA: 'Offers sent, no reply from the party yet – please follow up by phone:\n{list}',
+  // Order acknowledgement on the PO thread once the contract review is approved (orders approved on/after ORDER_ACK_FROM).
+  ORDER_ACK_FROM: '2026-12-25',
+  ACK_USE_FORECAST: 'false',
+  ORDER_ACK_MAIL: '{salutation}\n\nWe acknowledge with thanks the receipt of your Purchase Order {po} dated {podate} for {items}.\nThe order is accepted and production is being started.\nSupply will be as per the delivery schedule of your PO{delivery}.\n{deviations}\n\nRegards,\nCeebuild Company',
   WA_DONE_NOTE_TAG: '8820044755',
   // Doer via coordinator, tagged together: "Name:mobile | Name:mobile".
   WA_ROUTE_STOCK_CHECK: 'Abhijit:6291116483 | Pandeyji:6394349347',
