@@ -144,7 +144,7 @@ export async function sendPendingInputReminders(by = 'n8n (automatic)') {
     if (s.pendingInputWhatsappOn) {
       if (phone.length < 10) status = 'NO MOBILE for the owner';
       else {
-        const res = await waQueue([phone], text, { kind: 'PENDING_INPUT' }).catch((e: Error) => [{ ok: false, error: e.message }]);
+        const res = await waQueue([phone], text, { kind: 'PENDING_INPUT', refTable: 'pending_inputs', refId: p.id }).catch((e: Error) => [{ ok: false, error: e.message }]);
         status = res.every((x) => x.ok) ? 'SENT' : 'FAILED';
       }
     }

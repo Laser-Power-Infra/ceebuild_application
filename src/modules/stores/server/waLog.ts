@@ -92,7 +92,7 @@ export async function recordOwnSend(o: { messageId: string | null | undefined; c
     .$executeRaw(
       Prisma.sql`INSERT INTO wa_messages (message_id, chat_jid, chat_name, from_me, sender, sender_name, body, kind, outbox_id, sent_at)
         VALUES (${o.messageId}, ${o.chatJid}, ${o.chatName ?? null}, true, null, 'App (AI Team)', ${o.body.slice(0, 4000)}, 'text', ${o.outboxId ?? null}, now())
-        ON CONFLICT (message_id, chat_jid) DO NOTHING`,
+        ON CONFLICT (message_id, chat_jid) DO UPDATE SET outbox_id = COALESCE(wa_messages.outbox_id, EXCLUDED.outbox_id), chat_name = COALESCE(wa_messages.chat_name, EXCLUDED.chat_name)`,
     )
     .catch(() => null);
 }

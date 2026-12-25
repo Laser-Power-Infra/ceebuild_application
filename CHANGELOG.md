@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – One check before every WhatsApp (Puja, rule 307)
+- Right before a queued message goes, the record behind it is read again (approval, task, stock allocation, pending input, vendor notice, DI / order): decided / closed / withdrawn / order cancelled = not sent, row closed with the reason (Admin › WhatsApp › Closed). A message with no record to look at is not sent when its text is over 72 h old.
+- The same text to the same chat within 20 h is not sent again, whoever sends it (outbox, scheduler jobs, client follow-ups, Admin group text). Only the date in the text changed = the same text. PDFs are outside this check.
+- Pending list under a message shows only work: AI alerts, digests and other information are left out and no longer say "reply when done" (#36 to Minmoy listed 12 AI alerts). The Tally request to Minmoy closes by itself once a voucher dated 17-12-2026 or later is loaded.
+- Test: tests/waPreSend.test.ts.
+
 ## 25-12-2026 – "Approved drawings pending" WhatsApp to Arpan stopped where the drawing is with us (Puja)
 - It asked daily for 29 marks (AKS, BD26Y-00023, LCC) although all three drawings were on record: production cards keep the drawing no. of the day they were made (empty), and a no. linked on the BOM later was not looked at. Cards now use the BOM line's drawing no. too (release gate, card views, stage entry).
 - Before each message: no reminder to LCC, nothing for an order whose client drawing is on the order (listed in the job result as our work), each mark asked for once – no daily repeat.

@@ -218,7 +218,7 @@ const waReady = () => waBusinessConfigured() || evolutionConfigured();
  * else the office Evolution API (the same number that sends the escalation alerts) with the notice text. Queued only
  * when neither is set up. The safety switch (VENDOR_NOTIFY + settings) is checked first, as before.
  */
-async function sendWa(to: string | null, template: string, lang: string, params: string[], preview: string, blocked: string | null) {
+async function sendWa(to: string | null, template: string, lang: string, params: string[], preview: string, blocked: string | null, noticeId: number | null = null) {
   if (!to) return { status: 'NO_ADDRESS', error: 'no WhatsApp number in the vendor master' };
   if (blocked) return { status: 'BLOCKED', error: `${blocked}${waReady() ? '' : '; WhatsApp not configured'}` };
   if (waBusinessConfigured()) {
@@ -227,7 +227,7 @@ async function sendWa(to: string | null, template: string, lang: string, params:
     return { status: r.notConfigured ? 'PENDING_NOT_CONFIGURED' : 'FAILED', error: r.notConfigured ? 'pending – WhatsApp not configured' : r.error };
   }
   if (evolutionConfigured()) {
-    const [r] = await waQueue([to], preview, { kind: 'VENDOR_NOTICE' }).catch((e: Error) => [{ to, ok: false, error: e.message, id: undefined }]);
+    const [r] = await waQueue([to], preview, { kind: 'VENDOR_NOTICE', refTable: noticeId ? 'vendor_notices' : null, refId: noticeId }).catch((e: Error) => [{ to, ok: false, error: e.message, id: undefined }]);
     return r?.ok ? { status: 'SENT', providerId: r.id ?? null } : { status: 'FAILED', error: r?.error ?? 'WhatsApp (Evolution) failed' };
   }
   return { status: 'PENDING_NOT_CONFIGURED', error: 'pending – WhatsApp not configured (WhatsApp Business or EVOLUTION_API_KEY)' };
@@ -249,7 +249,7 @@ async function notifyVendor(noticeId: number, kind: 'NOTICE' | 'REMINDER', remin
   const cc = [...list(s.purchaseCc), ...list(s.gmCc)];
   const e = await sendEmail({ to, cc, subject: mail.subject, text: mail.text, from: s.fromEmail, ref: { kind: `VENDOR_${kind}`, noticeId, noticeNo: n.noticeNo } }, blocked);
   await logMsg(noticeId, n.vendorId, { channel: 'EMAIL', kind, to: to.join(', ') || null, cc: cc.join(', '), subject: mail.subject, body: mail.text, ...e });
-  const w = await sendWa(v?.whatsapp || v?.mobile || null, kind === 'REMINDER' ? s.waReminderTemplate : s.waTemplate, s.waLang, wa.params, wa.preview, blocked);
+  const w = await sendWa(v?.whatsapp || v?.mobile || null, kind === 'REMINDER' ? s.waReminderTemplate : s.waTemplate, s.waLang, wa.params, wa.preview, blocked, noticeId);
   await logMsg(noticeId, n.vendorId, { channel: 'WHATSAPP', kind, to: v?.whatsapp || v?.mobile || null, body: wa.preview, template: kind === 'REMINDER' ? s.waReminderTemplate : s.waTemplate, ...w });
   return { email: e.status, whatsapp: w.status, blocked };
 }

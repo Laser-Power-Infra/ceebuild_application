@@ -113,7 +113,7 @@ export function itemText(
   r: { id: number; body: string; toNumber: string | null; toName: string | null },
   pending: { id: number; body: string }[],
   tag: boolean,
-  o: { route?: RoutePerson[]; reminder?: boolean } = {},
+  o: { route?: RoutePerson[]; reminder?: boolean; info?: boolean } = {},
 ): string {
   const n = String(r.toNumber ?? '').replace(/\D/g, '');
   const tagOf = (p: RoutePerson) => (tag && p.mobile.length >= 10 ? `@${at(p.mobile)} (${p.name})` : p.name);
@@ -122,11 +122,13 @@ export function itemText(
     : tag && n
       ? `@${n.length === 10 ? `91${n}` : n}${r.toName ? ` (${r.toName})` : ''}`
       : (r.toName ?? '');
-  const others = pending.filter((p) => p.id !== r.id);
+  const others = o.info ? [] : pending.filter((p) => p.id !== r.id);
   const head = `${o.reminder ? REMINDER_HEAD : ''}#${r.id}${who ? ` · ${who}` : ''}`;
   const tail = others.length
     ? ['', `Pending with you (${others.length}):`, ...others.slice(0, 15).map((p) => `#${p.id} ${p.body.split('\n')[0].slice(0, 90)}`), ...(others.length > 15 ? [`… and ${others.length - 15} more`] : [])]
     : [];
+  // Information (AI alert, digest …): nothing to do, so no pending list and no "reply when done" (Puja 25-12-2026).
+  if (o.info) return [head, r.body.trim()].join('\n');
   return [head, r.body.trim(), ...tail, '', `Reply to this message or with #${r.id} when done.`].join('\n');
 }
 

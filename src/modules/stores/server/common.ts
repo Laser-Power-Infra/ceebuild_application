@@ -167,15 +167,31 @@ export async function flushOutbox(limit = 200, key?: string | null) {
   const numbers = [...new Set(rows.map((r) => r.toNumber ?? '').filter(Boolean))];
   const since = new Date(Date.now() - 7 * 86400_000);
   // Each person's open items (queued / held / sent and not marked done in the last 7 days) – listed under every message.
-  const open = await prisma.waOutbox.findMany({ where: { status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS', 'SENT'] }, toNumber: { in: numbers }, createdAt: { gte: since }, kind: { not: 'SCRAP_VOICE' } }, select: { id: true, toNumber: true, body: true, refTable: true, refId: true }, orderBy: { id: 'asc' } });
+  const open = await prisma.waOutbox.findMany({ where: { status: { in: ['QUEUED', 'QUEUED_URGENT', 'HELD_HOURS', 'SENT'] }, toNumber: { in: numbers }, createdAt: { gte: since }, kind: { not: 'SCRAP_VOICE' } }, select: { id: true, kind: true, toNumber: true, body: true, refTable: true, refId: true }, orderBy: { id: 'asc' } });
   const apprIds = open.filter((r) => r.refTable === 'approval_requests' && r.refId).map((r) => r.refId!) as number[];
   const decided = new Set(apprIds.length ? (await prisma.approvalRequest.findMany({ where: { id: { in: apprIds }, status: { not: 'PENDING' } }, select: { id: true } }).catch(() => [])).map((x) => x.id) : []);
+  // Puja 25-12-2026 (#36 to Minmoy listed 12 AI alerts as "Pending with you"): information kinds are nobody's pending work.
+  const { noRemindKinds: infoOf } = await import('@/lib/wa/outboxRules');
+  const infoKinds = new Set(infoOf(textSetting(ex, 'WA_NO_REMIND_KINDS')).filter((k) => !/^(PENDING_INPUT|VENDOR_NOTICE|APPROVAL_LINK|APPROVAL_ESCALATION)$/.test(k)));
   const pendingOf = new Map<string, { id: number; body: string }[]>();
   for (const r of open) {
+    if (infoKinds.has(r.kind)) continue;
     if (r.refTable === 'approval_requests' && r.refId && decided.has(r.refId)) continue;
     const k = digits(r.toNumber);
     pendingOf.set(k, [...(pendingOf.get(k) ?? []), { id: r.id, body: r.body.replace(/^Satya,\s*app mein/i, 'App mein') }]);
   }
+  // Puja 24 / 25-12-2026: the record behind each message is read again right before it goes (approval decided, task closed,
+  // allocation withdrawn, order cancelled …) and the same text never goes twice – such a row is closed with the reason.
+  const { outboxStop } = await import('@/lib/wa/preSend');
+  const { waEvent: stopEvent } = await import('@/lib/wa/events');
+  const stopped = async (r: (typeof rows)[number]) => {
+    const s = await outboxStop(r);
+    if (!s) return false;
+    if (s.wait) return true; // stays queued for the next run
+    await prisma.waOutbox.update({ where: { id: r.id }, data: { status: s.duplicate ? 'CANCELLED' : 'DONE', error: s.why.slice(0, 500) } });
+    await stopEvent([r.id], s.duplicate ? 'CANCELLED' : 'CLOSED', { detail: s.why });
+    return true;
+  };
   // Group messages without a person (e.g. DI -> Accounts group before the accountant's mobile is set): straight to the
   // group within staff hours, attachment as a document.
   const groupOnly = rows.filter((r) => r.groupName && !digits(r.toNumber));
@@ -193,6 +209,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
         await prisma.waOutbox.update({ where: { id: r.id }, data: { status: 'FAILED', error: `group ${r.groupName} not found` } });
         continue;
       }
+      if (await stopped(r)) continue;
       if (!(await claim(r.id))) continue;
       const att = r.attachmentKey ? await import('@/lib/s3').then((m) => m.getObject(r.attachmentKey!)).catch(() => null) : null;
       // Cut pieces register (Puja 20-12-2026): Souren and Pandeyji tagged – mobiles from WA_ROUTE_CUT_REGISTER, else found in the group by name.
@@ -256,7 +273,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
       const x = extra.get(r.id);
       const gName = x?.groupName || (boss.has(d.to) && !route.length ? null : groupFor(r.kind, groups, personalKinds));
       const gid = gName ? await jid(gName) : null;
-      const text = itemText(r, pendingOf.get(d.to) ?? [], !!gid, { route, reminder: sentBeforeIds.has(r.id) });
+      const text = itemText(r, pendingOf.get(d.to) ?? [], !!gid, { route, reminder: sentBeforeIds.has(r.id), info: infoKinds.has(r.kind) });
       const routeTags = route.map((p) => p.mobile).filter((m) => m.length >= 10);
       // A routed item (doer via coordinator) never falls back to the row's own number – that number may be an old
       // owner's (Satya) or wrong; without route numbers it goes to the group with the names only, untagged.
@@ -266,6 +283,7 @@ export async function flushOutbox(limit = 200, key?: string | null) {
         await waEvent([r.id], 'HELD', { detail: 'route has no mobile, no group' });
         continue;
       }
+      if (x && (await stopped(x))) continue;
       if (!(await claim(r.id))) continue;
       try {
         // Attachment (DI draft tax invoice): sent as a document with the text as caption.

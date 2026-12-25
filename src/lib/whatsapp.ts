@@ -12,6 +12,14 @@ const clean = (v: string | undefined) => (v || '').replace(/^["']|["']$/g, '').t
 const baseUrl = () => (clean(process.env.EVOLUTION_URL) || 'http://192.168.1.190:6026').replace(/\/+$/, '');
 const instance = () => clean(process.env.EVOLUTION_INSTANCE) || 'reminder-bot';
 
+/** Before every text: not the same message twice to a chat (src/lib/wa/preSend.ts). */
+const duplicate = async (chat: string, text: string) => (await import('./wa/preSend')).duplicateInChat(chat, waText(text)).catch(() => null);
+/** Every text the app sends is kept in the message record at once – the next duplicate check reads it. */
+const record = async (chat: string, text: string, id: string | undefined) => {
+  if (process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT) return;
+  await (await import('@/modules/stores/server/waLog')).recordOwnSend({ messageId: id, chatJid: chat.includes('@') ? chat : `${chat}@s.whatsapp.net`, body: waText(text) }).catch(() => null);
+};
+
 /** True when the office Evolution API key is on the server (WhatsApp for alerts and vendor notices). */
 export const evolutionConfigured = () => !!clean(process.env.EVOLUTION_API_KEY);
 
@@ -25,6 +33,11 @@ export async function sendWhatsApp(to: string[], text: string, key?: string | nu
       out.push({ to: raw, ok: false, error: 'not a mobile number' });
       continue;
     }
+    const dup = await duplicate(number, text);
+    if (dup) {
+      out.push({ to: number, ok: false, error: dup });
+      continue;
+    }
     try {
       const res = await fetch(`${baseUrl()}/message/sendText/${encodeURIComponent(instance())}`, {
         method: 'POST',
@@ -33,6 +46,7 @@ export async function sendWhatsApp(to: string[], text: string, key?: string | nu
         signal: AbortSignal.timeout(30_000),
       });
       const body = (await res.json().catch(() => ({}))) as { key?: { id?: string }; message?: unknown };
+      if (res.ok) await record(number, text, body.key?.id);
       out.push(res.ok ? { to: number, ok: true, id: body.key?.id } : { to: number, ok: false, error: `${res.status} ${JSON.stringify(body).slice(0, 200)}` });
     } catch (e) {
       out.push({ to: number, ok: false, error: (e as Error).message });
@@ -49,6 +63,8 @@ export async function sendWhatsAppMention(groupJid: string, text: string, mentio
   const apiKey = clean(process.env.EVOLUTION_API_KEY) || clean(key ?? undefined);
   if (!apiKey) throw new Error('WhatsApp is not set up: EVOLUTION_API_KEY missing.');
   const nums = mention.map((m) => waNumber(m)).filter((x): x is string => !!x && !x.endsWith('@g.us'));
+  const dup = await duplicate(groupJid, text);
+  if (dup) return { to: groupJid, ok: false, error: dup };
   try {
     const res = await fetch(`${baseUrl()}/message/sendText/${encodeURIComponent(instance())}`, {
       method: 'POST',
@@ -57,6 +73,7 @@ export async function sendWhatsAppMention(groupJid: string, text: string, mentio
       signal: AbortSignal.timeout(30_000),
     });
     const body = (await res.json().catch(() => ({}))) as { key?: { id?: string } };
+    if (res.ok) await record(groupJid, text, body.key?.id);
     return res.ok ? { to: groupJid, ok: true, id: body.key?.id } : { to: groupJid, ok: false, error: `${res.status} ${JSON.stringify(body).slice(0, 200)}` };
   } catch (e) {
     return { to: groupJid, ok: false, error: (e as Error).message };
