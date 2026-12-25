@@ -482,6 +482,8 @@ export async function runOnceFixes() {
   await once('once_20261225_shree_krishna_check', 'Report: Shree Krishna loading bills – Tally, AD Report, app bills, rate contract, payments, Rs per MT by month', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaCheck(), { refId: null });
   await once('once_20261225_shree_krishna_pay', 'Report: Shree Krishna – payments vs AD Report bills', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaPayments(), { refId: null });
   await once('once_20261225_shree_krishna_months', 'Report: steel moved per month (RM in, GI back, gate OUT, Tally sales)', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaMonths(), { refId: null });
+  // Puja 25-12-2026 "teenon chaaron milaakar bhi koi aisa dispatch nahi gaya?" – report only.
+  await once('once_20261225_solitare_direct', 'Report: Solitare 965 / 981 / 780 / 959 / 952 – sales and delivery notes after each bill, combinations of up to 4 within 3 %', async () => (await import('./solitareDirect')).solitareDirect(), { refId: null });
   // Puja 25-12-2026 "sab saath mein run karo": the whole connected mapping chain once now (repeats while it links more).
   await once('once_20261225_connected_mapping', 'All mappings in one connected run (Tally, indent, legacy, job-work, contractor, daily ops)', async () => [(await (await import('@/modules/finance/server/tallyMapping')).runTallyMapping({ trigger: 'Puja 25-12-2026 connected run', by: 'Connected mapping 25-12 (system, for Puja)' })).line], { refId: null });
   // Puja 25-12-2026 "BRS complete kro, clarity aayegi": bank auto-match (existing rules) + Shree Krishna payments vs Tally and bank.
