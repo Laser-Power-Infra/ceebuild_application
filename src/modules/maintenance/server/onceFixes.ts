@@ -532,6 +532,30 @@ export async function runOnceFixes() {
     }
     return [`closed ${closed} line tasks, made ${made} docket tasks`];
   }, { refId: null });
+  await once('once_20261225_bomfix_doublecheck', 'Puja 25-12 ("ni puchna jab tak thik se double check ni krte"): BOM check fix tasks redone with the records double-checked first; pending enquiries listed', async () => {
+    const out: string[] = [];
+    const closed = await prisma.adminTask.updateMany({ where: { source: 'BOM_CHECK_FIX', status: 'OPEN' }, data: { status: 'CLOSED', closedAt: new Date(), closedByName: 'Redone after double-checking the records (Puja 25-12-2026)' } });
+    out.push(`old tasks closed ${closed.count}`);
+    const { N8N_USER } = await import('@/lib/n8n');
+    const r = await (await import('@/modules/bomCheck/server/autoFix')).autoFixBacklog({ ...N8N_USER, username: 'auto-fix', name: 'BOM check auto fix' }, 40, { force: true });
+    out.push(`runs ${r.runs}, fixed ${r.fixed}, open points ${r.tasks}`);
+    for (const d of r.detail) {
+      const run = await prisma.bomCheckRun.findUnique({ where: { id: d.runId }, select: { docketNo: true } });
+      out.push(`${run?.docketNo}: FIXED ${d.fixed.join('; ').slice(0, 160) || '-'} | OPEN ${d.tasks.length}`);
+    }
+    const { DOCKET_NOT_CLOSED } = await import('@/modules/enquiry/server/autoLost');
+    const pend = await prisma.$queryRaw<{ dk: string | null; party: string | null; subj: string | null; due: Date | null; st: string | null }[]>(Prisma.sql`
+      SELECT e.docket_no AS dk, e.party_name AS party, e.subject AS subj, e.due_date AS due,
+        (SELECT s.status FROM offer_sends s WHERE s.docket_id = e.docket_id ORDER BY s.id DESC LIMIT 1) AS st
+      FROM enquiry_intakes e
+      WHERE e.docket_id IS NOT NULL AND coalesce(e.outcome, '') NOT IN ('LOST', 'REGRET', 'WON') AND ${DOCKET_NOT_CLOSED(Prisma.sql`e.docket_id`)}
+        AND NOT EXISTS (SELECT 1 FROM offer_sends s WHERE s.docket_id = e.docket_id AND s.status = 'SENT')
+        AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.docket_id = e.docket_id)
+      ORDER BY e.due_date NULLS LAST`);
+    out.push(`pending enquiries (no offer sent, no order, not lost): ${pend.length}`);
+    for (const p of pend.slice(0, 25)) out.push(`${p.dk} | ${(p.party ?? '').slice(0, 25)} | due ${p.due ? p.due.toISOString().slice(0, 10) : '-'} | offer ${p.st ?? 'none'} | ${(p.subj ?? '').slice(0, 60)}`);
+    return out;
+  }, { refId: null });
   await once('once_20261225_bomcheck_issues', 'Puja 25-12 ("bom check m issue kya h"): latest BOM check of every open docket not approved – failed checks and reasons', async () => {
     const out: string[] = [];
     const runs = await prisma.$queryRaw<{ id: number; dk: string | null; st: string; hard: boolean; at: Date }[]>`

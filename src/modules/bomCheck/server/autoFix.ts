@@ -62,7 +62,7 @@ async function enquiryWords(docketId: number, itemName: string | null) {
   return { line, general: general.join(' ') };
 }
 
-export async function autoFixBomCheck(runId: number, user: AuthUser): Promise<AutoFixResult> {
+export async function autoFixBomCheck(runId: number, user: AuthUser, opts: { force?: boolean } = {}): Promise<AutoFixResult> {
   const out: AutoFixResult = { runId, fixed: [], tasks: [], rerun: false };
   const run = await prisma.bomCheckRun.findUnique({ where: { id: runId }, select: { id: true, docketId: true, docketNo: true, status: true, supersededById: true } });
   if (!run || run.supersededById || /APPROVED/.test(run.status)) return out;
@@ -70,7 +70,7 @@ export async function autoFixBomCheck(runId: number, user: AuthUser): Promise<Au
   // Offer stage only: a docket with an order is past the offer (its order BOM has its own checks).
   if (await prisma.order.findFirst({ where: { docketId: run.docketId }, select: { id: true } })) return out;
   const tried = await prisma.editLog.findFirst({ where: { tableName: 'bom_check_runs', recordId: runId, fieldName: 'auto_fix' }, select: { id: true } });
-  if (tried) return out;
+  if (tried && !opts.force) return out;
   const results = await prisma.bomCheckResult.findMany({ where: { runId, status: { in: ['FAIL', 'PENDING'] } }, select: { checkCode: true, status: true, reason: true, hardFail: true } });
   const docket = await prisma.dockerPartyName.findUnique({ where: { id: run.docketId }, select: { id: true, docketNoQtnNo: true } });
   if (!docket?.docketNoQtnNo) return out;
@@ -88,17 +88,21 @@ export async function autoFixBomCheck(runId: number, user: AuthUser): Promise<Au
   const reasonOf = (code: string) => results.filter((r) => r.checkCode === code).map((r) => r.reason).join(' | ');
   const label = (i: { id: number; itemNameParty: string | null }) => `#${i.id} ${(i.itemNameParty ?? '').slice(0, 60)}`;
 
-  // C2 – finish from the enquiry wording.
+  // C2 – finish from the records, double-checked (Puja 25-12-2026: "ni puchna jab tak tum thik se double check ni krte,
+  // bewakoof dikhegi company agr foolish question kroge"): the item wording, its enquiry line, the enquiry text, the same
+  // party's earlier items of the same product, every earlier docket of the same product (all agreeing), then two AI
+  // readers on the enquiry record that must agree and quote the words. Only when none of these gives the finish is a
+  // task raised – an internal check listing what was looked at, never a question sent to the party by the app.
   if (codes.has('C2')) {
+    const party = (await prisma.dockerPartyName.findUnique({ where: { id: docket.id }, select: { partyName: true } }))?.partyName ?? null;
     for (const i of items.filter((x) => !isFinish(x.finish))) {
-      const w = await enquiryWords(docket.id, i.itemNameParty);
-      const f = detectFinish(i.itemNameParty) ?? detectFinish(w.line) ?? detectFinish(w.general);
-      if (f) {
-        await prisma.itemTable.update({ where: { id: i.id }, data: { finish: f, finishSource: 'ENQUIRY', finishNote: `Auto (BOM check fix 25-12-2026): from the enquiry wording` } });
-        await prisma.editLog.create({ data: { tableName: 'item-table', recordId: i.id, fieldName: 'finish', oldValue: i.finish ?? '–', newValue: `${f} – read from the enquiry wording (BOM check C2 auto fix, run #${runId})`, ...auditUser(user) } });
-        out.fixed.push(`${label(i)}: finish ${f} from the enquiry`);
-      } else if (await openTask(docket.id, docket.docketNoQtnNo, `${docket.docketNoQtnNo}: confirm finish with the party – ${label(i)}`, `BOM check C2: finish not stated in the enquiry. Ask the party MS / painted / galvanised and set it on the item. ${reasonOf('C2').slice(0, 400)}`, user))
-        out.tasks.push(`${label(i)}: finish – ask the party`);
+      const found = await finishFromRecords(docket.id, docket.docketNoQtnNo, party, i);
+      if (found.finish) {
+        await prisma.itemTable.update({ where: { id: i.id }, data: { finish: found.finish, finishSource: 'ENQUIRY', finishNote: `Auto (BOM check fix): ${found.from}`.slice(0, 500) } });
+        await prisma.editLog.create({ data: { tableName: 'item-table', recordId: i.id, fieldName: 'finish', oldValue: i.finish ?? '–', newValue: `${found.finish} – ${found.from} (BOM check C2 auto fix, run #${runId})`.slice(0, 1000), ...auditUser(user) } });
+        out.fixed.push(`${label(i)}: finish ${found.finish} (${found.from.slice(0, 80)})`);
+      } else if (await openTask(docket.id, docket.docketNoQtnNo, `${docket.docketNoQtnNo}: finish not found in the records – ${label(i)}`, `Checked: ${found.checked.join('; ')}. Look at the enquiry drawings / specs once more; only if they do not say it, confirm with the party (not by the app).`, user))
+        out.tasks.push(`${label(i)}: finish – not in the records (checked ${found.checked.length} sources)`);
     }
   }
 
@@ -121,7 +125,7 @@ export async function autoFixBomCheck(runId: number, user: AuthUser): Promise<Au
 
   // What only a person / the party can settle.
   const PERSON: Record<string, string> = {
-    C3: 'unit / conversion (enquiry unit vs quote unit) – confirm with the party',
+    C3: 'unit / conversion (enquiry unit vs quote unit) – check the enquiry and the earlier offers of this item first',
     C4: 'drawing match – check the BOM against the drawing',
     C6: 'section / weight – correct the BOM line',
     C7: 'quantity – BOM total vs enquiry quantity',
@@ -152,7 +156,7 @@ export async function autoFixBomCheck(runId: number, user: AuthUser): Promise<Au
 }
 
 /** Daily backlog: the latest not-approved run of every docket (not lost / regret) gets its one auto-fix try. */
-export async function autoFixBacklog(user: AuthUser, limit = 40) {
+export async function autoFixBacklog(user: AuthUser, limit = 40, opts: { force?: boolean } = {}) {
   const { DOCKET_NOT_CLOSED } = await import('@/modules/enquiry/server/autoLost');
   const runs = await prisma.$queryRaw<{ id: number; status: string }[]>(Prisma.sql`
     SELECT * FROM (SELECT DISTINCT ON (r.docket_id) r.id, r.status FROM bom_check_runs r
@@ -161,8 +165,57 @@ export async function autoFixBacklog(user: AuthUser, limit = 40) {
   const out: AutoFixResult[] = [];
   for (const r of runs) {
     if (out.length >= limit) break;
-    const res = await autoFixBomCheck(r.id, user).catch((e: Error) => ({ runId: r.id, fixed: [], tasks: [`error: ${e.message.slice(0, 100)}`], rerun: false }));
+    const res = await autoFixBomCheck(r.id, user, opts).catch((e: Error) => ({ runId: r.id, fixed: [], tasks: [`error: ${e.message.slice(0, 100)}`], rerun: false }));
     if (res.fixed.length || res.tasks.length) out.push(res);
   }
   return { runs: out.length, fixed: out.reduce((a, r) => a + r.fixed.length, 0), tasks: out.reduce((a, r) => a + r.tasks.length, 0), detail: out };
+}
+
+type ItemLite = { id: number; itemNameParty: string | null; uom: string | null };
+
+/** Finish of an enquiry line from the records only, with where it was found; `checked` lists every source looked at. */
+export async function finishFromRecords(docketId: number, docketNo: string, party: string | null, i: ItemLite): Promise<{ finish: 'HDG' | 'MS' | 'PAINTED' | null; from: string; checked: string[] }> {
+  const checked: string[] = [];
+  const own = detectFinish(i.itemNameParty);
+  checked.push('item wording');
+  if (own) return { finish: own as never, from: 'item wording', checked };
+  const w = await enquiryWords(docketId, i.itemNameParty);
+  checked.push('its enquiry line', 'enquiry subject / notes');
+  const fl = detectFinish(w.line) ?? detectFinish(w.general);
+  if (fl) return { finish: fl as never, from: 'enquiry wording', checked };
+  // Same party, same product, earlier dockets – all with the same finish.
+  const others = await prisma.itemTable.findMany({ where: { NOT: { docketNoQtnNo: docketNo }, finish: { not: null } }, select: { itemNameParty: true, finish: true, docketNoQtnNo: true }, orderBy: { id: 'desc' }, take: 3000 });
+  const same = others.filter((o) => o.itemNameParty && i.itemNameParty && sameProduct(o.itemNameParty, i.itemNameParty) && isFinish(o.finish));
+  if (party) {
+    const pd = await prisma.dockerPartyName.findMany({ where: { partyName: party }, select: { docketNoQtnNo: true } });
+    const set = new Set(pd.map((d) => d.docketNoQtnNo));
+    const mine = same.filter((o) => set.has(o.docketNoQtnNo));
+    checked.push(`${mine.length} earlier line(s) of the same product for ${party}`);
+    if (mine.length && mine.every((o) => o.finish === mine[0].finish)) return { finish: mine[0].finish as never, from: `same product quoted to ${party} before (${mine.slice(0, 3).map((o) => o.docketNoQtnNo).join(', ')})`, checked };
+  }
+  checked.push(`${same.length} earlier line(s) of the same product (all parties)`);
+  if (same.length >= 2 && same.every((o) => o.finish === same[0].finish)) return { finish: same[0].finish as never, from: `every earlier quote of this product had ${same[0].finish} (${same.slice(0, 3).map((o) => o.docketNoQtnNo).join(', ')})`, checked };
+  // Two AI readers on the enquiry record: both must name the same finish and quote the words that say it.
+  const intakes = await prisma.enquiryIntake.findMany({ where: { docketId }, orderBy: { id: 'desc' }, take: 2, select: { subject: true, extracted: true } });
+  if (intakes.length) {
+    checked.push('two AI readers on the enquiry record');
+    try {
+      const { readerA, readerB } = await import('@/modules/aiGuard/server/twoReaders');
+      type R = { finish: 'HDG' | 'MS' | 'PAINTED' | 'NOT_STATED'; quote: string };
+      const q = {
+        prompt: `Enquiry record (subject + what was read from the mail and its files):\n${JSON.stringify(intakes).slice(0, 12000)}\n\nLine: "${i.itemNameParty ?? ''}".\nWhat finish does the ENQUIRY itself state for this line: HDG (hot-dip galvanised / GI), MS (black / plain), PAINTED, or NOT_STATED? Answer NOT_STATED unless words in the record say it; quote those exact words in "quote".`,
+        schema: { type: 'object', properties: { finish: { type: 'string', enum: ['HDG', 'MS', 'PAINTED', 'NOT_STATED'] }, quote: { type: 'string' } }, required: ['finish', 'quote'] },
+        purpose: 'bom_fix_finish',
+        refTable: 'item-table',
+        refId: i.id,
+      };
+      const [a, b] = await Promise.all([readerA<R>(q), readerB<R>(q)]);
+      const rec = JSON.stringify(intakes).toLowerCase();
+      const ok = (x: R | null) => !!x && x.finish !== 'NOT_STATED' && !!x.quote && rec.includes(x.quote.toLowerCase().slice(0, 40));
+      if (ok(a.r) && ok(b.r) && a.r!.finish === b.r!.finish) return { finish: a.r!.finish as 'HDG' | 'MS' | 'PAINTED', from: `enquiry says "${a.r!.quote.slice(0, 80)}" (two AI readers agree)`, checked };
+    } catch {
+      checked.push('(AI readers not available)');
+    }
+  }
+  return { finish: null, from: '', checked };
 }
