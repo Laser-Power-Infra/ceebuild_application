@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Error after a stage entry: recorded + page drawn again by itself
+- Every page error is now on record (edit_logs table app_errors: path, real server message via onRequestError, browser message / reference via the error screen). The error screen draws the page again by itself once per page per minute when the database answers, so a hiccup right after a save does not stop the next entry. Screens: all app pages (error screen), Factory › Stage entry. Test: audit search app_errors after an entry.
+
 ## 25-12-2026 – BOM check auto fix
 - A BOM check that is not passed is fixed by the app where records settle it: finish from the enquiry wording (C2), BOM from an earlier same-item BOM or made on the IS basis (count per set, item-wise remarks in the BOM note) (C1), then the check runs again. What needs the party / a person becomes a task in My tasks (admin_tasks BOM_CHECK_FIX). Each run tried once; daily job bom-check-autofix (07:20). Rule 307. Test: a docket held on C1/C2 – after the job, the BOM / finish is filled and a new check run shows, or a task is in My tasks.
 
