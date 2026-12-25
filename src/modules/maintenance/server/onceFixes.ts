@@ -1253,6 +1253,33 @@ export async function runOnceFixes() {
     }
     return out;
   }, { refId: null });
+  // Puja 25-12-2026 ("ye whatsapp kyun ja rha h"): Arpan was asked for drawings that are on record.
+  await once('once_20261225_drawing_gaps', 'Approved drawings already received: BD26Y-00023 sheet put on the order, AKS approval letter no. filled; gaps after', async () => {
+    const who = 'Puja Agarwal instruction 25-12-2026 (entered by system)';
+    const out: string[] = [];
+    const NO = 'RDSS/ASSAM/20';
+    const bd = await prisma.order.findFirst({ where: { poNumber: 'BD26Y-00023', cancelStatus: null }, select: { id: true } });
+    const have = bd ? await prisma.drawingFile.findFirst({ where: { orderId: bd.id, kind: 'APPROVED', status: 'CURRENT', drawingNo: NO }, select: { id: true } }) : null;
+    const bb = await prisma.order.findMany({ where: { poNumber: 'BB26Y-00017' }, select: { id: true } });
+    const src = await prisma.drawingFile.findFirst({ where: { kind: 'APPROVED', status: 'CURRENT', drawingNo: NO, orderId: { in: bb.map((o) => o.id) } }, orderBy: { id: 'desc' } });
+    if (!bd || have || !src) out.push(`BD26Y-00023: ${!bd ? 'order not found' : have ? `sheet already on the order (#${have.id})` : `no ${NO} sheet on BB26Y-00017`}`);
+    else {
+      const { id: _id, createdAt: _c, ...rest } = src;
+      void _id; void _c;
+      const f = await prisma.drawingFile.create({ data: { ...rest, meta: (rest.meta ?? undefined) as Prisma.InputJsonValue | undefined, orderId: bd.id, orderDocumentId: null, marks: null } });
+      await prisma.editLog.create({ data: { tableName: 'drawing_files', recordId: f.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: `${NO} rev ${f.revision}: same sheet as on BB26Y-00017 (#${src.id}); came with the PO mail of 05-10-2026 (Bivas Mondal)`, userId: null, userName: who } });
+      out.push(`BD26Y-00023: ${NO} sheet on the order (#${f.id} from #${src.id})`);
+    }
+    for (const d of await prisma.approvedDrawing.findMany({ where: { drawingNo: { startsWith: '68/UPCL/CCP-II/8/2025-2026' }, status: 'APPROVED' }, select: { id: true, drawingNo: true, approvalLetterNo: true, approvalDate: true } })) {
+      if (d.approvalLetterNo || d.approvalDate) { out.push(`AKS #${d.id}: letter already there`); continue; }
+      await prisma.approvedDrawing.update({ where: { id: d.id }, data: { approvalLetterNo: d.drawingNo.replace(/\s*dt .*$/, ''), approvalDate: new Date('2026-04-22T00:00:00Z') } });
+      await prisma.editLog.create({ data: { tableName: 'approved_drawings', recordId: d.id, fieldName: 'approval_letter', oldValue: null, newValue: `${d.drawingNo} (the row's no. is the UPCL approval letter)`, userId: null, userName: who } });
+      out.push(`AKS #${d.id}: UPCL letter no. / date filled`);
+    }
+    const { drawingGaps } = await import('@/modules/factory/server/drawingFollowup');
+    out.push(`still without a drawing: ${(await drawingGaps()).map((g) => `${g.po}: ${g.marks.join(', ')}`).join(' | ') || 'none'}`);
+    return out;
+  }, { refId: null });
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {

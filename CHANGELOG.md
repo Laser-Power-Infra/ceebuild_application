@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – "Approved drawings pending" WhatsApp to Arpan stopped where the drawing is with us (Puja)
+- It asked daily for 29 marks (AKS, BD26Y-00023, LCC) although all three drawings were on record: production cards keep the drawing no. of the day they were made (empty), and a no. linked on the BOM later was not looked at. Cards now use the BOM line's drawing no. too (release gate, card views, stage entry).
+- Before each message: no reminder to LCC, nothing for an order whose client drawing is on the order (listed in the job result as our work), each mark asked for once – no daily repeat.
+- once_20261225_drawing_gaps. Test: Admin › Scheduler › approved-drawing-followup; tests/drawingFollowupText.test.ts.
+
 ## 2026-12-24 – Bill check 17-12 open points in Approvals
 - Once-fix once_20261224_bill_check_queue: 10 open points of the 17-12 bill check (Maa Bhagabati 070 / 087 / 050 / earth rod, Sudarshan 29, Shree Krishna 1184 and 47 bills, galvaniser bills gone direct, Solitare 965/981/780, 42 bills without return entry) as Approvals items (source billcheck) with owner and amount in question.
 - Screens: Home › Approvals. Result: /admin/audit?q=once_20261224_bill_check_queue.

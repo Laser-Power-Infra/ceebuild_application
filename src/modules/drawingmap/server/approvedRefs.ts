@@ -397,7 +397,10 @@ export interface CardLineApprovedIn extends CardLineRefIn {
  */
 export async function cardLinesApproved(lines: CardLineApprovedIn[], db: Db = prisma): Promise<(l: CardLineApprovedIn) => ApprovedRef | null> {
   const byOrder = new Map<number, (string | null)[]>();
-  for (const l of lines) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l.approvedDrawingNo]);
+  // 25-12-2026: a card keeps the drawing no. of the day it was made. Linked or corrected on the BOM later = the BOM line's
+  // no. counts (LCC, AKS, BD26Y-00023 were asked for drawings already on the order).
+  const bomNo = await bomDrawingNos([...new Set(lines.map((l) => l.orderId))], db);
+  for (const l of lines) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l.approvedDrawingNo, bomNo.get(`${l.orderId}|${upper(l.markNo)}`) ?? null]);
   const { toConfirmState, toConfirmRowsFor, libraryKeys, EMPTY_TO_CONFIRM } = await import('./approvedLink');
   const refs = new Map<number, Map<string, ApprovedRef>>();
   const states = new Map<number, Awaited<ReturnType<typeof toConfirmState>>>();
@@ -417,10 +420,30 @@ export async function cardLinesApproved(lines: CardLineApprovedIn[], db: Db = pr
   if (db === prisma) await Promise.all([...byOrder].map(([oid, nos]) => one(oid, nos)));
   else for (const [oid, nos] of byOrder) await one(oid, nos);
   return (l) => {
-    const r = l.approvedDrawingNo ? (refs.get(l.orderId)?.get(drawingKey(l.approvedDrawingNo)) ?? null) : null;
+    const refOf = (no: string | null | undefined) => (no ? (refs.get(l.orderId)?.get(drawingKey(no)) ?? null) : null);
+    const own = refOf(l.approvedDrawingNo);
+    const bom = isApprovedForProduction(own) ? null : refOf(bomNo.get(`${l.orderId}|${upper(l.markNo)}`));
+    const r = isApprovedForProduction(bom) ? bom : (own ?? bom);
     const st = states.get(l.orderId);
     return cardLineRef(l, r, st?.confirms.get(upper(l.markNo)), st?.orderFiles ?? []);
   };
+}
+
+/** Approved drawing no. of each mark on the order's latest BOM, by "orderId|MARK". */
+async function bomDrawingNos(orderIds: number[], db: Db): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!orderIds.length) return out;
+  const { lineApprovedNo } = await import('@/lib/drawingmap/approvedLink');
+  const ups = await db.bomUpload.findMany({ where: { orderId: { in: orderIds } }, orderBy: { id: 'desc' }, distinct: ['orderId'], select: { id: true, orderId: true } });
+  if (!ups.length) return out;
+  const orderOf = new Map(ups.map((u) => [u.id, u.orderId]));
+  for (const p of await db.bomPiece.findMany({ where: { uploadId: { in: ups.map((u) => u.id) } }, select: { uploadId: true, markNo: true, raw: true, lengthMm: true } })) {
+    const no = lineApprovedNo(p.markNo, p.raw, p.lengthMm);
+    if (!p.markNo) continue;
+    const k = `${orderOf.get(p.uploadId)}|${upper(p.markNo)}`;
+    if (no && !out.has(k)) out.set(k, no);
+  }
+  return out;
 }
 
 /** Card lines whose approved drawing is not available (no sheet / letter / validation against the file), per card id. */
