@@ -225,8 +225,32 @@ export async function readOrderDoc(doc: { id: number; s3Key: string | null; file
     const got = await getObject(doc.s3Key).catch(() => null);
     if (got) return got;
   }
-  const [ref] = await prisma.$queryRaw<{ drive_url: string | null; source_ref: string | null }[]>(Prisma.sql`SELECT drive_url, source_ref FROM order_documents WHERE id = ${doc.id}`).catch(() => [] as { drive_url: string | null; source_ref: string | null }[]);
-  const driveId = ref?.source_ref?.match(/^drive:(.+)$/)?.[1] ?? ref?.drive_url?.match(/\/d\/([\w-]{10,})/)?.[1] ?? ref?.drive_url?.match(/[?&]id=([\w-]{10,})/)?.[1] ?? null;
+  const [ref] = await prisma.$queryRaw<{ drive_url: string | null; source_ref: string | null; order_id: number | null; gmail_message_id: string | null; intake_id: number | null }[]>(Prisma.sql`SELECT drive_url, source_ref, order_id, gmail_message_id, intake_id FROM order_documents WHERE id = ${doc.id}`).catch(() => []);
+  let driveId = ref?.source_ref?.match(/^drive:(.+)$/)?.[1] ?? ref?.drive_url?.match(/\/d\/([\w-]{10,})/)?.[1] ?? ref?.drive_url?.match(/[?&]id=([\w-]{10,})/)?.[1] ?? null;
+  // No Drive ref on the row: the same attachment in the mail archive – the document's own thread, the PO intake's
+  // thread, else the order's mapped mail threads (file name match).
+  if (!driveId && ref) {
+    try {
+      const { getMailThread, mailDbConfigured } = await import('@/lib/mailDb');
+      if (mailDbConfigured()) {
+        const threads = new Set<string>();
+        const own = ref.gmail_message_id?.match(/^thread:(.+)$/)?.[1];
+        if (own) threads.add(own);
+        if (ref.intake_id) {
+          const it = await prisma.poIntake.findUnique({ where: { id: ref.intake_id }, select: { gmailMessageId: true } }).catch(() => null);
+          const t = it?.gmailMessageId?.match(/^thread:(.+)$/)?.[1] ?? it?.gmailMessageId ?? null;
+          if (t) threads.add(t);
+        }
+        if (ref.order_id) for (const r of await prisma.$queryRaw<{ thread_id: string }[]>(Prisma.sql`SELECT thread_id FROM order_mail_threads WHERE order_id = ${ref.order_id} AND NOT removed`).catch(() => [])) threads.add(r.thread_id);
+        const want = doc.fileName.trim().toLowerCase();
+        for (const t of [...threads].slice(0, 15)) {
+          const th = await getMailThread(t).catch(() => null);
+          const f = th?.files.find((x) => (x.name ?? '').trim().toLowerCase() === want && x.driveId);
+          if (f?.driveId) { driveId = f.driveId; break; }
+        }
+      }
+    } catch { /* mail archive not reachable – null below */ }
+  }
   if (!driveId) return null;
   try {
     const { driveDownload } = await import('@/lib/mailbox');
