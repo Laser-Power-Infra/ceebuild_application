@@ -92,13 +92,21 @@ export async function runPujaApprovalRelay(opts: { dryRun?: boolean } = {}) {
 /** Drop BOM-check items the automation handles: hard fails (send back only) and runs not yet tried by the auto fix. */
 export async function withoutAutomaticBomChecks<T extends { source: string; key: string }>(items: T[]): Promise<T[]> {
   const ids = items.filter((i) => i.source === 'bomcheck').map((i) => Number(i.key.split(':')[1])).filter((n) => Number.isFinite(n));
-  if (!ids.length) return items;
+  if (!ids.length && !items.some((i) => i.source === 'offer')) return items;
   const runs = await prisma.bomCheckRun.findMany({ where: { id: { in: ids } }, select: { id: true, hardFail: true, createdAt: true } }).catch(() => []);
   const hard = new Set(runs.filter((r) => r.hardFail).map((r) => r.id));
   // a run the auto fix never takes up (e.g. docket already has an order) still reaches Arpan after a day
   const old = new Set(runs.filter((r) => Date.now() - r.createdAt.getTime() > 26 * 3600_000).map((r) => r.id));
   const tried = new Set((await prisma.editLog.findMany({ where: { tableName: 'bom_check_runs', fieldName: 'auto_fix', recordId: { in: ids } }, select: { recordId: true } }).catch(() => [])).map((e) => e.recordId));
+  // a held offer whose docket's BOM check is not approved yet is decided by the BOM check, not by a second approval
+  const offerDockets = items.filter((i) => i.source === 'offer').map((i) => (i as unknown as { order?: string | null }).order).filter((d): d is string => !!d);
+  const blocked = new Set<string>();
+  if (offerDockets.length) {
+    const latest = await prisma.$queryRaw<{ docket_no: string; status: string }[]>(sql`SELECT DISTINCT ON (docket_no) docket_no, status FROM bom_check_runs WHERE docket_no IN (${Prisma.join(offerDockets)}) AND superseded_by_id IS NULL ORDER BY docket_no, id DESC`).catch(() => []);
+    for (const l of latest) if (!/^APPROVED/.test(l.status)) blocked.add(l.docket_no);
+  }
   return items.filter((i) => {
+    if (i.source === 'offer') return !blocked.has(String((i as unknown as { order?: string | null }).order ?? ''));
     if (i.source !== 'bomcheck') return true;
     const id = Number(i.key.split(':')[1]);
     return !hard.has(id) && (tried.has(id) || old.has(id));
