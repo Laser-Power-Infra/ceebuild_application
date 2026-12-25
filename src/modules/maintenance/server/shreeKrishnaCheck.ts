@@ -77,3 +77,31 @@ export async function shreeKrishnaCheck(): Promise<string[]> {
   out.push(...chunks('MONTH: bills Rs | RM in MT | gate OUT MT | Tally sales MT | Rs per MT (in+sales)', mv.filter((r) => billM.has(r.m)).map((r) => { const a = billM.get(r.m)!; const mt = r.rmin + r.sales; return `${r.m}: Rs ${Math.round(a)} | ${r.rmin.toFixed(1)} | ${r.gout.toFixed(1)} | ${r.sales.toFixed(1)} | ${mt ? Math.round(a / mt) : '–'}`; })));
   return out;
 }
+
+/** Part 2 (the first result was cut at 4,000 characters): payments vs the AD Report bills, compact. */
+export async function shreeKrishnaPayments(): Promise<string[]> {
+  const pay = await prisma.$queryRaw<{ dt: Date; ref: string | null; amt: number | null; tds: number | null }[]>(sql`
+    SELECT voucher_date AS dt, bill_ref AS ref, amount::float AS amt, tds_amount::float AS tds FROM tl_payments WHERE party_name ~* ${SK} ORDER BY 1`).catch(() => []);
+  const ad = await prisma.$queryRaw<{ dt: Date | null; inv: string | null; desc: string | null }[]>(sql`SELECT received_date AS dt, invoice_no AS inv, left(description, 30) AS desc FROM gate_inward_lines WHERE party ~* ${SK} ORDER BY 1`).catch(() => []);
+  const key = (s: string | null) => String(s ?? '').toUpperCase().replace(/^CH-?/, '').split(/[^0-9A-Z]/)[0].replace(/^0+/, '');
+  const paidBy = new Map<string, number>();
+  for (const p of pay) for (const k of String(p.ref ?? '').split(/[,;&]/).map((x) => key(x)).filter(Boolean)) paidBy.set(k, (paidBy.get(k) ?? 0) + n(p.amt) + n(p.tds));
+  const out = [`PAYMENTS ${pay.length}: ${pay.map((p) => `${d(p.dt).slice(2)} ${Math.round(n(p.amt))}${p.tds ? `+tds${Math.round(p.tds)}` : ''} r${p.ref ?? '-'}`).join('; ')}`.slice(0, 2400)];
+  const adKeys = new Set(ad.map((a) => key(a.inv)));
+  out.push(`AD BILLS NOT PAID (by ref): ${ad.filter((a) => !paidBy.has(key(a.inv))).map((a) => `${a.inv} ${d(a.dt).slice(2)}`).join(', ') || 'none'}`.slice(0, 700));
+  out.push(`PAID REFS NOT IN AD: ${[...paidBy].filter(([k]) => !adKeys.has(k)).map(([k, v]) => `${k} ${Math.round(v)}`).join(', ') || 'none'}`.slice(0, 600));
+  return out;
+}
+
+/** Part 3: steel moved per month (Sep 2026 on, the rate contract months) vs the bill, Rs / MT. */
+export async function shreeKrishnaMonths(): Promise<string[]> {
+  const mv = await prisma.$queryRaw<{ m: string; rmin: number; gin: number; gout: number; sales: number }[]>(sql`
+    WITH g AS (SELECT to_char(received_date, 'YYYY-MM') AS m,
+                 sum(CASE WHEN direction = 'IN' AND kind = 'RM' THEN kg ELSE 0 END)::float / 1000 AS rmin,
+                 sum(CASE WHEN direction = 'IN' AND kind = 'GALV_IN' THEN kg ELSE 0 END)::float / 1000 AS gin,
+                 sum(CASE WHEN direction = 'OUT' THEN kg ELSE 0 END)::float / 1000 AS gout
+               FROM gate_inward_lines WHERE received_date >= '2025-04-01' GROUP BY 1),
+         s AS (SELECT to_char(voucher_date, 'YYYY-MM') AS m, sum(CASE WHEN uom ~* '^K' THEN qty / 1000 WHEN uom ~* '^(MT|TON)' THEN qty ELSE 0 END)::float AS sales FROM tl_sales WHERE voucher_date >= '2025-04-01' GROUP BY 1)
+    SELECT coalesce(g.m, s.m) AS m, coalesce(g.rmin, 0) AS rmin, coalesce(g.gin, 0) AS gin, coalesce(g.gout, 0) AS gout, coalesce(s.sales, 0) AS sales FROM g FULL JOIN s ON s.m = g.m ORDER BY 1`).catch(() => []);
+  return [`MONTH: RM in / GI back in / gate OUT / Tally sales (MT): ${mv.map((r) => `${r.m} ${r.rmin.toFixed(0)}/${r.gin.toFixed(0)}/${r.gout.toFixed(0)}/${r.sales.toFixed(0)}`).join('; ')}`.slice(0, 3000)];
+}
