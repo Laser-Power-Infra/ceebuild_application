@@ -757,6 +757,7 @@ export async function runOnceFixes() {
   await once('once_20261225_avirup_amazon_setup', 'Puja 25-12 (voice): Avirup asked on WhatsApp to set up the Amazon Business account for Ceebuild; Arpan owns the follow-up (task + WhatsApp)', async () => {
     const out: string[] = [];
     const { waQueue } = await import('@/lib/wa/outbox');
+    await prisma.editLog.create({ data: { tableName: 'wa_outbox', recordId: 0, fieldName: 'office_hours_override', oldValue: 'office hours / holiday hold', newValue: 'Puja 25-12-2026 17:14 voice "abhi bhej do": Amazon Business setup messages to Avirup and Arpan sent now (urgent)', userName: BY_PUJA.name } });
     const last4 = (n: string | null | undefined) => (n ? `…${String(n).replace(/\D/g, '').slice(-4)}` : 'none');
     const av = await prisma.person.findFirst({ where: { name: { startsWith: 'Avirup', mode: 'insensitive' } }, select: { name: true, whatsapp: true, mobile: true } }).catch(() => null);
     const avNo = av?.whatsapp?.trim() || av?.mobile?.trim() || null;
@@ -771,8 +772,8 @@ export async function runOnceFixes() {
     ].join('\n');
     if (!avNo) out.push(`Avirup: no number in the person master (${av?.name ?? 'not found'}) – nothing sent`);
     else {
-      const r = await waQueue([avNo], avText, { kind: 'PURCHASE_SETUP', toName: av?.name ?? 'Avirup' });
-      out.push(`Avirup ${last4(avNo)}: ${r.map((x) => (x.ok ? 'queued (office hours)' : `failed: ${x.error ?? ''}`)).join('; ')}`);
+      const r = await waQueue([avNo], avText, { kind: 'PURCHASE_SETUP', toName: av?.name ?? 'Avirup', urgent: true });
+      out.push(`Avirup ${last4(avNo)}: ${r.map((x) => (x.ok ? 'queued urgent – sent now' : `failed: ${x.error ?? ''}`)).join('; ')}`);
     }
     const { relayPerson } = await import('@/modules/controls/server/arpanRelay');
     const ar = await relayPerson();
@@ -786,8 +787,8 @@ export async function runOnceFixes() {
     if (!ar.mobile) out.push('Arpan: no number – WhatsApp not sent');
     else {
       const t = `Arpan, Puja ma'am's instruction: Avirup has been asked to set up the Amazon Business account for Ceebuild (so the app can order items available on Amazon). Please track it and follow up with him until it is done – account email and integration details received (no passwords) – then update the task "Amazon Business account for Ceebuild" in My tasks.`;
-      const r = await waQueue([ar.mobile], t, { kind: 'PURCHASE_SETUP', toName: ar.name, refTable: 'admin_tasks', refId: task.id });
-      out.push(`Arpan ${last4(ar.mobile)}: ${r.map((x) => (x.ok ? 'queued (office hours)' : `failed: ${x.error ?? ''}`)).join('; ')}`);
+      const r = await waQueue([ar.mobile], t, { kind: 'PURCHASE_SETUP', toName: ar.name, refTable: 'admin_tasks', refId: task.id, urgent: true });
+      out.push(`Arpan ${last4(ar.mobile)}: ${r.map((x) => (x.ok ? 'queued urgent – sent now' : `failed: ${x.error ?? ''}`)).join('; ')}`);
     }
     return out;
   }, { refId: null });

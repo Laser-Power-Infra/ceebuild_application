@@ -129,7 +129,7 @@ export async function runOfferFollowups(opts: { now?: Date } = {}) {
       bump('stopped');
       continue;
     }
-    const c = await offerContext(o);
+    const c = await offerContext({ ...o, sentAt: o.sentAt });
     const to = (o.toEmails ?? '').split(/[,;\s]+/).filter((e) => /@/.test(e) && !OUR.test(e));
     const vars = { salutation: salutation(c.name), ref: c.ref, to: o.toEmails ?? '', from: c.th?.mailbox === 'puja' ? PUJA_FROM : 'info@ceebuildcompany.com', arpan: rel.mobile ? `${rel.name}, ${rel.mobile}` : rel.name, docket: c.docketNo, date: fmtDate(o.sentAt), party: o.partyName ?? '' };
     const subject = `Re: CEEBUILD : Offer ${c.docketNo} – ${c.utility ?? 'supply'}`;
