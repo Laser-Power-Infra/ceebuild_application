@@ -18,7 +18,6 @@ import {
   listExceptionsAction,
   listPlansAction,
   planOptionsAction,
-  releasePlanAction,
   savePlanAction,
   setMarkRouteAction,
   setOperationMachineAction,
@@ -195,10 +194,6 @@ export function DailyPlanPage({
   useEffect(() => {
     if (tab === 'report') void dayReportAction({ from: date, to: rTo || date, orderId: rOrder || null }).then((r) => (r.success ? setReport(r.data) : setMsg({ tone: 'red', text: r.error })));
   }, [tab, date, rTo, rOrder]);
-  const release = (p: PlanView) => {
-    void run(releasePlanAction(p.id), (x) => `${x.planNo} released: ${x.operations} machine operation(s) logged.${x.outsideCards.length ? ` Outside job-work card(s): ${x.outsideCards.join(', ')}.` : ''}`);
-  };
-
   const run = async <T,>(p: Promise<{ success: true; data: T } | { success: false; error: string }>, ok: (d: T) => string) => {
     setBusy(true);
     setMsg(null);
@@ -428,9 +423,7 @@ export function DailyPlanPage({
                 ) : (
                   <button className={`${btn} bg-slate-100`} disabled={busy} onClick={() => run(generateCardsAction(p.id), (x) => `${x.cards} card(s) generated.${x.warnings.length ? ' ' + x.warnings.join(' ') : ''}${x.notes.length ? ' ' + x.notes.join(' ') : ''}`)}>Regenerate cards</button>
                 )}
-                    <button className={`${btn} bg-green-600 text-white`} disabled={busy || !p.cards.length} onClick={() => release(p)}>
-                      Release
-                    </button>
+                    <span className="self-center text-xs text-slate-600">Released by the app when every card passes the double check (every 15 min)</span>
                     {/* Backlog 3.10: never a silent disabled button. */}
                     {!p.cards.length && <span className="self-center text-xs font-semibold text-amber-800">Release needs cards – Generate / Regenerate cards first.</span>}
                     <button className={`${btn} bg-red-50 text-red-700`} disabled={busy} onClick={() => confirm('Discard this draft?') && run(closePlanAction(p.id), () => 'Draft discarded.')}>Discard</button>
@@ -461,6 +454,11 @@ export function DailyPlanPage({
                     )}
                     {/* Puja 10-12-2026: BOM of every order on the card (status + link). */}
                     <BomChips orders={c.lines.map((l) => ({ orderId: l.orderId }))} />
+                    {p.status === 'DRAFT' && c.status !== 'CLOSED' && (
+                      c.doubleCheck?.result === 'PASS' ? <span className="rounded bg-green-50 px-2 py-0.5 text-xs text-green-800">Double check OK · {new Date(c.doubleCheck.at).toLocaleString('en-IN')}</span>
+                      : c.doubleCheck?.result === 'FAIL' ? <span className="w-full rounded bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">Held by the double check – {c.doubleCheck.text}</span>
+                      : <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Waiting for the double check</span>
+                    )}
                     {c.lines.some((l) => !isApprovedForProduction(l.approved)) &&
                       (c.drawingOverride ? (
                         <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800" title={c.drawingOverride.reason ?? ''}>

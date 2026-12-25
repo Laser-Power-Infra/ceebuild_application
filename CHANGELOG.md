@@ -5,17 +5,23 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 25-12-2026 – AI calls per hour: limit removed (Puja "limit hata do")
 - No WhatsApp alert on the number of AI calls in an hour any more (setting ai_burst_max_per_hour = 0; a number > 0 switches it on again). Monthly spend, repeated refusals and unknown purposes still alert.
 
+## 25-12-2026 – Double cutting: Lanarsy cards corrected, entry goes to the card with the balance (Puja: "check krk thik kro")
+- 785 pcs of Angle 50x50x6 (PO …/112) were booked as cut on older cards and still "to cut" on DP-261223-1. once_20261225_lanarsy_double_cut brings the open lines down to BOM − cut, with the bars; no production entry is changed. The 342 pcs of 1737 mm (entries of 18-12) still need Pandeyji's count: a corrected entry opens the need again by itself.
+- A cutting entry on a card line without balance is refused when the same order + mark is open on another card; the message names that card.
+- Test: tests/doubleCut.test.ts; /admin/audit?q=once_20261225_lanarsy_double_cut; /cutting-sheet.
+
 ## 25-12-2026 – Cut pieces register message (Puja)
 - The daily reminder carried the figures and file of 21-12. The register is now built again before every send (text + xlsx); the xlsx opens with "Lines to check" only; a new week's list closes the earlier one; nothing to check = task closed, no message. Text in Hinglish, work first; dispatch shown only when recorded mark-wise.
 
 ## 25-12-2026 – BOM check fix: double-check before any question
 - Finish not stated: the app now checks item wording, enquiry line / text, the party's earlier quotes of the same product, every earlier quote of it, and two AI readers that must agree and quote the enquiry words. Only then an internal task (one per docket, listing what was checked) – never a question to the party by the app.
 
-## 25-12-2026 – Card validation by Satya removed (Puja: "satya ka validation hatao")
-- A cutting plan is released without the per-card validation step (and without its override reason). The other gates stay: a machine per operation, the approved drawing, the drawing validation per mark. Release stays with Admin; the automatic releases (rules 237 / 244) no longer wait for a card validation.
-- Screens: Factory › Production plan & machines (no Validate button), cutting sheet / daily stage plan ("not released" instead of "approval pending"), printed card, factory attention list. Entries on a plan not released are noted "(before release)".
-- Kept: old validation / override marks on cards and plans, the system card check. No business data changed.
-- Test: tests/entryDetails.test.ts, metFromStock, mcRelease, cuttingSheet; release a draft plan with a machine and validated drawings.
+## 25-12-2026 – Cutting cards: two checkers instead of Satya / Admin (Puja: "satya ka validation hatao", "admin k pas bhi ni chahie, agent bithao validation k lie double check wale")
+- Nobody validates or releases a cutting plan by hand: the Validate, Release and Release selected cards buttons are gone. Job card-double-check (every 15 min, rule 311): checker 1 = fixed rules (order live, BOM section / length within tolerance, qty, bar pattern, double cutting: pieces cut on any card + still open on all cards must stay within the BOM); checker 2 = two separate AI readers, a third decides when they differ. A rule fail is never passed by AI.
+- All cards of a plan pass = the app releases it (machine, approved drawing, drawing validation stay as gates). Any fail = the plan stays Draft, the reason is on the card and in the factory attention list. Corrected data is checked again by itself.
+- Screens: Factory › Production plan & machines, cutting sheet / daily stage plan ("not released" instead of "approval pending"), printed card. Entries on a plan not released are noted "(before release)". Admin's approved-drawing override per card is unchanged.
+- Migration 20261231160000_card_double_check (job row only). Results in ai_double_checks (kind CARD), logged in edit_logs (double_check).
+- Test: tests/cardValidate.test.ts; Admin › Scheduler › card-double-check; the double-booked Lanarsy cards of DP-261223-1 must be held with the pcs that would be cut twice.
 
 ## 25-12-2026 – One check before every WhatsApp (Puja, rule 310)
 - Right before a queued message goes, the record behind it is read again (approval, task, stock allocation, pending input, vendor notice, DI / order): decided / closed / withdrawn / order cancelled = not sent, row closed with the reason (Admin › WhatsApp › Closed). A message with no record to look at is not sent when its text is over 72 h old.

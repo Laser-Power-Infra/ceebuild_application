@@ -47,6 +47,8 @@ import { backfillRemarkSql, liftBackfilled } from '@/lib/inspection/inspectionBa
 import { rankStageRows, sortStageRows } from '@/lib/planning/stagePriority';
 import { stagePriorityCtx } from './stagePriority';
 import { markGates } from '@/modules/drawingValidation/server/service';
+import { CARD_CHECK_BY } from '../cardCheckBy';
+import { entryBelongsOn } from '@/lib/planning/doubleCut';
 import { stockMissingRows, type SmLot } from './stockMissing';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
 import { parseReceiptMarker, tagsOf } from '@/lib/planning/receiptPlan';
@@ -811,7 +813,8 @@ export async function validateCard(cardId: number, user: AuthUser, opts: { undo?
 
 /**
  * Release: cards go to the factory; the day's machine plan is logged (who, when, machine / card / op / pcs / kg).
- * No card validation step (Puja 25-12-2026): machine, approved drawing and drawing validation are the gates.
+ * Called by the app only (Puja 25-12-2026): every open card must carry the double check (cardAgents.ts); machine,
+ * approved drawing and drawing validation stay as gates.
  */
 export async function releasePlan(planId: number, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
@@ -822,6 +825,8 @@ export async function releasePlan(planId: number, user: AuthUser) {
     if (!plan.cards.length) throw new UserError('Generate the cards first.');
     const noMachine = plan.cards.flatMap((c) => c.ops.filter((o) => !o.machineId).map((o) => `${c.cardNo} ${opLabel(o.operation)}`));
     if (noMachine.length) throw new UserError(`Choose a machine for: ${noMachine.slice(0, 6).join(', ')}.`);
+    const unchecked = plan.cards.filter((c) => c.status !== 'CLOSED' && (!c.validatedAt || c.validatedBy !== CARD_CHECK_BY)).map((c) => c.cardNo);
+    if (unchecked.length) throw new UserError(`Waiting for the double check: ${unchecked.slice(0, 6).join(', ')}${unchecked.length > 6 ? ' …' : ''} (runs by itself every 15 min).`);
     // Every item needs its approved drawing; a card without one is released only with Puja's override.
     const gaps = await cardDrawingGaps(plan.cards.map((c) => c.id), tx);
     const blocked = plan.cards.filter((c) => gaps.has(c.id) && !c.drawingOverrideAt);
@@ -988,9 +993,10 @@ async function plansView(where: Prisma.DailyPlanWhereInput): Promise<PlanView[]>
   // with the works order no. of the plan's card lines (factory screen).
   const poOrder = [...new Map(plans.flatMap((p) => p.cards.flatMap((c) => c.lines.map((l) => [l.poNumber, l.orderId] as const)))).entries()];
   const itemText = (s: string | null) => (s ? poOrder.reduce((t, [po, id]) => maskOrderRefs(t, { poNumber: po }, id), s) : s);
+  const checks = await (await import('./cardAgents')).cardCheckTexts(plans.filter((p) => p.status === 'DRAFT').flatMap((p) => p.cards.map((c) => c.id)));
   return plans.map((p) => {
     const cards = p.cards.map((c) => {
-      const v = cardView(c, made, refs, parts, jobs, holes, combinedRef);
+      const v = { ...cardView(c, made, refs, parts, jobs, holes, combinedRef), doubleCheck: checks.get(c.id) ?? null };
       if (p.status !== 'DRAFT' || !dGates) return v;
       return { ...v, lines: v.lines.map((l) => { const g = dGates.get(`${l.orderId}|${upper(l.markNo)}`); return { ...l, drawingGate: g?.ok === false ? g.reason : null }; }) };
     });
@@ -1387,6 +1393,14 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
   if (idx < 0) throw new UserError(`Mark ${l.markNo} does not need ${opLabel(operation)}.`);
   const made = await madeBy(tx, [l.id]);
   const before = made.get(`${l.id}|${operation}`)?.made ?? 0;
+  // Puja 25-12-2026 (double cutting): a cutting entry on an old card whose balance moved left the pieces "to cut" on the new one.
+  if (idx === 0 && qty > 0 && ['CROPPING', 'SHEARING'].includes(operation)) {
+    const other = await tx.$queryRaw<{ cardNo: string; balance: number }[]>(sql`SELECT x.card_no AS "cardNo", (x.planned_pcs - coalesce((SELECT sum(e.qty_made) FROM production_entry e WHERE e.card_line_id = x.card_line_id AND e.operation = ${operation}), 0))::int AS balance
+      FROM production_card_line x JOIN production_card c ON c.card_id = x.card_id JOIN daily_plan p ON p.plan_id = c.plan_id
+      WHERE x.order_id = ${l.orderId} AND upper(btrim(x.mark_no)) = ${upper(l.markNo)} AND x.card_line_id <> ${l.id} AND x.status = 'OPEN' AND c.status <> 'CLOSED' AND p.status IN ('DRAFT', 'RELEASED') ORDER BY x.card_line_id DESC`);
+    const to = entryBelongsOn({ status: l.status, planned: l.plannedPcs, made: before }, qty, other);
+    if (to) throw new UserError(`${l.markNo}: card ${l.cardNo} has no balance for ${qty} pcs – the balance is on card ${to}. Enter it there.`);
+  }
   const prev = idx > 0 ? route[idx - 1].op : null;
   const lastOp = route[route.length - 1].op;
   // Outside job work after cutting: stages after cutting take only pieces back and checked (thread fit).

@@ -7,7 +7,7 @@ import { rolesWith } from '@/lib/auth/permissions';
 import { boardFilter, boardType } from '@/lib/factory/machineTypeBoard';
 import { cutFilterFields, readCutFilter } from '@/lib/factory/cutFilter';
 
-// Orders on machines (backlog 3.3): section -> machine mapping, release selected cards. Form actions, back to the tab.
+// Orders on machines (backlog 3.3): section -> machine mapping. Form actions, back to the tab.
 
 const PAGE = '/factory/production-plan';
 const str = (fd: FormData, k: string, max = 200) => String(fd.get(k) ?? '').trim().slice(0, max);
@@ -40,19 +40,6 @@ export async function sectionMachineFormAction(fd: FormData): Promise<void> {
       return x.changed ? `${x.sectionKey}: ${x.machineCode ? `${x.type.toLowerCase()} on ${x.machineCode}` : `${x.type.toLowerCase()} mapping removed`} – used for the next cards generated.` : `${x.sectionKey}: no change.`;
     },
     { roles: rolesWith('production.edit'), fallback: 'Could not save the machine' },
-  );
-  back(fd, r);
-}
-
-/** Release the draft plans of the ticked card lines (the existing plan release, Admin only). */
-export async function releaseSelectedCardsFormAction(fd: FormData): Promise<void> {
-  const r = await write<string>(
-    async (u) => {
-      const { releaseSelectedCards } = await import('@/modules/production/server/machineTypes');
-      const ids = fd.getAll('cardId').map((v) => Number(v));
-      return releaseSelectedCards(ids, u);
-    },
-    { roles: ['Admin'], fallback: 'Could not release the cards' },
   );
   back(fd, r);
 }

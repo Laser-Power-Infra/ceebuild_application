@@ -21,7 +21,6 @@ import {
   orderMarkStages,
   planOptions,
   printCards,
-  releasePlan,
   saveEntry,
   saveOther,
   savePlan,
@@ -85,10 +84,6 @@ export async function lotsAwaitingDecisionAction() {
 }
 export async function setOperationMachineAction(opId: unknown, machineId: unknown) {
   return write((user) => setOperationMachine(toId(opId, 'operation'), toId(machineId, 'machine'), user), { roles: [...ADMIN] });
-}
-/** Release: machine, approved drawing and drawing validation are the gates (no card validation, Puja 25-12-2026). */
-export async function releasePlanAction(planId: unknown) {
-  return write((user) => releasePlan(toId(planId, 'plan'), user), { roles: [...ADMIN], fallback: 'Could not release the plan' });
 }
 /** Job allocation per card stage (Puja 07-12-2026): may this login allocate, contractor list, migration applied. */
 export async function cardJobContextAction() {

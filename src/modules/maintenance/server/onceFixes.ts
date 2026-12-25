@@ -1358,6 +1358,9 @@ export async function runOnceFixes() {
     const { cuttingPlan2312 } = await import('./cuttingPlan2312');
     return cuttingPlan2312({ id: 0, username: 'system', name: 'Puja Agarwal instruction 22-12-2026 (entered by system)', role: 'Admin' } as AuthUser);
   }, { by: { id: 0, username: 'system', name: 'Puja Agarwal instruction 22-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: 2 });
+  // Puja 25-12-2026 ("check krk thik kro"): pieces cut on the old cards still "to cut" on the 23-12 cards.
+  const dcBy = { id: 0, username: 'system', name: 'Puja Agarwal instruction 25-12-2026 (entered by system)', role: 'Admin' } as AuthUser;
+  await once('once_20261225_lanarsy_double_cut', 'Lanarsy PO 112, Angle 50x50x6: pieces already cut taken off the 23-12 cutting cards', async () => (await import('./doubleCut2512')).doubleCut2512(dcBy, 2, 'ISA50X50X6'), { by: dcBy, refId: 2 });
   await once('once_20261222_flat_cards_wait_sample', 'Lanarsy flat cards PC-261209-013 to 016 off the cutting plan until the first-off samples are verified', async () => {
     const { flatCardsWaitSample } = await import('./cuttingPlan2312');
     return flatCardsWaitSample({ id: 0, username: 'system', name: 'Puja Agarwal instruction 22-12-2026 (entered by system)', role: 'Admin' } as AuthUser);

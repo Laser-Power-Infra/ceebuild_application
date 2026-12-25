@@ -6,6 +6,8 @@ export type CheckLine = {
   id: number; orderId: number; poNumber: string; markNo: string; cutLengthMm: number; plannedPcs: number;
   orderDead: string | null;
   bom: null | { lengthMm: number | null; sectionKey: string | null; totalQty: number | null; hold: string | null; substitutionOk?: boolean };
+  /** + tolerance of the mark's approved drawing (confirmed); null = plan settings. */
+  tolPlusMm?: number | null;
   plannedAllOpenCards: number; // same order + mark + length on every open card
 };
 export type CheckCard = { cardNo: string; sectionKey: string; barLengthMm: number; barsUsed: number; pattern: CheckPattern[]; lines: CheckLine[] };
@@ -24,7 +26,7 @@ export function checkCard(c: CheckCard, kerfMm: number, tolPlusMm: number): { fa
     if (l.bom.lengthMm == null) fails.push(`${tag}: BOM length blank`);
     else if (l.bom.lengthMm !== l.cutLengthMm) {
       const d = l.cutLengthMm - l.bom.lengthMm;
-      if (d > 0 && d <= tolPlusMm) notes.push(`${tag}: +${d} mm over BOM ${l.bom.lengthMm} (within + tolerance)`);
+      if (d > 0 && d <= Math.max(tolPlusMm, l.tolPlusMm ?? 0)) notes.push(`${tag}: +${d} mm over BOM ${l.bom.lengthMm} (within + tolerance)`);
       else fails.push(`${tag}: cut length ≠ BOM ${l.bom.lengthMm}`);
     }
     if (l.bom.sectionKey && key(l.bom.sectionKey) !== key(c.sectionKey) && l.bom.substitutionOk) notes.push(`${tag}: BOM ${l.bom.sectionKey} cut from ${c.sectionKey} (approved substitution)`);

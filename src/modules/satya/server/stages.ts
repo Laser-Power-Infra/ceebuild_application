@@ -258,7 +258,10 @@ export async function productionData(role: string, orderId: number | null): Prom
 }
 
 async function attentionList(): Promise<AttentionItem[]> {
-  const [draftDrawings, draftBoms, ncrs, exceptions, requests] = await Promise.all([
+  const [heldCards, draftDrawings, draftBoms, ncrs, exceptions, requests] = await Promise.all([
+    prisma.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM production_card c JOIN daily_plan p ON p.plan_id = c.plan_id
+      JOIN LATERAL (SELECT result FROM ai_double_checks a WHERE a.kind = 'CARD' AND a.ref_id = c.card_id ORDER BY a.id DESC LIMIT 1) k ON TRUE
+      WHERE p.status = 'DRAFT' AND c.status <> 'CLOSED' AND k.result = 'FAIL'`).then((r) => r[0]?.n ?? 0).catch(() => 0),
     prisma.fabDrawingSet.count({ where: { status: 'DRAFT', orderId: { not: null } } }).catch(() => 0),
     prisma.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM (SELECT DISTINCT ON (u.order_id) u.status FROM bom_uploads u JOIN orders o ON o.id = u.order_id WHERE o.cancel_status IS NULL ORDER BY u.order_id, u.id DESC) x WHERE x.status <> 'CORRECT'`).then((r) => r[0]?.n ?? 0).catch(() => 0),
     prisma.qaNcr.count({ where: { status: 'OPEN' } }).catch(() => 0),
@@ -266,6 +269,7 @@ async function attentionList(): Promise<AttentionItem[]> {
     prisma.approvalRequest.count({ where: { type: { in: ['STOCK_REASSIGN', 'STOCK_ALLOCATION'] }, status: 'PENDING' } }),
   ]);
   const out: AttentionItem[] = [];
+  if (heldCards) out.push({ kind: 'Open flags', text: `${heldCards} cutting card(s) held by the double check`, href: '/production/plan' });
   if (draftDrawings) out.push({ kind: 'Unvalidated drawings', text: `${draftDrawings} fabrication drawing set(s) still draft`, href: '/production/drawings' });
   if (draftBoms) out.push({ kind: 'Unvalidated BOM', text: `${draftBoms} open order BOM(s) not validated – not planned`, href: '/orders' });
   if (ncrs) out.push({ kind: 'Open flags', text: `${ncrs} open NCR(s) (F-10)`, href: '/production/ncr' });
