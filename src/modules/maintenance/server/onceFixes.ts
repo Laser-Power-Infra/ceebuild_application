@@ -567,6 +567,18 @@ export async function runOnceFixes() {
     }
     return out;
   }, { refId: null });
+  await once('once_20261225_enq_553_543_cause', 'Puja 25-12 ("kyun? mujhe batana padega, permanent fix"): why the CEE-000553 / CEE-000543 enquiry mails were not read properly – intake rows, files, AI answer', async () => {
+    const out: string[] = [];
+    const rows = await prisma.enquiryIntake.findMany({ where: { OR: [{ docketNo: { in: ['CEE-000553', 'CEE-000543'] } }, { subject: { contains: 'Chelligada', mode: 'insensitive' } }, { subject: { contains: 'H-Beam', mode: 'insensitive' } }, { subject: { contains: 'H Beam', mode: 'insensitive' } }] }, orderBy: { id: 'asc' }, take: 12 });
+    for (const r of rows) {
+      const x = (r.extracted ?? {}) as { items?: unknown[]; party?: string; mailClass?: string; notes?: string };
+      out.push(`#${r.id} ${r.docketNo ?? '-'} ${r.status} ${r.classification} | ${(r.subject ?? '').slice(0, 70)} | from ${(r.sender ?? '').slice(0, 40)} | party "${x.party ?? ''}" items ${Array.isArray(x.items) ? x.items.length : 0} | model ${r.model ?? '-'}`);
+      out.push(`   files: ${JSON.stringify(r.files).slice(0, 300)}`);
+      if (r.error) out.push(`   error: ${r.error.slice(0, 200)}`);
+      if (x.notes) out.push(`   notes: ${String(x.notes).slice(0, 200)}`);
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261225_fab_category_backfill', 'Puja 25-12 (voice): every docket item (old offers too) given its fabrication category DISTRIBUTION / SUBSTATION_TX from the wording – substation / transmission structures carry Rs 10/kg extra fabrication', async () => {
     const { classifyFabCategory } = await import('@/lib/costing/fabCategory');
     const items = await prisma.itemTable.findMany({ where: { fabCategory: null }, select: { id: true, itemNameParty: true, docketNoQtnNo: true } });
