@@ -156,7 +156,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const won = await (await import('@/modules/enquiry/server/offerQueue')).backfillEnquiryWon(BY);
     const lost = await (await import('@/modules/enquiry/server/autoLost')).runEnquiryAutoLost({ by: BY });
     const mailed = await (await import('@/modules/enquiry/server/offerQueue')).syncOffersSentByMail(BY).catch((e) => ({ checked: 0, marked: [], errors: [(e as Error).message] }));
-    return { ...lost, markedWon: won.marked, offersSentByMail: mailed.marked.length };
+    // Puja 25-12-2026: enquiry dockets put right daily (shared / missing docket numbers).
+    const repaired = await (await import('@/modules/enquiry/server/intake')).repairIntakeDockets().catch((e) => [`error: ${(e as Error).message}`]);
+    return { ...lost, markedWon: won.marked, offersSentByMail: mailed.marked.length, docketRepair: repaired };
   },
   // Puja 06-12-2026: Tally receipts (T09) -> orders by rules; one fit = auto-link (app collection), rest on Fix (rcptorder).
   'tally-receipt-link': async () => {

@@ -162,12 +162,14 @@ const fromPo = (p: PoBomPiece): PieceIn => ({ ...p });
 export async function loadBom(orderId: number, user: AuthUser, steps: string[]) {
   const [docs, uploads, order] = await Promise.all([
     prisma.orderDocument.findMany({ where: { orderId, kind: { in: ['BOM', 'DRAWING', 'PO', 'MC', 'OTHER'] } }, orderBy: { id: 'asc' } }),
-    prisma.bomUpload.findMany({ where: { orderId }, select: { fileName: true, source: true, status: true } }),
+    prisma.bomUpload.findMany({ where: { orderId }, orderBy: { id: 'asc' }, select: { fileName: true, source: true, status: true } }),
     prisma.order.findUnique({ where: { id: orderId }, select: { poExtract: true } }),
   ]);
   const loaded = new Set(uploads.map((u) => u.fileName));
   // A BOM already marked correct (e.g. a revised BOM uploaded by hand) is never replaced by the PO's own file.
-  if (uploads.some((u) => u.status === 'CORRECT')) {
+  // Puja 25-12-2026: only the CURRENT (latest) BOM being ✓ Correct stops a reload – an older correct copy (e.g. an
+  // earlier-order BOM set aside) must not keep the sheet that came with the PO / MC from being loaded.
+  if (uploads.length && uploads[uploads.length - 1].status === 'CORRECT') {
     steps.push('BOM: a BOM is already marked correct, the PO file is not re-loaded.');
     return;
   }
@@ -183,8 +185,8 @@ export async function loadBom(orderId: number, user: AuthUser, steps: string[]) 
       steps.push(`BOM: ${sheet.fileName} was not stored, upload it on the BOM tab.`);
       return;
     }
-    const obj = await getObject(sheet.s3Key);
-    if (!obj) throw new UserError(`BOM file ${sheet.fileName} is missing in storage.`);
+    const obj = await readOrderDoc(sheet);
+    if (!obj) throw new UserError(`BOM file ${sheet.fileName} is missing in storage and in the mail archive (Drive) – upload it on the BOM tab.`);
     const buf = Buffer.from(obj.body);
     const mixed = piecesFromMixedSheet(buf);
     if (mixed) {
@@ -211,6 +213,32 @@ export async function loadBom(orderId: number, user: AuthUser, steps: string[]) 
     return;
   }
   if (uploads.length) steps.push(`BOM: using the order's current BOM (${uploads.length} version${uploads.length > 1 ? 's' : ''}).`);
+}
+
+/**
+ * An order document's bytes: the file store first, then the mail archive copy (Drive link / source_ref "drive:<id>") –
+ * Puja 25-12-2026: WB PO / MC / BOM sheet showed "not in storage" though the mail had them. A file found only on Drive
+ * is stored again under its key so the next read is direct.
+ */
+export async function readOrderDoc(doc: { id: number; s3Key: string | null; fileName: string; mimeType?: string | null }): Promise<{ body: Uint8Array; contentType: string } | null> {
+  if (doc.s3Key) {
+    const got = await getObject(doc.s3Key).catch(() => null);
+    if (got) return got;
+  }
+  const [ref] = await prisma.$queryRaw<{ drive_url: string | null; source_ref: string | null }[]>(Prisma.sql`SELECT drive_url, source_ref FROM order_documents WHERE id = ${doc.id}`).catch(() => [] as { drive_url: string | null; source_ref: string | null }[]);
+  const driveId = ref?.source_ref?.match(/^drive:(.+)$/)?.[1] ?? ref?.drive_url?.match(/\/d\/([\w-]{10,})/)?.[1] ?? ref?.drive_url?.match(/[?&]id=([\w-]{10,})/)?.[1] ?? null;
+  if (!driveId) return null;
+  try {
+    const { driveDownload } = await import('@/lib/mailbox');
+    const d = await driveDownload(driveId);
+    if (doc.s3Key) {
+      const { putObject } = await import('@/lib/s3');
+      await putObject(doc.s3Key, d.data, d.mimeType).catch(() => null);
+    }
+    return { body: new Uint8Array(d.data), contentType: d.mimeType };
+  } catch {
+    return null;
+  }
 }
 
 async function record(orderId: number, result: JobResult, user: AuthUser) {

@@ -497,6 +497,13 @@ export async function createDocketForIntake(intakeId: number, byName: string) {
   if (intake.docketId) return { id: intake.id, status: intake.status, docketId: intake.docketId, docketNo: intake.docketNo };
   const e = (intake.extracted ?? {}) as RawEnquiry;
   const items = (e.items ?? []).filter((i) => str(i.description)).slice(0, 200);
+  // Puja 25-12-2026 (CEE-000553 "H-Beam RSJ pole": a docket with no party and no item): an enquiry without an item list is
+  // never given an empty docket – it waits "awaiting the party's BOM / drawings" until its items are read (annexure / reply).
+  if (!items.length) {
+    const why = `No item list – awaiting the party's BOM / drawings before a docket is made${intake.error ? ` (${intake.error.replace(/^No item list in the mail\s*–?\s*/, '').slice(0, 300)})` : ''}`;
+    if (intake.status !== 'BACKLOG' || intake.error !== why) await prisma.enquiryIntake.update({ where: { id: intakeId }, data: { status: 'BACKLOG', error: why.slice(0, 1000) } });
+    throw new UserError(`${why}. Attach the enquiry BOM / drawing (Read file) and the docket is made with its items.`);
+  }
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const out = await prisma.$transaction(async (tx) => {
@@ -780,4 +787,46 @@ export async function enquiryTracker(): Promise<EnquiryRow[]> {
 export async function enquiryIntakeCounts() {
   const g = await prisma.enquiryIntake.groupBy({ by: ['status'], _count: true });
   return Object.fromEntries(g.map((x) => [x.status, x._count]));
+}
+
+/**
+ * Daily repair of enquiry dockets (Puja 25-12-2026, "permanent fix, not temporary"): an intake marked CREATED whose docket
+ * row is missing, or that shares its docket number with an earlier CREATED enquiry of another party / enquiry no.
+ * (number race before fix 31, e.g. CEE-000543 = LCC embedded materials + Laser 33 kV line), is put right by the same rules
+ * as a new mail: a request on an existing order becomes ORDER_REQUEST (no docket), otherwise it gets its own docket number.
+ * The earliest intake keeps the number. Every change is in edit_logs. Never sends anything.
+ */
+export async function repairIntakeDockets(byName = 'Enquiry docket repair (daily)') {
+  const rows = await prisma.enquiryIntake.findMany({ where: { status: { in: ['CREATED', 'LINKED'] }, classification: 'ENQUIRY', docketNo: { not: null } }, orderBy: { id: 'asc' }, select: { id: true, docketId: true, docketNo: true, partyName: true, enquiryNo: true, subject: true, extracted: true, status: true } });
+  const ids = [...new Set(rows.map((r) => r.docketId).filter((x): x is number => !!x))];
+  const have = new Set((await prisma.dockerPartyName.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((d) => d.id));
+  const byNo = new Map<string, typeof rows>();
+  for (const r of rows) byNo.set(r.docketNo!, [...(byNo.get(r.docketNo!) ?? []), r]);
+  const norm = (x: string | null) => (x ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/(PVT|PRIVATE|LTD|LIMITED|MS)/g, '');
+  const out: string[] = [];
+  for (const [no, list] of byNo) {
+    const keep = list[0];
+    for (const r of list) {
+      const missing = !!r.docketId && !have.has(r.docketId);
+      const shared = r !== keep && r.status === 'CREATED' && (norm(r.partyName) !== norm(keep.partyName) || differentEnquiryNo(r.enquiryNo, [keep.enquiryNo]));
+      if (!missing && !shared) continue;
+      const e = (r.extracted ?? {}) as RawEnquiry;
+      const onOrder = await orderRequestFor(e, r.subject).catch(() => null);
+      if (onOrder) {
+        await prisma.enquiryIntake.update({ where: { id: r.id }, data: { status: 'ORDER_REQUEST', docketId: null, docketNo: null, error: `Request on order ${onOrder.order.poNumber} (${onOrder.reason}) – no new docket (repair: was on ${no})` } });
+        await prisma.editLog.create({ data: { tableName: 'enquiry_intakes', recordId: r.id, fieldName: 'docket_no', oldValue: no, newValue: `ORDER_REQUEST on ${onOrder.order.poNumber} – ${missing ? 'docket missing' : `shared ${no} with enquiry #${keep.id}`}`, userName: byName } });
+        out.push(`#${r.id} ${no} -> request on order ${onOrder.order.poNumber}`);
+        continue;
+      }
+      await prisma.enquiryIntake.update({ where: { id: r.id }, data: { status: 'BACKLOG', docketId: null, docketNo: null } });
+      try {
+        const made = await createDocketForIntake(r.id, byName);
+        await prisma.editLog.create({ data: { tableName: 'enquiry_intakes', recordId: r.id, fieldName: 'docket_no', oldValue: no, newValue: `${made.docketNo} – ${missing ? 'docket row was missing' : `${no} stays with enquiry #${keep.id}`} (daily repair)`, userName: byName } });
+        out.push(`#${r.id} ${no} -> own docket ${made.docketNo}`);
+      } catch (err) {
+        out.push(`#${r.id} ${no} -> waiting: ${(err as Error).message.slice(0, 120)}`);
+      }
+    }
+  }
+  return out;
 }

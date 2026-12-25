@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Order files from the mail archive; enquiry dockets never empty, shared numbers repaired daily
+- PO / MC / BOM files of an order are read from the file store, else from their mail-archive (Drive) copy (stored again); only the CURRENT BOM being ✓ Correct stops loading the sheet that came with the PO / MC. An enquiry without an item list never gets an empty docket (waits for the party's BOM / drawings). Daily (enquiry-auto-lost job): intakes sharing a docket number / with a missing docket get their own docket, or become a request on the existing order. Test: #166 / #167 job notes; CEE-000543.
+
 ## 25-12-2026 – BOM from the PO / MC mail always loaded; indent job checks stock first
 - A spreadsheet that came with the PO / MC mail is loaded as the BOM even when it was filed as OTHER / PO / MC (it was skipped before, so sets were missing – WB AH26Y-00009). The PO indent job now goes stock-first: free stock is matched before the draft indent, only the balance is indented. Test: order #167 job note shows the sheet loaded and the stock check line.
 

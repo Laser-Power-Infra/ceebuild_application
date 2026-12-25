@@ -617,6 +617,60 @@ export async function runOnceFixes() {
     }
     return out;
   }, { refId: null });
+  await once('once_20261225_wb_sets_read3', 'Puja 25-12: #166 / #167 – PO / MC / BOM sheet read from the store or the mail archive (Drive), BOM versions listed, job re-run (stock first); enquiry dockets repaired (CEE-000543 shared number, CEE-000553 without items)', async () => {
+    const out: string[] = [];
+    const { readObject } = await import('@/lib/s3');
+    const XLSX = await import('xlsx');
+    const { geminiJson } = await import('@/lib/gemini');
+    const { runIndentJob, readOrderDoc } = await import('@/modules/poIntake/server/job');
+    for (const id of [166, 167]) {
+      try {
+        const ups = await prisma.bomUpload.findMany({ where: { orderId: id }, orderBy: { id: 'asc' }, select: { id: true, source: true, status: true, fileName: true } });
+        out.push(`#${id} BOMs: ${ups.map((u) => `${u.id}:${u.source}/${u.status}`).join(', ')}`);
+        const docs = await prisma.orderDocument.findMany({ where: { orderId: id }, orderBy: { id: 'asc' }, select: { id: true, kind: true, fileName: true, s3Key: true, mimeType: true } });
+        const seen = new Set<string>();
+        const files: { mimeType: string; data: Buffer; name: string }[] = [];
+        for (const d of docs) {
+          if (seen.has(d.fileName)) continue;
+          seen.add(d.fileName);
+          const st = d.s3Key ? await readObject(d.s3Key).catch((e) => ({ file: null, failed: `err ${(e as Error).message.slice(0, 60)}` })) : { file: null, failed: 'no key' };
+          const o = await readOrderDoc(d);
+          out.push(` doc ${d.id} ${d.kind} ${d.fileName.slice(0, 45)} key ${d.s3Key ? d.s3Key.slice(0, 40) : '-'} store ${st.file ? 'ok' : `miss (failed ${String(st.failed)})`} -> ${o ? `${o.body.length} B` : 'NOT FOUND'}`);
+          if (!o) continue;
+          if (/\.(xlsx|xls|xlsm|csv)$/i.test(d.fileName)) {
+            const wb = XLSX.read(Buffer.from(o.body), { type: 'buffer' });
+            for (const sn of wb.SheetNames.slice(0, 4)) {
+              const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, blankrows: false }) as unknown[][];
+              out.push(`  sheet "${sn}" ${rows.length} rows`);
+              for (const r of rows.slice(0, 35)) out.push(`   ${r.map((c) => String(c ?? '')).join(' ; ').slice(0, 170)}`);
+            }
+          } else if (d.kind !== 'DRAWING' && /pdf/i.test(d.fileName)) files.push({ mimeType: 'application/pdf', data: Buffer.from(o.body), name: d.fileName });
+        }
+        if (files.length) {
+          const S = { type: 'string' };
+          const { data } = await geminiJson<{ lines: { file: string; text: string; qty: string; unit: string }[]; note: string }>({ files, purpose: 'wb_sets_read', provider: 'direct', prompt: 'Customer PO and manufacturing clearance (MC) for GI LT pole clamps. List every quantity line exactly as printed (file, text, qty, unit): sets / nos / poles / MT per item or type, MC lot quantities, and any BOM rows with quantities. Do not invent numbers. note = anything unclear.', schema: { type: 'object', properties: { lines: { type: 'array', items: { type: 'object', properties: { file: S, text: S, qty: S, unit: S } } }, note: S } } as never });
+          for (const l of (data.lines ?? []).slice(0, 30)) out.push(`  READ ${l.file.slice(0, 18)}: ${l.text.slice(0, 100)} | ${l.qty} ${l.unit}`);
+          if (data.note) out.push(`  note: ${data.note.slice(0, 250)}`);
+        }
+        const res = await runIndentJob(id, BY_PUJA);
+        out.push(`  job ${res.status} – ${res.note.slice(0, 220)} | ${res.steps.join(' / ').slice(0, 400)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    try {
+      const { repairIntakeDockets } = await import('@/modules/enquiry/server/intake');
+      const r = await repairIntakeDockets('Puja 25-12-2026 – enquiry docket repair');
+      out.push(`docket repair: ${r.length ? r.join(' ; ') : 'nothing to repair'}`);
+      const i553 = await prisma.enquiryIntake.findFirst({ where: { docketNo: 'CEE-000553' } });
+      if (i553) {
+        const note = 'No item list – the party was asked for the BOM / drawings (our reply in the thread); the offer follows once they send them (H-Beam RSJ pole structures).';
+        await prisma.enquiryIntake.update({ where: { id: i553.id }, data: { error: note } });
+        await prisma.editLog.create({ data: { tableName: 'enquiry_intakes', recordId: i553.id, fieldName: 'error', oldValue: i553.error ?? '', newValue: note, userName: BY_PUJA.name } });
+        const items = await prisma.itemTable.count({ where: { docketNoQtnNo: 'CEE-000553' } });
+        out.push(`CEE-000553: intake #${i553.id}, items on docket ${items}, party "${i553.partyName ?? ''}" – marked awaiting the party's BOM / drawings`);
+      }
+    } catch (e) { out.push(`enquiry repair ERROR ${(e as Error).message.slice(0, 200)}`); }
+    return out;
+  }, { refId: null });
   await once('once_20261225_fab_category_backfill', 'Puja 25-12 (voice): every docket item (old offers too) given its fabrication category DISTRIBUTION / SUBSTATION_TX from the wording – substation / transmission structures carry Rs 10/kg extra fabrication', async () => {
     const { classifyFabCategory } = await import('@/lib/costing/fabCategory');
     const items = await prisma.itemTable.findMany({ where: { fabCategory: null }, select: { id: true, itemNameParty: true, docketNoQtnNo: true } });
