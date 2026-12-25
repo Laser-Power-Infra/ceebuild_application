@@ -1337,6 +1337,12 @@ export async function runOnceFixes() {
     out.push(`still without a drawing: ${(await drawingGaps()).map((g) => `${g.po}: ${g.marks.join(', ')}`).join(' | ') || 'none'}`);
     return out;
   }, { refId: null });
+  await once('once_20261225_ai_hourly_limit_off', 'Puja 25-12-2026 "limit hata do": no alert on the number of AI calls in an hour', async () => {
+    const r = await prisma.aiGuardSetting.findUnique({ where: { key: 'ai_burst_max_per_hour' } });
+    if (r) await prisma.aiGuardSetting.update({ where: { key: r.key }, data: { value: '0' } });
+    await prisma.editLog.create({ data: { tableName: 'ai_guard_settings', recordId: 0, fieldName: 'ai_burst_max_per_hour', oldValue: r?.value ?? null, newValue: '0 (no limit)', ...auditUser(BY_PUJA) } });
+    return [`AI calls per hour: ${r?.value ?? 'default'} -> no limit`];
+  }, { by: BY_PUJA, refId: null });
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {

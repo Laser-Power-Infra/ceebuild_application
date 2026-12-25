@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – AI calls per hour: limit removed (Puja "limit hata do")
+- No WhatsApp alert on the number of AI calls in an hour any more (setting ai_burst_max_per_hour = 0; a number > 0 switches it on again). Monthly spend, repeated refusals and unknown purposes still alert.
+
 ## 25-12-2026 – Cut pieces register message (Puja)
 - The daily reminder carried the figures and file of 21-12. The register is now built again before every send (text + xlsx); the xlsx opens with "Lines to check" only; a new week's list closes the earlier one; nothing to check = task closed, no message. Text in Hinglish, work first; dispatch shown only when recorded mark-wise.
 

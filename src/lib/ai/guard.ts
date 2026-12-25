@@ -26,6 +26,7 @@ export interface AiGuardSettings {
   budgetInr: number;
   usdInr: number;
   alertPct: number;
+  /** Alert above N AI calls in an hour; 0 = no limit (Puja 25-12-2026 "limit hata do"). */
   burstMaxPerHour: number;
   refusalMax: number;
   cacheHours: number;
@@ -38,7 +39,7 @@ export const AI_GUARD_DEFAULTS: AiGuardSettings = {
   budgetInr: 500,
   usdInr: 85,
   alertPct: 80,
-  burstMaxPerHour: 30,
+  burstMaxPerHour: 0,
   refusalMax: 5,
   cacheHours: 24,
   alertWhatsapp: '919123835780',
@@ -273,8 +274,8 @@ export function createAiGuard(deps: AiGuardDeps) {
     if (st.paused) await deps.setPaused({ paused: false, reason: null, month: null });
 
     // (d) burst
-    const lastHour = await deps.callsSince(new Date(now.getTime() - 3600_000));
-    if (lastHour + 1 > s.burstMaxPerHour) {
+    const lastHour = s.burstMaxPerHour > 0 ? await deps.callsSince(new Date(now.getTime() - 3600_000)) : 0;
+    if (s.burstMaxPerHour > 0 && lastHour + 1 > s.burstMaxPerHour) {
       flags.push('BURST');
       await deps.alert(`BURST:${istHour(now)}`, 'BURST', `Ceebuild AI anomaly: ${lastHour + 1} AI calls in the last hour (limit ${s.burstMaxPerHour}). Latest: ${meta.purpose} by ${base.userName ?? 'system'}.`, s.alertWhatsapp);
     }

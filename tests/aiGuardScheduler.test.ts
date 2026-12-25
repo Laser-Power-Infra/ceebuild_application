@@ -225,6 +225,13 @@ describe('AI guard – guardedAiCall with mocks', () => {
     assert.equal(m.state.paused, false);
   });
 
+  it('hourly limit 0 = no limit, no alert (Puja 25-12-2026)', async () => {
+    const m = mockDeps({ burstMaxPerHour: 0 });
+    const g = createAiGuard(m.deps);
+    for (let i = 0; i < 40; i++) await g.guardedAiCall(meta(), async () => i);
+    assert.equal(m.sent.filter((k) => k.startsWith('BURST')).length, 0);
+  });
+
   it('anomaly: burst over the hourly limit alerts once per hour (call still made)', async () => {
     const m = mockDeps({ burstMaxPerHour: 3 });
     const g = createAiGuard(m.deps);
