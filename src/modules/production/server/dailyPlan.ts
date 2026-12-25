@@ -810,8 +810,34 @@ export async function validateCard(cardId: number, user: AuthUser, opts: { undo?
 }
 
 /**
+ * Production cards released when they are made (Puja 25-12-2026, "No Satya card validation"): a card comes only from the
+ * plan from received material (material received and allocated to its order – OK / Use lots), and BOM double validation,
+ * drawing approval and MC were already needed before the indent was issued (rule 330) – so the plan is released by the
+ * app straight after the cards are made, with no Satya validation and no separate Release step. The approved-drawing /
+ * machine gates of releasePlan stay only as a safety check: if one ever stops the release it is logged (edit_logs) and
+ * the plan is tried again by the hourly job. Production entries go on released cards only.
+ */
+export async function autoReleasePlans(opts: { planId?: number | null } = {}): Promise<{ released: string[]; held: { planNo: string; why: string }[] }> {
+  const SYS = { id: 0, username: 'auto-release', name: 'Card released when made (automatic)', role: 'Admin' } as unknown as AuthUser;
+  const plans = await prisma.dailyPlan.findMany({ where: { status: 'DRAFT', ...(opts.planId ? { id: opts.planId } : {}), cards: { some: {} } }, select: { id: true, planNo: true }, orderBy: { id: 'asc' } });
+  const out = { released: [] as string[], held: [] as { planNo: string; why: string }[] };
+  for (const p of plans) {
+    try {
+      await releasePlan(p.id, SYS, null);
+      out.released.push(p.planNo);
+    } catch (e) {
+      const why = e instanceof UserError ? e.message : 'release failed – see the server log';
+      if (!(e instanceof UserError)) console.error('[auto release]', p.planNo, e);
+      await prisma.editLog.create({ data: { tableName: 'daily_plan', recordId: p.id, fieldName: 'AUTO RELEASE held (safety check – should not happen after rule 330)', oldValue: 'DRAFT', newValue: why.slice(0, 1000), userName: SYS.name } }).catch(() => null);
+      out.held.push({ planNo: p.planNo, why });
+    }
+  }
+  return out;
+}
+
+/**
  * Release: cards go to the factory; the day's machine plan is logged (who, when, machine / card / op / pcs / kg).
- * Every card must be validated by Satya; otherwise an Admin releases only with an override reason (logged).
+ * No Satya card validation before release (Puja 25-12-2026); cards not validated are named in the release log.
  */
 export async function releasePlan(planId: number, user: AuthUser, overrideReason: string | null = null) {
   return prisma.$transaction(async (tx) => {
@@ -839,7 +865,7 @@ export async function releasePlan(planId: number, user: AuthUser, overrideReason
       where: { id: planId },
       data: { status: 'RELEASED', releasedBy: user.name, releasedAt: now, ...(gate.override ? { validationOverrideBy: user.name, validationOverrideAt: now, validationOverrideReason: String(overrideReason).trim().slice(0, 500) } : {}) },
     });
-    if (gate.override) await audit(tx, user, 'daily_plan', planId, 'VALIDATION OVERRIDE (released without Satya)', gate.pending.join(', '), String(overrideReason).trim());
+    if (gate.pending.length) await audit(tx, user, 'daily_plan', planId, 'released – no Satya card validation (Puja 25-12-2026)', null, gate.pending.join(', '));
     const mp = plan.cards.flatMap((c) => c.ops.map((o) => `${o.machineCode}|${c.cardNo}|${o.operation}|#${o.sequence}|${o.plannedPcs} pcs|${num(o.plannedKg) ?? '?'} kg`));
     await audit(tx, user, 'daily_plan', planId, 'status', 'DRAFT', 'RELEASED');
     await audit(tx, user, 'daily_plan', planId, 'MACHINE PLAN (released)', null, mp);
@@ -1063,8 +1089,8 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       ...(q.machineId ? { machineId: q.machineId } : {}),
       // Factory entry stage tabs (user 04-12-2026): every released line of these stages, any machine.
       ...(q.operations?.length ? { operation: { in: q.operations } } : {}),
-      // Puja 07-12-2026: entry also on a draft plan's card (validation / release pending) – the entry is noted "before release".
-      card: { plan: { status: { in: ['DRAFT', 'RELEASED'] } }, ...(cardNo ? { cardNo } : {}), ...(q.cardLineId ? { lines: { some: { id: q.cardLineId } } } : {}) },
+      // Puja 25-12-2026: production entries only on RELEASED cards (cards are released when they are made).
+      card: { plan: { status: 'RELEASED' }, ...(cardNo ? { cardNo } : {}), ...(q.cardLineId ? { lines: { some: { id: q.cardLineId } } } : {}) },
     },
     include: { card: { include: { lines: true, plan: { select: { status: true, releasedAt: true } } } } },
     orderBy: [{ card: { cardDate: 'asc' } }, { cardId: 'asc' }, { sequence: 'asc' }],
@@ -1378,9 +1404,10 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
   await tx.$queryRaw(sql`SELECT card_line_id FROM production_card_line WHERE card_line_id = ${cardLineId} FOR UPDATE`);
   const l = await tx.planCardLine.findUnique({ where: { id: cardLineId }, include: { card: { include: { plan: { select: { status: true } }, ops: true, planLine: { select: { source: true } } } } } });
   if (!l) throw new UserError('Card line not found.');
-  // Puja 07-12-2026: "drawing validation pending" must not stop the entry – a draft (not yet released) card takes it too.
-  if (l.card.plan.status !== 'RELEASED' && l.card.plan.status !== 'DRAFT') throw new UserError(`Card ${l.cardNo} is ${l.card.plan.status.toLowerCase()}.`);
-  const beforeRelease = l.card.plan.status === 'DRAFT' ? ' (before release – validation pending)' : '';
+  // Puja 25-12-2026: entries only on a RELEASED card (cards are released when they are made; an old draft card takes none).
+  if (l.card.plan.status === 'DRAFT') throw new UserError(`Card ${l.cardNo} is not released – entries go on released cards only.`);
+  if (l.card.plan.status !== 'RELEASED') throw new UserError(`Card ${l.cardNo} is ${l.card.plan.status.toLowerCase()}.`);
+  const beforeRelease = '';
   const op = l.card.ops.find((o) => o.operation === operation);
   if (!op) throw new UserError(`${opLabel(operation)} is not on card ${l.cardNo}.`);
   const m = await tx.machine.findUnique({ where: { id: machineId } });

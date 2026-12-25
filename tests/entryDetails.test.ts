@@ -63,17 +63,13 @@ test('mapping candidates: same order + operation, mark / length / section ranked
   assert.deepEqual(rankCardLines({ orderId: 5, markNo: null, lengthMm: null, sectionKey: null, operation: 'PUNCHING' }, lines).map((x) => x.cardLineId).sort(), [1, 4]);
 });
 
-test('release gate: all cards validated, else Admin with a reason (override)', () => {
+test('release gate: no Satya card validation (Puja 25-12-2026) – never blocked, pending only listed', () => {
   const cards = [
     { cardNo: 'PC-261202-001', validatedAt: '2026-12-02T04:00:00Z' },
     { cardNo: 'PC-261202-002', validatedAt: null },
   ];
   assert.deepEqual(validationGate([cards[0]], 'Admin', null), { error: null, override: false, pending: [] });
-  const g = validationGate(cards, 'Admin', '');
-  assert.match(g.error!, /Not validated by Satya: PC-261202-002/);
-  assert.match(g.error!, /override reason/);
-  assert.deepEqual(validationGate(cards, 'Admin', 'Satya on leave, checked by Puja'), { error: null, override: true, pending: ['PC-261202-002'] });
-  assert.ok(validationGate(cards, 'Production', 'any reason').error);
+  assert.deepEqual(validationGate(cards, 'Production', ''), { error: null, override: false, pending: ['PC-261202-002'] });
 });
 
 test('list filters: range defaults, from <= to, max 92 days, machine / order', () => {

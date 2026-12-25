@@ -535,6 +535,12 @@ export async function generateReceiptPlan(i: ReceiptPlanParams & { planId?: numb
     { timeout: 120_000, maxWait: 10_000 },
   );
   const notes = await attachPartDrawings(res.cardIds, res.orderIds, user, opts.generateDrawings !== false);
+  // Puja 25-12-2026: the card is released when it is made (no Satya validation, no separate Release step).
+  if (res.cardIds.length) {
+    const rel = await (await import('./dailyPlan')).autoReleasePlans({ planId: res.planId }).catch((e: Error) => ({ released: [] as string[], held: [{ planNo: res.planNo, why: e.message }] }));
+    if (rel.released.length) notes.push(`${res.planNo} released automatically – entries can be made.`);
+    for (const h of rel.held) notes.push(`${h.planNo} not released (safety check): ${h.why}`);
+  }
   return { planId: res.planId, planNo: res.planNo, planDate, cards: res.cardIds.length, warnings: [...res.warnings, ...c.preview.warnings.filter((w) => !/^No receipt/.test(w))], notes, provisional };
 }
 

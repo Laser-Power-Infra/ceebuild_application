@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Rule book merged (duplicates + settled conflicts); cards released when made
+- Rule book: duplicates merged into one rule each (R164→R39 VA, R32→R333 indent enquiry, R334→R28 mail intake, R194→R13 BOM/drawing auto double validation, R8 one tolerance rule), settled conflicts written once (R51/R331→R311 old material, R330→R52 indent after drawing approval + R244 wording, R310 one reminder rule, R39 manual rate through the VA check, R293/R313 Assumed origin never a reservation), production card one rule R167 (R220, R273, R332 merged). CLAUDE.md lines tidied the same way.
+- Production cards (Puja 25-12-2026 "No Satya card validation"): released automatically when made from the plan from received material (`autoReleasePlans`, job `card-auto-release` retries held plans hourly, safety-check holds logged); no Satya validation / override prompt on Release; production entries only on released cards. Screens: Production › Daily plan, Stage entry. Test: make a plan from received material – it shows released and takes entries; an old draft card refuses an entry.
+
 ## 2026-12-25 – All mappings in one connected chain (rule 314)
 - Tally mapping chain now also runs legacy orders, OBND series, purchases -> indent -> orders, daily operations, AI double check of job-work bills and contractor bill checks; the chain repeats while a pass links more (up to 3).
 - Screens: Admin › Scheduler (Tally mapping run line shows passes). Runs after every Tally load and daily 08:30.

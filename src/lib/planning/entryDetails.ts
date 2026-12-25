@@ -191,19 +191,13 @@ export function rankCardLines<T extends CardLineCand>(e: { orderId: number | nul
 }
 
 /**
- * Release gate: every card validated by Satya; otherwise only an Admin with a reason (override, logged).
- * Returns the error, or null when the plan may be released (override = true when it needs logging).
+ * Release gate (Puja 25-12-2026 "No Satya card validation"): production cards are released WITHOUT a Satya
+ * validation step – never blocked and no override reason needed. Cards not validated are only listed (pending)
+ * so the release log names them. role / reason are kept for the call sites.
  */
-export function validationGate(cards: { cardNo: string; validatedAt: Date | string | null }[], role: string, reason: string | null | undefined): { error: string | null; override: boolean; pending: string[] } {
+export function validationGate(cards: { cardNo: string; validatedAt: Date | string | null }[], _role?: string, _reason?: string | null): { error: string | null; override: boolean; pending: string[] } {
   const pending = cards.filter((c) => !c.validatedAt).map((c) => c.cardNo);
-  if (!pending.length) return { error: null, override: false, pending };
-  const why = String(reason ?? '').trim();
-  if (isAdminRole(role) && why.length >= 3) return { error: null, override: true, pending };
-  return {
-    error: `Not validated by Satya: ${pending.slice(0, 8).join(', ')}${pending.length > 8 ? ' …' : ''}. Production validates each card before release${isAdminRole(role) ? ', or release with an override reason' : ''}.`,
-    override: false,
-    pending,
-  };
+  return { error: null, override: false, pending };
 }
 
 export interface ListFilters {

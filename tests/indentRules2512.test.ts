@@ -41,5 +41,5 @@ test('drawing mail carries the complete set (re-validation part)', () => {
 test('one reminder rule for all parties; club partners in the receipt plan', () => {
   assert.match(readFileSync('src/lib/orderExec/settings.ts', 'utf8'), /CLIENT_REMIND_SKIP: '',/);
   assert.match(readFileSync('src/modules/production/server/receiptPlan.ts', 'utf8'), /const partners = await clubPartners\(receiptOrders\)/);
-  assert.match(readFileSync('src/lib/ui/rules.ts', 'utf8'), /\[330, 'Indent after the drawing approval/);
+  assert.match(readFileSync('src/lib/ui/rules.ts', 'utf8'), /\[R330\] Indent after the drawing approval/);
 });

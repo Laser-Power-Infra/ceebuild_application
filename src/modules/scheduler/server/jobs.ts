@@ -31,6 +31,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'hourly-escalation': async () => (await import('@/modules/tmpl/server/hourlyEscalation')).runHourlyEscalation(), // r3 template partials
   'wc-snapshot': async () => (await import('@/modules/tmpl/server/wc')).captureWcSnapshot(BY), // r3 template partials
   'production-triggers': async () => (await import('@/modules/satya/server/triggers')).runInspectionTriggers(BY),
+  // Puja 25-12-2026: production cards released when made; a plan held by the safety check is tried again hourly.
+  'card-auto-release': async () => (await import('@/modules/production/server/dailyPlan')).autoReleasePlans(),
   'approval-escalations': async () => (await import('@/modules/controls/server/approvalQueue')).runEscalations({ dryRun: false }),
   // Rule 244 (Puja 11-12-2026): after the lines are auto-approved, every MC still waiting for its indent / production
   // order is re-tried through the gates (catches blockers cleared elsewhere – R96 approval, drawings, BOM confirm).

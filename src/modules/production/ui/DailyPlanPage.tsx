@@ -197,14 +197,8 @@ export function DailyPlanPage({
     if (tab === 'report') void dayReportAction({ from: date, to: rTo || date, orderId: rOrder || null }).then((r) => (r.success ? setReport(r.data) : setMsg({ tone: 'red', text: r.error })));
   }, [tab, date, rTo, rOrder]);
   const release = (p: PlanView) => {
-    const pending = p.cards.filter((c) => !c.validated).map((c) => c.cardNo);
-    let reason: string | undefined;
-    if (pending.length) {
-      const v = window.prompt(`Not validated by Tanmay: ${pending.join(', ')}.\nAdmin override – reason for releasing without his validation (logged):`);
-      if (!v || !v.trim()) return;
-      reason = v.trim();
-    }
-    void run(releasePlanAction(p.id, reason), (x) => `${x.planNo} released: ${x.operations} machine operation(s) logged.${x.validationOverride.length ? ` Released without validation of ${x.validationOverride.join(', ')} (override logged).` : ''}${x.outsideCards.length ? ` Outside job-work card(s): ${x.outsideCards.join(', ')}.` : ''}`);
+    // No Satya card validation before release (Puja 25-12-2026) – no override prompt.
+    void run(releasePlanAction(p.id, null), (x) => `${x.planNo} released: ${x.operations} machine operation(s) logged.${x.outsideCards.length ? ` Outside job-work card(s): ${x.outsideCards.join(', ')}.` : ''}`);
   };
 
   const run = async <T,>(p: Promise<{ success: true; data: T } | { success: false; error: string }>, ok: (d: T) => string) => {
@@ -437,7 +431,7 @@ export function DailyPlanPage({
                   <button className={`${btn} bg-slate-100`} disabled={busy} onClick={() => run(generateCardsAction(p.id), (x) => `${x.cards} card(s) generated.${x.warnings.length ? ' ' + x.warnings.join(' ') : ''}${x.notes.length ? ' ' + x.notes.join(' ') : ''}`)}>Regenerate cards</button>
                 )}
                     <button className={`${btn} bg-green-600 text-white`} disabled={busy || !p.cards.length} onClick={() => release(p)}>
-                      Release{p.cards.some((c) => !c.validated) ? ` (${p.cards.filter((c) => c.validated).length}/${p.cards.length} validated)` : ''}
+                      Release
                     </button>
                     {/* Backlog 3.10: never a silent disabled button. */}
                     {!p.cards.length && <span className="self-center text-xs font-semibold text-amber-800">Release needs cards – Generate / Regenerate cards first.</span>}
