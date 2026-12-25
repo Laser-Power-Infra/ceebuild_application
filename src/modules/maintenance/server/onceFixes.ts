@@ -753,6 +753,43 @@ export async function runOnceFixes() {
     out.unshift(`CEE-000557 (Laser 33 kV line, own docket): ${items} items; BOM check ${run ? `#${run.id} ${run.status}` : 'not run yet'}; offer ${send ? `#${send.id} ${send.status}` : 'none yet'}`);
     return out;
   }, { refId: null });
+  await once('once_20261225_avirup_amazon_setup', 'Puja 25-12 (voice): Avirup asked on WhatsApp to set up the Amazon Business account for Ceebuild; Arpan owns the follow-up (task + WhatsApp)', async () => {
+    const out: string[] = [];
+    const { waQueue } = await import('@/lib/wa/outbox');
+    const last4 = (n: string | null | undefined) => (n ? `…${String(n).replace(/\D/g, '').slice(-4)}` : 'none');
+    const av = await prisma.person.findFirst({ where: { name: { startsWith: 'Avirup', mode: 'insensitive' } }, select: { name: true, whatsapp: true, mobile: true } }).catch(() => null);
+    const avNo = av?.whatsapp?.trim() || av?.mobile?.trim() || null;
+    const avText = [
+      "Avirup, Puja ma'am's instruction: please set up an Amazon Business account for Ceebuild so our app can place orders for items available on Amazon.",
+      "1. Register at business.amazon.in with Ceebuild's GSTIN, company PAN and the company email (not a personal account).",
+      '2. Add the delivery address: Ceebuild factory; billing as per GST.',
+      '3. Set the payment method (company card / pay-later / invoice terms) as approved by Accounts.',
+      "4. In Business Settings add users: you (purchase) and Puja ma'am as admin; set an approval rule if offered.",
+      "5. In Business Settings > Systems integration, note the details for 'Ordering API' / Punchout – we will connect it to the Ceebuild app.",
+      'Once done, reply here with the account email and the integration screen details (no passwords).',
+    ].join('\n');
+    if (!avNo) out.push(`Avirup: no number in the person master (${av?.name ?? 'not found'}) – nothing sent`);
+    else {
+      const r = await waQueue([avNo], avText, { kind: 'PURCHASE_SETUP', toName: av?.name ?? 'Avirup' });
+      out.push(`Avirup ${last4(avNo)}: ${r.map((x) => (x.ok ? 'queued (office hours)' : `failed: ${x.error ?? ''}`)).join('; ')}`);
+    }
+    const { relayPerson } = await import('@/modules/controls/server/arpanRelay');
+    const ar = await relayPerson();
+    const arUser = await prisma.user.findFirst({ where: { name: { startsWith: 'Arpan', mode: 'insensitive' } }, select: { id: true, name: true } }).catch(() => null);
+    const task = await prisma.adminTask.create({ data: {
+      title: 'Amazon Business account for Ceebuild – follow up with Avirup until set up',
+      details: 'Puja 25-12-2026: Avirup has been asked (WhatsApp) to register Ceebuild on Amazon Business (GSTIN, PAN, company email, factory address, payment method, users, Systems integration – Ordering API / Punchout). Track and follow up until he replies with the account email and the integration details (no passwords), then update this task.',
+      assignedToUserId: arUser?.id ?? null, assignedToName: arUser?.name ?? ar.name, status: 'OPEN', source: 'AMAZON_SETUP', createdByName: BY_PUJA.name,
+    } });
+    out.push(`task #${task.id} for ${arUser?.name ?? ar.name}`);
+    if (!ar.mobile) out.push('Arpan: no number – WhatsApp not sent');
+    else {
+      const t = `Arpan, Puja ma'am's instruction: Avirup has been asked to set up the Amazon Business account for Ceebuild (so the app can order items available on Amazon). Please track it and follow up with him until it is done – account email and integration details received (no passwords) – then update the task "Amazon Business account for Ceebuild" in My tasks.`;
+      const r = await waQueue([ar.mobile], t, { kind: 'PURCHASE_SETUP', toName: ar.name, refTable: 'admin_tasks', refId: task.id });
+      out.push(`Arpan ${last4(ar.mobile)}: ${r.map((x) => (x.ok ? 'queued (office hours)' : `failed: ${x.error ?? ''}`)).join('; ')}`);
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261225_fab_category_backfill', 'Puja 25-12 (voice): every docket item (old offers too) given its fabrication category DISTRIBUTION / SUBSTATION_TX from the wording – substation / transmission structures carry Rs 10/kg extra fabrication', async () => {
     const { classifyFabCategory } = await import('@/lib/costing/fabCategory');
     const items = await prisma.itemTable.findMany({ where: { fabCategory: null }, select: { id: true, itemNameParty: true, docketNoQtnNo: true } });
