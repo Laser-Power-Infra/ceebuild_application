@@ -3,7 +3,7 @@ import { PrintButton } from '@/app/job-card/[id]/PrintButton';
 import { saveInspectionReportAction } from '@/app/actions/inspectionReport';
 import { isNotFabricated } from '@/lib/bom/checks';
 import { reportGate } from '@/lib/inspection/reportRows';
-import { materialOf, offeredOf, rowsOffered, REPORT_FIELDS, reportMissing, RESULT_KEYS, RESULT_TEXT, withLive, type OfferMark, type ReportMaterial } from '@/lib/inspection/reportFormat';
+import { materialOf, offeredOf, rowsOffered, REPORT_FIELDS, reportMissing, RESULT_KEYS, RESULT_TEXT, withLive, type OfferMark, type ReportData, type ReportMaterial } from '@/lib/inspection/reportFormat';
 import { reportDetails } from '@/modules/inspection/server/reportDetails';
 import { liveReport } from '@/modules/inspection/server/reportLive';
 import { itcLabFeed } from '@/modules/qa/server/labLots';
@@ -21,7 +21,7 @@ const fmt = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 3 
 
 export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: string }) {
   const det = await reportDetails(orderId);
-  const live = await liveReport(det.orderIds).catch((e: Error) => (console.error('[inspection report] live entries', e.message), { data: {}, accepted: null, failed: ['entries could not be read – reload the page'] }));
+  const live = await liveReport(det.orderIds).catch((e: Error) => (console.error('[inspection report] live entries', e.message), { data: {} as ReportData, accepted: null, failed: ['entries could not be read – reload the page'] }));
   const typed = det.data;
   const d = withLive(typed, live.data);
   const calls = await import('@/modules/inspection/server/calls');
