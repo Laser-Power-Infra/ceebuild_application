@@ -1438,6 +1438,12 @@ export async function runOnceFixes() {
     for (const r of left) by.set(r.section, (by.get(r.section) ?? 0) + 1);
     return [`not traced before ${before[0]?.n ?? '?'} (all rows), now ${left.length} active of ${act.length}`, `found by indent: ${act.filter((r) => /^(From indent|Assumed – last indent)/.test(r.how)).length}`, `left: ${[...by].sort((x, y) => y[1] - x[1]).slice(0, 25).map(([k, n]) => `${k} x${n}`).join(', ')}`];
   }, { refId: null });
+  // Puja 25-12-2026 (voice, 13:35-13:41).
+  await once('once_20261225_gate_rod_7', 'Assam 33 sets (OZ26D08-001): gate rod G-1 KIT-3 is 7 per set, plan brought down', async () => (await import('./once2512b')).gateRod7(), { refId: 29 });
+  await once('once_20261225_stay_set_16', 'UA25Y-00013: stay set marks linked to the 16 mm LT / 11 kV drawing CCPL/ES/01', async () => (await import('./once2512b')).staySet1613(), { refId: 17 });
+  await once('once_20261225_badarpur_dispatch', 'OZ26826-003: dispatch of CB/167 and CB/168 entered from the gate movement report', async () => (await import('./once2512b')).badarpurDispatch(), { refId: 9 });
+  await once('once_20261225_origin_all', 'Stock origin: every stock line with an order', async () => (await import('./once2512b')).originAll(), { refId: null });
+  await once('once_20261225_old_material', 'Old material at scrap value: moves between orders from 20-11-2026', async () => (await import('./once2512b')).oldMaterialReport(), { refId: null });
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {

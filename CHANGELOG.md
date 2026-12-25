@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Old material at scrap value, gate rods 7, stay set drawing, two dispatches (Puja, voice)
+- Order > Finance: new cost head "Old material at scrap value": + on the order using it, − on the order it was bought for with its loss; only orders started from 20-11-2026 (rule 311).
+- Drawing links check the voltage (rule 312); every stock line shows an order (rule 313).
+- One-time: OZ26D08-001 gate rod G-1 KIT-3 7 per set, open plan brought down; UA25Y-00013 stay set marks on CCPL/ES/01; OZ26826-003 dispatch of CB/167 + CB/168 from the gate movement report.
+- Test: /admin/audit, search once_20261225; Finance tab of an order that used old stock.
+
 ## 25-12-2026 – Two entry blocks removed (Puja, voice "hatao usko")
 - Cutting entry on the order's Production tab / earlier daily entry screens: a fabrication drawing not confirmed by production no longer stops the entry. It is saved, an amber line shows and the open drawing is logged (CUTTING_GATE_NOTE).
 - Dispatch and invoice: orders where no QAP is required (Bihar, KESCo, Assam – QAP_NOT_REQUIRED_FOR) are not held for 7.1 / DCC even if a QAP was made earlier. Orders that need a QAP keep the hold.

@@ -95,12 +95,26 @@ export async function computeStockOrigins(): Promise<OriginRow[]> {
     const i = indents.get(canon(norm(sectionKey))) ?? indents.get(norm(sectionKey)) ?? [];
     return pickPurchase(c, ymd(since), wo) ?? pickIndent(i.filter((x) => allOrders.has(x.orderId)), ymd(since), wo);
   };
+  // No stock without an order (Puja 25-12-2026): the section itself was never bought or indented on record – a later
+  // purchase of it, else a two-size key ("100X50X6/50X6") by its first size. Always shown as assumed.
+  const nearSize = (sectionKey: string, since: Date): OriginResult | null => {
+    const later = [...(purchases.get(canon(norm(sectionKey))) ?? []), ...(indents.get(canon(norm(sectionKey))) ?? []).filter((x) => allOrders.has(x.orderId))].sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (later) return { orderId: later.orderId, basis: 'PURCHASE_ASSUMED', how: `Assumed – first purchase / indent of this section on record, dated after it came into stock: ${wo(later.orderId)} (${later.ref}, ${later.date.split('-').reverse().join('-')})` };
+    const parts = norm(sectionKey).split('/').filter(Boolean);
+    if (parts.length > 1) for (const p of parts) {
+      const r = byPurchase(p, since);
+      if (r?.orderId) return { ...r, basis: 'PURCHASE_ASSUMED', how: `Assumed by size ${p} of ${sectionKey}: ${r.how}` };
+    }
+    return null;
+  };
   const storeById = new Map(store.map((s) => [s.id, s]));
   const okOrder = (id: number | null | undefined): id is number => !!id && allOrders.has(id);
 
   const storeOrigin = (s: (typeof store)[number], depth = 0): OriginResult => {
+    // "IND-<n>-STOCK" = old stock given to that order, not bought for it (rule 311): the row's own trail comes first.
+    const given = /-STOCK$/i.test(String(s.reservedIndentNo ?? '').trim());
     const ind = indentOrder(s.reservedIndentNo);
-    if (okOrder(ind)) return { orderId: ind, basis: 'RECORD', how: `Kept for indent ${s.reservedIndentNo} (${wo(ind)})` };
+    if (okOrder(ind) && !given) return { orderId: ind, basis: 'RECORD', how: `Kept for indent ${s.reservedIndentNo} (${wo(ind)})` };
     const n = noteRefs(s.note);
     const j = n.jobNo ? jobOrder.get(n.jobNo.toUpperCase()) : undefined;
     if (okOrder(j)) return { orderId: j, basis: 'RECORD', how: `Remnant of job ${n.jobNo} (${wo(j)})` };
@@ -112,7 +126,10 @@ export async function computeStockOrigins(): Promise<OriginRow[]> {
         if (r.orderId) return { ...r, how: `From stock row #${p.id}: ${r.how}` };
       }
     }
-    return byPurchase(s.sectionKey, s.createdAt) ?? { orderId: null, basis: 'NOT_TRACED', how: 'Not traced – no indent, job or purchase of this section on record before it came into stock' };
+    const p = byPurchase(s.sectionKey, s.createdAt);
+    if (p) return p;
+    if (okOrder(ind)) return { orderId: ind, basis: 'RECORD', how: `Given to ${wo(ind)} (${s.reservedIndentNo}); no earlier purchase, job or indent on record` };
+    return nearSize(s.sectionKey, s.createdAt) ?? { orderId: null, basis: 'NOT_TRACED', how: 'Not traced – no indent, job or purchase of this section on record before it came into stock' };
   };
 
   const out: OriginRow[] = [];
@@ -123,7 +140,7 @@ export async function computeStockOrigins(): Promise<OriginRow[]> {
     const n = noteRefs(c.note);
     if (!r && okOrder(n.orderId)) r = { orderId: n.orderId, basis: 'RECORD', how: `${wo(n.orderId)} (own note)` };
     if (!r && c.markNo) r = pickBomMark(c.markNo, bomBy.get(`${c.markNo.trim().toUpperCase()}|${canon(norm(c.sectionKey))}|${c.lengthMm}`) ?? [], wo);
-    if (!r) r = byPurchase(c.sectionKey, c.createdAt);
+    if (!r) r = byPurchase(c.sectionKey, c.createdAt) ?? nearSize(c.sectionKey, c.createdAt);
     out.push({ sourceKind: 'CUT_PIECE', sourceId: c.id, section: c.sectionLabel ?? c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, active: c.active, ...(r ?? { orderId: null, basis: 'NOT_TRACED', how: 'Not traced – no order, BOM mark or purchase of this section on record' }) });
   }
   return out;

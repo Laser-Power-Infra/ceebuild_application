@@ -34,6 +34,9 @@ import { allocateTally, matchContext, tallyLoaded, type OrderTally } from './tal
 import { tallyStatus } from './tallyImport';
 import { getPayablesSummary, getReceivablesSummary } from './outstanding';
 import { bankChargeRowsByOrder } from '@/modules/accounts/server/banking';
+import { buyRateOf, lossOnOld, scrapValue, type OldMove } from '@/lib/finance/oldMaterial';
+import { worksOrderNo } from '@/lib/orders/worksOrder';
+import { oldMaterial } from './oldMaterial';
 
 // Financial module – profit of an order at any point in time (Puja Agarwal, mail of 01-12-2026).
 // Formulas: src/lib/finance/profit.ts. Revenue and the Tally cost heads come from the tl_* tables
@@ -77,6 +80,8 @@ interface Shared {
   bank: Map<number, BankChargeRow[]>;
   /** Orders bought outside and supplied (KGN, Puja 17-12-2026): no contractor labour / overhead. */
   trading?: Set<number>;
+  /** Old material moved between orders at scrap value (rule 311). */
+  oldMoves: OldMove[];
 }
 
 function computeOrder(order: { id: number; poNumber: string; client: string | null; project: string | null }, base: PoProgressResult, t: OrderTally, s: Shared, outstanding?: { receivable: number | null; payable: number | null; recNote: string | null; payNote: string | null }): OrderProfit {
@@ -98,6 +103,27 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
     if (!s.loaded.T14) missing.add('T14');
     heads.push({ key: 'RM', label: HEAD_LABEL.RM, amount: null, source: 'Tally T05 + T14', note: `Tally ${[!s.loaded.T05 && 'T05', !s.loaded.T14 && 'T14'].filter(Boolean).join(' / ')} not loaded`, items: [] });
   } else heads.push(head('RM', null, [...purchase('RM'), ...t.stock], 'Tally T05 + T14'));
+  // Rule 311 (Puja 25-12-2026): old material used here comes in at scrap value and goes off the order it was bought for.
+  const oldItems: DrillItem[] = [];
+  const buyRate = buyRateOf(purchase('RM'));
+  for (const m of s.oldMoves) {
+    const taken = m.toOrderId === order.id;
+    if (!taken && m.fromOrderId !== order.id) continue;
+    const rate = pickRate(s.rates, 'SCRAP_RATE', null, m.date)?.value ?? null;
+    const value = scrapValue(m.kg, rate);
+    if (value === null) {
+      incomplete.push(`Old material ${m.what}: ${m.kg === null ? 'standard kg/m not in the section master' : 'Costing Master SCRAP_RATE not set'}`);
+      continue;
+    }
+    const loss = taken ? null : lossOnOld(m.kg!, buyRate, rate!);
+    const other = taken ? (m.fromOrderId ? `from ${worksOrderNo(m.fromOrderId)}` : 'from old stock (order not traced)') : `to ${worksOrderNo(m.toOrderId)}`;
+    oldItems.push({
+      date: m.date, ref: m.ref, party: other, amount: taken ? value : -value, kg: m.kg,
+      note: `${m.what}: ${r2(m.kg!)} kg × scrap Rs ${rate}/kg${taken ? '' : loss === null ? '; loss here not known (own purchase rate not loaded)' : `; bought at Rs ${buyRate}/kg – loss of this order Rs ${loss}`}`,
+      href: `/orders/${taken ? (m.fromOrderId ?? order.id) : m.toOrderId}?tab=finance`, source: 'Stock moved between orders',
+    });
+  }
+  heads.push(head('OLD_MATERIAL', null, oldItems, 'Stock allocations / assignments × Costing Master SCRAP_RATE', oldItems.length ? null : 'No old material moved'));
   heads.push(head('GALV', 'T06', t.jobwork, 'Tally T06'));
 
   // Fabrication labour + overhead on the kg produced (production entries, dated).
@@ -151,7 +177,7 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
   const pct = base.interestPct.value;
   const interestItems: DrillItem[] = [];
   let interestProjected = 0;
-  for (const h of heads)
+  for (const h of heads.filter((x) => x.key !== 'OLD_MATERIAL')) // moved at scrap value: no money blocked by it
     for (const it of h.items) {
       const d = daysBlocked(it.date, collect.date, asOf);
       if (d.toDate > 0) interestItems.push({ date: it.date, ref: it.ref, party: it.party, amount: interestFor(it.amount, d.toDate, pct), kg: null, note: `Rs ${r2(it.amount)} × ${d.toDate} days × ${pct} %/30 days`, href: it.href, source: 'Interest' });
@@ -242,7 +268,8 @@ async function shared(orderIds: number[]): Promise<Shared> {
   const unitBases = new Set(contracts.map((c) => (c.rateBasis ?? 'KG').toUpperCase()).filter((b) => b !== 'KG'));
   const prod = unitBases.size ? await productionCounts(orderIds, unitBases.has('HOLE') || unitBases.has('RM_WELD')) : new Map<number, ProdCount[]>();
   const bank = await bankChargeRowsByOrder(orderIds);
-  return { loaded, rates, contracts, prod, bank };
+  const oldMoves = (await oldMaterial()).moves;
+  return { loaded, rates, contracts, prod, bank, oldMoves };
 }
 
 /** Revenue, actual cost to date, interest, earned / projected profit and VA % of one order (exported for the home cockpit). */

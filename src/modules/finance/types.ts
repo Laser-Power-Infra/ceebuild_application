@@ -15,10 +15,11 @@ export interface DrillItem {
   source: string;
 }
 
-export const HEAD_KEYS = ['RM', 'GALV', 'FAB_LABOUR', 'OVERHEAD', 'FREIGHT_IN', 'FREIGHT_OUT', 'TESTING', 'OTHER_PURCHASE', 'REWORK', 'INTEREST', 'BANK_CHARGES', 'BANK_INTEREST'] as const;
+export const HEAD_KEYS = ['RM', 'OLD_MATERIAL', 'GALV', 'FAB_LABOUR', 'OVERHEAD', 'FREIGHT_IN', 'FREIGHT_OUT', 'TESTING', 'OTHER_PURCHASE', 'REWORK', 'INTEREST', 'BANK_CHARGES', 'BANK_INTEREST'] as const;
 export type HeadKey = (typeof HEAD_KEYS)[number];
 export const HEAD_LABEL: Record<HeadKey, string> = {
   RM: 'Raw material (Tally purchase via indent / PO + stock issues at weighted average)',
+  OLD_MATERIAL: 'Old material at scrap value (+ taken from another order, − given to another order)',
   GALV: 'Galvanizing & job work (Tally job-work charges via galv challan)',
   FAB_LABOUR: 'Fabrication labour (contractor rate × kg / pieces / holes / cuts / weld m produced)',
   OVERHEAD: 'Consumables & factory overhead (Rs/kg of the month)',

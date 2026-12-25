@@ -71,6 +71,8 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // User 15-12-2026 ("abhi ke liye ye block hata do"): hold point 4.1 does not block galvanising OUT while false
   // (src/modules/qa/server/galv41Hold.ts); true = OUT only after the 4.1 release again.
   GALV_41_HOLD: 'false',
+  // Rule 311 (Puja 25-12-2026): orders whose production started on or after this day take old material at scrap value.
+  OLD_MATERIAL_SCRAP_FROM: '2026-11-20',
   // Stock earmark (rule 235, Puja 11-12-2026, src/lib/stores/earmark.ts): "<TAG>: <PO>, …; <TAG>: …". Stock flagged
   // "<TAG> – DO NOT USE FOR OTHER ORDERS", noted for a tag / listed PO or reserved to such an order is offered only to the
   // listed POs + orders naming the tag (utility / project / end client / scheme / client / PO no.).
