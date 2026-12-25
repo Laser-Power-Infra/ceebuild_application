@@ -9,7 +9,7 @@ import { itemKey } from '@/lib/legacy/masters';
 // earlier supply / no standard = stays "To verify" with both figures in the reason (a person decides).
 const WT_TOL = 0.02;
 
-export async function autoVerifyItems(keys: string[], by = 'Auto – double validation (supplied before + standard weight)'): Promise<{ verified: string[]; left: string[] }> {
+export async function autoVerifyItems(keys: string[], by = 'Auto – double validation (supplied before + standard weight)', opts: { noContinue?: boolean } = {}): Promise<{ verified: string[]; left: string[] }> {
   const items = await prisma.itemMaster.findMany({ where: { itemKey: { in: keys }, status: 'TO_VERIFY' } });
   const verified: string[] = [];
   const left: string[] = [];
@@ -38,5 +38,23 @@ export async function autoVerifyItems(keys: string[], by = 'Auto – double vali
       left.push(`${label}: ${why}`);
     }
   }
+  if (verified.length && !opts.noContinue) await continueOrdersFor(items.filter((i) => verified.some((v) => v.startsWith(`${i.itemCode} `))).map((i) => i.itemKey));
   return { verified, left };
+}
+
+/** Orders whose indent job stopped on these items get their job continued (Puja 25-12-2026: no one has to press a button). */
+async function continueOrdersFor(keys: string[]) {
+  if (!keys.length) return;
+  const pieces = await prisma.bomPiece.findMany({ where: { upload: { order: { jobStatus: { not: 'INDENT_DRAFTED' }, cancelStatus: null } } }, select: { markNo: true, sectionKey: true, lengthMm: true, upload: { select: { orderId: true } } }, take: 20000 });
+  const set = new Set(keys);
+  const orders = [...new Set(pieces.filter((p) => set.has(itemKey(p.markNo, p.sectionKey, p.lengthMm))).map((p) => p.upload.orderId))];
+  const { continueOrderJob } = await import('@/modules/poIntake/server/job');
+  for (const id of orders.slice(0, 30)) await continueOrderJob(id, 'items confirmed by double validation');
+}
+
+/** Daily: every "To verify" item re-tried (job bom-check-autofix). */
+export async function autoVerifyAll() {
+  const keys = (await prisma.itemMaster.findMany({ where: { status: 'TO_VERIFY' }, select: { itemKey: true } })).map((x) => x.itemKey);
+  const r = await autoVerifyItems(keys);
+  return { verified: r.verified.length, left: r.left.length };
 }

@@ -25,6 +25,16 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261225_continue_verified_orders', 'Puja 25-12 (voice): orders whose indent stopped on "To verify" items (WB #166 etc.) continue now that 17 items are confirmed by double validation', async () => {
+    const { continueOrderJob } = await import('@/modules/poIntake/server/job');
+    const out: string[] = [];
+    const rows = await prisma.order.findMany({ where: { cancelStatus: null, jobStatus: { not: 'INDENT_DRAFTED' }, OR: [{ id: { in: [166, 167] } }, { jobNote: { contains: 'To verify' } }] }, select: { id: true, poNumber: true }, take: 40 }).catch(() => prisma.order.findMany({ where: { id: { in: [166, 167] } }, select: { id: true, poNumber: true } }));
+    for (const o of rows) {
+      const r = await continueOrderJob(o.id, 'items confirmed by double validation (Puja 25-12-2026)');
+      out.push(`#${o.id} ${o.poNumber}: ${r ? JSON.stringify(r).slice(0, 160) : 'no change'}`);
+    }
+    return out.length ? out : ['no order waiting'];
+  }, { refId: null });
   await once('once_20261225_wb_old_approved_drawing', 'Puja 25-12 (voice): WB #166 / #167 – old approved drawing (earlier supply AJ26Y-00002) fetched from the mailbox and attached as APPROVED_DRAWING, read on arrival', async () => {
     const out: string[] = [];
     const { mailboxConfigured, searchMailbox, downloadAttachmentByName } = await import('@/lib/mailbox');
