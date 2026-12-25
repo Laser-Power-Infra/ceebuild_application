@@ -536,6 +536,37 @@ export async function runOnceFixes() {
     }
     return [`closed ${closed} line tasks, made ${made} docket tasks`];
   }, { refId: null });
+  await once('once_20261225_wb_sets_read', 'Puja 25-12 ("mail me nahi likha tha kya? BOM hamesha PO / MC ke saath aata hai"): #166 / #167 – PO lines, MC and BOM documents read for sets per type', async () => {
+    const out: string[] = [];
+    const { getS3Object } = await import('@/lib/s3');
+    const { geminiJson } = await import('@/lib/gemini');
+    for (const id of [166, 167]) {
+      try {
+        const pl = await prisma.orderPoLine.findMany({ where: { orderId: id }, orderBy: { lineNo: 'asc' } });
+        out.push(`#${id} PO lines ${pl.length}`);
+        for (const l of pl) out.push(`  L${l.lineNo} ${l.description.slice(0, 90)} | ${l.qty ?? '-'} ${l.unit ?? ''} @ ${l.unitRate ?? '-'} = ${l.lineValue ?? '-'}`);
+        const docs = await prisma.orderDocument.findMany({ where: { orderId: id }, select: { id: true, kind: true, fileName: true, s3Key: true, mimeType: true } });
+        out.push(`  docs: ${docs.map((d) => `${d.kind}:${d.fileName.slice(0, 50)}`).join(' ; ')}`);
+        const files: { mimeType: string; data: Buffer; name: string }[] = [];
+        for (const d of docs) {
+          if (!d.s3Key || !/pdf|image/i.test(`${d.mimeType ?? ''} ${d.fileName}`)) continue;
+          if (/GA Drawing|GTP/i.test(d.fileName)) continue;
+          const o = await getS3Object(d.s3Key).catch(() => null);
+          if (o) files.push({ mimeType: /pdf/i.test(d.fileName) ? 'application/pdf' : o.contentType, data: Buffer.from(o.body), name: d.fileName });
+        }
+        type R = { poLines: { text: string; qty: string; unit: string }[]; mc: { text: string; qty: string; unit: string }[]; types: { type: string; sets: string; source: string; marks: string }[]; bomRows: { type: string; mark: string; section: string; lengthMm: string; qtyPerSet: string; totalQty: string; kg: string }[]; note: string };
+        const S = { type: 'string' };
+        const { data } = await geminiJson<R>({ files, purpose: 'wb_sets_read', provider: 'direct', prompt: 'These are a customer PO, its manufacturing clearance (MC) and the BOM given with them, for GI fabricated LT pole clamps. Report exactly what is printed: poLines = every PO schedule line (text, qty, unit); mc = every quantity line of the MC (text, qty, unit); types = each structure / clamp type (e.g. Type-I, Type-II) with the number of sets ordered or cleared and where that number is printed (source = file + table / line), and which BOM marks belong to it; bomRows = every BOM row as printed (type, mark, section, length mm, qty per set, total qty, kg). Do not invent numbers: leave a field empty when it is not printed. note = anything about quantities that is unclear.', schema: { type: 'object', properties: { poLines: { type: 'array', items: { type: 'object', properties: { text: S, qty: S, unit: S } } }, mc: { type: 'array', items: { type: 'object', properties: { text: S, qty: S, unit: S } } }, types: { type: 'array', items: { type: 'object', properties: { type: S, sets: S, source: S, marks: S } } }, bomRows: { type: 'array', items: { type: 'object', properties: { type: S, mark: S, section: S, lengthMm: S, qtyPerSet: S, totalQty: S, kg: S } } }, note: S } } as never });
+        out.push(`  AI read of ${files.length} file(s):`);
+        for (const l of data.poLines ?? []) out.push(`   PO: ${l.text.slice(0, 80)} | ${l.qty} ${l.unit}`);
+        for (const l of data.mc ?? []) out.push(`   MC: ${l.text.slice(0, 80)} | ${l.qty} ${l.unit}`);
+        for (const t of data.types ?? []) out.push(`   TYPE ${t.type}: sets ${t.sets} (${t.source.slice(0, 60)}) marks ${t.marks}`);
+        for (const b of (data.bomRows ?? []).slice(0, 20)) out.push(`   BOM ${b.type} ${b.mark} ${b.section} L${b.lengthMm} q/set ${b.qtyPerSet} tot ${b.totalQty} ${b.kg}kg`);
+        if (data.note) out.push(`   note: ${data.note.slice(0, 300)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261225_fab_category_backfill', 'Puja 25-12 (voice): every docket item (old offers too) given its fabrication category DISTRIBUTION / SUBSTATION_TX from the wording – substation / transmission structures carry Rs 10/kg extra fabrication', async () => {
     const { classifyFabCategory } = await import('@/lib/costing/fabCategory');
     const items = await prisma.itemTable.findMany({ where: { fabCategory: null }, select: { id: true, itemNameParty: true, docketNoQtnNo: true } });
