@@ -834,12 +834,12 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
           </div>
           {res.freight && !res.freight.exWorks && (
             <p className="mt-2 text-xs text-slate-700">
-              Freight ({res.freight.basis === 'SPACE' ? 'load by space' : 'load by weight'}):{' '}
-              {res.freight.basis === 'SPACE'
+              Freight ({res.freight.source === 'COURIER' ? 'courier, below 1 MT' : res.freight.basis === 'SPACE' ? 'load by space' : 'load by weight'}):{' '}
+              {res.freight.basis === 'SPACE' && res.freight.source !== 'COURIER'
                 ? `${res.freight.trips ?? '–'} trip(s) × Rs ${inr(res.freight.tripRate ?? 0, 0)} (${res.freight.setsPerTruck ?? '–'} sets per truck) = Rs ${inr(res.freight.total, 0)}${res.freight.perSet !== null ? `, Rs ${inr(res.freight.perSet)} per set` : ''}`
                 : `Rs ${inr(res.freight.ratePerMt, 0)}/MT = Rs ${inr(res.freight.total, 0)}`}{' '}
               to {p?.destState}.
-              {res.freight.working && <span className="block">Trucks (full-truck tonnage): {res.freight.working}{res.freight.perKg !== undefined ? ` = Rs ${res.freight.perKg}/kg` : ''}.</span>}
+              {res.freight.working && <span className="block">{res.freight.source === 'COURIER' ? '' : 'Trucks (full-truck tonnage): '}{res.freight.working}{res.freight.perKg !== undefined ? ` = Rs ${res.freight.perKg}/kg` : ''}.</span>}
               {res.freight.source === 'STATE_AVERAGE' && <span className="block font-semibold text-amber-800">Freight from state average – no truck lane.</span>}
               {!!res.checks.staleFreight?.length && <span className="block font-semibold text-rose-800">Freight rate stale / overdue: {res.checks.staleFreight.join('; ')}.</span>}
             </p>

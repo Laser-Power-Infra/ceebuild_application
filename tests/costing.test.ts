@@ -723,3 +723,31 @@ test('bought-out earthing set without its own rate takes the EARTHING PIPE rate,
   assert.match(r.lines[0].note ?? '', /EARTHING PIPE rate used/);
   assert.equal(r.lines[1].status, 'FLAGGED');
 });
+
+test('Puja 25-12-2026: despatch below COURIER_RULE MAX_KG goes by courier (Rs/kg x kg, minimum charge)', () => {
+  const rs = [...baseRates(), rate('COURIER_RULE', 1000, 'kg', 'MAX_KG'), rate('FREIGHT_COURIER', 12, 'Rs/kg', 'BIHAR'), rate('COURIER_RULE', 500, 'Rs', 'MIN_CHARGE')];
+  const r = computeCosting(input({ rates: rs }));
+  // 10 sets x 40.152 kg galvanised = 401.52 kg < 1000 kg: courier 12 Rs/kg.
+  assert.equal(r.freight.source, 'COURIER');
+  assert.ok(Math.abs(r.freight.ratePerMt - 12000) < 1);
+  assert.ok(Math.abs(r.freight.total - 401.52 * 12) < 1);
+  assert.ok(r.checks.messages.some((m) => /Freight by courier: Courier \(below 1 MT\)/.test(m)));
+  assert.ok(!r.ratesUsed.some((x) => x.kind === 'FREIGHT_MT'));
+  // Minimum charge per shipment applies on a tiny lot.
+  const small = computeCosting(input({ rates: rs, lines: [line({ sets: 1 })] }));
+  assert.ok(Math.abs(small.freight.total - 500) < 1);
+  // No courier rate: flagged, blocked, no freight.
+  const none = computeCosting(input({ rates: rs.filter((x) => x.kind !== 'FREIGHT_COURIER') }));
+  assert.equal(none.freight.source, 'NONE');
+  assert.equal(none.checks.ok, false);
+  assert.ok(none.checks.missingMasters.some((m) => /Courier rate missing – freight not included/.test(m)));
+});
+
+test('Puja 25-12-2026: despatch at / above 1 MT stays on the truck logic', () => {
+  const rs = [...baseRates(), rate('COURIER_RULE', 1000, 'kg', 'MAX_KG'), rate('FREIGHT_COURIER', 12, 'Rs/kg', 'BIHAR')];
+  const r = computeCosting(input({ rates: rs, lines: [line({ sets: 30 })] })); // 1204.56 kg
+  assert.notEqual(r.freight.source, 'COURIER');
+  assert.equal(r.freight.ratePerMt, 2000);
+  // Ex-works: no courier either.
+  assert.equal(computeCosting(input({ rates: rs, destState: null })).freight.source, 'EX_WORKS');
+});

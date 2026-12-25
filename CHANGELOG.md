@@ -2,6 +2,8 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 25-12-2026 – Courier freight below 1 MT
+- Costing: when the docket's despatch weight (galvanised weight for HDG) is below Costing Master COURIER_RULE MAX_KG (1000 kg, migration 20261225180000_courier_freight), freight = FREIGHT_COURIER Rs/kg of the destination state (else DEFAULT) × kg, at least COURIER_RULE MIN_CHARGE; working shown "Courier (below 1 MT)". No courier rate = "Courier rate missing – freight not included" (blocked). At / above 1 MT the truck logic is unchanged. Screens: Costing Master (two new kinds), item costing, costing sheet PDF. Test: tests/costing.test.ts courier tests.
 ## 25-12-2026 – Enquiry mails: no limit per run; generic item = docket + BOM request; Arpan's number
 - /api/n8n/enquiry-mails ignores the limit n8n sends (limit=3): every fresh enquiry mail is read each run (AI-down pause kept).
 - A mail naming its item only generically ("GI fabricated items") gets a docket with that line and one BOM / drawing request reply (bomRequest.ts, ceebuild-send-mail-laser, only while OFFER_AUTO_SEND is on; logged in edit_logs enquiry_intakes bom_request / bom_request_draft). A mail with no item at all still waits without a docket.

@@ -288,6 +288,8 @@ export function costingSheetModel({ header: h, detail: d, bomLines }: SheetInput
   } else buildUp.push({ head: 'Galvanising', working: 'not galvanised – no labour / zinc / GI transport', amount: 0, perKg: 0 });
   const freightWorking = fr.exWorks
     ? d.destination?.note || 'ex-works – no freight'
+    : fr.source === 'COURIER'
+      ? `${fr.working ?? 'courier'} to ${fr.state ?? d.destState ?? '–'}`
     : fr.basis === 'SPACE'
       ? `load by space: ${fr.trips ?? '–'} trip(s) x Rs ${inrFmt(fr.tripRate ?? 0, 0)} (${fr.setsPerTruck ?? '–'} sets per truck) to ${fr.state ?? d.destState ?? '–'}`
       : `${fr.working ? `trucks (full-truck tonnage): ${fr.working}` : `Rs ${inrFmt(fr.ratePerMt, 0)}/MT`} to ${fr.state ?? d.destState ?? '–'}${fr.source === 'STATE_AVERAGE' ? ' – state average, no truck lane' : ''}`;

@@ -50,6 +50,9 @@ export const RATE_KINDS = [
   'FREIGHT_MT',
   'FREIGHT_TRIP',
   'FREIGHT_LANE',
+  // Puja 25-12-2026: despatch below COURIER_RULE MAX_KG (1 MT) goes by courier, Rs/kg per destination state.
+  'FREIGHT_COURIER',
+  'COURIER_RULE',
   'PAINT_RATE',
   'INTEREST_PCT',
   'CREDIT_DAYS',
@@ -111,6 +114,8 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   FREIGHT_MT: { label: 'Freight (FOR)', units: ['Rs/MT'], subject: 'Destination state or DEFAULT', perSubject: true },
   FREIGHT_TRIP: { label: 'Freight per truck trip (load by space)', units: ['Rs/trip'], subject: 'Destination state or DEFAULT', perSubject: true },
   FREIGHT_LANE: { label: 'Freight lane: trip rate per state and truck class', units: ['Rs/trip'], subject: 'STATE|truck MT (e.g. BIHAR|10)', perSubject: true },
+  FREIGHT_COURIER: { label: 'Courier freight (despatch below 1 MT)', units: ['Rs/kg'], subject: 'Destination state or DEFAULT', perSubject: true },
+  COURIER_RULE: { label: 'Courier rule: MAX_KG (courier below this despatch kg), MIN_CHARGE (Rs per shipment)', units: ['kg', 'Rs'], subject: 'MAX_KG or MIN_CHARGE', perSubject: true },
   PAINT_RATE: { label: 'Painting (painted finish)', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   INTEREST_PCT: { label: 'Interest % per 30 days (on selling value)', units: ['%'], subject: 'DEFAULT', perSubject: false },
   CREDIT_DAYS: { label: 'Credit days', units: ['days'], subject: 'DEFAULT', perSubject: false },
@@ -327,7 +332,7 @@ export interface FreightResult {
    * TRUCK_LANE = cheapest whole trucks from the truck-class lanes; STATE_AVERAGE = state FREIGHT_MT /
    * FREIGHT_TRIP (no truck lane, flagged); NONE = no freight rate (missing master); EX_WORKS.
    */
-  source?: 'TRUCK_LANE' | 'STATE_AVERAGE' | 'NONE' | 'EX_WORKS';
+  source?: 'TRUCK_LANE' | 'STATE_AVERAGE' | 'COURIER' | 'NONE' | 'EX_WORKS';
   /** Despatch weight (galvanised weight when galvanised), MT. */
   despatchMt?: number;
   /** Trucks chosen for the despatch weight (TRUCK_LANE). */
@@ -655,7 +660,16 @@ export function computeCosting(input: CostInput): CostResult {
   }
   // 30-11 full-truck tonnage: truck-class lanes of the state in force on the costing date, and the
   // cheapest set of whole trucks for the despatch weight (trucks only, each truck paid in full).
-  const laneRows = exWorks ? [] : truckLanesOn(input.rates, destState, input.quoteDate);
+  // Puja 25-12-2026: a despatch (whole docket shipment) below Costing Master COURIER_RULE MAX_KG goes by courier:
+  // Rs/kg of the destination state (FREIGHT_COURIER, else DEFAULT) x kg, at least COURIER_RULE MIN_CHARGE.
+  const shipKg0 = despatchKg + (input.shipmentOtherKg && input.shipmentOtherKg > 0 ? input.shipmentOtherKg : 0);
+  const courierMax = exWorks ? null : pickRate(input.rates, 'COURIER_RULE', 'MAX_KG', input.quoteDate, false);
+  const courier = !exWorks && !!courierMax && courierMax.value > 0 && shipKg0 > 0 && shipKg0 < courierMax.value;
+  if (courier) take('COURIER_RULE', 'MAX_KG', false);
+  const courierRate = courier ? take('FREIGHT_COURIER', destState) : null;
+  const courierMin = courier ? take('COURIER_RULE', 'MIN_CHARGE', false) : null;
+  const courierTotal = courier && courierRate ? Math.max(courierRate.value * shipKg0, courierMin?.value ?? 0) : 0;
+  const laneRows = exWorks || courier ? [] : truckLanesOn(input.rates, destState, input.quoteDate);
   const capOf = (r: RateRow) => parseLaneSubject(normSubject(r.subject))!.capacityMt;
   // Trucks are chosen for the whole despatch (this item + the docket's other items to the same place).
   const shipKg = despatchKg + (input.shipmentOtherKg && input.shipmentOtherKg > 0 ? input.shipmentOtherKg : 0);
@@ -665,22 +679,24 @@ export function computeCosting(input: CostInput): CostResult {
   // SPACE (bulky, sets per truck): the trip rate of the truck class chosen for the weight (largest
   // class of the plan); no truck lane = the state FREIGHT_TRIP.
   const laneTrip = plan ? plan.trucks[0].tripRate : null;
-  const tripRate = !exWorks && loadBasis === 'SPACE' ? (laneTrip !== null ? { value: laneTrip } : hasLanes ? null : take('FREIGHT_TRIP', destState)) : null;
-  const stateMt = !exWorks && loadBasis === 'WEIGHT' && !hasLanes ? take('FREIGHT_MT', destState) : null;
+  const tripRate = !exWorks && !courier && loadBasis === 'SPACE' ? (laneTrip !== null ? { value: laneTrip } : hasLanes ? null : take('FREIGHT_TRIP', destState)) : null;
+  const stateMt = !exWorks && !courier && loadBasis === 'WEIGHT' && !hasLanes ? take('FREIGHT_MT', destState) : null;
   // WEIGHT: Rs/MT = trip cost of the chosen trucks / despatch MT (state average when no truck lane).
   // SPACE: the truck fills by volume, so freight = trips x trip rate, spread over the dispatched
   // tonnes and charged per kg like the WEIGHT basis.
-  let freightMt = exWorks ? 0 : loadBasis === 'WEIGHT' ? (plan ? plan.total / (shipKg / 1000) : val(stateMt)) : 0;
+  let freightMt = exWorks ? 0 : courier ? (courierRate ? courierTotal / (shipKg0 / 1000) : 0) : loadBasis === 'WEIGHT' ? (plan ? plan.total / (shipKg / 1000) : val(stateMt)) : 0;
   const freightSource: NonNullable<FreightResult['source']> = exWorks
     ? 'EX_WORKS'
-    : hasLanes
+    : courier
+      ? courierRate ? 'COURIER' : 'NONE'
+      : hasLanes
       ? 'TRUCK_LANE'
       : (loadBasis === 'WEIGHT' ? stateMt : tripRate)
         ? 'STATE_AVERAGE'
         : 'NONE';
   let spaceTrips: number | null = null;
   let spaceSets = 0;
-  if (!exWorks && loadBasis === 'SPACE') {
+  if (!exWorks && !courier && loadBasis === 'SPACE') {
     spaceSets = [...setsOf.values()].reduce((a, b) => a + b, 0);
     if (setsPerTruck && spaceSets > 0) spaceTrips = Math.ceil(spaceSets / setsPerTruck - 1e-9);
     if (spaceTrips && tripRate && despatchKg > 0) freightMt = (spaceTrips * tripRate.value) / (despatchKg / 1000);
@@ -711,8 +727,9 @@ export function computeCosting(input: CostInput): CostResult {
     if (!pickRate(input.rates, kind, null, input.quoteDate)) pendingMasters.push(`${label} – pending, 0 used`);
   };
   if (input.vaPct === null && !vaDefault && !minVa) missingMasters.push('Default VA %');
-  if (!exWorks && loadBasis === 'WEIGHT' && !hasLanes) need('FREIGHT_MT', `Freight Rs/MT (${input.destState})`, input.destState);
-  if (!exWorks && loadBasis === 'SPACE') {
+  if (courier && !courierRate) missingMasters.push(`Courier rate missing – freight not included (Rs/kg, ${input.destState})`);
+  if (!exWorks && !courier && loadBasis === 'WEIGHT' && !hasLanes) need('FREIGHT_MT', `Freight Rs/MT (${input.destState})`, input.destState);
+  if (!exWorks && !courier && loadBasis === 'SPACE') {
     if (!hasLanes) need('FREIGHT_TRIP', `Freight Rs/trip (${input.destState})`, input.destState);
     if (!setsPerTruck) missingMasters.push('Sets per truck (BOM, load by space)');
   }
@@ -1103,8 +1120,12 @@ export function computeCosting(input: CostInput): CostResult {
   const messages: string[] = [];
   if (exWorks) messages.push('No destination: priced ex-works (no freight).');
   if (nbLot) messages.push(nbLot.text + '.');
-  const freightWorking = plan ? truckPlanText(plan, destState) : null;
-  if (freightWorking && loadBasis === 'WEIGHT')
+  const courierWorking = courier && courierRate
+    ? `Courier (below ${r3(courierMax!.value / 1000)} MT): ${r3(shipKg0)} kg x Rs ${courierRate.value}/kg${courierMin && courierRate.value * shipKg0 < courierMin.value ? ` (minimum Rs ${courierMin.value} applied)` : ''} = Rs ${r2(courierTotal)} -> Rs ${Math.round(freightMt)}/MT`
+    : null;
+  if (courierWorking) messages.push(`Freight by courier: ${courierWorking}.`);
+  const freightWorking = courierWorking ?? (plan ? truckPlanText(plan, destState) : null);
+  if (freightWorking && !courier && loadBasis === 'WEIGHT')
     messages.push(
       `Freight (full-truck tonnage): ${freightWorking}${shipKg > despatchKg + 0.5 ? ` – despatch of the whole docket (this item ${r3(despatchKg / 1000)} MT + other items ${r3((shipKg - despatchKg) / 1000)} MT)` : ''}.`,
     );
@@ -1290,7 +1311,7 @@ export function standardKgm(key: string | null | undefined): number | null {
   return m ? Math.round(Number(m[1]) * Number(m[2]) * STEEL_KG_PER_M_PER_MM2 * 1000) / 1000 : null;
 }
 
-const FREIGHT_KINDS = new Set(['FREIGHT_LANE', 'FREIGHT_MT', 'FREIGHT_TRIP']);
+const FREIGHT_KINDS = new Set(['FREIGHT_LANE', 'FREIGHT_MT', 'FREIGHT_TRIP', 'FREIGHT_COURIER']);
 /** Freight rates are due on the master's update frequency; 30 days when none is set (30-11). */
 export const FREIGHT_DEFAULT_FREQ_DAYS = 30;
 export const freightFreqDays = (r: { updateFreqDays?: number | null } | null | undefined) =>
