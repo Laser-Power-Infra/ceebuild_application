@@ -13,7 +13,7 @@ import { TemplateContextMenu } from '@/components/ui/template/TemplateContextMen
 /** Shell for the order-to-execution screens. Viewing is public; edits need sign-in. */
 export function OpsShell({ user, hub, assistant = null, orderNames = null, children }: { user: AuthUser | null; hub: HubContext; assistant?: PanelInfo | null; orderNames?: Names | null; children: ReactNode }) {
   return (
-    <HubShell user={user ? { name: user.name, role: user.role } : null} role={hub.role} realRole={hub.realRole} screens={hub.screens} lang={hub.lang} empty={hub.empty}>
+    <HubShell user={user ? { name: user.name, role: user.role } : null} role={hub.role} realRole={hub.realRole} screens={hub.screens} lang={hub.lang} empty={hub.empty} hidden={hub.hidden}>
       {/* Fonts of the Ceebuild UI (App Preview); the page falls back to system fonts if they cannot load. */}
       <link rel="stylesheet" precedence="default" href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=Noto+Sans:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;600&family=Noto+Sans+Bengali:wght@400;600&family=Noto+Sans+Oriya:wght@400;600&family=IBM+Plex+Mono:wght@500&display=swap" />
       <div>

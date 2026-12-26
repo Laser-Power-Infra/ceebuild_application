@@ -45,6 +45,8 @@ export interface HubContext {
   screens: HubScreen[];
   /** Data sets known to be empty (menu items hidden until there is data, Fix 25). */
   empty?: MenuData[];
+  /** Menu pages set Band for this login on /dev/access (Puja 24-12-2026): left out of the menu. */
+  hidden?: string[];
 }
 
 /** Menu data sets that are empty now (Fix 25: stores item master). A failed read = not empty (items shown). */
@@ -65,7 +67,19 @@ export async function hubContext(user: AuthUser | null): Promise<HubContext> {
   const va = jar.get(VIEW_AS_COOKIE)?.value as HubRole | undefined;
   const role: HubRole = realRole === 'admin' && va && va in ROLES ? va : realRole;
   const screens = role === realRole ? screensOfRoles(hubRolesOf(user?.role)) : ROLES[role].screens;
-  return { lang, role, realRole, screens };
+  // Page access (Puja 24-12-2026): from the sign-in token, no database read.
+  let hidden: string[] = [];
+  if (user && role === realRole) {
+    try {
+      const { getServerSession } = await import('next-auth');
+      const { authOptions } = await import('@/lib/auth/options');
+      const pa = (await getServerSession(authOptions))?.user?.pa ?? {};
+      hidden = Object.keys(pa).filter((k) => pa[k] === 'n');
+    } catch {
+      hidden = [];
+    }
+  }
+  return { lang, role, realRole, screens, hidden };
 }
 
 /** Language only (screens call this to label in the user's language). */

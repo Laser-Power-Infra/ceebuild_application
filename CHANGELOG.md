@@ -198,6 +198,12 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Migration 20261231150000_payroll (new tables only, applied when the app starts).
 - Test: tests/payroll.test.ts; Employee master > upload HR's files; Daily register > upload PUNCH.TXT; Salary & wages; Check with HR for 2026-11.
 
+## 24-12-2026 – Page access per person (/dev/access)
+- New page Admin › Masters › "Page access (who sees which page)" at `/dev/access` (Puja 24-12-2026, like the Armouring dashboard): every login with role, how it signs in (Google / Password, from the last login), how the account was made (Google, Google office link, password sign-up, Admin), last login and pages open. Open a person → role + each menu page Band (hidden) / Read (open, no save) / Write, per section or all at once.
+- The role is the ceiling; no setting = the role's own access, so everybody keeps today's access. Settings are stored in `page_access` (migration 20261231150000, additive), sent in the sign-in token (`pa`), enforced in `src/proxy.ts` (Band page closed, save on a Read page refused) and Band pages left out of the left menu. A change logs to edit_logs and makes the person sign in again once.
+- Developer login (minmoy.dholey@laserpowerinfra.com) keeps Admin and every page; Puja stays Admin. Admin only (users.manage).
+- Test: /dev/access as Admin → open a person, set one page Band and one Read, save; sign in as that person → page gone from menu, Read page opens but Save says "view only". `node --import tsx --test tests/pageAccess.test.ts`.
+
 ## 24-12-2026 – WBSEDCL POs booked after rate check
 - AJ26Y-00011 (Howrah PK-07) and AH26Y-00009 (P. Midnapur PK-09): dockets CEE-000554 / CEE-000555 made against the POs, BOM from the earlier orders of the same project, costed at today's rates (Rs 67.19 / 67.87 per kg vs PO Rs 85 – VA 26.5 % / 25.2 %, min 8 %), booked as orders #166 / #167. Test: Orders page, both orders with remarks; audit q=once_20261224_wb_docket_book.
 - Reports: why offers are held (once_20261224_offer_held_report).
@@ -395,6 +401,12 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Screens: Accounts › party statement check (Tally payments of the supplier now show; the payment plan is used only while Tally has none), bank reconciliation (party shown on supplier payments), steel gaps (paid note), Tally party map (65 supplier names that are only in payments appear as Pending), Home / Accounts PO and SO outstanding date. No new page.
 - How to test: `npm test` (`tests/gapMarks.test.ts`, `tests/tallySyncMap.test.ts`). After deploy: Admin › Maintenance apply the migration (after a DB backup); run job `tally-sync-load` on Admin › Scheduler – T19 shows about 2,049 updated, `tl_payments` has a party on about 1,659 rows and a mode on every row, T02O / T08O show the date of the last sync run.
 - Not done: the order ref of a payment (no such column in the sync database); the Home "Tally last updated" chip still shows the load time, not the sync tool's last run.
+
+### New accounts wait for access (Puja 24-12-2026)
+- A new sign-up (password or Google) gets role 'Pending': no tab, page or data – only the screen "Your account is waiting for access" (`/access-pending`) with the Admin names to contact and Sign out. API / saves answer 403.
+- Admin › Users: waiting accounts are listed first ("Waiting for access" badge + banner). Tick the role(s) = the screens the person sees; new tick "Read only (can view, cannot save)" (role add-on 'ReadOnly', e.g. "Purchase+ReadOnly"); Deactivate / Reactivate as before. The person sees the screens after signing in again (role change resets the session).
+- Read only: every save is refused by src/proxy.ts (as for Viewer); own password change still allowed.
+- Existing logins unchanged. Tests: tests/accessApproval.test.ts. Test: sign up a new account -> waiting screen; give it a role in Admin › Users -> sign in again -> its screens.
 
 ### Speed round 2: slow screens on Neon (24-12-2026)
 - Design: docs/design/speed-and-scale.md (no query in a loop, lists bounded, totals in SQL, slow-query log).

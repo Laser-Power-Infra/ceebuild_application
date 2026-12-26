@@ -224,6 +224,7 @@
 (ops)/stores/scrap
 (ops)/stores/traceability
 (ops)/workflow
+access-pending
 approve/[token]
 change-password
 client-report/[token]
@@ -243,3 +244,4 @@ quotation/[id]
 signup
 terms
 vendor-ack/[token]
+(ops)/dev/access
