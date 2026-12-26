@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 26-12-2026 – Checked Tally links moved to the PO written on the entry
+- Once-fix `once_20261226_relink_written_po`: a "Tally link to check" link whose Tally entry names another PO that is exactly one app order (e.g. Assam delivery notes with BA26Y-00001 / BC26Y-00001 linked to AJ26Y-00002) is moved to that order, logged in edit_logs, its Approvals item closed with the reason; a written PO not in the app stays in Approvals with "create order from Tally".
+
 ## 26-12-2026 – Drawing mapping: the line's own approved sheet first (Bengal orders 166 / 167)
 - A BOM line naming a drawing no. links to that uploaded sheet even when it is not in the library; another PO document (GTP letter) no longer takes its place. A drawing named by one line is not lent to a line that names none (DP-9, CL-6 show missing). Test: /orders/166 and /orders/167 ?tab=mapping.
 

@@ -107,3 +107,54 @@ export async function reviewMappingLinks(user: AuthUser, since: Date): Promise<s
     `not read this time (limit / table): ${skipped}`,
   ];
 }
+
+/**
+ * Puja 26-12-2026 ("wo to Assam PO se connect hone chahiye"): a link the AI review sent to "Tally link to check" whose Tally
+ * entry itself names another PO that is an app order is moved to that order (exactly one app order matches the written
+ * PO; the link was made by a rule, never by hand). Old link logged in edit_logs; its Approvals item is closed with the
+ * reason. A written PO that is not in the app stays in Approvals with "PO <x> not in the app – create order from Tally".
+ */
+export async function relinkToWrittenPo(user: AuthUser): Promise<string[]> {
+  const { poNoKey } = await import('@/lib/orders/poNumber');
+  const items = await prisma.approvalQueueItem.findMany({ where: { source: 'mapreview', status: 'PENDING', refTable: 'tl_order_links' }, select: { id: true, refId: true } });
+  const orders = await prisma.$queryRaw<{ id: number; po: string | null; state: string | null }[]>`SELECT id, po_number AS po, state FROM orders WHERE po_number IS NOT NULL`;
+  const byKey = new Map<string, { id: number; po: string; state: string | null }[]>();
+  for (const o of orders) {
+    const k = poNoKey(o.po);
+    if (k.length < 6) continue;
+    byKey.set(k, [...(byKey.get(k) ?? []), { id: o.id, po: o.po ?? '', state: o.state }]);
+  }
+  let moved = 0, notInApp = 0, unclear = 0;
+  const lines: string[] = [];
+  for (const it of items) {
+    const l = await prisma.tlOrderLink.findUnique({ where: { id: Number(it.refId) } });
+    if (!l || !/^tl_[a-z_]+$/.test(l.tlTable)) continue;
+    const row = (await prisma.$queryRawUnsafe<{ j: Record<string, unknown> }[]>(`SELECT row_to_json(t) AS j FROM ${l.tlTable} t WHERE id = $1`, l.tlRowId).catch(() => []))[0]?.j ?? null;
+    if (!row) continue;
+    const refText = ['order_ref', 'against_ref', 'bill_ref', 'reference', 'ref', 'narration'].map((k) => String(row[k] ?? '')).join(' ');
+    const norm = refText.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const hits = [...byKey.entries()].filter(([k]) => norm.includes(k)).flatMap(([, v]) => v).filter((o) => o.id !== l.orderId);
+    const uniq = [...new Map(hits.map((h) => [h.id, h])).values()];
+    if (uniq.length === 1) {
+      const to = uniq[0];
+      const exists = await prisma.tlOrderLink.findFirst({ where: { tlTable: l.tlTable, tlRowId: l.tlRowId, orderId: to.id } });
+      await prisma.$transaction(async (tx) => {
+        if (exists) await tx.tlOrderLink.delete({ where: { id: l.id } });
+        else await tx.tlOrderLink.update({ where: { id: l.id }, data: { orderId: to.id, linkedByName: `Rule – PO written on the entry (${to.po}), moved after AI review` } });
+        await tx.editLog.create({ data: { tableName: 'tl_order_links', recordId: l.id, fieldName: 'order_id', oldValue: `${l.tlTable} #${l.tlRowId} -> order #${l.orderId} (${l.linkedByName ?? ''})`, newValue: `-> order #${to.id} PO ${to.po}${exists ? ' (link there already, old link removed)' : ''} – PO written on the entry (Puja 26-12-2026)`, userId: user.id || null, userName: user.name } });
+        await tx.approvalQueueItem.update({ where: { id: it.id }, data: { status: 'WITHDRAWN', decidedByName: user.name, decidedAt: new Date(), remark: `moved to PO ${to.po} – the PO written on the Tally entry` } });
+      });
+      moved++;
+      if (lines.length < 30) lines.push(`${l.tlTable} #${l.tlRowId}: #${l.orderId} -> ${to.po}${to.state ? ` (${to.state})` : ''}`);
+    } else if (uniq.length > 1) {
+      unclear++;
+    } else {
+      const written = refText.match(/[A-Z]{2}\d{2}[A-Z]-\d{5}/i)?.[0];
+      if (written && poNoKey(written) !== poNoKey((orders.find((o) => o.id === l.orderId)?.po) ?? '')) {
+        notInApp++;
+        await prisma.approvalQueueItem.update({ where: { id: it.id }, data: { remark: `PO ${written} written on the entry is not in the app – create order from Tally, then it links` } }).catch(() => null);
+      }
+    }
+  }
+  return [`"Tally link to check" items read: ${items.length}`, `moved to the PO written on the entry: ${moved}${lines.length ? ` – ${lines.join(' | ')}` : ''}`, `written PO not in the app (left in Approvals with that note): ${notInApp}`, `more than one app order matches (left as is): ${unclear}`];
+}

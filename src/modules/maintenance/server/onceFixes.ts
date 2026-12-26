@@ -1872,6 +1872,11 @@ export async function runOnceFixes() {
   // Last in the line (Puja 25-12-2026, "abhi lagao"): it runs long and must not hold the short corrections back. Cut by a
   // restart (claimed, no result written) = claimed free again and run anew; links already read are not read twice.
   await prisma.$executeRaw`DELETE FROM app_maintenance_migrations WHERE name = 'once_20261225_mapping_ai_review' AND NOT EXISTS (SELECT 1 FROM "edit-logs" WHERE table_name = 'app_maintenance' AND field_name = 'once_20261225_mapping_ai_review')`.catch((e: unknown) => console.error('[once] mapping review', msg(e)));
+  // Puja 26-12-2026 "wo to Assam PO se connect hone chahiye": checked links whose Tally entry names another app PO move there.
+  await once('once_20261226_relink_written_po', 'Move checked Tally links to the PO written on the entry (Assam DNs etc.)', async () => {
+    const BY = { id: 0, username: 'system', name: 'Relink to written PO 26-12 (system, for Puja)', role: 'Admin' } as AuthUser;
+    return (await import('@/modules/finance/server/mappingAiReview')).relinkToWrittenPo(BY);
+  }, { by: { id: 0, username: 'system', name: 'Relink to written PO 26-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
   // v3 26-12-2026: v2 still put 258 links to "check" – the lite reader B gave "no" with normal reasons ("dated after the PO,
   // acceptable", "Ltd / Limited"). Readers now answer four yes/no facts, a fact counts only when both say it, the date is
   // checked by code. v2's open "Tally link to check" items are withdrawn (logged) and the links read again.
