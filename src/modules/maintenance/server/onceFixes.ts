@@ -25,6 +25,21 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261226_bom_rev_summaries', 'Puja 26-12 (voice): drawing vs BOM requests show the re-compared count – summaries of open BOM_REVISION requests rebuilt from their checks', async () => {
+    const { requestSummary } = await import('@/lib/approvalRequests');
+    const rows = await prisma.$queryRaw<{ id: number; approval_request_id: number | null; diffs: unknown }[]>(Prisma.sql`SELECT id, approval_request_id, diffs FROM bom_revision_checks WHERE status = 'DIFFERS' AND approval_request_id IS NOT NULL`);
+    const { diffText } = await import('@/lib/orders/mailSync');
+    let n = 0;
+    for (const c of rows) {
+      const req = await prisma.approvalRequest.findUnique({ where: { id: c.approval_request_id! }, select: { payload: true, status: true } });
+      if (req?.status !== 'PENDING' || !Array.isArray(c.diffs)) continue;
+      const d = c.diffs as Parameters<typeof diffText>[0][];
+      const payload = { ...((req.payload as Record<string, unknown>) ?? {}), count: d.length, diffs: d.slice(0, 40).map(diffText) };
+      await prisma.approvalRequest.update({ where: { id: c.approval_request_id! }, data: { payload, summary: requestSummary('BOM_REVISION', payload) } });
+      n++;
+    }
+    return [`summaries rebuilt: ${n}`];
+  }, { refId: null });
   await once('once_20261226_bom_flags_auto', 'Puja 26-12 (voice): BOM flags cleared by double validation (standard kg/m, earlier supply) – WB #167 and every order stopped on BOM flags; their indent jobs continue', async () => {
     const { continueOrderJob } = await import('@/modules/poIntake/server/job');
     const orders = await prisma.order.findMany({ where: { jobStatus: 'BOM_FLAGS', cancelStatus: null }, select: { id: true, poNumber: true }, take: 40 });
