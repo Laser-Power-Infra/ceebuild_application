@@ -25,14 +25,25 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
-  await once('once_20261226_tanmoy_card_dates', 'Puja 26-12 (voice): WhatsApp to Tanmay – fill date-wise pcs on the printed job cards for entries not done / done, photo goes in the app', async () => {
-    const msg = "Tanmay, Puja ma'am ka nirdesh: jo cutting / annealing / baaki stage ki entry app mein nahi hui hai (ya jo aapne ki hai), unke job card par har step ke saamne date-wise kitne pcs hue woh haath se bhar dijiye (Done qty + Date). Phir us card ki photo app mein Stage entry › 'Card photo entry' mein upload kar dijiye – app khud padh lega, supervisor Confirm karega. Aaj hi purane din ka bhi bhar dein.";
-    const t = await prisma.person.findFirst({ where: { OR: [{ name: { contains: 'tanmoy', mode: 'insensitive' } }, { name: { contains: 'tanmay', mode: 'insensitive' } }], status: 'ACTIVE' }, select: { name: true, whatsapp: true, mobile: true } }).catch(() => null);
-    const tn = t?.whatsapp?.trim() || t?.mobile?.trim() || '';
-    if (!tn) return ['Tanmoy / Tanmay: no number in the person master'];
+  await once('once_20261226_tanmoy_number_card_dates', 'Puja 26-12 (chat): Tanmoy Das WhatsApp +91 85097 35514 in the person master; WhatsApp to him – fill date-wise pcs on the job cards (entries not done / done) and upload the card photo; annealing dry run reminder', async () => {
+    const out: string[] = [];
+    const num = '918509735514';
+    let p = await prisma.person.findFirst({ where: { OR: [{ name: { contains: 'tanmoy', mode: 'insensitive' } }, { name: { contains: 'tanmay', mode: 'insensitive' } }] }, select: { id: true, name: true, whatsapp: true, mobile: true } });
+    if (p) {
+      await prisma.person.update({ where: { id: p.id }, data: { whatsapp: num, mobile: p.mobile || num, status: 'ACTIVE' } });
+      await prisma.editLog.create({ data: { tableName: 'people', recordId: p.id, fieldName: 'whatsapp', oldValue: p.whatsapp ?? null, newValue: `${num} – given by Puja 26-12-2026`, userName: BY_PUJA.name } });
+      out.push(`${p.name}: number set`);
+    } else {
+      const c = await prisma.person.create({ data: { name: 'Tanmoy Das', designation: 'Executive', department: 'Ceebuild factory', mobile: num, whatsapp: num, status: 'ACTIVE', remarks: 'Added on Puja\'s instruction 26-12-2026' }, select: { id: true, name: true } });
+      await prisma.editLog.create({ data: { tableName: 'people', recordId: c.id, fieldName: 'create', oldValue: null, newValue: `Tanmoy Das ${num} – given by Puja 26-12-2026`, userName: BY_PUJA.name } });
+      p = { id: c.id, name: c.name, whatsapp: num, mobile: num };
+      out.push('Tanmoy Das added to the person master');
+    }
+    const msg = "Tanmoy, Puja ma'am ka nirdesh: jo cutting / annealing / baaki stage ki entry app mein nahi hui hai (ya jo aapne ki hai), unke job card par har step ke saamne date-wise kitne pcs hue woh haath se bhar dijiye (Done qty + Date). Phir us card ki photo app mein Stage entry › 'Card photo entry' mein upload kar dijiye – app khud padh lega, supervisor Confirm karega. Purane din ka bhi aaj hi bhar dein. Saath mein annealing machine ka dry run karke bata dijiye – machine chali ya nahi, temperature kitna pahuncha.";
     const { waQueue } = await import('@/lib/wa/outbox');
-    await waQueue([tn], msg, { kind: 'PUJA_INSTRUCTION', toName: t!.name });
-    return [`queued to ${t!.name} (…${tn.replace(/\D/g, '').slice(-4)}) – goes out in office hours`];
+    await waQueue([num], msg, { kind: 'PUJA_INSTRUCTION', toName: p.name, urgent: true });
+    out.push('WhatsApp queued (urgent)');
+    return out;
   }, { refId: null });
   await once('once_20261226_anneal_open_cards', 'Puja 26-12 (voice): annealing missing in cutting / stage plans – open card lines with bending get annealing before bending (none entered at bending yet)', async () => {
     const { orderRoute, stageLabel, CUT_STAGES } = await import('@/lib/planning/prodStages');
