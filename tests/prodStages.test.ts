@@ -7,7 +7,7 @@ import { supplierLength } from '../src/lib/planning/indentView';
 // M14 gaps (Puja build guide 01-12-2026): route beyond cutting, priority, QR link, stock missing, 10 mm rule.
 
 test('route: stage order cutting -> punching / drilling -> notching -> bending -> welding -> threading -> marking', () => {
-  assert.deepEqual(orderRoute(['NUMBERING', 'WELDING', 'PUNCHING', 'BENDING', 'THREADING', 'NOTCHING', 'DRILLING'], 'CROPPING'), ['CROPPING', 'PUNCHING', 'DRILLING', 'NOTCHING', 'NUMBERING', 'BENDING', 'WELDING', 'THREADING']);
+  assert.deepEqual(orderRoute(['NUMBERING', 'WELDING', 'PUNCHING', 'BENDING', 'THREADING', 'NOTCHING', 'DRILLING'], 'CROPPING'), ['CROPPING', 'PUNCHING', 'DRILLING', 'NUMBERING', 'NOTCHING', 'BENDING', 'WELDING', 'THREADING']);
   // Duplicates / other cut ops / OTHER dropped, exactly one cutting stage first.
   assert.deepEqual(orderRoute(['SHEARING', 'PUNCHING', 'PUNCHING', 'OTHER', 'CROPPING'], 'SHEARING'), ['SHEARING', 'PUNCHING', 'NUMBERING']);
   // Marking is the last stage of EVERY route (Puja 15-12-2026), also when nobody listed it.
@@ -96,10 +96,13 @@ test('QR link of a card line opens Production Entry pre-filled', () => {
 
 test('planned route of an uncarded mark: edited > drawing > register > cutting only, stage order', async () => {
   const { plannedRoute } = await import('../src/lib/planning/prodStages');
-  assert.deepEqual(plannedRoute({ cutOp: 'CROPPING', edited: ['BENDING', 'PUNCHING'], drawingOps: ['CROPPING', 'DRILLING'] }), { ops: ['CROPPING', 'PUNCHING', 'NUMBERING', 'BENDING'], source: 'EDITED' });
+  assert.deepEqual(plannedRoute({ cutOp: 'CROPPING', edited: ['BENDING', 'PUNCHING'], drawingOps: ['CROPPING', 'DRILLING'] }), { ops: ['CROPPING', 'PUNCHING', 'NUMBERING', 'ANNEALING', 'BENDING'], source: 'EDITED' });
   assert.deepEqual(plannedRoute({ cutOp: 'CROPPING', drawingOps: ['SHEARING', 'NUMBERING', 'DRILLING'], registerOps: ['BENDING'] }), { ops: ['SHEARING', 'DRILLING', 'NUMBERING'], source: 'DRAWING' });
-  assert.deepEqual(plannedRoute({ cutOp: 'SHEARING', registerOps: ['PUNCHING', 'BENDING'] }), { ops: ['SHEARING', 'PUNCHING', 'NUMBERING', 'BENDING'], source: 'REGISTER' });
+  assert.deepEqual(plannedRoute({ cutOp: 'SHEARING', registerOps: ['PUNCHING', 'BENDING'] }), { ops: ['SHEARING', 'PUNCHING', 'NUMBERING', 'ANNEALING', 'BENDING'], source: 'REGISTER' });
   assert.deepEqual(plannedRoute({ cutOp: 'CROPPING' }), { ops: ['CROPPING', 'NUMBERING'], source: 'CUT_ONLY' });
+  // Annealing (Puja 26-12-2026): before bending; off by setting; register ANIL added to a drawing route.
+  assert.deepEqual(plannedRoute({ cutOp: 'SHEARING', registerOps: ['PUNCHING', 'BENDING'], annealBeforeBending: false }).ops, ['SHEARING', 'PUNCHING', 'NUMBERING', 'BENDING']);
+  assert.deepEqual(plannedRoute({ cutOp: 'CROPPING', drawingOps: ['PUNCHING'], registerOps: ['ANNEALING'] }).ops, ['CROPPING', 'PUNCHING', 'NUMBERING', 'ANNEALING']);
 });
 
 test('card line without marking (MARKING_ROUTE_1512): marking added before bending, labels kept; closed lines only with reopen', async () => {

@@ -25,6 +25,26 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261226_anneal_open_cards', 'Puja 26-12 (voice): annealing missing in cutting / stage plans – open card lines with bending get annealing before bending (none entered at bending yet)', async () => {
+    const { orderRoute, stageLabel, CUT_STAGES } = await import('@/lib/planning/prodStages');
+    const lines = await prisma.planCardLine.findMany({ where: { status: { not: 'CLOSED' }, card: { plan: { status: { in: ['DRAFT', 'RELEASED'] } } } }, select: { id: true, poNumber: true, markNo: true, processRoute: true } });
+    let added = 0, skipped = 0;
+    const sample: string[] = [];
+    for (const l of lines) {
+      const route = Array.isArray(l.processRoute) ? (l.processRoute as { op: string; label?: string | null }[]) : [];
+      if (!route.some((r) => r.op === 'BENDING') || route.some((r) => r.op === 'ANNEALING')) continue;
+      const bentAlready = await prisma.cardEntry.count({ where: { cardLineId: l.id, operation: 'BENDING' } }).catch(() => 0);
+      if (bentAlready) { skipped++; continue; }
+      const labels = new Map(route.map((r) => [r.op, r.label ?? stageLabel(r.op)]));
+      const cut = (route.find((r) => CUT_STAGES.includes(r.op))?.op ?? 'CROPPING') as Parameters<typeof orderRoute>[1];
+      const next = orderRoute([...route.map((r) => r.op), 'ANNEALING'], cut).map((op) => ({ op, label: labels.get(op) ?? stageLabel(op) }));
+      await prisma.planCardLine.update({ where: { id: l.id }, data: { processRoute: next as unknown as object } });
+      await prisma.editLog.create({ data: { tableName: 'production_card_line', recordId: l.id, fieldName: 'process_route', oldValue: JSON.stringify(route).slice(0, 4000), newValue: JSON.stringify({ route: next, why: 'annealing before bending (Puja 26-12-2026)' }).slice(0, 4000), userName: BY_PUJA.name } });
+      added++;
+      if (sample.length < 12) sample.push(`${l.poNumber} ${l.markNo}`);
+    }
+    return [`card lines with annealing added: ${added}`, `left (bending already entered): ${skipped}`, sample.join(', ')];
+  }, { refId: null });
   await once('once_20261225_continue_verified_orders', 'Puja 25-12 (voice): orders whose indent stopped on "To verify" items (WB #166 etc.) continue now that 17 items are confirmed by double validation', async () => {
     const { continueOrderJob } = await import('@/modules/poIntake/server/job');
     const out: string[] = [];

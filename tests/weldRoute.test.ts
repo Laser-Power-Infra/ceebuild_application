@@ -128,18 +128,20 @@ test('card line: welding added only to open lines where no later stage is entere
     { op: 'SHEARING', label: 'Cutting (shearing)' },
     { op: 'PUNCHING', label: 'Holes Ø18' },
     { op: 'NUMBERING', label: 'Marking / numbering' },
-    { op: 'WELDING', label: 'Welding' },
     { op: 'ANNEALING', label: 'Annealing' },
+    { op: 'WELDING', label: 'Welding' },
   ]);
-  const later = cardLineWeld({ route, made: { SHEARING: 20, PUNCHING: 20, NUMBERING: 20, ANNEALING: 4 }, closed: false });
+  // annealing is before welding (Puja 25-12-2026), so threading entered is the later stage
+  const tRoute = [...route, { op: 'THREADING', label: 'Threading' }];
+  const later = cardLineWeld({ route: tRoute, made: { SHEARING: 20, PUNCHING: 20, NUMBERING: 20, ANNEALING: 20, THREADING: 4 }, closed: false });
   assert.equal(later.action, 'LATER_DONE');
-  assert.match(later.note, /Annealing already entered \(4 pcs\)/);
-  assert.deepEqual(later.route, route, 'route unchanged');
+  assert.match(later.note, /Threading already entered \(4 pcs\)/);
+  assert.deepEqual(later.route, tRoute, 'route unchanged');
   assert.equal(cardLineWeld({ route, made: {}, closed: true }).action, 'CLOSED');
   assert.equal(cardLineWeld({ route: [...route, { op: 'WELDING', label: 'Welding' }], made: {}, closed: false }).action, 'HAS');
   // an old line without marking keeps it that way (the welding job adds only the WELDING card operation; MARKING_ROUTE_1512 adds marking)
   const old = cardLineWeld({ route: route.filter((r) => r.op !== 'NUMBERING'), made: {}, closed: false });
-  assert.deepEqual(old.route.map((r) => r.op), ['SHEARING', 'PUNCHING', 'WELDING', 'ANNEALING']);
+  assert.deepEqual(old.route.map((r) => r.op), ['SHEARING', 'PUNCHING', 'ANNEALING', 'WELDING']);
 });
 
 test('card operations: cutting first, then shop order', () => {

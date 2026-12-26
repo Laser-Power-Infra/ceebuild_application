@@ -301,7 +301,9 @@ const PROCESS_OPS: Record<string, Operation> = {
 export function routeFromRegister(route: string[]): Operation[] {
   const out: Operation[] = [];
   for (const r of route) {
-    const op = PROCESS_OPS[String(r).trim().toUpperCase()];
+    const k = String(r).trim().toUpperCase();
+    // "ANIL" / "ANIL OUT" / "ANNEAL…" in the register = annealing (user 05-12-2026; Puja 26-12-2026 annealing missing in plans)
+    const op = PROCESS_OPS[k] ?? (/^(ANIL|ANEAL|ANNEAL)/.test(k) ? 'ANNEALING' : undefined);
     if (op && !out.includes(op)) out.push(op);
   }
   return out;
