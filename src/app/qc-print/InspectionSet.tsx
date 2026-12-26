@@ -55,6 +55,16 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
       marks.push({ orderId: id, markNo: p.markNo!.trim(), description: p.description ?? '', section: p.section ?? '', lengthMm: p.lengthMm, unitWtKg: m?.unitWtKg ?? (p.unitWtKg === null ? null : Number(p.unitWtKg)), bomQty, offered });
     }
   }
+  for (const m of d.materials ?? []) {
+    for (const src of new Set((m.callRows ?? []).map((r) => r.sourceOrderId))) {
+      const ready = new Map((await calls.getOrderInspection(src)).marks.map((x) => [x.markNo, x.ready]));
+      for (const r of m.callRows!.filter((x) => x.sourceOrderId === src)) {
+        const n = ready.get(key(r.markNo)) ?? 0;
+        gates.push({ markNo: `${m.orderId}|${key(r.markNo)}`, bomQty: r.qty, ready: n, bought: false });
+        marks.push({ orderId: m.orderId, markNo: r.markNo, description: `${r.description} (${r.po})`, section: r.section, lengthMm: r.lengthMm, unitWtKg: r.unitWtKg, bomQty: r.qty, offered: Math.min(n, r.qty) });
+      }
+    }
+  }
   const main = orders.find((o) => o.id === det.orderIds[0]);
   // Without a saved material list: one line per order, qty as offered.
   const materials: ReportMaterial[] = d.materials?.length

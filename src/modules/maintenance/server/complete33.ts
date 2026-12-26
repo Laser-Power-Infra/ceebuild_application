@@ -210,3 +210,56 @@ export async function satyaViewOnly(): Promise<string[]> {
   out.push(`logins that can still make factory entries: ${left.map((x) => `${x.name} (${x.role})`).join(', ') || 'none besides Admin'}`);
   return out;
 }
+
+/** Puja 26-12-2026: the Sasaram call of 23-11-2026 (Satya's WhatsApp 30-11) – page 2 is the rest of the 18.287 MT non-billable: 4 marks of OZ25302-001. */
+export const SASARAM_CALL_ROWS = [
+  { markNo: 'ABCL-1', description: 'LT POLE CLAMP (TYPE-1)', section: '50x6', lengthMm: 426, unitWtKg: 1.0224, qty: 6900 },
+  { markNo: 'ABCL-2', description: 'LT POLE CLAMP (TYPE-1)', section: '50x6', lengthMm: 426, unitWtKg: 1.0224, qty: 3200 },
+  { markNo: 'LSC-1', description: 'STAY CLAMP', section: '50x8', lengthMm: 367, unitWtKg: 1.15238, qty: 1210 },
+  { markNo: 'LSC-2', description: 'STAY CLAMP', section: '50x8', lengthMm: 367, unitWtKg: 1.15238, qty: 400 },
+];
+export async function sasaramCallRows(): Promise<string[]> {
+  const { reportDetails, saveReportDetails } = await import('@/modules/inspection/server/reportDetails');
+  const src = await prisma.order.findUnique({ where: { id: 22 }, select: { poNumber: true } });
+  if (src?.poNumber !== 'UA25Y-00005') return [`skipped: order 22 is ${src?.poNumber ?? 'missing'}`];
+  const s = await reportDetails(162);
+  const i = (s.data.materials ?? []).findIndex((m) => m.orderId === 162 && m.marks?.includes('8DCL-1'));
+  if (i < 0) return ['skipped: non-billable line not on the report'];
+  const rows = SASARAM_CALL_ROWS.map((r) => ({ ...r, sourceOrderId: 22, po: 'OZ25302-001' }));
+  const marks = [...new Set([...s.data.materials![i].marks!, ...rows.map((r) => r.markNo)])];
+  await saveReportDetails(s.orderIds, { ...s.data, materials: s.data.materials!.map((m, k) => (k === i ? { ...m, marks, callRows: rows } : m)) }, { id: null, name: BY.name });
+  return [`non-billable: ${rows.map((r) => `${r.markNo} ${r.qty}`).join(', ')} added (${(rows.reduce((t, r) => t + r.qty * r.unitWtKg, 0) / 1000).toFixed(3)} MT); offered qty stays blank until their entries are made`];
+}
+
+/** Puja 26-12-2026 "wahi hai": the 38 pipes 300 NB × 5,500 mm in store went from Kharagpur to the Assam site on bills CB/178, 179, 180. */
+export async function pipes38Out(): Promise<string[]> {
+  const rows = (await prisma.rmStoreStock.findMany({ where: { active: true, lengthMm: 5500, section: { contains: '300 NB', mode: 'insensitive' } } })).filter((r) => /kharagpur/i.test(r.location ?? ''));
+  if (rows.length !== 1 || rows[0].qty !== 38) return [`skipped: ${rows.map((r) => `#${r.id} ${r.qty} pcs`).join(', ') || 'no such stock line'}`];
+  const r = rows[0];
+  const note = 'Sent from Kharagpur straight to the Assam site, bills CB/178, 179, 180 of 14-12-2026 (Puja 26-12-2026) – not in stock';
+  await prisma.$transaction([
+    prisma.rmStoreStock.update({ where: { id: r.id }, data: { active: false, note: [r.note, note].filter(Boolean).join(' · ').slice(0, 500), updatedByName: BY.name } }),
+    prisma.editLog.create({ data: { tableName: 'rm_store_stock', recordId: r.id, fieldName: 'active', oldValue: 'true (38 pcs)', newValue: `false – ${note}`, userId: null, userName: BY.name } }),
+  ]);
+  return ['38 pipes 300 NB taken off the stock'];
+}
+
+/** Puja 26-12-2026 "koi draft indent nahi chahiye": open drafts planned on a BOM that is not validated are cancelled (record kept). */
+export async function dropDraftBomIndents(): Promise<string[]> {
+  const { isDraftBomIndent } = await import('@/lib/drawingCapture/autoRead');
+  const { cancelIndent } = await import('@/modules/rm/server/indents');
+  const all = await prisma.rmIndent.findMany({ where: { status: 'DRAFT' }, select: { id: true, indentNo: true, settings: true, orderId: true } });
+  const done: string[] = [];
+  const kept: string[] = [];
+  for (const d of all) {
+    const bom = await prisma.bomUpload.findFirst({ where: { orderId: d.orderId }, orderBy: { id: 'desc' }, select: { status: true } });
+    if (!isDraftBomIndent(d.settings) || bom?.status === 'CORRECT') {
+      kept.push(d.indentNo);
+      continue;
+    }
+    await cancelIndent(d.id, 'BOM not validated – no draft indent (Puja 26-12-2026); made again once the BOM is validated', { id: 0, name: BY.name, role: 'Admin' } as never)
+      .then(() => done.push(d.indentNo))
+      .catch((e: Error) => kept.push(`${d.indentNo} (${e.message.slice(0, 80)})`));
+  }
+  return [`cancelled ${done.length}: ${done.join(', ') || '–'}`, `left ${kept.length} (BOM validated, waiting for line approval / MC): ${kept.join(', ') || '–'}`];
+}

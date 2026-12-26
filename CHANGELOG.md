@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 26-12-2026 – No indent from a BOM that is not validated; Sasaram call marks; 38 pipes (Puja, voice)
+- An indent is made only from a validated BOM (at validation); Generate on a draft BOM is refused; open drafts of unvalidated BOMs are cancelled (`once_20261226_drop_draft_indents`).
+- Sasaram F-13: ABCL-1 6900, ABCL-2 3200, LSC-1 1210, LSC-2 400 (OZ25302-001, call of 23-11-2026) added to the non-billable line; 38 pipes 300 NB of Kharagpur taken off the stock (bills CB/178-180).
+
 ## 26-12-2026 – Inspection report follows the inspection call (Puja: "jo inspection call gaya tha uske hisaab se nikalo")
 - F-13 of an order without a saved material list takes the marks and pieces of its latest inspection call (not the whole BOM); "Quantity as per Inspection Call" = the call's MT. Test: /qc-print?kind=f13&order=2 → 31.959 MT, 58 marks.
 

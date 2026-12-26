@@ -32,6 +32,8 @@ export interface ReportMaterial {
   /** Marks of this material; empty = every other mark of the order. */
   marks?: string[];
   poType?: string;
+  /** Marks of the inspection call that belong to another order (sourceOrderId): qty of the call, ready pieces read there. */
+  callRows?: { sourceOrderId: number; po: string; markNo: string; description: string; section: string; lengthMm: number; unitWtKg: number; qty: number }[];
   accepted?: number | null;
 }
 export interface ReportData extends Partial<Record<ReportField, string>> {

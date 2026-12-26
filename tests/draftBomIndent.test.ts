@@ -105,10 +105,11 @@ describe('wiring: one flag, one guard, one re-make', () => {
     const g = ind.indexOf('if (isDraftBomIndent(pre.settings)) throw new UserError(DRAFT_BOM_INDENT_REFUSAL(pre.indentNo))');
     assert.ok(g > 0 && g < ind.indexOf('allocateOnIssue(id, user)'));
   });
-  it('RM Indent tab Generate + its preview plan on the draft BOM when it is not validated (clear note)', () => {
+  it('RM Indent tab Generate + its preview are refused on a draft BOM (Puja 26-12-2026: no draft indent)', () => {
     const a = src('src/app/actions/rm.ts');
-    assert.match(a, /generateIndentStockFirst\(id, strategy, remarks, user, \{ draftBom: true \}\)/);
-    assert.match(a, /stockFirstPreview\(toId\(orderId, 'order'\), strategy, await getSessionUser\(\), \{ draftBom: true \}\)/);
+    assert.match(a, /generateIndentStockFirst\(id, strategy, remarks, user\)/);
+    assert.match(a, /stockFirstPreview\(toId\(orderId, 'order'\), strategy, await getSessionUser\(\)\)/);
+    assert.match(src('src/modules/drawingCapture/server/autoRead.ts'), /if \(latest\.status !== 'CORRECT'\) return \{ indentNo: null/);
     const ui = src('src/modules/rm/ui/IndentTab.tsx');
     assert.match(ui, /preview\?\.bomDraft/);
     assert.match(ui, /ind\.plannedOnDraftBom/);

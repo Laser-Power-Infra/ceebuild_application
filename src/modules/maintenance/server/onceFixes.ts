@@ -1832,6 +1832,10 @@ export async function runOnceFixes() {
   await once('once_20261225_report_materials', 'Inspection report: pipe earth on 805 sets, 33 fencing sets as one item', async () => (await import('./complete33')).reportMaterials(), { refId: 162 });
   await once('once_20261225_lanarsy_report', 'Lanarsy inspection 28-12-2026: report format ready', async () => (await import('./complete33')).lanarsyReport(), { refId: 2 });
   await once('once_20261225_satya_view_only', 'Satya login: factory pages, view only', async () => (await import('./complete33')).satyaViewOnly(), { refId: null });
+  await once('once_20261226_sasaram_call_rows', 'Sasaram report: 4 marks of the call of 23-11-2026 (12.182 MT non-billable)', async () => (await import('./complete33')).sasaramCallRows(), { refId: 162 });
+  await once('once_20261226_pipes38_out', '38 pipes 300 NB off the stock (bills CB/178-180, Assam)', async () => (await import('./complete33')).pipes38Out(), { refId: 30 });
+  await once('once_20261226_drop_draft_indents', 'Draft indents of BOMs not validated cancelled', async () => (await import('./complete33')).dropDraftBomIndents());
+
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
