@@ -25,6 +25,75 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261226_souren_drawing_set', 'Puja 26-12 (voice): Lanarsy master list (all marks + lengths) with latest part drawings – fresh set from the app (2344 corner cut revised) sent to Souren on WhatsApp as a PDF (no sign-in link)', async () => {
+    const { orderDrawingSetPdf } = await import('@/modules/drawingValidation/server/drawingSet');
+    const { sendWhatsAppDocument } = await import('@/lib/whatsapp');
+    const p = await prisma.person.findFirst({ where: { name: { contains: 'Souren', mode: 'insensitive' }, status: { not: 'EXITED' } }, select: { name: true, whatsapp: true, mobile: true } });
+    const to = p?.whatsapp || p?.mobile;
+    if (!to) return ['Souren has no WhatsApp number in the person master – not sent'];
+    const r = await orderDrawingSetPdf(2);
+    const cap = 'Souren – Lanarsy (PO 112) ka naya master list + part drawings set. Pehle wala (18-12 ka) cancel – 2344 ka corner cut badla hai. Isi set ke hisaab se kaam karo. – Puja';
+    const s = await sendWhatsAppDocument(to, { base64: Buffer.from(r.bytes).toString('base64'), fileName: r.fileName, mimetype: 'application/pdf' }, cap);
+    const { addInstruction } = await import('@/modules/instructions/server/tracker');
+    await addInstruction(`Lanarsy master list + part drawings (fresh set) to Souren – ${s.ok ? 'sent' : 'NOT sent: ' + s.error}`, { area: 'Drawings', owner: 'Claude', evidenceKind: 'MANUAL' }).catch(() => null);
+    return [`${p?.name} ${to}: ${s.ok ? 'sent' : 'failed ' + s.error}`, `${r.fileName} ${(r.bytes.length / 1e6).toFixed(1)} MB`];
+  }, { refId: null });
+  await once('once_20261226_satya_empty_kanta', 'Puja 26-12 (voice "Satya ko bolo, message karega"): Satya asked on WhatsApp for the EMPTY-vehicle kanta slip of Aanchal AIL/P/26-27/1417 (WB15C8277, loaded 15,170 kg)', async () => {
+    const { waQueue } = await import('@/lib/wa/outbox');
+    const p = await prisma.person.findFirst({ where: { name: { contains: 'Satya', mode: 'insensitive' }, status: { not: 'EXITED' } }, select: { name: true, whatsapp: true, mobile: true } });
+    const r = await waQueue([p?.whatsapp || p?.mobile], 'Satya – Aanchal invoice AIL/P/26-27/1417 (gaadi WB15C8277) ki KHAALI gaadi ki kanta slip bhejo. Bhari gaadi 15,170 kg (slip 018016) mil gayi hai, net wajan khaali slip se niklega. – Puja', { kind: 'STAFF_REQUEST', toName: p?.name ?? 'Satya', refTable: 'rm_receipt_kanta', by: 'Puja (voice 26-12)' });
+    return [`${p?.name}: ${JSON.stringify(r).slice(0, 200)}`];
+  }, { refId: null });
+  await once('once_20261226_bright_contract_zinc', 'Puja 26-12 (voice): Bright galvaniser gets the zinc % of its rate contract (not the register % Satya used); renegotiation of the contract kept OPEN', async () => {
+    const out: string[] = [];
+    const parties = await prisma.partyMaster.findMany({ where: { name: { contains: 'bright', mode: 'insensitive' } }, select: { id: true, name: true } });
+    if (!parties.length) return ['no party named Bright'];
+    const { parseGiBasis } = await import('@/lib/accounts/giContract');
+    for (const party of parties) {
+      const lines = await prisma.vendorRateContract.findMany({ where: { partyId: party.id, process: 'GALVANISING' }, orderBy: { effectiveFrom: 'desc' } });
+      const zinc = lines.map((l) => parseGiBasis(l.basis).zincPct).find((z) => z !== null) ?? null;
+      out.push(`${party.name} (#${party.id}): contract lines ${lines.length}, ${lines.map((l) => `${l.item} Rs ${l.rate}/kg ${l.basis ?? ''}`).join('; ').slice(0, 300)}`);
+      if (zinc === null) { out.push('no zinc % on the contract – lots left as they are'); continue; }
+      const lots = await prisma.galvChallan.findMany({ where: { vendorId: party.id, direction: 'OUT' }, select: { id: true, challanNo: true, contractZincPct: true } });
+      let fixed = 0;
+      for (const l of lots) {
+        if (l.contractZincPct !== null && Math.abs(Number(l.contractZincPct) - zinc) < 0.001) continue;
+        await prisma.galvChallan.update({ where: { id: l.id }, data: { contractZincPct: zinc } });
+        await prisma.editLog.create({ data: { tableName: 'galv_challans', recordId: l.id, fieldName: 'contract_zinc_pct', oldValue: l.contractZincPct === null ? null : String(l.contractZincPct), newValue: `${zinc} (Bright rate contract – Puja 26-12)`, userName: BY_PUJA.name } });
+        fixed++;
+      }
+      const dec = lots.length ? await prisma.$queryRaw<{ id: number; pct: number; by: string | null }[]>(Prisma.sql`SELECT out_challan_id AS id, zinc_pct::float8 AS pct, set_by_name AS by FROM galv_lot_zinc_ratio WHERE out_challan_id = ANY(${lots.map((l) => l.id)}::int[])`).catch(() => []) : [];
+      for (const d of dec) {
+        if (Math.abs(d.pct - zinc) < 0.001) continue;
+        await prisma.$executeRaw`DELETE FROM galv_lot_zinc_ratio WHERE out_challan_id = ${d.id}`;
+        await prisma.editLog.create({ data: { tableName: 'galv_challans', recordId: d.id, fieldName: 'zinc_ratio_decided', oldValue: `${d.pct}% by ${d.by ?? '?'}`, newValue: `removed – contract ${zinc}% applies (Puja 26-12)`, userName: BY_PUJA.name } });
+      }
+      const { remapZinc } = await import('@/modules/registers/server/zincMap');
+      const r = await remapZinc([party.id], 'system: Bright contract zinc (Puja 26-12)').catch((e: Error) => ({ error: e.message }));
+      out.push(`contract zinc ${zinc}%: ${fixed} lot(s) set, ${dec.length} lot ratio(s) checked; re-map ${JSON.stringify(r).slice(0, 160)}`);
+    }
+    const { addInstruction } = await import('@/modules/instructions/server/tracker');
+    await addInstruction('Bright galvaniser: zinc % as per rate contract (applied); renegotiate the contract – OPEN', { area: 'Galvanising', owner: 'Puja + Claude', evidenceKind: 'MANUAL' }).catch(() => null);
+    return out;
+  }, { refId: null });
+  await once('once_20261226_galv_compare_data', 'Puja 26-12 (voice): data for the galvaniser comparative (rate contract lines, zinc %, kg sent / received and actual zinc gain last 6 months, transport routes)', async () => {
+    const out: string[] = [];
+    const lines = await prisma.vendorRateContract.findMany({ where: { process: 'GALVANISING' }, include: { party: { select: { name: true } } }, orderBy: [{ partyId: 'asc' }, { effectiveFrom: 'desc' }] });
+    for (const l of lines) out.push(`C|${l.party.name}|${l.item}|${l.rate}|${l.unit}|${l.basis ?? ''}|${l.effectiveFrom.toISOString().slice(0, 10)}|${l.validTo?.toISOString().slice(0, 10) ?? ''}|${(l.remarks ?? '').slice(0, 80)}`);
+    const mv = await prisma.$queryRaw<{ name: string; dir: string; n: number; black: number; galv: number }[]>(Prisma.sql`SELECT p.name, c.direction AS dir, count(*)::int AS n, COALESCE(sum(c.black_wt_kg),0)::float8 AS black, COALESCE(sum(c.galv_wt_kg),0)::float8 AS galv FROM galv_challans c JOIN party_master p ON p.id = c.vendor_id WHERE c.challan_date >= CURRENT_DATE - 183 GROUP BY 1,2 ORDER BY 1,2`).catch((e: Error) => { out.push('moves: ' + e.message); return []; });
+    for (const m of mv) out.push(`M|${m.name}|${m.dir}|${m.n}|${Math.round(m.black)}|${Math.round(m.galv)}`);
+    const tr = await prisma.$queryRaw<{ subject: string; value: number; unit: string }[]>(Prisma.sql`SELECT subject, value::float8, unit FROM cost_rates WHERE kind IN ('GALV_TRANSPORT_ROUTE','GALV_RATE','GALV_ZINC_PCT','ZINC_RATE','GI_TRANSPORT') ORDER BY kind, subject, effective_from DESC`).catch(() => []);
+    for (const t of tr.slice(0, 40)) out.push(`R|${t.subject}|${t.value}|${t.unit}`);
+    return out.length ? out : ['no galvanising data'];
+  }, { refId: null });
+  await once('once_20261226_courier_master_find', 'Puja 26-12 (voice "master mein location-wise kg rate diya hua hai"): search the app DB for a courier / location-wise per-kg rate master to load FREIGHT_COURIER', async () => {
+    const out: string[] = [];
+    const cols = await prisma.$queryRaw<{ t: string; c: string }[]>(Prisma.sql`SELECT table_name AS t, column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND (table_name ILIKE '%courier%' OR table_name ILIKE '%parcel%' OR table_name ILIKE '%delhivery%' OR column_name ILIKE '%courier%' OR column_name ILIKE '%per_kg%') ORDER BY 1,2`);
+    out.push(`columns: ${cols.map((x) => `${x.t}.${x.c}`).join(', ').slice(0, 1200) || 'none'}`);
+    const cr = await prisma.$queryRaw<{ kind: string; subject: string; value: number; unit: string; source: string | null }[]>(Prisma.sql`SELECT kind, subject, value::float8, unit, source FROM cost_rates WHERE kind ILIKE '%COURIER%' OR subject ILIKE '%courier%' OR source ILIKE '%courier%' OR source ILIKE '%delhivery%' LIMIT 40`).catch(() => []);
+    out.push(`cost_rates: ${cr.map((x) => `${x.kind}/${x.subject}=${x.value} ${x.unit} (${(x.source ?? '').slice(0, 40)})`).join('; ') || 'none'}`);
+    return out;
+  }, { refId: null });
   await once('once_20261226_ail1417_inward', 'Puja 26-12 (chat): Aanchal invoice AIL/P/26-27/1417 on CB-PO/128/2026-27 received – Channel 100x50x6: 6600→6640 ×106, 5670→5730 ×2, 4500→4560 ×16, 4250→4280 ×1 booked as RM inward against the issued indent lines of that PO (per order), auto-mapped', async () => {
     const { addReceipt } = await import('@/modules/rm/server/receipts');
     const { samePoNo } = await import('@/lib/purchase/mailPo');
