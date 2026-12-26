@@ -170,7 +170,11 @@ export async function recheckOpenDifferences(by: AuthUser = SYNC_USER): Promise<
       if (!r.diffs.length) await prisma.approvalRequest.updateMany({ where: { id: c.approval_request_id, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedByName: by.name, decidedAt: new Date(), result: 'No real difference left after re-compare (same steel written two ways)' } });
       else {
         const req = await prisma.approvalRequest.findUnique({ where: { id: c.approval_request_id }, select: { payload: true, status: true } });
-        if (req?.status === 'PENDING') await prisma.approvalRequest.update({ where: { id: c.approval_request_id }, data: { payload: { ...((req.payload as Record<string, unknown>) ?? {}), count: r.diffs.length, diffs: r.diffs.slice(0, 40).map(diffText) } } });
+        if (req?.status === 'PENDING') {
+          const payload = { ...((req.payload as Record<string, unknown>) ?? {}), count: r.diffs.length, diffs: r.diffs.slice(0, 40).map(diffText) };
+          const { requestSummary } = await import('@/lib/approvalRequests');
+          await prisma.approvalRequest.update({ where: { id: c.approval_request_id }, data: { payload, summary: requestSummary('BOM_REVISION', payload) } });
+        }
       }
     }
     out.push(`#${c.id}: ${before} -> ${r.diffs.length}`);
