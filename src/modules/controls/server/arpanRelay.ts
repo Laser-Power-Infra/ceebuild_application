@@ -62,6 +62,8 @@ export async function runPujaApprovalRelay(opts: { dryRun?: boolean } = {}) {
   // Puja 25-12-2026 ("ye to automated h fir kyun messages"): BOM checks are automatic – a hard fail cannot be approved
   // (only corrected: auto fix, else a My task for the BOM owner / party), and a soft fail goes to Arpan only after the
   // auto fix has had its try and left it. Those never reach Arpan / Puja (an open relay of one closes by itself).
+  // Puja 26-12-2026 ("ye to already chala gaya"): a stock allocation whose stock is no longer in store is withdrawn first.
+  await withdrawStaleStockAllocations().catch(() => null);
   const pujaItems = await withoutAutomaticBomChecks(allPuja);
   const pending = new Set(pujaItems.map((i) => i.key));
   const open = await prisma.$queryRaw<{ item_key: string; sent_at: Date }[]>(sql`SELECT item_key, sent_at FROM puja_approval_relay WHERE closed_at IS NULL`).catch(() => null);
@@ -70,6 +72,8 @@ export async function runPujaApprovalRelay(opts: { dryRun?: boolean } = {}) {
   for (const o of open) {
     if (pending.has(o.item_key)) continue;
     await prisma.$executeRaw(sql`UPDATE puja_approval_relay SET closed_at = now() WHERE item_key = ${o.item_key} AND closed_at IS NULL`);
+    // Puja 26-12-2026 (#61 still in Arpan's "Pending with you"): the WhatsApp item closes with the relay.
+    await prisma.waOutbox.updateMany({ where: { kind: 'PUJA_APPROVAL_RELAY', refTable: `approval_queue:${o.item_key}`, status: { notIn: ['DONE', 'CANCELLED', 'REPLIED'] } }, data: { status: 'DONE', error: 'Closed – no longer waiting for Puja (decided, automatic or withdrawn)' } }).catch(() => null);
     closed++;
   }
   const stillOpen = open.filter((o) => pending.has(o.item_key));
@@ -111,4 +115,29 @@ export async function withoutAutomaticBomChecks<T extends { source: string; key:
     const id = Number(i.key.split(':')[1]);
     return !hard.has(id) && (tried.has(id) || old.has(id));
   });
+}
+
+/**
+ * Stock-allocation requests still pending whose stock row is no longer in store (inactive – dispatched / sent straight to
+ * site / scrapped) or holds fewer pieces than asked are withdrawn with the reason; their allocations are cancelled. A
+ * stale request never reaches Arpan / Puja.
+ */
+export async function withdrawStaleStockAllocations(): Promise<string[]> {
+  const reqs = await prisma.approvalRequest.findMany({ where: { type: 'STOCK_ALLOCATION', status: 'PENDING' }, select: { id: true, payload: true } });
+  const out: string[] = [];
+  for (const r of reqs) {
+    const ids = ((r.payload as { allocationIds?: unknown[] } | null)?.allocationIds ?? []).map(Number).filter((n) => n > 0);
+    const allocs = ids.length ? await prisma.stockAllocation.findMany({ where: { id: { in: ids } }, select: { id: true, sourceKind: true, sourceId: true, bars: true, pcs: true } }) : [];
+    const store = allocs.filter((a) => a.sourceKind !== 'CUT_PIECE');
+    if (!store.length) continue;
+    const rows = await prisma.rmStoreStock.findMany({ where: { id: { in: store.map((a) => a.sourceId) } }, select: { id: true, active: true, qty: true, note: true } });
+    const gone = store.filter((a) => { const row = rows.find((x) => x.id === a.sourceId); return !row || !row.active || (row.qty ?? 0) <= 0; });
+    if (!gone.length) continue;
+    const why = rows.find((x) => !x.active)?.note?.split(' · ').pop()?.slice(0, 200) ?? 'stock row no longer in store';
+    await prisma.approvalRequest.update({ where: { id: r.id }, data: { status: 'WITHDRAWN', decidedByName: 'system: stock no longer in store', decidedAt: new Date(), result: `Withdrawn – the stock is no longer in store: ${why}` } });
+    await prisma.stockAllocation.updateMany({ where: { id: { in: allocs.map((a) => a.id) }, status: 'PENDING' }, data: { status: 'CANCELLED' } }).catch(() => null);
+    await prisma.editLog.create({ data: { tableName: 'approval_requests', recordId: r.id, fieldName: 'status', oldValue: 'PENDING', newValue: `WITHDRAWN – stock no longer in store (${why})`, userName: 'system: stock no longer in store' } });
+    out.push(`#${r.id}: ${why}`);
+  }
+  return out;
 }

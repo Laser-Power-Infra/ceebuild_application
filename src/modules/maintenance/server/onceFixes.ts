@@ -25,6 +25,14 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261226_stale_relays', 'Puja 26-12 ("ye to already chala gaya"): stock allocations of stock no longer in store withdrawn (38 pipes 300 NB sent to Assam); relay WhatsApp items no longer waiting for Puja closed (#61 etc.)', async () => {
+    const { withdrawStaleStockAllocations, runPujaApprovalRelay } = await import('@/modules/controls/server/arpanRelay');
+    const w = await withdrawStaleStockAllocations();
+    const closedOld = await prisma.$queryRaw<{ ref_table: string }[]>(Prisma.sql`SELECT ref_table FROM wa_outbox w WHERE kind = 'PUJA_APPROVAL_RELAY' AND status NOT IN ('DONE','CANCELLED','REPLIED') AND NOT EXISTS (SELECT 1 FROM puja_approval_relay r WHERE 'approval_queue:' || r.item_key = w.ref_table AND r.closed_at IS NULL)`).catch(() => []);
+    const n = closedOld.length ? await prisma.waOutbox.updateMany({ where: { kind: 'PUJA_APPROVAL_RELAY', refTable: { in: closedOld.map((x) => x.ref_table) }, status: { notIn: ['DONE', 'CANCELLED', 'REPLIED'] } }, data: { status: 'DONE', error: 'Closed – no longer waiting for Puja' } }) : { count: 0 };
+    const r = await runPujaApprovalRelay({ dryRun: true }).catch((e: Error) => ({ status: e.message }));
+    return [`withdrawn: ${w.join('; ') || 'none'}`, `relay items closed: ${n.count}`, `relay now: ${JSON.stringify(r).slice(0, 200)}`];
+  }, { refId: null });
   await once('once_20261226_satya_cut_query', 'Puja 26-12 (chat "aise aaye to query mein daal do"): the 5 marks of Satya\'s 26-12 cutting report on no open card go as a query to the factory group + a task, not booked', async () => {
     const { raiseCutQueryFor } = await import('@/modules/factory/server/cardPhoto');
     const read = await prisma.$queryRaw<{ id: number }[]>(Prisma.sql`SELECT id FROM card_photo_reads WHERE file_name LIKE 'WhatsApp CEEBUILD FACTORY 26-12-2026 15:01%' ORDER BY id DESC LIMIT 1`);
