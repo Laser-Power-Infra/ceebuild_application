@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 26-12-2026 – Drawing mapping: the line's own approved sheet first (Bengal orders 166 / 167)
+- A BOM line naming a drawing no. links to that uploaded sheet even when it is not in the library; another PO document (GTP letter) no longer takes its place. A drawing named by one line is not lent to a line that names none (DP-9, CL-6 show missing). Test: /orders/166 and /orders/167 ?tab=mapping.
+
 ## 26-12-2026 – AI review of mapping links v3
 - v2 left 258 of 500 to check; reader B said "no" with normal reasons. Readers now answer four yes/no facts (different party / state / other PO ref / different kind of goods); a fact counts only when BOTH say it; "dated before the PO" is checked by code. Once-fix `once_20261226_mapping_ai_review_v3` withdraws v2's open items (logged) and reads the links again.
 ## 26-12-2026 – No indent from a BOM that is not validated; Sasaram call marks; 38 pipes (Puja, voice)

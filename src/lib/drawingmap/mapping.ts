@@ -345,6 +345,8 @@ export function buildMapping(input: MappingInput): MappingResult {
     jobsBy.set(k, [...(jobsBy.get(k) ?? []), { jobNo: j.jobNo, barLengthMm: j.barLengthMm, sourceType: j.sourceType, pieces: j.piecesPlanned }]);
   }
 
+  // Drawing nos. that some line of the order names as its own: never lent to a line that names none (Puja 26-12-2026).
+  const named = new Set(input.pieces.map((p) => drawingKey(p.drawingNo)).filter(Boolean));
   const rows: MappingRow[] = input.pieces.map((p) => {
     const mark = norm(p.markNo) || `ROW ${p.rowNo}`;
     const dmark = norm(p.drawingMark) || mark;
@@ -423,11 +425,25 @@ export function buildMapping(input: MappingInput): MappingResult {
       }
     }
 
+    // Not in the library, but the approved sheet of that very drawing no. is uploaded on this order (Bengal LT ABC clamps,
+    // Puja 26-12-2026): that sheet is the approved drawing of the line, never another PO document in its place.
+    if (!approved && !d && p.drawingNo) {
+      const file =
+        approvedFiles
+          .filter((f) => f.orderId === input.orderId && drawingKey(f.drawingNo) === drawingKey(p.drawingNo))
+          .sort((a, b) => cmpRev(a.revision, b.revision))
+          .find((f) => f.marks.length === 0 || f.marks.includes(dmark)) ?? null;
+      if (file) {
+        approved = { drawingId: 0, drawingNo: file.drawingNo, revision: file.revision, mark: dmark, section: null, sectionKey: null, lengthMm: null, qtyPerSet: null, file: { id: file.id, revision: file.revision, sheet: file.sheet, fileName: file.fileName } };
+        flags.push({ code: 'ORDER_LEVEL', blocking: false, text: `Approved drawing ${file.drawingNo} (${file.fileName}): mark ${dmark} not checked against a line list` });
+      }
+    }
+
     // Not in the library: the approved drawing that came with the PO (order level, no marks on file),
     // PDFs first. Linked, but the mark is not checked against it (30-11-2026).
     if (!approved && !d) {
       const orderLevel = approvedFiles
-        .filter((f) => f.orderId === input.orderId && f.marks.length === 0)
+        .filter((f) => f.orderId === input.orderId && f.marks.length === 0 && !named.has(drawingKey(f.drawingNo)))
         .sort((a, b) => (/\.pdf$/i.test(a.fileName) ? 0 : 1) - (/\.pdf$/i.test(b.fileName) ? 0 : 1) || cmpRev(a.revision, b.revision));
       const file = orderLevel[0];
       if (file) {
