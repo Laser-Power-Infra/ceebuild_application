@@ -82,11 +82,14 @@ export async function runOnceFixes() {
     const r = await runPujaApprovalRelay({ dryRun: true }).catch((e: Error) => ({ status: e.message }));
     return [`withdrawn: ${w.join('; ') || 'none'}`, `relay items closed: ${n.count}`, `relay now: ${JSON.stringify(r).slice(0, 200)}`];
   }, { refId: null });
-  await once('once_20261226_satya_cut_query', 'Puja 26-12 (chat "aise aaye to query mein daal do"): the 5 marks of Satya\'s 26-12 cutting report on no open card go as a query to the factory group + a task, not booked', async () => {
-    const { raiseCutQueryFor } = await import('@/modules/factory/server/cardPhoto');
-    const read = await prisma.$queryRaw<{ id: number }[]>(Prisma.sql`SELECT id FROM card_photo_reads WHERE file_name LIKE 'WhatsApp CEEBUILD FACTORY 26-12-2026 15:01%' ORDER BY id DESC LIMIT 1`);
-    await raiseCutQueryFor(['BLACK CLAMP BELT (1)', '011/R01 (2)', '013/R10 (3)', '014/R10 (10)', '022/905 (450)'], '2026-12-26', 'Satya WhatsApp 15:01', read[0]?.id ?? 0);
-    return ['query queued to the factory group + task created'];
+  await once('once_20261226_satya_cut_suffix', 'Puja 26-12 (voice "905 last ka match karo"): Satya\'s marks written short are matched by the end of the full mark – 022/905 (450 + 229 at 18:07), 011/R01, 013/R10, 014/R10 (EPC-PD-2023-HT-…), BLACK CLAMP BELT (= BACK-CLAMP-BELT) booked; the query for them cancelled', async () => {
+    const { bookCutReport } = await import('@/modules/factory/server/cardPhoto');
+    const u = { ...BY_PUJA, name: 'Satya Nayak (WhatsApp 26-12, booked for Puja)' } as AuthUser;
+    const a = await bookCutReport('BLACK CLAMP BELT-1 NOS\n011/R01 : 2 NOS\n013/R10-3 NOS\n014/R10-10 NOS\n022/905-450 NOS', '2026-12-26', u, 'WhatsApp CEEBUILD FACTORY 26-12-2026 15:01 – Satya (short marks)');
+    const b = await bookCutReport('022/905-229 NOS', '2026-12-26', u, 'WhatsApp CEEBUILD FACTORY 26-12-2026 18:07 – Satya');
+    const q = await prisma.waOutbox.updateMany({ where: { kind: 'CUT_REPORT_QUERY', status: { in: ['QUEUED', 'PENDING', 'HELD_OFFICE_HOURS', 'HELD_AUTO_SEND_OFF'] } }, data: { status: 'CANCELLED', error: 'Marks matched by the end of the full mark – booked (Puja 26-12-2026)' } });
+    await prisma.adminTask.updateMany({ where: { source: 'CUT_REPORT_QUERY', status: 'OPEN' }, data: { status: 'CLOSED', closedAt: new Date(), closedByName: 'system: marks matched' } });
+    return [`15:01: ${a.booked.join('; ')} | not found: ${a.notFound.join(', ') || 'none'}`, `18:07: ${b.booked.join('; ')} | not found: ${b.notFound.join(', ') || 'none'}`, `queries cancelled: ${q.count}`];
   }, { refId: null });
   await once('once_20261226_satya_cut_report', 'Puja 26-12 (chat): Satya\'s WhatsApp 26-12 15:01 "Following Mark no\'s cutting completed" (reply to the 26-12 cutting plan) booked as cutting entries of 26-12-2026 against the open cards; duplicates skipped, marks not on a card listed', async () => {
     const { bookCutReport } = await import('@/modules/factory/server/cardPhoto');

@@ -132,11 +132,7 @@ export async function bookCutReport(text: string, date: string, user: AuthUser, 
   const [r] = await prisma.$queryRaw<{ id: number }[]>(sql`INSERT INTO card_photo_reads (file_name, card_no, raw, created_by, note) VALUES (${source.slice(0, 200)}, 'WhatsApp report', ${JSON.stringify({ text, date })}::jsonb, ${user.name}, 'cutting report from WhatsApp') RETURNING id`);
   const notFound: string[] = [];
   for (const row of rows) {
-    const lines = await prisma.planCardLine.findMany({
-      where: { markNo: { equals: row.mark, mode: 'insensitive' }, status: { not: 'CLOSED' }, card: { status: { not: 'CLOSED' }, cardDate: { lte: new Date(`${date}T23:59:59Z`) } } },
-      include: { card: { include: { ops: true } } },
-      orderBy: [{ card: { cardDate: 'desc' } }],
-    });
+    const lines = await openLinesForMark(row.mark, date);
     const line = lines.find((l) => l.card.cardDate.toISOString().slice(0, 10) === date) ?? lines[0];
     if (!line) { notFound.push(`${row.mark} (${row.qty})`); continue; }
     const cutOp = line.card.ops.find((o) => o.operation === 'CROPPING' || o.operation === 'SHEARING');
@@ -177,4 +173,38 @@ async function raiseCutQuery(marks: string[], date: string, source: string, read
 /** Query for marks that are already known (e.g. a report booked before this rule). */
 export async function raiseCutQueryFor(marks: string[], date: string, source: string, readId: number) {
   await raiseCutQuery(marks, date, source, readId);
+}
+
+/**
+ * Open card lines for a mark as the factory writes it (Puja 26-12-2026: "mark number adhoora likha ho to last ka match
+ * karo"): exact mark first; else the full mark ending with what was written ("022/905" → EPC-PD-2023-HT-022/905-1476,
+ * "011/R01" → …-HT-011/R01) when it points to one mark only; else one mark within two letters of it ("BLACK CLAMP BELT" →
+ * BACK-CLAMP-BELT). Several different marks fitting = none (goes to the query).
+ */
+async function openLinesForMark(written: string, date: string) {
+  const base = { status: { not: 'CLOSED' as const }, card: { status: { not: 'CLOSED' as const }, cardDate: { lte: new Date(`${date}T23:59:59Z`) } } };
+  const inc = { card: { include: { ops: true } } } as const;
+  const order = [{ card: { cardDate: 'desc' as const } }];
+  const exact = await prisma.planCardLine.findMany({ where: { ...base, markNo: { equals: written, mode: 'insensitive' } }, include: inc, orderBy: order });
+  if (exact.length) return exact;
+  const n = normMark(written);
+  if (n.length < 3) return [];
+  const open = await prisma.planCardLine.findMany({ where: base, include: inc, orderBy: order, take: 5000 });
+  const pick = (f: (m: string) => boolean) => {
+    const hit = open.filter((l) => f(normMark(l.markNo)));
+    return new Set(hit.map((l) => normMark(l.markNo))).size === 1 ? hit : [];
+  };
+  const suffix = pick((m) => m.endsWith(n) || m.includes(n));
+  if (suffix.length) return suffix;
+  return n.length >= 6 ? pick((m) => editDistance(m, n) <= 2) : [];
+}
+
+const normMark = (m: string | null | undefined) => String(m ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+function editDistance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)] as number[]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
 }
