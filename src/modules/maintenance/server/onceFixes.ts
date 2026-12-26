@@ -25,6 +25,25 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261226_satya_cut_other', 'Puja 26-12 (chat "kar do iski booking"): the 5 marks of Satya\'s 26-12 cutting report not on any open card booked as "Other / Manual – to be mapped" (order + length from the BOM when one live order has the mark)', async () => {
+    const { saveOther } = await import('@/modules/production/server/dailyPlan');
+    const marks: [string, number][] = [['BLACK CLAMP BELT', 1], ['011/R01', 2], ['013/R10', 3], ['014/R10', 10], ['022/905', 450]];
+    const user = { ...BY_PUJA, name: 'Satya Nayak (WhatsApp 26-12 15:01, booked for Puja)' } as AuthUser;
+    const out: string[] = [];
+    for (const [mark, qty] of marks) {
+      const pcs = await prisma.bomPiece.findMany({ where: { markNo: { equals: mark, mode: 'insensitive' }, scopeRemoved: false, order: { cancelStatus: null } }, select: { orderId: true, lengthMm: true, sectionKey: true }, take: 20 }).catch(() => []);
+      const orders = [...new Set(pcs.map((p) => p.orderId))];
+      const one = orders.length === 1 ? pcs[0] : null;
+      const op = one?.sectionKey && /^(PL|PLATE|FL|FLAT)/i.test(one.sectionKey) ? 'SHEARING' : 'CROPPING';
+      const mach = await prisma.machine.findFirst({ where: { operation: op, active: true }, orderBy: { sortOrder: 'asc' }, select: { id: true } }) ?? await prisma.machine.findFirst({ where: { operation: 'CROPPING', active: true }, select: { id: true } });
+      if (!mach) { out.push(`${mark}: no cutting machine`); continue; }
+      try {
+        const r = await saveOther({ machineId: mach.id, operation: op, pieces: qty, orderId: one?.orderId ?? null, manualMarkNo: one ? mark : null, lengthMm: one?.lengthMm ?? null, sectionKey: one?.sectionKey ?? null, remark: `Satya WhatsApp 26-12-2026 15:01 cutting report: ${mark} ${qty} nos${one ? '' : orders.length ? ` (mark on ${orders.length} orders – map it)` : ' (mark not in any BOM – map it)'}`, date: '2026-12-26', shift: 'A', device: 'whatsapp-report', confirmRepeat: true }, user);
+        out.push(`${mark} ${qty}: booked (to be mapped)${one ? ` order #${one.orderId}` : ''} entry ${(r as { entryId?: number }).entryId ?? ''}`);
+      } catch (e) { out.push(`${mark}: ${(e as Error).message}`); }
+    }
+    return out;
+  }, { refId: null });
   await once('once_20261226_satya_cut_report', 'Puja 26-12 (chat): Satya\'s WhatsApp 26-12 15:01 "Following Mark no\'s cutting completed" (reply to the 26-12 cutting plan) booked as cutting entries of 26-12-2026 against the open cards; duplicates skipped, marks not on a card listed', async () => {
     const { bookCutReport } = await import('@/modules/factory/server/cardPhoto');
     const text = `1- 1-FCV-1 : 1 NOS
