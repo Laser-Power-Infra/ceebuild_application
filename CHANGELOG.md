@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 26-12-2026 – Faster pages: warm DB connections + browser keeps recent pages
+
+- Measured from the office: a new connection to Neon takes 0.5-1.4 s, a query on an open one ~85 ms. Idle connections closed after 20 s, so every click after a pause paid the connect again.
+- `src/lib/prisma.ts`: `SELECT 1` on 6 connections every 10 s keeps them open (DB_WARM_CONN / DB_WARM_MS; 0 = off; not during build).
+- `next.config.ts` `staleTimes`: a page opened in the last 30 s comes back from the browser (back / forward / menu) without a server call; a save still refreshes it.
+- Test: open a page, wait a minute, open another page – no slow first click; go back – the page shows at once.
+
 ## 26-12-2026 – Checked Tally links moved to the PO written on the entry
 - Once-fix `once_20261226_relink_written_po`: a "Tally link to check" link whose Tally entry names another PO that is exactly one app order (e.g. Assam delivery notes with BA26Y-00001 / BC26Y-00001 linked to AJ26Y-00002) is moved to that order, logged in edit_logs, its Approvals item closed with the reason; a written PO not in the app stays in Approvals with "create order from Tally".
 

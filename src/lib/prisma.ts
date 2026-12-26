@@ -80,6 +80,22 @@ const pool = new RetryingPool({
 // An idle client dropped by a DB restart must not crash the process.
 pool.on('error', (e) => console.warn(`[db] idle client error: ${e.message}`));
 
+/**
+ * Warm connections (Puja 26-12-2026, "pages very slow"): measured from the office, a NEW connection to Neon takes
+ * 0.5-1.4 s (TCP + TLS + login to Singapore) while a query on an open one takes ~85 ms. Idle connections close after
+ * 20 s (see above), so the first click after a short pause opened every connection again. A tiny `SELECT 1` on
+ * DB_WARM_CONN (default 6 on Neon) connections every DB_WARM_MS (10 s) keeps them open and the router / NAT path alive.
+ * Not during `next build`; DB_WARM_CONN=0 turns it off. A failed ping is ignored (the pool's retry handles real use).
+ */
+const warmConn = Number(process.env.DB_WARM_CONN ?? (neon ? 6 : 0));
+const g = global as unknown as { __dbWarm?: NodeJS.Timeout };
+if (warmConn > 0 && process.env.NEXT_PHASE !== 'phase-production-build' && !g.__dbWarm) {
+  const ping = () => Promise.all(Array.from({ length: warmConn }, () => pool.query('SELECT 1').catch(() => null)));
+  g.__dbWarm = setInterval(ping, Number(process.env.DB_WARM_MS) || 10_000);
+  g.__dbWarm.unref();
+  void ping();
+}
+
 export const prisma = globalForPrisma.prisma || new PrismaClient({ adapter: new PrismaPg(pool) });
 
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
