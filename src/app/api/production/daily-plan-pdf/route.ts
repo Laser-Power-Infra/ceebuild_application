@@ -2,7 +2,7 @@ import { dailyPlanPdf, stagePlanFiles } from '@/modules/factory/server/stagePlan
 
 export const maxDuration = 300;
 
-// Preview of what goes to WhatsApp at 08:00 (Puja 24-12-2026): ?stage=1..5 = one stage's own PDF, ?drawings=1 = all live
+// Preview of what goes to WhatsApp at 08:00 (Puja 24-12-2026): ?stage=1..7 = one stage's own PDF, ?drawings=1 = all live
 // marks with part drawings, neither = all stages in one PDF. Read only, nothing is sent.
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;

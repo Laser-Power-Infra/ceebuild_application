@@ -10,11 +10,14 @@ import { hourlyQuestion, type StagePlan } from '@/lib/factory/stagePlanText';
 // ("group:CEEBUILD ORDERS" / "group:CEEBUILD FACTORY"); the group id is looked up by its name. auto_send OFF = "would send".
 
 const clean = (v: string | undefined) => (v || '').replace(/^["']|["']$/g, '').trim();
+// In the working order of the marks (prodStages STAGE_ORDER, annealing before bending since 26-12-2026).
 const STAGES: [string, string[]][] = [
-  ['Holing / punching / drilling / notching', ['PUNCHING', 'DRILLING', 'NOTCHING']],
+  ['Holing / punching / drilling', ['PUNCHING', 'DRILLING']],
+  ['Marking / numbering', ['NUMBERING']],
+  ['Notching', ['NOTCHING']],
+  ['Annealing', ['ANNEALING']],
   ['Bending', ['BENDING']],
   ['Welding', ['WELDING']],
-  ['Marking / numbering', ['NUMBERING']],
 ];
 const todayIst = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
@@ -73,7 +76,7 @@ export async function stagePlans(): Promise<StagePlan[]> {
 
 type PlanFile = { name: string; fileName: string; bytes: Uint8Array; line: string };
 
-/** One PDF per stage (cutting, holing, bending, welding, marking); a stage with nothing to do has no file, only its name in `empty`. */
+/** One PDF per stage (cutting, holing, marking, notching, annealing, bending, welding); a stage with nothing to do has no file, only its name in `empty`. */
 export async function stagePlanFiles(): Promise<{ files: PlanFile[]; empty: string[]; dd: string }> {
   const dd = todayIst().split('-').reverse().join('-');
   const { sections } = await cuttingSheet();
