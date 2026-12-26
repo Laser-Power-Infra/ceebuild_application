@@ -36,8 +36,8 @@ const SCHEMA = {
 
 interface Raw { cardNo?: string; rows: { mark?: string; cutLengthMm?: number; stage: string; date?: string; pcs: number; unclear?: boolean }[] }
 
-import { stageOp, cardDate } from './cardPhoto.pure';
-export { stageOp, cardDate };
+import { stageOp, cardDate, parseCutReport } from './cardPhoto.pure';
+export { stageOp, cardDate, parseCutReport };
 
 const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const norm = (x: string | null | undefined) => String(x ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -119,4 +119,40 @@ export async function confirmCardPhoto(readId: number, user: AuthUser, onlyLineI
 export async function rejectCardPhotoLine(lineId: number, user: AuthUser, why: string) {
   if (!why.trim()) throw new UserError('Reason needed.');
   await prisma.$executeRaw(sql`UPDATE card_photo_lines SET status = 'REJECTED', note = ${`rejected by ${user.name}: ${why.slice(0, 200)}`} WHERE id = ${lineId}`);
+}
+
+/**
+ * Puja 26-12-2026 ("check karke update kar lo"): a factory report on WhatsApp ("Following Mark no's cutting completed…")
+ * is booked like a card photo: each mark is matched to its open card line (cards of the report date first, then older open
+ * cards with balance); cutting op = the card's cut stage; a mark already entered for that date / qty is skipped; marks not
+ * on any open card are listed, never booked.
+ */
+export async function bookCutReport(text: string, date: string, user: AuthUser, source: string) {
+  const rows = parseCutReport(text);
+  const [r] = await prisma.$queryRaw<{ id: number }[]>(sql`INSERT INTO card_photo_reads (file_name, card_no, raw, created_by, note) VALUES (${source.slice(0, 200)}, 'WhatsApp report', ${JSON.stringify({ text, date })}::jsonb, ${user.name}, 'cutting report from WhatsApp') RETURNING id`);
+  const notFound: string[] = [];
+  for (const row of rows) {
+    const lines = await prisma.planCardLine.findMany({
+      where: { markNo: { equals: row.mark, mode: 'insensitive' }, status: { not: 'CLOSED' }, card: { status: { not: 'CLOSED' }, cardDate: { lte: new Date(`${date}T23:59:59Z`) } } },
+      include: { card: { include: { ops: true } } },
+      orderBy: [{ card: { cardDate: 'desc' } }],
+    });
+    const line = lines.find((l) => l.card.cardDate.toISOString().slice(0, 10) === date) ?? lines[0];
+    if (!line) { notFound.push(`${row.mark} (${row.qty})`); continue; }
+    const cutOp = line.card.ops.find((o) => o.operation === 'CROPPING' || o.operation === 'SHEARING');
+    const op = cutOp?.operation ?? 'CROPPING';
+    const machineId = cutOp?.machineId ?? (await prisma.machine.findFirst({ where: { operation: op, active: true }, orderBy: { sortOrder: 'asc' }, select: { id: true } }))?.id ?? null;
+    // the report may be of an earlier day: a line already cut in full, or with an entry of this same qty, is not booked again
+    const made = await prisma.cardEntry.findMany({ where: { cardLineId: line.id, operation: op }, select: { qtyMade: true } });
+    const sum = made.reduce((t, m) => t + Number(m.qtyMade ?? 0), 0);
+    if (sum >= line.plannedPcs || made.some((m) => Number(m.qtyMade) === row.qty)) {
+      await prisma.$executeRaw(sql`INSERT INTO card_photo_lines (read_id, card_line_id, mark_no, operation, machine_id, entry_date, qty, status, note) VALUES (${r.id}, ${line.id}, ${line.markNo}, ${op}, ${machineId}, ${date}::date, ${row.qty}, 'SKIPPED', ${`card ${line.cardNo}: already entered (${sum} of ${line.plannedPcs} cut)`})`);
+      continue;
+    }
+    await prisma.$executeRaw(sql`INSERT INTO card_photo_lines (read_id, card_line_id, mark_no, operation, machine_id, entry_date, qty, status, note)
+      VALUES (${r.id}, ${line.id}, ${line.markNo}, ${op}, ${machineId}, ${date}::date, ${row.qty}, ${machineId ? 'PENDING' : 'CHECK'}, ${`card ${line.cardNo}${machineId ? '' : ' – no cutting machine'}`})`);
+  }
+  const booked = await confirmCardPhoto(r.id, user);
+  if (notFound.length) await prisma.$executeRaw(sql`UPDATE card_photo_reads SET note = ${`not on any open card: ${notFound.join(', ')}`.slice(0, 1000)} WHERE id = ${r.id}`);
+  return { readId: r.id, parsed: rows.length, booked, notFound };
 }

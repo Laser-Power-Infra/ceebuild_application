@@ -30,3 +30,17 @@ export function cardDate(s: string | undefined, today: string): string | null {
   return Number.isNaN(Date.parse(out)) || out > today ? null : out;
 }
 
+
+/** "1- 1-FCV-1 : 1 NOS" / "13- 4P-23- 2 NOS" / "BLACK CLAMP BELT-1 NOS" → { mark, qty }. Pure. */
+export function parseCutReport(text: string): { mark: string; qty: number }[] {
+  const out: { mark: string; qty: number }[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.trim().replace(/^\d+\s*[-.)]\s*/, '');
+    const m = l.match(/^(.+?)\s*[:\-–]?\s*(\d+)\s*(?:NOS?|PCS|PC)\.?\s*$/i);
+    if (!m) continue;
+    const mark = m[1].replace(/[\s:\-–]+$/, '').trim();
+    if (mark && Number(m[2]) > 0) out.push({ mark, qty: Number(m[2]) });
+  }
+  return out;
+}
+

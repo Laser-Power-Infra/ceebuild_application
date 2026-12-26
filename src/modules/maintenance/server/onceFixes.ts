@@ -25,6 +25,36 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261226_satya_cut_report', 'Puja 26-12 (chat): Satya\'s WhatsApp 26-12 15:01 "Following Mark no\'s cutting completed" (reply to the 26-12 cutting plan) booked as cutting entries of 26-12-2026 against the open cards; duplicates skipped, marks not on a card listed', async () => {
+    const { bookCutReport } = await import('@/modules/factory/server/cardPhoto');
+    const text = `1- 1-FCV-1 : 1 NOS
+2- 3-FCV-1 : 1 NOS
+3- 1-FCV-2 : 1 NOS
+4- 3-FCV-2 : 1 NOS
+5- L1 KIT-2 : 1 NOS
+6- 3-FCH-3 : 2 NOS
+7- BLACK CLAMP BELT-1 NOS
+8- 011/R01 : 2 NOS
+9- LA-9A : 2 NOS
+10- LA-9B : 4 NOS
+11- 013/R10-3 NOS
+12- 014/R10-10 NOS
+13- 4P-23- 2 NOS
+14- 4P-20-4 NOS
+15- 8P-21-16 NOS
+16- 4P-25-12 NOS
+17- 4P-44-12 NOS
+18- 8P-18- 8 NOS
+19- 8P-18A-8 NOS
+20- 8P-19- 8 NOS
+21- LA-9A-2 NOS
+22- LA-9B- 4 NOS
+23- 8P-20- 24 NOS
+24- 4P-24- 8 NOS
+25- 022/905-450 NOS`;
+    const r = await bookCutReport(text, '2026-12-26', { ...BY_PUJA, name: 'Satya Nayak (WhatsApp 26-12 15:01, booked for Puja)' } as never, 'WhatsApp CEEBUILD FACTORY 26-12-2026 15:01 – Satya');
+    return [`parsed ${r.parsed}`, `booked: ${r.booked.join('; ').slice(0, 1500)}`, `not on a card: ${r.notFound.join(', ') || 'none'}`];
+  }, { refId: null });
   await once('once_20261226_bom_rev_summaries', 'Puja 26-12 (voice): drawing vs BOM requests show the re-compared count – summaries of open BOM_REVISION requests rebuilt from their checks', async () => {
     const { requestSummary } = await import('@/lib/approvalRequests');
     const rows = await prisma.$queryRaw<{ id: number; approval_request_id: number | null; diffs: unknown }[]>(Prisma.sql`SELECT id, approval_request_id, diffs FROM bom_revision_checks WHERE status = 'DIFFERS' AND approval_request_id IS NOT NULL`);
