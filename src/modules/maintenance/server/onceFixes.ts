@@ -1869,6 +1869,19 @@ export async function runOnceFixes() {
   // Last in the line (Puja 25-12-2026, "abhi lagao"): it runs long and must not hold the short corrections back. Cut by a
   // restart (claimed, no result written) = claimed free again and run anew; links already read are not read twice.
   await prisma.$executeRaw`DELETE FROM app_maintenance_migrations WHERE name = 'once_20261225_mapping_ai_review' AND NOT EXISTS (SELECT 1 FROM "edit-logs" WHERE table_name = 'app_maintenance' AND field_name = 'once_20261225_mapping_ai_review')`.catch((e: unknown) => console.error('[once] mapping review', msg(e)));
+  // v3 26-12-2026: v2 still put 258 links to "check" – the lite reader B gave "no" with normal reasons ("dated after the PO,
+  // acceptable", "Ltd / Limited"). Readers now answer four yes/no facts, a fact counts only when both say it, the date is
+  // checked by code. v2's open "Tally link to check" items are withdrawn (logged) and the links read again.
+  await once('once_20261226_mapping_ai_review_v3', 'AI review of mapping links v3 (yes/no facts, both readers must agree)', async () => {
+    const BY_MAP = { id: 0, username: 'system', name: 'AI review v3 26-12 (system, for Puja)', role: 'Admin' } as AuthUser;
+    const open = await prisma.approvalQueueItem.findMany({ where: { source: 'mapreview', status: 'PENDING' }, select: { id: true } });
+    if (open.length) {
+      await prisma.approvalQueueItem.updateMany({ where: { id: { in: open.map((o) => o.id) }, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedByName: BY_MAP.name, decidedAt: new Date(), remark: 'v2 AI review gave "no" with normal reasons – read again (v3)' } });
+      await prisma.editLog.create({ data: { tableName: 'approval_queue_items', recordId: 0, fieldName: 'mapreview withdrawn', oldValue: `${open.length} PENDING`, newValue: 'WITHDRAWN – AI review v3', userName: BY_MAP.name } });
+    }
+    const review = await (await import('@/modules/finance/server/mappingAiReview')).reviewMappingLinks(BY_MAP, new Date('2025-04-01T00:00:00+05:30'));
+    return [`withdrawn v2 items: ${open.length}`, ...review];
+  }, { by: { id: 0, username: 'system', name: 'AI review v3 26-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
   // v2 25-12-2026: the first AI review flagged 483 of 500 links wrongly (date after PO / part of an order read as
   // contradictions). Its open "Tally link to check" items are withdrawn (logged) and the links read again with fixed rules.
   await once('once_20261225_mapping_ai_review_v2', 'AI review of mapping links again with fixed rules (first run withdrawn)', async () => {
