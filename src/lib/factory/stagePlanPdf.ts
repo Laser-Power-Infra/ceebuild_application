@@ -46,7 +46,8 @@ export function shortPattern(text: string): string {
   }).replace(/ · /g, '; ');
 }
 
-export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[], dayDdMmYyyy: string): Promise<Uint8Array> {
+/** All stages in one PDF; `only` = one stage's own PDF (Puja 24-12-2026: "har category ka plan alag"), its name in the heading. */
+export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[], dayDdMmYyyy: string, only?: { cutting?: boolean; name: string }): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const f = await doc.embedFont(StandardFonts.Helvetica);
   const b = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -55,7 +56,7 @@ export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[],
   let pageNo = 0;
   const head = () => {
     pageNo++;
-    page.drawText(safe(`Ceebuild - Daily plan ${dayDdMmYyyy}`), { x: M, y: H - M - 12, size: 13, font: b });
+    page.drawText(safe(`Ceebuild - ${only ? `${only.name} plan` : 'Daily plan'} ${dayDdMmYyyy}`), { x: M, y: H - M - 12, size: 13, font: b });
     page.drawText('Only valid for today', { x: W - M - b.widthOfTextAtSize('Only valid for today', 9), y: H - M - 11, size: 9, font: b, color: rgb(0.75, 0.1, 0.1) });
     page.drawText(`Page ${pageNo}`, { x: W - M - 40, y: M - 12, size: 8, font: f, color: rgb(0.4, 0.4, 0.4) });
     y = H - M - 30;
@@ -88,7 +89,8 @@ export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[],
     y -= 6;
   };
 
-  title('1. Cutting plan (section / bar wise)');
+  if (!only || only.cutting) {
+  title(`${only ? '' : '1. '}Cutting plan (section / bar wise)`);
   if (!sections.length) { page.drawText('Nothing planned.', { x: M, y: y - 10, size: 9, font: f }); y -= 16; }
   for (const s of sections) {
     title(`${s.section} - ${s.barsLeft} bar(s), ${s.balancePcs} pcs`);
@@ -99,10 +101,11 @@ export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[],
     table([{ h: 'Bar mm', w: 62 }, { h: 'Card', w: 66 }, { h: 'Pattern', w: 122 }, { h: 'Bars left', w: 38 }, { h: 'Order', w: 36 }, { h: 'Mark', w: 132 }, { h: 'Cut mm', w: 36 }, { h: 'Pcs', w: 30 }], rows);
   }
   if (sections.some((s) => s.bars.some((bar) => bar.cards.some((c) => !c.approved)))) { need(14); page.drawText('* plan not released yet', { x: M, y: y - 8, size: 7, font: f }); y -= 14; }
+  }
 
   plans.forEach((p, i) => {
     const ready = p.lines.filter((l) => l.ready > 0).sort((a, c) => a.order.localeCompare(c.order) || a.markNo.localeCompare(c.markNo));
-    title(`${i + 2}. ${p.stage} - ${ready.length} line(s), ${ready.reduce((s, l) => s + l.ready, 0)} pcs ready`);
+    title(`${only ? '' : `${i + 2}. `}${p.stage} - ${ready.length} line(s), ${ready.reduce((s, l) => s + l.ready, 0)} pcs ready`);
     if (!ready.length) { need(16); page.drawText('Nothing ready at this stage.', { x: M, y: y - 10, size: 9, font: f }); y -= 16; return; }
     table([{ h: 'Order', w: 40 }, { h: 'Mark', w: 135 }, { h: 'Section', w: 90 }, { h: 'Length mm', w: 48 }, { h: 'Ready pcs', w: 45 }, { h: 'Balance', w: 42 }, { h: 'Card', w: 68 }, { h: 'Done', w: 42 }],
       ready.map((l) => [l.order, l.markNo, l.section, String(l.cutLengthMm), String(l.ready), String(l.balance), l.cardNo, '']));

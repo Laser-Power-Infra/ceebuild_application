@@ -225,6 +225,10 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - once_20261224_drawing_reminders_stop: AKS, KESCo N926Y-00023 and O226Y-00088 put on Hold with the reason.
 - UA26Y-00011: the three GA drawings of the PO mail (09-09-2026) uploaded and linked to all 13 marks, approval SBPDCL letter 1013 dt 21-09-2026 (once_20261224_ua26y11_drawings). An approved drawing uploaded with its marks now puts the drawing no. on those BOM lines.
 - Test: Orders › Drawing follow-ups; tests/drawingFollowup.test.ts.
+## 24-12-2026 – Daily plan: one PDF per stage + all live marks with part drawings (Puja, rule 356)
+- 08:00 WhatsApp (both groups): separate PDFs for cutting, holing, marking, notching, annealing, bending and welding in place of the one combined PDF; a stage with nothing ready is only named in the caption.
+- New combined PDF: every live mark with its part drawing, section wise; page 1 = summary of all sections, then the mark list. Sent to a group only when a mark or drawing changed since its last copy (exec_settings LIVE_DRAWINGS_LAST_SENT). Any file not sent = job failed, with the reason.
+- Test: /api/production/daily-plan-pdf?stage=1 (to 7) and ?drawings=1 (nothing is sent); tests/liveDrawings.test.ts.
 
 ## 2026-12-23 – Job-work bill links: AI assesses twice, justifies and fixes (rule 306)
 - runJwOrderAi: kg-guessed links and unclear bills go to the AI in two independent readings; applied only when both name the same rules candidate (not trading, PO not after the bill), with both reasons on the link and in Puja's AI review list (Not OK = undone). Else left for Fix. Once-fix once_20261223_jw_ai_fix (after the rules recheck) + daily in jw-bill-legacy. Limit acc_settings JW_ORDER_AI_MAX (30).
