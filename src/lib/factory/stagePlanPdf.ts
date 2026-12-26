@@ -47,7 +47,7 @@ export function shortPattern(text: string): string {
 }
 
 /** All stages in one PDF; `only` = one stage's own PDF (Puja 24-12-2026: "har category ka plan alag"), its name in the heading. */
-export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[], dayDdMmYyyy: string, only?: { cutting?: boolean; name: string }): Promise<Uint8Array> {
+export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[], dayDdMmYyyy: string, only?: { cutting?: boolean; name: string; kgPerM?: Map<string, number> }): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const f = await doc.embedFont(StandardFonts.Helvetica);
   const b = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -92,6 +92,14 @@ export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[],
   if (!only || only.cutting) {
   title(`${only ? '' : '1. '}Cutting plan (section / bar wise)`);
   if (!sections.length) { page.drawText('Nothing planned.', { x: M, y: y - 10, size: 9, font: f }); y -= 16; }
+  // Puja 26-12-2026 ("actually kya katna baaki hai, major kya hai – priority cutting plan mein wahi daal do"): first the
+  // balance to cut by order and section, heaviest first, so the factory sees what matters before the bar-wise detail.
+  if (sections.length) {
+    const agg = balanceByOrderSection(sections, only?.kgPerM);
+    title('Priority - balance to cut (order / section wise, heaviest first)');
+    table([{ h: 'Order', w: 60 }, { h: 'Section', w: 120 }, { h: 'Pcs to cut', w: 60 }, { h: 'Weight (MT)', w: 60 }, { h: 'Share of order', w: 60 }],
+      agg.map((r) => [r.order, r.section, String(r.pcs), r.kg === null ? '-' : (r.kg / 1000).toFixed(2), r.share === null ? '-' : `${r.share}%`]));
+  }
   for (const s of sections) {
     title(`${s.section} - ${s.barsLeft} bar(s), ${s.balancePcs} pcs`);
     const rows: string[][] = [];
@@ -111,4 +119,26 @@ export async function stagePlanPdf(sections: SheetSection[], plans: StagePlan[],
       ready.map((l) => [l.order, l.markNo, l.section, String(l.cutLengthMm), String(l.ready), String(l.balance), l.cardNo, '']));
   });
   return doc.save();
+}
+
+/** Balance to cut per order + section (pcs and kg = pcs x cut length x kg/m), heaviest first. Pure. */
+export function balanceByOrderSection(sections: SheetSection[], kgPerM?: Map<string, number>) {
+  const m = new Map<string, { order: string; section: string; pcs: number; kg: number | null }>();
+  for (const s of sections) {
+    const kgm = kgPerM?.get(s.sectionKey) ?? null;
+    for (const bar of s.bars) for (const c of bar.cards) for (const l of c.lines) {
+      if (l.balance <= 0) continue;
+      const k = `${l.order}|${s.section}`;
+      const r = m.get(k) ?? { order: l.order, section: s.section, pcs: 0, kg: kgm === null ? null : 0 };
+      r.pcs += l.balance;
+      if (r.kg !== null && kgm !== null) r.kg += (l.balance * l.cutLengthMm * kgm) / 1000;
+      m.set(k, r);
+    }
+  }
+  const rows = [...m.values()];
+  const orderKg = new Map<string, number>();
+  for (const r of rows) orderKg.set(r.order, (orderKg.get(r.order) ?? 0) + (r.kg ?? 0));
+  return rows
+    .map((r) => ({ ...r, kg: r.kg === null ? null : Math.round(r.kg), share: r.kg !== null && (orderKg.get(r.order) ?? 0) > 0 ? Math.round((100 * r.kg) / (orderKg.get(r.order) ?? 1)) : null }))
+    .sort((a, b) => (b.kg ?? -1) - (a.kg ?? -1) || b.pcs - a.pcs);
 }

@@ -26,3 +26,10 @@ test('cut report: one-line message with label and words after', async () => {
   const { parseCutReport } = await import('../src/modules/factory/server/cardPhoto.pure');
   assert.deepEqual(parseCutReport('Mark no -022/905-229 nos cutting done'), [{ mark: '022/905', qty: 229 }]);
 });
+
+import { balanceByOrderSection } from '../src/lib/factory/stagePlanPdf';
+test('priority balance: order/section heaviest first', () => {
+  const secs = [{ sectionKey: 'A', section: 'ISMC 75x40', barsLeft: 1, balancePcs: 3, bars: [{ barLengthMm: 6000, barType: 'New bar' as const, barsLeft: 1, balancePcs: 3, cards: [{ cardNo: 'C1', planNo: 'P', cardDate: '', approved: true, pattern: '', barsPlanned: 1, barsLeft: 1, balancePcs: 3, lines: [{ order: 'WO-2', markNo: 'M1', cutLengthMm: 1000, planned: 5, cut: 2, balance: 3 }, { order: 'WO-5', markNo: 'M2', cutLengthMm: 100, planned: 1, cut: 0, balance: 1 }] }] }] }];
+  const r = balanceByOrderSection(secs, new Map([['A', 7.14]]));
+  assert.equal(r[0].order, 'WO-2'); assert.equal(r[0].kg, 21); assert.equal(r[0].share, 100);
+});

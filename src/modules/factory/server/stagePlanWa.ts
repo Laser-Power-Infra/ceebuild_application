@@ -84,7 +84,9 @@ export async function stagePlanFiles(): Promise<{ files: PlanFile[]; empty: stri
   const files: PlanFile[] = [];
   const empty: string[] = [];
   const bars = sections.reduce((s, x) => s + x.barsLeft, 0);
-  if (sections.length) files.push({ name: 'Cutting', fileName: `Ceebuild_1_Cutting_Plan_${dd}.pdf`, bytes: await stagePlanPdf(sections, [], dd, { cutting: true, name: 'Cutting' }), line: `${bars} bar(s) in ${sections.length} section(s)` });
+  const { kgPerMOf } = await import('@/modules/rm/server/receiptWeight');
+  const kgPerM = await kgPerMOf(sections.map((x) => x.sectionKey)).catch(() => new Map<string, number>());
+  if (sections.length) files.push({ name: 'Cutting', fileName: `Ceebuild_1_Cutting_Plan_${dd}.pdf`, bytes: await stagePlanPdf(sections, [], dd, { cutting: true, name: 'Cutting', kgPerM }), line: `${bars} bar(s) in ${sections.length} section(s)` });
   else empty.push('Cutting');
   for (const [i, p] of (await stagePlans()).entries()) {
     const name = p.stage.split(' / ')[0];
