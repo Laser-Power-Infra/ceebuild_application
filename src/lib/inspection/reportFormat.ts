@@ -64,6 +64,19 @@ export function materialOf(m: { orderId: number; markNo: string }, materials: Re
   return own >= 0 ? own : materials.findIndex((x) => x.orderId === m.orderId && !(x.marks ?? []).length);
 }
 
+/** One inspection call as the scope of the report (Puja 26-12-2026): its marks and pieces, never the whole BOM of the order. */
+export function callScope(orderId: number, lines: { markNo: string; inspQty: number; inspKg: number }[]): { material: ReportMaterial; qty: Map<string, number> } | null {
+  const qty = new Map<string, number>();
+  let kg = 0;
+  for (const l of lines) {
+    const k = l.markNo.trim().toUpperCase();
+    if (!k || !(l.inspQty > 0)) continue;
+    qty.set(k, (qty.get(k) ?? 0) + l.inspQty);
+    kg += l.inspKg;
+  }
+  return qty.size ? { material: { name: 'Galvanized Pre-Fabricated Steel items', orderId, unit: 'MT', callQty: Math.round(kg) / 1000, marks: [...qty.keys()] }, qty } : null;
+}
+
 /** Qty offered now: MT from the pieces × unit weight; a set / no. unit = complete sets the offered pieces make. */
 export function offeredOf(mat: ReportMaterial, marks: OfferMark[]): number {
   if (/^MT$/i.test(mat.unit)) return Math.round(marks.reduce((t, m) => t + m.offered * (m.unitWtKg ?? 0), 0)) / 1000;

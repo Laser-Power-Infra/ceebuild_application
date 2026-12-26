@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 26-12-2026 – Inspection report follows the inspection call (Puja: "jo inspection call gaya tha uske hisaab se nikalo")
+- F-13 of an order without a saved material list takes the marks and pieces of its latest inspection call (not the whole BOM); "Quantity as per Inspection Call" = the call's MT. Test: /qc-print?kind=f13&order=2 → 31.959 MT, 58 marks.
+
 ## 25-12-2026 – AI review of mapping links v2 (fixed rules)
 - First run flagged 483 of 500 links (reader B called "dated after the PO" and "part of an order" contradictions). Once-fix `once_20261225_mapping_ai_review_v2` withdraws those open "Tally link to check" items (logged) and reads the links again; both readers now get the same rules: only a different party / state / PO ref, a date before the PO, an amount above the order or a clearly different item is a "no".
 

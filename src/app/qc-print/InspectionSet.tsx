@@ -3,7 +3,7 @@ import { PrintButton } from '@/app/job-card/[id]/PrintButton';
 import { saveInspectionReportAction } from '@/app/actions/inspectionReport';
 import { isNotFabricated } from '@/lib/bom/checks';
 import { reportGate } from '@/lib/inspection/reportRows';
-import { materialOf, offeredOf, rowsOffered, REPORT_FIELDS, reportMissing, RESULT_KEYS, RESULT_TEXT, withLive, type OfferMark, type ReportData, type ReportMaterial } from '@/lib/inspection/reportFormat';
+import { callScope, materialOf, offeredOf, rowsOffered, REPORT_FIELDS, reportMissing, RESULT_KEYS, RESULT_TEXT, withLive, type OfferMark, type ReportData, type ReportMaterial } from '@/lib/inspection/reportFormat';
 import { reportDetails } from '@/modules/inspection/server/reportDetails';
 import { liveReport } from '@/modules/inspection/server/reportLive';
 import { itcLabFeed } from '@/modules/qa/server/labLots';
@@ -29,12 +29,17 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
   const marks: OfferMark[] = [];
   const gates: Parameters<typeof reportGate>[0] = [];
   const noBom: string[] = [];
+  const fromCall: ReportMaterial[] = [];
   for (const id of det.orderIds) {
     const u = await prisma.bomUpload.findFirst({ where: { orderId: id }, orderBy: { id: 'desc' }, select: { id: true } });
     const pieces = u ? await prisma.bomPiece.findMany({ where: { uploadId: u.id, scopeRemoved: false, supplyHold: false, clientSupply: false }, orderBy: { rowNo: 'asc' } }) : [];
     if (!pieces.length) noBom.push(orders.find((o) => o.id === id)?.poNumber ?? String(id)); // party-ok: client document
     const v = await calls.getOrderInspection(id);
     const ready = new Map(v.marks.map((m) => [m.markNo, m]));
+    // No saved material list: the latest inspection call of the order is the scope – its marks and pieces, not the whole BOM.
+    const call = d.materials?.length ? undefined : v.calls.filter((x) => x.status !== 'CANCELLED').sort((a, b) => b.id - a.id)[0];
+    const scope = call ? callScope(id, call.lines.map((l) => ({ markNo: l.markNo, inspQty: Number(l.inspQty ?? 0), inspKg: Number(l.inspKg ?? 0) }))) : null;
+    if (scope) fromCall.push(scope.material);
     const seen = new Set<string>();
     for (const p of pieces) {
       const k = key(p.markNo);
@@ -42,7 +47,8 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
       seen.add(k);
       const m = ready.get(k);
       const same = pieces.filter((x) => key(x.markNo) === k);
-      const bomQty = same.reduce((t, x) => t + Number(x.totalQty ?? 0), 0);
+      if (scope && !scope.qty.has(k)) continue;
+      const bomQty = scope?.qty.get(k) ?? same.reduce((t, x) => t + Number(x.totalQty ?? 0), 0);
       const bought = isNotFabricated(p.raw) || !!m?.saleItem;
       const offered = bought ? bomQty : Math.min(m?.ready ?? 0, bomQty);
       gates.push({ markNo: `${id}|${k}`, bomQty, ready: m?.ready ?? 0, bought });
@@ -53,7 +59,7 @@ export async function InspectionSet({ orderId, msg }: { orderId: number; msg?: s
   // Without a saved material list: one line per order, qty as offered.
   const materials: ReportMaterial[] = d.materials?.length
     ? d.materials
-    : orders.map((o) => ({ name: 'Galvanized Pre-Fabricated Steel items', orderId: o.id, unit: 'MT', callQty: 0 }));
+    : orders.map((o) => fromCall.find((x) => x.orderId === o.id) ?? { name: 'Galvanized Pre-Fabricated Steel items', orderId: o.id, unit: 'MT', callQty: 0 });
   // Marks of no material of this report (e.g. the stay sets of the pipe earth order) are not part of it.
   const gate = reportGate(gates.filter((g) => materialOf({ orderId: Number(g.markNo.split('|')[0]), markNo: g.markNo.slice(g.markNo.indexOf('|') + 1) }, materials) >= 0));
   // Nothing ready yet: the whole format stands ready as a draft with every mark, qty blank until the entries come (rule 364).
