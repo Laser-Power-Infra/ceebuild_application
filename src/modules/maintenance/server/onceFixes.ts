@@ -63,6 +63,17 @@ export async function runOnceFixes() {
     }
     return out.length ? out : ['nothing booked'];
   }, { refId: null });
+  await once('once_20261226_ail1417_kanta_loaded', 'Puja 26-12 (chat): kanta slip LOADED of Aanchal AIL/P/26-27/1417 – WB15C8277, sr 018016, gross 15,170 kg, 26-12-2026 09:02 – on its RM receipt(s); empty slip still to come', async () => {
+    const { addManualSlip, linkRecordMovement } = await import('@/modules/factory/server/kantaSlips');
+    const recs = await prisma.rmReceipt.findMany({ where: { invoiceNo: 'AIL/P/26-27/1417' }, select: { id: true, receiptNo: true } });
+    if (!recs.length) return ['receipt AIL/P/26-27/1417 not booked yet'];
+    const user = { ...BY_PUJA, name: 'Kanta slip photo 26-12-2026 (entered for Puja)' } as AuthUser;
+    const moveKey = 'mv:ail1417-loaded';
+    await addManualSlip(moveKey, 'RM_INWARD', 'LOADED', { slipNo: '018016', vehicleNo: 'WB15C8277', weightKg: 15170, slipTime: '2026-12-26T09:02' }, user);
+    const out: string[] = [];
+    for (const r of recs) { await linkRecordMovement('RM_INWARD', moveKey, 'RM_RECEIPT', r.id, user); out.push(`linked to ${r.receiptNo}`); }
+    return [...out, 'empty slip missing – net not known yet'];
+  }, { refId: null });
   await once('once_20261226_stale_relays', 'Puja 26-12 ("ye to already chala gaya"): stock allocations of stock no longer in store withdrawn (38 pipes 300 NB sent to Assam); relay WhatsApp items no longer waiting for Puja closed (#61 etc.)', async () => {
     const { withdrawStaleStockAllocations, runPujaApprovalRelay } = await import('@/modules/controls/server/arpanRelay');
     const w = await withdrawStaleStockAllocations();
