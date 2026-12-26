@@ -39,7 +39,7 @@ export async function readerA<T>(q: Ask): Promise<Reading<T>> {
 export const readerB = <T>(q: Ask) => claude<T>(q, null, '');
 export const readerC = <T>(q: Ask) => claude<T>(q, process.env.CLAUDE_TIEBREAK_MODEL?.trim() || 'claude-fable-5-2', ' (tie-break)');
 
-export type DoubleKind = 'ITEM' | 'OFFER' | 'DRAWING_FILE';
+export type DoubleKind = 'ITEM' | 'OFFER' | 'DRAWING_FILE' | 'CARD';
 export interface DoubleRow { id: number; result: string; summary: string | null; outcome: unknown }
 export const inputHash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 

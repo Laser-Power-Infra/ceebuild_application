@@ -36,7 +36,7 @@ export function cuttingPlanMessages(sections: SheetSection[], today: string, lin
     for (const b of s.bars) {
       body.push(`  • Bar ${b.barLengthMm} mm (${b.barType}): ${b.barsLeft} bar(s)`);
       for (const c of b.cards) {
-        body.push(`    ${c.cardNo}${c.approved ? '' : ' (approval pending)'}: ${c.pattern} · ${c.barsLeft} bar(s) left`);
+        body.push(`    ${c.cardNo}${c.approved ? '' : ' (not released)'}: ${c.pattern} · ${c.barsLeft} bar(s) left`);
         body.push(`      ${c.lines.map((l) => `${l.order} ${l.markNo} ${l.cutLengthMm}×${l.balance}`).join(', ')}`);
       }
     }

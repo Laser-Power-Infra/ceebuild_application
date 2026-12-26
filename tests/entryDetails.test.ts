@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkOther, checkSplit, cleanListFilters, contractorLabourDue, labourLabel, parseEntryHeader, parseLabour, resolveContractor, proposeSplit, rankCardLines, sourceFromBar, validationGate } from '../src/lib/planning/entryDetails';
+import { checkOther, checkSplit, cleanListFilters, contractorLabourDue, labourLabel, parseEntryHeader, parseLabour, resolveContractor, proposeSplit, rankCardLines, sourceFromBar } from '../src/lib/planning/entryDetails';
 
 // Production Entry details, split confirmation, manual "to be mapped" and Satya's card validation
 // (Puja build guide 01-12-2026, messages 1-4).
@@ -61,15 +61,6 @@ test('mapping candidates: same order + operation, mark / length / section ranked
   assert.match(r[0].why, /mark \(prefix\) \+ length/);
   // No mark typed: every line of the order with the operation.
   assert.deepEqual(rankCardLines({ orderId: 5, markNo: null, lengthMm: null, sectionKey: null, operation: 'PUNCHING' }, lines).map((x) => x.cardLineId).sort(), [1, 4]);
-});
-
-test('release gate: no Satya card validation (Puja 25-12-2026) – never blocked, pending only listed', () => {
-  const cards = [
-    { cardNo: 'PC-261202-001', validatedAt: '2026-12-02T04:00:00Z' },
-    { cardNo: 'PC-261202-002', validatedAt: null },
-  ];
-  assert.deepEqual(validationGate([cards[0]], 'Admin', null), { error: null, override: false, pending: [] });
-  assert.deepEqual(validationGate(cards, 'Production', ''), { error: null, override: false, pending: ['PC-261202-002'] });
 });
 
 test('list filters: range defaults, from <= to, max 92 days, machine / order', () => {

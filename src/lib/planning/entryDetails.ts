@@ -190,16 +190,6 @@ export function rankCardLines<T extends CardLineCand>(e: { orderId: number | nul
     .sort((a, b) => b.score - a.score || b.balance - a.balance);
 }
 
-/**
- * Release gate (Puja 25-12-2026 "No Satya card validation"): production cards are released WITHOUT a Satya
- * validation step – never blocked and no override reason needed. Cards not validated are only listed (pending)
- * so the release log names them. role / reason are kept for the call sites.
- */
-export function validationGate(cards: { cardNo: string; validatedAt: Date | string | null }[], _role?: string, _reason?: string | null): { error: string | null; override: boolean; pending: string[] } {
-  const pending = cards.filter((c) => !c.validatedAt).map((c) => c.cardNo);
-  return { error: null, override: false, pending };
-}
-
 export interface ListFilters {
   from: string;
   to: string;

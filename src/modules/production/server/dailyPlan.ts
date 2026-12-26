@@ -35,7 +35,7 @@ import { checkNextStage } from '@/lib/outsideJob/rules';
 import { partFor, type PartIndex } from '@/lib/assembly/partNo';
 import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { clearedForLine, createCardsForPlan, marksNeedingOutside, outsideInfoForLines, type MarkOutside } from '@/modules/outsideJob/server/service';
-import { checkOther, checkSplit, parseEntryHeader, sourceFromBar, validationGate, cleanListFilters, type EntryHeader } from '@/lib/planning/entryDetails';
+import { checkOther, checkSplit, parseEntryHeader, sourceFromBar, cleanListFilters, type EntryHeader } from '@/lib/planning/entryDetails';
 import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
 import { CUT_STAGES, entryUrl, finishedPieces, markStages, offCardStageInput, orderRoute, parseRouteEdit, plannedRoute, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing, waitingOffCard } from '@/lib/planning/prodStages';
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
@@ -47,6 +47,8 @@ import { backfillRemarkSql, liftBackfilled } from '@/lib/inspection/inspectionBa
 import { rankStageRows, sortStageRows } from '@/lib/planning/stagePriority';
 import { stagePriorityCtx } from './stagePriority';
 import { markGates } from '@/modules/drawingValidation/server/service';
+import { CARD_CHECK_BY } from '../cardCheckBy';
+import { entryBelongsOn } from '@/lib/planning/doubleCut';
 import { stockMissingRows, type SmLot } from './stockMissing';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
 import { parseReceiptMarker, tagsOf } from '@/lib/planning/receiptPlan';
@@ -785,8 +787,8 @@ export async function setOperationMachine(opId: number, machineId: number, user:
 }
 
 /**
- * Satya (Production role) validates a production card of a draft plan before it is issued (Puja 30-11 /
- * 01-12-2026: "validation by Satya before issue"). `undo` takes the validation back. Logged.
+ * System check mark on a card of a draft plan (one-time card checks). Not a release gate and no screen step since
+ * 25-12-2026 (Puja: "satya ka validation hatao"). `undo` takes the validation back. Logged.
  * Regenerating the cards removes them (new cards = not validated); a machine change resets it.
  */
 export async function validateCard(cardId: number, user: AuthUser, opts: { undo?: boolean; note?: string } = {}) {
@@ -810,36 +812,28 @@ export async function validateCard(cardId: number, user: AuthUser, opts: { undo?
 }
 
 /**
- * Production cards released when they are made (Puja 25-12-2026, "No Satya card validation"): a card comes only from the
- * plan from received material (material received and allocated to its order – OK / Use lots), and BOM double validation,
- * drawing approval and MC were already needed before the indent was issued (rule 330) – so the plan is released by the
- * app straight after the cards are made, with no Satya validation and no separate Release step. The approved-drawing /
- * machine gates of releasePlan stay only as a safety check: if one ever stops the release it is logged (edit_logs) and
- * the plan is tried again by the hourly job. Production entries go on released cards only.
+ * Production cards are released by the app (Puja 25-12-2026): no Satya / Admin step. Every card first passes the double
+ * check (rule 380, cardAgents.ts: fixed rules incl. double cutting + two AI readers); then releasePlan's machine and
+ * drawing gates. For a plan just made the check runs in the background, so the screen does not wait for the AI readers;
+ * a plan held is tried again by the jobs card-double-check (15 min) and card-auto-release (hourly).
  */
 export async function autoReleasePlans(opts: { planId?: number | null } = {}): Promise<{ released: string[]; held: { planNo: string; why: string }[] }> {
-  const SYS = { id: 0, username: 'auto-release', name: 'Card released when made (automatic)', role: 'Admin' } as unknown as AuthUser;
-  const plans = await prisma.dailyPlan.findMany({ where: { status: 'DRAFT', ...(opts.planId ? { id: opts.planId } : {}), cards: { some: {} } }, select: { id: true, planNo: true }, orderBy: { id: 'asc' } });
-  const out = { released: [] as string[], held: [] as { planNo: string; why: string }[] };
-  for (const p of plans) {
-    try {
-      await releasePlan(p.id, SYS, null);
-      out.released.push(p.planNo);
-    } catch (e) {
-      const why = e instanceof UserError ? e.message : 'release failed – see the server log';
-      if (!(e instanceof UserError)) console.error('[auto release]', p.planNo, e);
-      await prisma.editLog.create({ data: { tableName: 'daily_plan', recordId: p.id, fieldName: 'AUTO RELEASE held (safety check – should not happen after rule 330)', oldValue: 'DRAFT', newValue: why.slice(0, 1000), userName: SYS.name } }).catch(() => null);
-      out.held.push({ planNo: p.planNo, why });
-    }
+  const { runCardAgents } = await import('./cardAgents');
+  if (opts.planId) {
+    const p = await prisma.dailyPlan.findUnique({ where: { id: opts.planId }, select: { planNo: true } });
+    void runCardAgents({ planId: opts.planId }).catch((e) => console.error('[card double check]', p?.planNo, e));
+    return { released: [], held: [{ planNo: p?.planNo ?? String(opts.planId), why: 'double check running – released by itself when every card passes' }] };
   }
-  return out;
+  const r = await runCardAgents();
+  return { released: r.released ?? [], held: (r.held ?? []).map((h) => ({ planNo: h.split(':')[0], why: h })) };
 }
 
 /**
  * Release: cards go to the factory; the day's machine plan is logged (who, when, machine / card / op / pcs / kg).
- * No Satya card validation before release (Puja 25-12-2026); cards not validated are named in the release log.
+ * Called by the app only (Puja 25-12-2026): every open card must carry the double check (cardAgents.ts); machine,
+ * approved drawing and drawing validation stay as gates.
  */
-export async function releasePlan(planId: number, user: AuthUser, overrideReason: string | null = null) {
+export async function releasePlan(planId: number, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
     await lockPlans(tx);
     const plan = await tx.dailyPlan.findUnique({ where: { id: planId }, include: { cards: { include: { ops: true } } } });
@@ -848,6 +842,8 @@ export async function releasePlan(planId: number, user: AuthUser, overrideReason
     if (!plan.cards.length) throw new UserError('Generate the cards first.');
     const noMachine = plan.cards.flatMap((c) => c.ops.filter((o) => !o.machineId).map((o) => `${c.cardNo} ${opLabel(o.operation)}`));
     if (noMachine.length) throw new UserError(`Choose a machine for: ${noMachine.slice(0, 6).join(', ')}.`);
+    const unchecked = plan.cards.filter((c) => c.status !== 'CLOSED' && (!c.validatedAt || c.validatedBy !== CARD_CHECK_BY)).map((c) => c.cardNo);
+    if (unchecked.length) throw new UserError(`Waiting for the double check: ${unchecked.slice(0, 6).join(', ')}${unchecked.length > 6 ? ' …' : ''} (runs by itself every 15 min).`);
     // Every item needs its approved drawing; a card without one is released only with Puja's override.
     const gaps = await cardDrawingGaps(plan.cards.map((c) => c.id), tx);
     const blocked = plan.cards.filter((c) => gaps.has(c.id) && !c.drawingOverrideAt);
@@ -858,20 +854,17 @@ export async function releasePlan(planId: number, user: AuthUser, overrideReason
     const dGates = await markGates(cardLines.map((l) => ({ orderId: l.orderId, markNo: l.markNo })), tx);
     const dBlocked = [...new Set(cardLines.filter((l) => dGates.get(`${l.orderId}|${upper(l.markNo)}`)?.ok === false).map((l) => `${l.cardNo}: ${dGates.get(`${l.orderId}|${upper(l.markNo)}`)!.reason}`))];
     if (dBlocked.length) throw new UserError(`Drawing not validated – ${dBlocked.slice(0, 4).join(' ')}${dBlocked.length > 4 ? ` (+${dBlocked.length - 4} more)` : ''}`);
-    const gate = validationGate(plan.cards.map((c) => ({ cardNo: c.cardNo, validatedAt: c.validatedAt })), user.role, overrideReason);
-    if (gate.error) throw new UserError(gate.error);
     const now = new Date();
     await tx.dailyPlan.update({
       where: { id: planId },
-      data: { status: 'RELEASED', releasedBy: user.name, releasedAt: now, ...(gate.override ? { validationOverrideBy: user.name, validationOverrideAt: now, validationOverrideReason: String(overrideReason).trim().slice(0, 500) } : {}) },
+      data: { status: 'RELEASED', releasedBy: user.name, releasedAt: now },
     });
-    if (gate.pending.length) await audit(tx, user, 'daily_plan', planId, 'released – no Satya card validation (Puja 25-12-2026)', null, gate.pending.join(', '));
     const mp = plan.cards.flatMap((c) => c.ops.map((o) => `${o.machineCode}|${c.cardNo}|${o.operation}|#${o.sequence}|${o.plannedPcs} pcs|${num(o.plannedKg) ?? '?'} kg`));
     await audit(tx, user, 'daily_plan', planId, 'status', 'DRAFT', 'RELEASED');
     await audit(tx, user, 'daily_plan', planId, 'MACHINE PLAN (released)', null, mp);
     // Outside job-work cards (threading at G.M. Dalui) for the card lines routed outside after cutting.
     const outsideCards = await createCardsForPlan(tx, planId, user);
-    return { planNo: plan.planNo, releasedAt: now.toISOString(), operations: mp.length, outsideCards, validationOverride: gate.override ? gate.pending : [] };
+    return { planNo: plan.planNo, releasedAt: now.toISOString(), operations: mp.length, outsideCards };
   });
 }
 
@@ -1017,9 +1010,10 @@ async function plansView(where: Prisma.DailyPlanWhereInput): Promise<PlanView[]>
   // with the works order no. of the plan's card lines (factory screen).
   const poOrder = [...new Map(plans.flatMap((p) => p.cards.flatMap((c) => c.lines.map((l) => [l.poNumber, l.orderId] as const)))).entries()];
   const itemText = (s: string | null) => (s ? poOrder.reduce((t, [po, id]) => maskOrderRefs(t, { poNumber: po }, id), s) : s);
+  const checks = await (await import('./cardAgents')).cardCheckTexts(plans.filter((p) => p.status === 'DRAFT').flatMap((p) => p.cards.map((c) => c.id)));
   return plans.map((p) => {
     const cards = p.cards.map((c) => {
-      const v = cardView(c, made, refs, parts, jobs, holes, combinedRef);
+      const v = { ...cardView(c, made, refs, parts, jobs, holes, combinedRef), doubleCheck: checks.get(c.id) ?? null };
       if (p.status !== 'DRAFT' || !dGates) return v;
       return { ...v, lines: v.lines.map((l) => { const g = dGates.get(`${l.orderId}|${upper(l.markNo)}`); return { ...l, drawingGate: g?.ok === false ? g.reason : null }; }) };
     });
@@ -1417,6 +1411,14 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
   if (idx < 0) throw new UserError(`Mark ${l.markNo} does not need ${opLabel(operation)}.`);
   const made = await madeBy(tx, [l.id]);
   const before = made.get(`${l.id}|${operation}`)?.made ?? 0;
+  // Puja 25-12-2026 (double cutting): a cutting entry on an old card whose balance moved left the pieces "to cut" on the new one.
+  if (idx === 0 && qty > 0 && ['CROPPING', 'SHEARING'].includes(operation)) {
+    const other = await tx.$queryRaw<{ cardNo: string; balance: number }[]>(sql`SELECT x.card_no AS "cardNo", (x.planned_pcs - coalesce((SELECT sum(e.qty_made) FROM production_entry e WHERE e.card_line_id = x.card_line_id AND e.operation = ${operation}), 0))::int AS balance
+      FROM production_card_line x JOIN production_card c ON c.card_id = x.card_id JOIN daily_plan p ON p.plan_id = c.plan_id
+      WHERE x.order_id = ${l.orderId} AND upper(btrim(x.mark_no)) = ${upper(l.markNo)} AND x.card_line_id <> ${l.id} AND x.status = 'OPEN' AND c.status <> 'CLOSED' AND p.status IN ('DRAFT', 'RELEASED') ORDER BY x.card_line_id DESC`);
+    const to = entryBelongsOn({ status: l.status, planned: l.plannedPcs, made: before }, qty, other);
+    if (to) throw new UserError(`${l.markNo}: card ${l.cardNo} has no balance for ${qty} pcs – the balance is on card ${to}. Enter it there.`);
+  }
   const prev = idx > 0 ? route[idx - 1].op : null;
   const lastOp = route[route.length - 1].op;
   // Outside job work after cutting: stages after cutting take only pieces back and checked (thread fit).

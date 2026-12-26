@@ -2,6 +2,8 @@
 // usi m add hota, section type of bar wise plan m add hoga". Pure: every open card line with a balance, grouped section →
 // bar (length + new bar / offcut) → card, so a newly approved plan simply appears in its section / bar group. No DB here.
 
+import { fitPattern } from './doubleCut';
+
 export interface SheetCardIn {
   cardNo: string;
   planNo: string;
@@ -40,6 +42,12 @@ export function barsLeft(barsPlanned: number, planned: number, balance: number):
   return Math.max(0, Math.ceil((barsPlanned * balance) / planned));
 }
 
+/** Bars for the pieces left, counted on the card's own pattern; a pattern that does not cover them = by share. */
+function barsToCut(c: SheetCardIn, planned: number, balance: number): number {
+  const fit = fitPattern(c.pattern, c.lines.map((l) => ({ id: l.lineId, len: l.cutLengthMm, pcs: Math.max(0, l.planned - l.cut) })));
+  return fit.bars && !fit.short.size ? fit.bars : barsLeft(c.barsPlanned, planned, balance);
+}
+
 export function buildCuttingSheet(cards: SheetCardIn[]): SheetSection[] {
   const secs = new Map<string, SheetSection>();
   for (const c of cards) {
@@ -47,7 +55,7 @@ export function buildCuttingSheet(cards: SheetCardIn[]): SheetSection[] {
     if (!lines.length) continue;
     const planned = c.lines.reduce((s, l) => s + l.planned, 0);
     const balancePcs = lines.reduce((s, l) => s + l.balance, 0);
-    const card: SheetCard = { cardNo: c.cardNo, planNo: c.planNo, cardDate: c.cardDate, approved: c.validated || c.planStatus === 'RELEASED', pattern: patternText(c.pattern), barsPlanned: c.barsPlanned, barsLeft: barsLeft(c.barsPlanned, planned, balancePcs), lines: lines.sort((a, b) => b.cutLengthMm - a.cutLengthMm || a.order.localeCompare(b.order) || a.markNo.localeCompare(b.markNo)), balancePcs };
+    const card: SheetCard = { cardNo: c.cardNo, planNo: c.planNo, cardDate: c.cardDate, approved: c.planStatus === 'RELEASED', pattern: patternText(c.pattern), barsPlanned: c.barsPlanned, barsLeft: barsToCut(c, planned, balancePcs), lines: lines.sort((a, b) => b.cutLengthMm - a.cutLengthMm || a.order.localeCompare(b.order) || a.markNo.localeCompare(b.markNo)), balancePcs };
     const sec = secs.get(c.sectionKey) ?? { sectionKey: c.sectionKey, section: c.sectionLabel || c.sectionKey, bars: [], barsLeft: 0, balancePcs: 0 };
     const type = barTypeOf(c.barSource);
     let bar = sec.bars.find((b) => b.barLengthMm === c.barLengthMm && b.barType === type);

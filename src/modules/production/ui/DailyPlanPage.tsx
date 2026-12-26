@@ -18,12 +18,10 @@ import {
   listExceptionsAction,
   listPlansAction,
   planOptionsAction,
-  releasePlanAction,
   savePlanAction,
   setMarkRouteAction,
   setOperationMachineAction,
   setOrderPriorityAction,
-  validateCardAction,
 } from '@/app/actions/dailyPlan';
 import { can } from '@/lib/auth/permissions';
 import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
@@ -196,11 +194,6 @@ export function DailyPlanPage({
   useEffect(() => {
     if (tab === 'report') void dayReportAction({ from: date, to: rTo || date, orderId: rOrder || null }).then((r) => (r.success ? setReport(r.data) : setMsg({ tone: 'red', text: r.error })));
   }, [tab, date, rTo, rOrder]);
-  const release = (p: PlanView) => {
-    // No Satya card validation before release (Puja 25-12-2026) – no override prompt.
-    void run(releasePlanAction(p.id, null), (x) => `${x.planNo} released: ${x.operations} machine operation(s) logged.${x.outsideCards.length ? ` Outside job-work card(s): ${x.outsideCards.join(', ')}.` : ''}`);
-  };
-
   const run = async <T,>(p: Promise<{ success: true; data: T } | { success: false; error: string }>, ok: (d: T) => string) => {
     setBusy(true);
     setMsg(null);
@@ -420,7 +413,7 @@ export function DailyPlanPage({
                 <h2 className="mr-auto font-semibold">
                   {p.planNo} · <span className={p.status === 'RELEASED' ? 'text-green-700' : p.status === 'DRAFT' ? 'text-amber-700' : 'text-slate-500'}>{p.status}</span>
                   <span className="ml-2 text-xs font-normal text-slate-500">by {p.createdBy ?? '–'}{p.releasedAt && ` · released by ${p.releasedBy} ${new Date(p.releasedAt).toLocaleString('en-IN')}`}</span>
-                  {p.validationOverride && <span className="ml-2 rounded bg-amber-50 px-1 text-xs font-normal text-amber-800" title={p.validationOverride.reason ?? ''}>released without Satya&apos;s validation – override by {p.validationOverride.by}: {p.validationOverride.reason}</span>}
+                  {p.validationOverride && <span className="ml-2 rounded bg-amber-50 px-1 text-xs font-normal text-amber-800" title={p.validationOverride.reason ?? ''}>released without card validation – override by {p.validationOverride.by}: {p.validationOverride.reason}</span>}
                 </h2>
                 {admin && p.status === 'DRAFT' && (
                   <>
@@ -430,9 +423,7 @@ export function DailyPlanPage({
                 ) : (
                   <button className={`${btn} bg-slate-100`} disabled={busy} onClick={() => run(generateCardsAction(p.id), (x) => `${x.cards} card(s) generated.${x.warnings.length ? ' ' + x.warnings.join(' ') : ''}${x.notes.length ? ' ' + x.notes.join(' ') : ''}`)}>Regenerate cards</button>
                 )}
-                    <button className={`${btn} bg-green-600 text-white`} disabled={busy || !p.cards.length} onClick={() => release(p)}>
-                      Release
-                    </button>
+                    <span className="self-center text-xs text-slate-600">Released by the app when every card passes the double check (every 15 min)</span>
                     {/* Backlog 3.10: never a silent disabled button. */}
                     {!p.cards.length && <span className="self-center text-xs font-semibold text-amber-800">Release needs cards – Generate / Regenerate cards first.</span>}
                     <button className={`${btn} bg-red-50 text-red-700`} disabled={busy} onClick={() => confirm('Discard this draft?') && run(closePlanAction(p.id), () => 'Draft discarded.')}>Discard</button>
@@ -463,18 +454,11 @@ export function DailyPlanPage({
                     )}
                     {/* Puja 10-12-2026: BOM of every order on the card (status + link). */}
                     <BomChips orders={c.lines.map((l) => ({ orderId: l.orderId }))} />
-                    {c.validated ? (
-                      <span className="rounded bg-green-50 px-2 py-0.5 text-xs text-green-800" title={c.validated.note ?? ''}>
-                        Validated by {c.validated.by} · {new Date(c.validated.at).toLocaleString('en-IN')}
-                        {shop && p.status === 'DRAFT' && <button className="ml-2 underline" disabled={busy} onClick={() => confirm(`Take back the validation of ${c.cardNo}?`) && run(validateCardAction(c.id, true), (x) => `${x.cardNo}: validation taken back.`)}>undo</button>}
-                      </span>
-                    ) : p.status === 'DRAFT' ? (
-                      shop ? (
-                        <button className="rounded bg-green-600 px-2 py-0.5 text-xs font-semibold text-white" disabled={busy} onClick={() => run(validateCardAction(c.id, false, ''), (x) => `${x.cardNo} validated by ${x.validatedBy}.`)}>Validate (Satya)</button>
-                      ) : (
-                        <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Not validated by Tanmay</span>
-                      )
-                    ) : null}
+                    {p.status === 'DRAFT' && c.status !== 'CLOSED' && (
+                      c.doubleCheck?.result === 'PASS' ? <span className="rounded bg-green-50 px-2 py-0.5 text-xs text-green-800">Double check OK · {new Date(c.doubleCheck.at).toLocaleString('en-IN')}</span>
+                      : c.doubleCheck?.result === 'FAIL' ? <span className="w-full rounded bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">Held by the double check – {c.doubleCheck.text}</span>
+                      : <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Waiting for the double check</span>
+                    )}
                     {c.lines.some((l) => !isApprovedForProduction(l.approved)) &&
                       (c.drawingOverride ? (
                         <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800" title={c.drawingOverride.reason ?? ''}>

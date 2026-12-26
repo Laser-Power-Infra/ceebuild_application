@@ -13,7 +13,7 @@ import { markGates } from '@/modules/drawingValidation/server/service';
 import { cardDrawingGaps } from '@/modules/drawingmap/server/approvedRefs';
 import { orderPriorities, type OrderPriority } from './priority';
 import { sectionMachineMap } from './sectionMachines';
-import { attachPartDrawings, barStock, lockPlans, openDemand, releasePlan, writeCard, type CardCtx, type Demand } from './dailyPlan';
+import { attachPartDrawings, barStock, lockPlans, openDemand, writeCard, type CardCtx, type Demand } from './dailyPlan';
 
 // Met from stock – production planning on issue of the RM indent (rule 237, Puja 11-12-2026: "Those indents met from
 // stock will be auto allocated and issued production planning for the same"). Pure rules: src/lib/rm/metFromStock.ts.
@@ -26,9 +26,9 @@ import { attachPartDrawings, barStock, lockPlans, openDemand, releasePlan, write
 //     mark tag per cut (planBars). One draft plan per order and plan date (next working day, note [MFS o=<order>]),
 //     order-wise cards (writeCard: route, drawing, machines, priority). Cut pieces / finished parts allocated need no
 //     cutting: they are booked as cut ("From stock" entries) and go to the next stage.
-//  3. Release through the normal path (releasePlan, no override) only when every card passes every gate: Satya's
-//     validation, a machine per operation, approved drawing (or the Admin's card override), drawing validation. A gated
-//     card stays Draft with the reason; Satya's validation of the last card releases it (validateCardAction).
+//  3. Release through the normal path (releasePlan, no override) by the double check job (cardAgents.ts, every 15 min) only when every card passes
+//     it and every gate: a machine per operation, approved drawing (or the Admin's card override), drawing validation. A gated
+//     card stays Draft with the reason; re-tried by itself (rule 244, hourly).
 // Idempotent: a re-run only adds what is missing (open demand and bars already planned are netted) and re-tries release.
 
 const sql = Prisma.sql;
@@ -130,7 +130,6 @@ async function gateRows(orderId: number): Promise<{ planId: number; planNo: stri
     const dg = drafts.length ? await markGates(drafts.flatMap((c) => c.lines.map((l) => ({ orderId: l.orderId, markNo: l.markNo })))) : new Map();
     const gates: CardGateIn[] = drafts.map((c) => ({
       cardNo: c.cardNo,
-      validated: !!c.validatedAt,
       noMachine: c.ops.filter((o) => !o.machineId).map((o) => opLabel(o.operation)),
       drawingGaps: gaps.get(c.id) ?? [],
       drawingOverride: !!c.drawingOverrideAt,
@@ -156,32 +155,14 @@ export async function releaseMfsPlans(orderId: number, opts: { dry?: boolean; pl
     }
     const st = releaseState(p.gates);
     const why = new Map(st.held.map((h) => [h.cardNo, h.reasons.join('; ')]));
-    let released = false;
     let fail: string | null = null;
-    if (st.release && !opts.dry) {
-      try {
-        await releasePlan(p.planId, await ruleActor(), null);
-        released = true;
-      } catch (e) {
-        fail = (e as Error).message.slice(0, 300);
-      }
-    }
+    if (st.release && !opts.dry) fail = 'waiting for the double check (runs by itself every 15 min)';
     for (const r of p.rows) {
       const reasons = why.get(r.card) ?? fail ?? '';
-      out.push({ ...r, status: released ? 'Released' : st.release && opts.dry ? 'Draft – would be released' : 'Draft – held', reasons: reasons || (st.release ? '' : 'another card of this plan is held') });
+      out.push({ ...r, status: st.release && opts.dry ? 'Draft – would be released' : 'Draft – held', reasons: reasons || (st.release ? '' : 'another card of this plan is held') });
     }
   }
   return out;
-}
-
-/** Satya validated a card: when it is on a met-from-stock draft plan and every gate now passes, the plan is released. */
-export async function releaseAfterValidation(cardId: number): Promise<string | null> {
-  const c = await prisma.planCard.findUnique({ where: { id: cardId }, select: { planId: true, plan: { select: { note: true, status: true, planNo: true } } } });
-  const orderId = parseMfsMarker(c?.plan.note);
-  if (!c || !orderId || c.plan.status !== 'DRAFT') return null;
-  const rows = await releaseMfsPlans(orderId, { planId: c.planId });
-  if (rows.length && rows.every((r) => r.status === 'Released')) return `${c.plan.planNo} released (met from stock, all cards validated – ${MFS_RULE}).`;
-  return null;
 }
 
 /**

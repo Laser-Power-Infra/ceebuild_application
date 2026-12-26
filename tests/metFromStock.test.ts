@@ -169,12 +169,11 @@ test('bar groups: allocated bars per section + length, less bars on the order\'s
 });
 
 test('cards are released only when every gate passes – never overridden', () => {
-  const ok = { cardNo: 'PC-261212-001', validated: true, noMachine: [], drawingGaps: [], drawingOverride: false, markHolds: [] };
+  const ok = { cardNo: 'PC-261212-001', noMachine: [], drawingGaps: [], drawingOverride: false, markHolds: [] };
   assert.deepEqual(cardGates(ok), []);
   assert.deepEqual(releaseState([ok]), { release: true, held: [] });
-  const c2 = { ...ok, cardNo: 'PC-261212-002', validated: false, noMachine: ['Cutting'], drawingGaps: ['A1 (RDSS/ASSAM/22)'], markHolds: ['A1: drawing revised – validate again'] };
+  const c2 = { ...ok, cardNo: 'PC-261212-002', noMachine: ['Cutting'], drawingGaps: ['A1 (RDSS/ASSAM/22)'], markHolds: ['A1: drawing revised – validate again'] };
   assert.deepEqual(cardGates(c2), [
-    'waiting for Satya’s card validation',
     'machine to choose: Cutting',
     'approved drawing not available: A1 (RDSS/ASSAM/22) (upload the sheet, or an Admin overrides the card)',
     'drawing not validated: A1: drawing revised – validate again',

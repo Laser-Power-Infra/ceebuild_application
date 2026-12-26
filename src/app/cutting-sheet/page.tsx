@@ -31,7 +31,7 @@ export default async function Page() {
         <div className="text-right">
           As of {stamp}
           <br />
-          {cards} card(s){approvalPending ? ` · ${approvalPending} approval pending` : ''}
+          {cards} card(s){approvalPending ? ` · ${approvalPending} not released` : ''}
         </div>
       </div>
       {!sections.length && <p className="mt-3">No open cutting card with a balance.</p>}
@@ -67,7 +67,7 @@ export default async function Page() {
                       {c.cardNo}
                       <br />
                       {c.planNo} · {c.cardDate.split('-').reverse().join('-')}
-                      {!c.approved && <div className="font-semibold">approval pending</div>}
+                      {!c.approved && <div className="font-semibold">not released</div>}
                     </td>
                     <td className={cell}>{c.pattern}</td>
                     <td className={`${cell} text-center`}>

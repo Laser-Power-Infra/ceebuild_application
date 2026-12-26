@@ -9,7 +9,7 @@ const card = (over: Partial<Parameters<typeof buildCuttingSheet>[0][number]> = {
 });
 
 test('balance, bars left and grouping by section → bar → card', () => {
-  const s = buildCuttingSheet([card(), card({ cardNo: 'PC-2', barSource: 'OLD_STOCK', barLengthMm: 6000 }), card({ cardNo: 'PC-3', validated: true })]);
+  const s = buildCuttingSheet([card(), card({ cardNo: 'PC-2', barSource: 'OLD_STOCK', barLengthMm: 6000 }), card({ cardNo: 'PC-3', planStatus: 'RELEASED' })]);
   assert.equal(s.length, 1);
   assert.equal(s[0].bars.length, 2);
   assert.equal(s[0].bars[0].barType, 'Offcut / old stock');

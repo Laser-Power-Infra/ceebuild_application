@@ -1,10 +1,9 @@
 import Link from 'next/link';
 import { BomChip } from '@/components/BomChip';
-import { isAdminRole } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 import { PO_AWAITED_BADGE, SHORT_SUPPLY_BADGE, filterRows, loadTone, mapKey, typeLabel, type BoardFilter } from '@/lib/factory/machineTypeBoard';
 import { machineTypeBoard, type BoardMachine, type MachineTypeBoardData } from '@/modules/production/server/machineTypes';
-import { releaseSelectedCardsFormAction, sectionMachineFormAction } from '@/app/actions/machineTypes';
+import { sectionMachineFormAction } from '@/app/actions/machineTypes';
 import { orderMcMap } from '@/modules/orders/server/mfgClearance';
 import { McTag } from '@/modules/orders/ui/McTag';
 import { factoryOrderHref, worksOrderNo } from '@/lib/orders/worksOrder';
@@ -92,7 +91,6 @@ export async function MachineTypeBoard({
       console.error('[orders on machines]', e);
     }
   }
-  const admin = isAdminRole(role);
   const canMap = can(role, 'production.edit');
   if (!data) return <section id="machine-types" className="rounded border bg-white p-3 text-sm text-red-700">Machine types could not be loaded – try again.</section>;
   const { tiles, machines, mapping, mapReady, loadError } = data;
@@ -163,7 +161,6 @@ export async function MachineTypeBoard({
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 text-left text-slate-600">
                   <tr>
-                    {admin && <th className="p-1">Release</th>}
                     <th className="p-1">Works order</th>
                     <th>Section</th>
                     <th>Marks</th>
@@ -177,11 +174,6 @@ export async function MachineTypeBoard({
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.key} className="border-t align-top">
-                      {admin && (
-                        <td className="p-1">
-                          {r.planStatus === 'DRAFT' ? <input type="checkbox" name="cardId" value={r.cardId} form="release-selected" aria-label={`Release ${r.cardNo}`} /> : null}
-                        </td>
-                      )}
                       <td className="p-1">
                         <a className="text-blue-700 underline" href={factoryOrderHref(r.orderId)}>{worksOrderNo(r.orderId)}</a>
                         <Badges awaited={r.poAwaited} short={r.shortSupply} />
@@ -195,7 +187,7 @@ export async function MachineTypeBoard({
                       <td>
                         {r.cardNo} · {r.planNo}
                         <div className={r.planStatus === 'RELEASED' ? 'text-green-700' : 'text-amber-700'}>
-                          {r.planStatus === 'RELEASED' ? 'Released' : r.validated ? 'Draft – validated' : 'Draft – not validated'}
+                          {r.planStatus === 'RELEASED' ? 'Released' : 'Draft – not released'}
                         </div>
                       </td>
                       <td>{r.machineCode ?? '–'}</td>
@@ -207,14 +199,6 @@ export async function MachineTypeBoard({
                 </tbody>
               </table>
             </div>
-          )}
-          {admin && rows.some((r) => r.planStatus === 'DRAFT') && (
-            <form id="release-selected" action={releaseSelectedCardsFormAction} className="flex flex-wrap items-center gap-2 rounded bg-slate-50 p-2 text-xs">
-              <Back type={type} f={f} cut={cut} />
-              <input name="reason" placeholder="Reason – only if a card is not validated by Tanmay (override, logged)" className="h-8 min-w-72 flex-1 rounded border border-slate-300 bg-white px-2" />
-              <button className={`${btn} bg-green-600 text-white`}>Release selected cards</button>
-              <span className="w-full text-slate-500">A plan is released as a whole: the other cards of the same plan go with it (named in the message). Same checks as Release on the plan below (machines, approved drawings, Satya&apos;s validation).</span>
-            </form>
           )}
         </div>
       )}

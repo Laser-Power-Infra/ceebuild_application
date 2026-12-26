@@ -13,7 +13,7 @@
 //    is moved, "generate the indent again".
 //  - Then the met-from-stock pieces go on production planning: cutting jobs (the stock-based plan) and order-wise
 //    production cards on the allocated bars (cut lengths from the BOM, order + mark tag per cut), dated the next working
-//    day; the card is released through the normal release path only when every gate passes (Satya's validation, a
+//    day; the card is released through the normal release path only when every gate passes (a
 //    machine per operation, approved drawing, drawing validation) – a gated card stays Draft with the reason shown.
 import { markKey } from '@/lib/factory/readyParts';
 import { proposalScrap } from '@/lib/production/stockPlanReduce';
@@ -231,7 +231,6 @@ export function mfsBarGroups(src: BarSourceIn[], onMyPlans: Map<string, number>,
 
 export interface CardGateIn {
   cardNo: string;
-  validated: boolean;
   /** Card operations without a machine ("Cutting", …). */
   noMachine: string[];
   /** Items without an approved drawing (mark + drawing no.); ignored when the card has the Admin override. */
@@ -244,7 +243,6 @@ export interface CardGateIn {
 /** Gate reasons of one card (empty = it may be released). Never overridden here. */
 export function cardGates(c: CardGateIn): string[] {
   const out: string[] = [];
-  if (!c.validated) out.push('waiting for Satya’s card validation');
   if (c.noMachine.length) out.push(`machine to choose: ${c.noMachine.join(', ')}`);
   if (c.drawingGaps.length && !c.drawingOverride) out.push(`approved drawing not available: ${c.drawingGaps.slice(0, 3).join(', ')}${c.drawingGaps.length > 3 ? ' …' : ''} (upload the sheet, or an Admin overrides the card)`);
   if (c.markHolds.length) out.push(`drawing not validated: ${c.markHolds.slice(0, 3).join('; ')}${c.markHolds.length > 3 ? ' …' : ''}`);

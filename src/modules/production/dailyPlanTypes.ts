@@ -156,7 +156,9 @@ export interface CardView {
   status: string;
   /** Admin override to release without an approved drawing (who, when, reason). */
   drawingOverride: { by: string | null; at: string; reason: string | null } | null;
-  /** Satya's validation before issue (null = not validated yet). */
+  /** Last double check of a draft card (rules + 2 AI readers), with the reason when held. */
+  doubleCheck?: { result: string; text: string; at: string } | null;
+  /** Check mark on the card (null = not checked yet). */
   validated: { by: string | null; at: string; note: string | null } | null;
   lines: CardLineView[];
   ops: CardOpView[];
@@ -172,7 +174,7 @@ export interface PlanView {
   createdBy: string | null;
   releasedBy: string | null;
   releasedAt: string | null;
-  /** Released by an Admin without Satya's validation of every card (reason logged). */
+  /** Old plans: released by an Admin without the card validation (reason logged). */
   validationOverride: { by: string | null; at: string; reason: string | null } | null;
   lines: { id: number; lineNo: number; item: string | null; sectionKey: string; sectionLabel: string; barLengthMm: number; qtyBars: number; qtyKg: number | null; source: string | null; remarks: string | null }[];
   cards: CardView[];

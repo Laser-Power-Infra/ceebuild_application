@@ -242,6 +242,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // Puja 18-12-2026: draft BOMs of live orders validated through AI (rules + approved drawing compare); all clear = ✓ Correct.
   // Puja 23-12-2026: two AI readers on enquiry items, BOM + cost of held offers and client drawing files.
   'ai-double-checks': async () => (await import('@/modules/aiGuard/server/doubleCheckJob')).runAiDoubleChecks(),
+  // Puja 25-12-2026: cutting cards checked by the rules + two AI readers, plans released by the app (nobody by hand).
+  'card-double-check': async () => (await import('@/modules/production/server/cardAgents')).runCardAgents(),
   'bom-ai-validate': async () => (await import('@/modules/bom/server/aiValidate')).aiValidateAllDrafts(),
   'drawing-read-catchup': async () => (await import('@/modules/drawingCapture/server/autoRead')).runDrawingReadCatchup(),
   // Rule 245 (Puja 11-12-2026, "connect the gsheet directly"): Laser's Power BI Google Sheet read from the server and

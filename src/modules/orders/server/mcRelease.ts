@@ -52,8 +52,8 @@ import {
 //     card validated, hourly with the indent auto-approve job).
 //  2. Production order – issued or not: planMetFromStock (rule 237: cutting jobs + order-wise cards on the bars allocated
 //     to the order, priority, next working day), capped to the MC quantity, released only through releasePlan's gates
-//     (Satya's validation, machine, approved drawing, drawing validation); held = cards stay Draft with the reasons and a
-//     "Validate / release cards" task for Satya.
+//     (machine, approved drawing, drawing validation); held = cards stay Draft with the reasons and a
+//     "Release cards" task for Satya.
 // Once per MC: the state is an edit_logs row (order_mfg_clearances / MC_RELEASE, JSON) per change; a re-save never
 // releases twice; old MCs (MC_BACKFILL_1012, legacy registers) never start. No mail / WhatsApp to anyone outside.
 

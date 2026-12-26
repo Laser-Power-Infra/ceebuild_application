@@ -217,7 +217,7 @@ test('order page / task texts: released with indent no. and date, waiting with t
   assert.ok(t.title.length <= 200);
   assert.ok(t.details.includes(mcTaskMarker(11)));
   const p = prodTaskText(state({ prod: prod('WAITING', { reasons: ['PC-1: not validated by Satya'] }) }));
-  assert.equal(p.title, 'Validate / release cards of NC26Y-00008 (MC RC26Y-009)');
+  assert.equal(p.title, 'Release cards of NC26Y-00008 (MC RC26Y-009)');
   assert.ok(p.details.includes('never overridden'));
   assert.equal(mcLabel({ mcNo: null, mcDate: '2026-05-16' }), 'dt 16-05-2026');
   assert.equal(mcLabel({ id: 4, mcNo: null, mcDate: null }), '#4');
@@ -276,11 +276,10 @@ test('wiring: each path that records a new MC calls the MC release (mcReceivedLa
   assert.doesNotMatch(src('src/modules/maintenance/server/jobMcBackfill.ts'), /mcRelease|onMcReceived/);
 });
 
-test('wiring: re-tried when a blocker clears (lines approved, BOM ✓ Correct, Generate, card validated, hourly job)', () => {
+test('wiring: re-tried when a blocker clears (lines approved, BOM ✓ Correct, Generate, hourly job)', () => {
   assert.match(body('src/modules/drawingmap/server/validation.ts', 'acceptLines'), /retryMcReleaseLater\(\{ orderIds: \[orderId\]/);
   assert.match(body('src/app/actions/bom.ts', 'confirmBomAction'), /retryMcReleaseLater\(\{ bomUploadId: r\.id/);
   assert.match(body('src/app/actions/rm.ts', 'generateIndentAction'), /retryMcReleaseLater\(\{ orderIds: \[id\]/);
-  assert.match(body('src/app/actions/dailyPlan.ts', 'validateCardAction'), /retryMcReleaseLater\(\{ cardId: id/);
   assert.match(src('src/modules/scheduler/server/jobs.ts'), /'indent-auto-approve': async \(\) => \{[\s\S]*retryMcRelease\(/);
   assert.match(body('src/modules/orders/server/mcRelease.ts', 'retryMcRelease'), /mode: 'RETRY'/);
 });
