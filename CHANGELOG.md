@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 26-12-2026 – Faster pages: warm DB connections + browser keeps recent pages
+
+- Measured from the office: a new connection to Neon takes 0.5-1.4 s, a query on an open one ~85 ms. Idle connections closed after 20 s, so every click after a pause paid the connect again.
+- `src/lib/prisma.ts`: `SELECT 1` on 6 connections every 10 s keeps them open (DB_WARM_CONN / DB_WARM_MS; 0 = off; not during build).
+- `next.config.ts` `staleTimes`: a page opened in the last 30 s comes back from the browser (back / forward / menu) without a server call; a save still refreshes it.
+- Test: open a page, wait a minute, open another page – no slow first click; go back – the page shows at once.
+
 ## 26-12-2026 – Drawing mapping: the line's own approved sheet first (Bengal orders 166 / 167)
 - A BOM line naming a drawing no. links to that uploaded sheet even when it is not in the library; another PO document (GTP letter) no longer takes its place. A drawing named by one line is not lent to a line that names none (DP-9, CL-6 show missing). Test: /orders/166 and /orders/167 ?tab=mapping.
 
