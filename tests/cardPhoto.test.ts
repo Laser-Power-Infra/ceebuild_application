@@ -21,3 +21,8 @@ test('cut report: WhatsApp list parsed', async () => {
     { mark: '1-FCV-1', qty: 1 }, { mark: 'BLACK CLAMP BELT', qty: 1 }, { mark: '013/R10', qty: 3 }, { mark: '4P-23', qty: 2 }, { mark: '022/905', qty: 450 },
   ]);
 });
+
+test('cut report: one-line message with label and words after', async () => {
+  const { parseCutReport } = await import('../src/modules/factory/server/cardPhoto.pure');
+  assert.deepEqual(parseCutReport('Mark no -022/905-229 nos cutting done'), [{ mark: '022/905', qty: 229 }]);
+});

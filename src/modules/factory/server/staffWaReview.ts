@@ -42,7 +42,7 @@ export async function runStaffWaReview() {
     const hhmm = when.toISOString().slice(11, 16);
     const body = String(m.body);
     const rows = parseCutReport(body);
-    if (rows.length >= 3 && /cut|kat|kata|completed|done/i.test(body)) {
+    if (rows.length >= 1 && /cut|kat|kata|completed|done/i.test(body)) {
       const already = await prisma.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM card_photo_reads WHERE file_name = ${`wa_messages #${m.id}`}`);
       if (already[0]?.n) continue;
       const r = await bookCutReport(body, date, { ...by, name: `${who} (WhatsApp ${date} ${hhmm}, booked by the app)` } as AuthUser, `wa_messages #${m.id}`).catch((e: Error) => ({ error: e.message }));

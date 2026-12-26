@@ -35,7 +35,8 @@ export function cardDate(s: string | undefined, today: string): string | null {
 export function parseCutReport(text: string): { mark: string; qty: number }[] {
   const out: { mark: string; qty: number }[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    const l = raw.trim().replace(/^\d+\s*[-.)]\s*/, '');
+    // "Mark no -022/905-229 nos cutting done": label in front and words after the count are dropped (Puja 26-12-2026)
+    const l = raw.trim().replace(/^\d+\s*[-.)]\s*/, '').replace(/^mark\s*(no\.?|number|nos?)?\s*[:\-–]?\s*/i, '').replace(/(\d+\s*(?:NOS?|PCS|PC)\.?)\s+[A-Za-z ].*$/i, '$1');
     const m = l.match(/^(.+?)\s*[:\-–]?\s*(\d+)\s*(?:NOS?|PCS|PC)\.?\s*$/i);
     if (!m) continue;
     const mark = m[1].replace(/[\s:\-–]+$/, '').trim();
