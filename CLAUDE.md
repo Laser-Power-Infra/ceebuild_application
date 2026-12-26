@@ -6,7 +6,7 @@ Read `AGENTS.md` first (Next.js 16 has breaking changes).
 - Next.js 16 (App Router, server actions), TypeScript, Tailwind. Prisma 7 + PrismaPg on PostgreSQL (192.168.1.190).
 - Files in S3 (`src/lib/s3.ts`). AI: Gemini through n8n (`src/lib/gemini.ts`, thinking off by default) – keep AI calls to the minimum.
 - n8n (cloud) reads PO / enquiry / order mails from the MySQL mail archive and posts to `/api/n8n/*`.
-- Deploy: push to `main` → GitHub Actions builds the Docker image only; the self-hosted runner restarts the container on the server once a day at 21:30 IST (schedule) or on a manual "Run workflow" (Puja 25-12-2026, `.github/workflows/deploy.yml`) – a push is live after the next restart. There is no staging server yet: check locally (`npm run dev`, port 3001) before pushing.
+- Deploy: push to `main` → GitHub Actions builds the Docker image and the self-hosted runner restarts the container on the server (`.github/workflows/deploy.yml`; the once-a-day restart rule of 25-12-2026 was removed on 26-12-2026). There is no staging server yet: check locally (`npm run dev`, port 3001) before pushing.
 - Checks before every commit: `npm run typecheck`, `npm test`.
  
 ## How to work

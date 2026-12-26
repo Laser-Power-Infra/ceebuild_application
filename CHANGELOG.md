@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 26-12-2026 – Deploy on every push again (once-a-day restart rule removed)
+- `.github/workflows/deploy.yml`: the 21:30 IST schedule and the "never on push" condition are removed; a push to main builds and restarts the server at once, as before 25-12-2026. A Tally mapping run cut by a restart is still closed STOPPED and run again on start (rule 314).
+- Test: push → run shows "Deploy to Server" running, /api/health uptime resets.
+
 ## 26-12-2026 – Faster pages: warm DB connections + browser keeps recent pages
 
 - Measured from the office: a new connection to Neon takes 0.5-1.4 s, a query on an open one ~85 ms. Idle connections closed after 20 s, so every click after a pause paid the connect again.
