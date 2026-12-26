@@ -337,3 +337,15 @@ export async function linkDrawingFromMailAction(drawingNo: unknown) {
     { fallback: 'Could not search the mail documents' },
   );
 }
+
+/** Puja 25-12-2026: regular non-kg items – list with stale flags, and Admin add / change. */
+export async function regularItemsAction() {
+  return read(async () => (await assertCan('costing.view'), await (await import('@/modules/costing/server/regularItems')).regularItemStatus()));
+}
+export async function saveRegularItemAction(input: unknown) {
+  return write(async (user) => {
+    const o = obj(input);
+    const { saveRegularItem } = await import('@/modules/costing/server/regularItems');
+    return saveRegularItem({ itemKey: String(o.itemKey ?? ''), label: String(o.label ?? ''), spec: o.spec ? String(o.spec) : null, unit: String(o.unit ?? ''), rateKind: o.rateKind ? String(o.rateKind) : null, suppliers: String(o.suppliers ?? '').split(/[,;|]/), active: o.active !== false }, user);
+  }, { roles: ADMIN_ROLES });
+}

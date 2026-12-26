@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { entryBelongsOn, fitPattern, takeExcess } from '../src/lib/planning/doubleCut';
 
-test('excess comes off the draft lines only, never below what is cut on the line', () => {
-  const l = (id: number, mark: string, planned: number, made = 0, draft = true) => ({ id, mark, planned, made, draft });
-  const r = takeExcess([l(1, 'A', 80), l(2, 'B', 88), l(3, 'C', 18), l(4, 'C', 46), l(5, 'D', 108, 108), l(6, 'E', 10, 0, false), l(7, 'F', 5)], new Map([['A', 80], ['B', 52], ['C', 64], ['D', 108], ['E', 10]]), new Map([['A', 80], ['B', 88], ['C', 64], ['D', 108], ['E', 10], ['F', null]]));
+test('excess comes off the open lines, never below what is cut on the line', () => {
+  const l = (id: number, mark: string, planned: number, made = 0) => ({ id, mark, planned, made });
+  const r = takeExcess([l(1, 'A', 80), l(2, 'B', 88), l(3, 'C', 18), l(4, 'C', 46), l(5, 'D', 108, 108), l(7, 'F', 5)], new Map([['A', 80], ['B', 52], ['C', 64], ['D', 108], ['E', 10]]), new Map([['A', 80], ['B', 88], ['C', 64], ['D', 108], ['E', 10], ['F', null]]));
   assert.deepEqual([...r.entries()], [[1, 80], [2, 52], [3, 18], [4, 46]]);
 });
 

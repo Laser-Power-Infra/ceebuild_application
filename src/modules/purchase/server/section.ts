@@ -16,7 +16,7 @@ import { COMPANY, notifyBlockedReason, sendEmail } from '@/modules/vendor/server
 import { putObject, s3Configured } from '@/lib/s3';
 import { renderAnnexurePdf, type AnnexureLine } from '@/lib/purchase/annexurePdf';
 import {
-  ADMIN_BASIS, AUTO_BASIS, CLOSE_KINDS, allocateReceived, altWeight, annexureNo, autoCloseReason, comparative, enquiryNo, followUpDue,
+  ADMIN_BASIS, AUTO_BASIS, enquiryLine, linesWithoutSize, CLOSE_KINDS, allocateReceived, altWeight, annexureNo, autoCloseReason, comparative, enquiryNo, followUpDue,
   groupOf, itemText, pendingState, purchaseSection, recKey, targetPrice, type CloseKind, type CompareRow, type LineSrc, type PendingState, type PurchaseGroup,
 } from '@/lib/purchase/section';
 import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
@@ -553,6 +553,21 @@ export async function targetPrices(sections: { sectionKey: string | null; label:
 
 // ---------------------------------------------------------------- enquiries + quotes + comparative
 
+/** Part drawing no. per enquiry line (its mark's latest generated part drawing on the order), by line key. */
+async function partDrawingNos(lines: PLine[]): Promise<Map<string, string>> {
+  const want = lines.filter((l) => l.markNo);
+  if (!want.length) return new Map();
+  const rows = await prisma.generatedDrawing
+    .findMany({ where: { supersededAt: null, orderId: { in: [...new Set(want.map((l) => l.orderId))] }, markNo: { in: [...new Set(want.map((l) => l.markNo!))] } }, select: { orderId: true, markNo: true, drawingNo: true, kind: true }, orderBy: { id: 'desc' } })
+    .catch(() => []);
+  const out = new Map<string, string>();
+  for (const l of want) {
+    const r = rows.find((x) => x.orderId === l.orderId && x.markNo === l.markNo && /PART/i.test(x.kind)) ?? rows.find((x) => x.orderId === l.orderId && x.markNo === l.markNo);
+    if (r) out.set(l.key, r.drawingNo);
+  }
+  return out;
+}
+
 export async function createEnquiry(input: Record<string, unknown>, user: AuthUser) {
   return guard(async () => {
     const refs = parseRefs(input.refs);
@@ -569,6 +584,10 @@ export async function createEnquiry(input: Record<string, unknown>, user: AuthUs
     const note = clip(input.note, 1000);
     const leaks = leaksIn([...lines.map((l) => l.item), note ?? ''], forbidden);
     if (leaks.length) throw new UserError(`The enquiry would show client / order names (${leaks.join(', ')}).`);
+    // Puja 25-12-2026: full size on every line, and the part drawing no. of the mark when there is one.
+    const noSize = linesWithoutSize(lines.map((l) => l.item));
+    if (noSize.length) throw new UserError(`Every enquiry line needs its full size: ${noSize.slice(0, 5).join(', ')} – write the dimensions first.`);
+    const drg = await partDrawingNos(lines);
     const date = today();
     const fy = enquiryNo(1, date).split('/')[2];
     const seq = (await prisma.purchaseEnquiry.count({ where: { enquiryNo: { startsWith: `CB/PE/${fy}/` } } })) + 1;
@@ -585,7 +604,7 @@ export async function createEnquiry(input: Record<string, unknown>, user: AuthUs
     const s = await getNotifySettings();
     const blocked = notifyBlockedReason(s);
     const body = (vn: string) =>
-      `Dear Sir,\n\n${vn}: please quote your best rate (Rs/kg excl. GST, or per no. for bought-out items), delivery days and validity for the items below by ${replyBy.split('-').reverse().join('-')}.\nRef: our enquiry ${no}.\n\n${lines.map((l, i) => `${i + 1}. ${l.item} – ${l.src === 'RM' ? `${l.qty} bars, about ${Math.round(l.kg ?? 0).toLocaleString('en-IN')} kg` : `${l.qty} ${l.qtyUnit}`}`).join('\n')}\n\n${SUPPLY_CONDITIONS.map((c, i) => `${i + 1}) ${c}`).join('\n')}\n${note ? `\n${note}\n` : ''}\nRegards,\nPurchase, ${COMPANY}`;
+      `Dear Sir,\n\n${vn}: please quote your best rate (Rs/kg excl. GST, or per no. for bought-out items), delivery days and validity for the items below by ${replyBy.split('-').reverse().join('-')}.\nRef: our enquiry ${no}.\n\n${lines.map((l, i) => `${i + 1}. ${enquiryLine(l.item, drg.get(l.key))} – ${l.src === 'RM' ? `${l.qty} bars, about ${Math.round(l.kg ?? 0).toLocaleString('en-IN')} kg` : `${l.qty} ${l.qtyUnit}`}`).join('\n')}\n\n${SUPPLY_CONDITIONS.map((c, i) => `${i + 1}) ${c}`).join('\n')}\n${note ? `\n${note}\n` : ''}\nRegards,\nPurchase, ${COMPANY}`;
     let sent = 0;
     for (const v of vendors) {
       const r = await sendEmail({ to: splitMails(v.emailPo), cc: splitMails(s.purchaseCc), subject: `Enquiry ${no} – ${COMPANY}`, text: body(v.name), from: s.fromEmail, ref: { kind: 'PURCHASE_ENQUIRY', enquiryId: e.id } }, blocked);

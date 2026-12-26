@@ -71,6 +71,8 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // User 15-12-2026 ("abhi ke liye ye block hata do"): hold point 4.1 does not block galvanising OUT while false
   // (src/modules/qa/server/galv41Hold.ts); true = OUT only after the 4.1 release again.
   GALV_41_HOLD: 'false',
+  // Rule 311 (Puja 25-12-2026): orders whose production started on or after this day take old material at scrap value.
+  OLD_MATERIAL_SCRAP_FROM: '2026-11-20',
   // Stock earmark (rule 235, Puja 11-12-2026, src/lib/stores/earmark.ts): "<TAG>: <PO>, …; <TAG>: …". Stock flagged
   // "<TAG> – DO NOT USE FOR OTHER ORDERS", noted for a tag / listed PO or reserved to such an order is offered only to the
   // listed POs + orders naming the tag (utility / project / end client / scheme / client / PO no.).
@@ -116,10 +118,53 @@ export const EXEC_DEFAULTS: SettingsMap = {
   WA_PART_DRAWING_ON: 'false',
   // Puja 22-12-2026: factory-group entry questions and part drawing / factory approval messages paused (kinds, comma list; empty = none).
   // Puja 22-12-2026: client query reminders – no reminder to these clients (words in follow-up title / group).
-  CLIENT_REMIND_SKIP: 'LCC,Chelligada',
+  // 25-12-2026: one rule for all parties – a reminder goes wherever an approval is pending (the LCC hold is removed).
+  CLIENT_REMIND_SKIP: '',
+  // Puja 25-12-2026: the RM indent is issued only after the client's drawing approval (draft allowed before).
+  INDENT_AFTER_DRAWING_APPROVAL: 'true',
   WA_PAUSED_KINDS: 'HOURLY,PART_DRAWING,FACTORY_APPROVAL',
-  // Puja 24-12-2026: mails whose subject / sender / text has one of these words are read as enquiries first (urgent).
+  // Puja 24-12-2026: mails whose subject / sender / text has one of these words are always taken as enquiries (classifier
+  // override only – Puja 25-12-2026: priority is never by party name, see ENQUIRY_PRIORITY_ORDER).
   ENQUIRY_FORCE_MATCH: 'universal mep,universal m.e.p,universalmep',
+  // Puja 25-12-2026: enquiry order by kind – direct tender (identified automatically) first, then purchase, then tender
+  // through contractors, then the rest (oldest first within a kind).
+  ENQUIRY_PRIORITY_ORDER: 'DIRECT_TENDER,PURCHASE,TENDER,OTHER',
+  // Puja 25-12-2026 material receipt rule (src/modules/rm/server/receiptChecks.ts): bill not booked in Tally within these
+  // days -> notice to the Accounts WhatsApp group (once a day until booked); vendor debit note only after the supplier
+  // notice and this wait (or the supplier's reply); TC vs our own check tolerance (% difference); switches ON / OFF.
+  RECEIPT_TALLY_NOTICE_DAYS: '2',
+  RECEIPT_TALLY_NOTICE_AUTO_SEND: 'ON',
+  RECEIPT_KANTA_REMINDER_AUTO_SEND: 'ON',
+  VENDOR_DEBIT_WAIT_DAYS: '3',
+  TC_INTERNAL_TOL_PCT: '10',
+  // Puja 25-12-2026: offer follow-up (src/modules/offer/server/followups.ts) – offers sent on/after OFFER_FU_FROM only;
+  // texts editable ({placeholders}); party mails / WhatsApp only while OFFER_AUTO_SEND is on.
+  OFFER_FU_ON: 'true',
+  OFFER_FU_FROM: '2026-12-25',
+  OFFER_FU_BUYER_WA: '{salutation}\nGreetings from Ceebuild Company. Our offer against {ref} has been sent to your email {to} from {from}.\nFor any query, please contact Arpan Pal: {arpan}.\nRegards, Ceebuild Company',
+  OFFER_FU_MAIL1: '{salutation}\n\nHave you received our offer {docket} against {ref}, sent on {date}?\nKindly suggest if any modification or change in the enquiry is required.\n\nFor any query, please contact Arpan Pal: {arpan}.\n\nRegards,\nCeebuild Company',
+  OFFER_FU_MAIL2: '{salutation}\n\nFurther to our offer {docket} against {ref}, kindly let us know:\n1. By when you plan to finalise the order\n2. The delivery schedule you require\n3. Your standard payment terms\n\nThis helps us plan material and production for your requirement.\n\nRegards,\nCeebuild Company',
+  OFFER_FU_ARPAN_WA: 'Offers sent, no reply from the party yet – please follow up by phone:\n{list}',
+  // Order acknowledgement on the PO thread once the contract review is approved (orders approved on/after ORDER_ACK_FROM).
+  ORDER_ACK_FROM: '2026-12-25',
+  ACK_USE_FORECAST: 'false',
+  ORDER_ACK_MAIL: '{salutation}\n\nWe acknowledge with thanks the receipt of your Purchase Order {po} dated {podate} for {items}.\nThe order is accepted and production is being started.\nSupply will be as per the delivery schedule of your PO{delivery}.\n{deviations}\n\nRegards,\nCeebuild Company',
+  // Purchase PO made in our app (Puja 25-12-2026, rule 372): mailed from Puja's Laser mailbox only when on.
+  PURCHASE_PO_AUTOSEND: 'false',
+  PO_RATE_MAX_AGE_DAYS: '30',
+  PO_RATE_BAND_PCT: '0',
+  PO_SUPPLIER_MIN_SCORE: '60',
+  PO_TALLY_LINK_DAYS: '2',
+  PO_DELIVERY_DAYS: '7',
+  PO_ACK_DAYS: '1',
+  PO_PRE_DISPATCH_DAYS: '2',
+  PO_LATE_CALL_DAYS: '2',
+  PO_LATE_ESCALATE_DAYS: '5',
+  PO_FOLLOWUP_HOUR: '11',
+  PO_DELIVERY_PLACE: 'Ceebuild Company Pvt. Ltd., Clipcon Complex, NH-6, Dhulagorh, Sankrail, Howrah-711302',
+  PO_PAYMENT_TERMS: 'As agreed – against invoice with mill TC and weighbridge slip',
+  PO_OTHER_TERMS: '',
+  PO_TOLERANCE_TEXT: 'Each bar +20 to +30 mm over the ordered length; no negative tolerance.',
   WA_DONE_NOTE_TAG: '8820044755',
   // Doer via coordinator, tagged together: "Name:mobile | Name:mobile".
   WA_ROUTE_STOCK_CHECK: 'Abhijit:6291116483 | Pandeyji:6394349347',

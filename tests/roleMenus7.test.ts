@@ -27,7 +27,7 @@ const hrefs = (r: HubRole, adminOnly = false) => {
 };
 
 test('seven roles: Marketing / Execution is Office', () => {
-  assert.deepEqual(Object.keys(ROLES).sort(), ['accounts', 'admin', 'management', 'office', 'production', 'purchase', 'qc']);
+  assert.deepEqual(Object.keys(ROLES).sort(), ['accounts', 'admin', 'factoryView', 'management', 'office', 'production', 'purchase', 'qc']);
   assert.deepEqual(hubRolesOf('Execution'), ['office']);
   assert.equal(mergedOfficeRole('Execution'), 'User');
   assert.equal(mergedOfficeRole('Execution+Purchase'), 'User+Purchase');

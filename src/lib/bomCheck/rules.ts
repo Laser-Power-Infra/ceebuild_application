@@ -2,7 +2,7 @@
 // Pass / Fail is decided here only – never by AI opinion. AI only reads the drawing (input) and
 // explains the differences found here (output text).
 
-import { bomFinishMismatch, detectFinish, FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '../finish';
+import { bomFinishMismatch, detectFinish, FINISH_LABEL, FINISH_NOT_SPECIFIED, finishSettled, isFinish } from '../finish';
 import { kgPerUnit, parseWeightPer, quoteUnit, type QuoteUnit } from '../costing/units';
 import { sectionKey as toSectionKey } from '../bom/parse';
 import { keyStandard } from '../legacy/sectionWeights';
@@ -174,7 +174,7 @@ export function c2Finish(inp: DocketCheckInput): CheckResult {
     const f = isFinish(i.finish) ? i.finish : null;
     const said = detectFinish(i.itemNameParty);
     if (!f) d.push(FINISH_NOT_SPECIFIED);
-    else if (i.finishSource !== 'CONFIRMED') {
+    else if (!finishSettled(i.finishSource)) {
       if (!said) d.push(`${FINISH_NOT_SPECIFIED} (line set to ${FINISH_LABEL[f]}, enquiry does not say – Admin to confirm)`);
       else if (said !== f) d.push(`enquiry asks ${FINISH_LABEL[said]}, line is ${FINISH_LABEL[f]}`);
     }
@@ -183,7 +183,7 @@ export function c2Finish(inp: DocketCheckInput): CheckResult {
         const m = bomFinishMismatch(f, i.bom);
         if (m) d.push(m);
       }
-      if (i.bom.galvanised && f !== 'HDG') d.push('BOM is costed galvanised but the enquiry line is not galvanised – never default to galvanised');
+      if (i.bom.galvanised && f !== 'HDG') d.push('BOM is costed galvanised but the enquiry line is not galvanised');
     }
     if (f) {
       const ours = detectFinish(`${i.ourItemName ?? ''} ${i.size ?? ''}`);
@@ -193,7 +193,7 @@ export function c2Finish(inp: DocketCheckInput): CheckResult {
     parts.push(
       uniq.length
         ? { item: i, status: 'FAIL', hard: true, reason: uniq.join('; '), diffs: uniq, details: { finish: f, enquirySays: said, bomGalvanised: i.bom?.galvanised ?? null } }
-        : { item: i, status: 'PASS', reason: `${f ? FINISH_LABEL[f] : '–'} as the enquiry asks`, details: { finish: f, enquirySays: said } },
+        : { item: i, status: 'PASS', reason: `${f ? FINISH_LABEL[f] : '–'} ${i.finishSource === 'ASSUMED' ? '– assumed (not stated in enquiry or records), printed on the offer' : i.finishSource === 'RECORDS' ? 'from the records' : 'as the enquiry asks'}`, details: { finish: f, enquirySays: said } },
     );
   }
   return fold('C2', parts, 'No fabricated item on this docket.');

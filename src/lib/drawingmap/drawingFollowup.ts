@@ -184,6 +184,11 @@ export interface FollowupItem {
   /** Item / structure the marks belong to. */
   item: string | null;
   marks: string[];
+  /** Puja 25-12-2026 (complete set): APPROVAL = no approved drawing (our drawing goes for approval), REVALIDATE = the
+   * approved drawing we hold, sent again for re-validation. Missing = APPROVAL (older rows). */
+  purpose?: 'APPROVAL' | 'REVALIDATE';
+  /** Our fabrication / part drawing nos. made for these marks (sent for approval). */
+  ourDrawings?: string[];
 }
 export interface FollowupFile {
   fileId: number;
@@ -208,7 +213,12 @@ export function followupMail(x: { id: number; kind: FollowupKind; poNumber: stri
   const pend = `pending since ${dmy(x.pendingSince)} (${days} day${days === 1 ? '' : 's'})`;
   const rem = x.reminderNo > 1 ? `Reminder ${x.reminderNo - 1} – ` : '';
   if (x.kind === 'NOT_AVAILABLE') {
-    const lines = x.items.map((it, i) => `${i + 1}. ${it.drawingNo ? `Approved drawing ${it.drawingNo}` : `Approved drawing / GA for ${it.item ?? 'the structures of this PO'}`}${it.item && it.drawingNo ? ` (${it.item})` : ''}${it.marks.length ? ` – marks ${markList(it.marks)}` : ''}`);
+    const need = x.items.filter((it) => it.purpose !== 'REVALIDATE');
+    const reval = x.items.filter((it) => it.purpose === 'REVALIDATE');
+    const lines = need.map((it, i) => `${i + 1}. ${it.drawingNo ? `Approved drawing ${it.drawingNo}` : `Approved drawing / GA for ${it.item ?? 'the structures of this PO'}`}${it.item && it.drawingNo ? ` (${it.item})` : ''}${it.marks.length ? ` – marks ${markList(it.marks)}` : ''}${it.ourDrawings?.length ? ` – our drawing ${it.ourDrawings.join(', ')} for your approval` : ''}`);
+    // Puja 25-12-2026: the COMPLETE set of the order goes – the approved drawings we hold are sent for re-validation.
+    const rlines = reval.map((it, i) => `${i + 1}. ${it.drawingNo ?? 'Approved drawing'}${it.marks.length ? ` – marks ${markList(it.marks)}` : ''}`);
+    if (rlines.length) lines.push('', 'Drawings we hold for the other marks of this PO (attached) – kindly re-validate that they are current:', ...rlines);
     return {
       subject: `${followupTag(x.id)} ${rem}Approved drawings required to start production – PO ${x.poNumber}`,
       body: [

@@ -7,7 +7,7 @@ import { cutPiecesByMark, CUT_OPERATIONS } from '@/modules/production/server/cut
 
 // Puja 25-12-2026 ("check krk thik kro"): Lanarsy PO …/112, Angle 50x50x6. Pieces booked as cut on the 17-12 cards (24 / 25-12)
 // were still "to cut" on the 23-12 cards. The balance
-// of the open draft lines comes down to BOM − cut. No production entry is touched.
+// of the open lines (the plan was released on 25-12 evening) comes down to BOM − cut. No production entry is touched.
 const sql = Prisma.sql;
 const up = (s: string) => s.trim().toUpperCase();
 // Factory list "Planning no. 112" (Puja 25-12, 11:41): HT-029/910 = 69 pcs cut, HT-029/909 entered over its BOM. Their entries
@@ -31,7 +31,7 @@ export async function doubleCut2512(by: AuthUser, orderId: number, sectionKey: s
       (await tx.$queryRaw<{ mark: string; qty: number | null }[]>(sql`SELECT upper(btrim(mark_no)) AS mark, CASE WHEN count(*) = count(total_qty) THEN sum(total_qty)::float END AS qty FROM bom_pieces
         WHERE upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = ${orderId}) AND NOT scope_removed AND mark_no IS NOT NULL GROUP BY 1`)).map((r) => [r.mark, r.qty]),
     );
-    const lines = cards.flatMap((c) => c.lines.filter((l) => l.orderId === orderId && !ENTRIES_DOUBTFUL.includes(up(l.markNo))).map((l) => ({ id: l.id, mark: up(l.markNo), planned: l.plannedPcs, made: made.get(l.id) ?? 0, draft: c.plan.status === 'DRAFT' })));
+    const lines = cards.flatMap((c) => c.lines.filter((l) => l.orderId === orderId && !ENTRIES_DOUBTFUL.includes(up(l.markNo))).map((l) => ({ id: l.id, mark: up(l.markNo), planned: l.plannedPcs, made: made.get(l.id) ?? 0 })));
     const plan = takeExcess(lines, cut, bom);
     const total = [...plan.values()].reduce((a, n) => a + n, 0);
     if (!total) return ['nothing planned twice – no change'];

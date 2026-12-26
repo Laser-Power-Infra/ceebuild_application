@@ -63,6 +63,8 @@ function cleanMap(map: unknown, headers: string[]): ColumnMap {
   return out;
 }
 
+import { outOfScopeRows, SHEET_SCOPE_NOTE } from '@/lib/bom/sheetScope';
+
 export async function importBom(
   orderId: number,
   file: { name: string; type: string; buffer: Buffer },
@@ -114,8 +116,11 @@ export async function importBom(
           uploadedByName: user.name,
         },
       });
+      // Puja 25-12-2026: a project mark list sheet – marks with quantity 0 / blank are not in this order (scope removed).
+      const outScope = outOfScopeRows(pieces);
       await tx.bomPiece.createMany({
         data: pieces.map((p, i) => ({
+          ...(outScope.has(i) ? { scopeRemoved: true } : {}),
           uploadId: upload.id,
           orderId,
           rowNo: p.rowNo,
@@ -130,8 +135,8 @@ export async function importBom(
           kgPerM: p.kgPerM,
           unitWtKg: p.unitWtKg,
           totalWtKg: p.totalWtKg,
-          raw: p.raw as Prisma.InputJsonValue,
-          ...flags[i],
+          raw: (outScope.has(i) ? { ...(p.raw as Record<string, unknown>), scopeNote: SHEET_SCOPE_NOTE } : p.raw) as Prisma.InputJsonValue,
+          ...(outScope.has(i) ? {} : flags[i]),
         })),
       });
       // Rule 228: row decisions of the previous version carried over + scope check against the PO's BOQ (amber flag).

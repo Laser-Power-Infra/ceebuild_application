@@ -2,7 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
-import { detectFinish, isFinish } from '@/lib/finish';
+import { detectFinish, FINISH_ASSUMED_NOTE, isFinish } from '@/lib/finish';
 import { isStructureItem } from '@/lib/offerBom';
 import { sameProduct } from '@/lib/costing/productMatch';
 
@@ -98,11 +98,16 @@ export async function autoFixBomCheck(runId: number, user: AuthUser, opts: { for
     for (const i of items.filter((x) => !isFinish(x.finish))) {
       const found = await finishFromRecords(docket.id, docket.docketNoQtnNo, party, i);
       if (found.finish) {
-        await prisma.itemTable.update({ where: { id: i.id }, data: { finish: found.finish, finishSource: 'ENQUIRY', finishNote: `Auto (BOM check fix): ${found.from}`.slice(0, 500) } });
+        await prisma.itemTable.update({ where: { id: i.id }, data: { finish: found.finish, finishSource: 'RECORDS', finishNote: `Auto (BOM check fix): ${found.from}`.slice(0, 500) } });
         await prisma.editLog.create({ data: { tableName: 'item-table', recordId: i.id, fieldName: 'finish', oldValue: i.finish ?? '–', newValue: `${found.finish} – ${found.from} (BOM check C2 auto fix, run #${runId})`.slice(0, 1000), ...auditUser(user) } });
         out.fixed.push(`${label(i)}: finish ${found.finish} (${found.from.slice(0, 80)})`);
-      } else if (await openTask(docket.id, docket.docketNoQtnNo, `${docket.docketNoQtnNo}: finish not found in the records – ${label(i)}`, `Checked: ${found.checked.join('; ')}. Look at the enquiry drawings / specs once more; only if they do not say it, confirm with the party (not by the app).`, user))
-        out.tasks.push(`${label(i)}: finish – not in the records (checked ${found.checked.length} sources)`);
+      } else {
+        // Puja 25-12-2026: not stated in the enquiry nor in the records = assumed hot-dip galvanised; the assumption is
+        // written in the item's remark (finish note) and printed on the offer line.
+        await prisma.itemTable.update({ where: { id: i.id }, data: { finish: 'HDG', finishSource: 'ASSUMED', finishNote: FINISH_ASSUMED_NOTE } });
+        await prisma.editLog.create({ data: { tableName: 'item-table', recordId: i.id, fieldName: 'finish', oldValue: i.finish ?? '–', newValue: `HDG – Assumed – not stated in enquiry or records (Puja 25-12-2026); checked: ${found.checked.join('; ')} (BOM check C2 auto fix, run #${runId})`.slice(0, 1000), ...auditUser(user) } });
+        out.fixed.push(`${label(i)}: finish assumed HDG (not in enquiry or records; in the item remark and on the offer)`);
+      }
     }
   }
 
@@ -162,6 +167,18 @@ export async function autoFixBacklog(user: AuthUser, limit = 40, opts: { force?:
     SELECT * FROM (SELECT DISTINCT ON (r.docket_id) r.id, r.status FROM bom_check_runs r
       WHERE r.superseded_by_id IS NULL AND ${DOCKET_NOT_CLOSED(Prisma.sql`r.docket_id`)} ORDER BY r.docket_id, r.id DESC) x
     WHERE x.status NOT LIKE 'APPROVED%'`);
+  // Puja 25-12-2026: purchase enquiries first, then tender, then the rest (exec_settings ENQUIRY_PRIORITY_ORDER).
+  const { enquiryKind, kindRank } = await import('@/lib/enquiry/priority');
+  const { execSettings } = await import('@/modules/orderExec/server/common');
+  const ex = (await execSettings().catch(() => ({}))) as Record<string, string>;
+  const meta = runs.length
+    ? await prisma.$queryRaw<{ id: number; subject: string | null; sender: string | null }[]>(Prisma.sql`
+        SELECT r.id, (SELECT i.subject FROM enquiry_intakes i WHERE i.docket_id = r.docket_id ORDER BY i.id LIMIT 1) AS subject,
+               (SELECT i.sender FROM enquiry_intakes i WHERE i.docket_id = r.docket_id ORDER BY i.id LIMIT 1) AS sender
+        FROM bom_check_runs r WHERE r.id IN (${Prisma.join(runs.map((r) => r.id))})`).catch(() => [])
+    : [];
+  const rk = new Map(meta.map((m) => [m.id, kindRank(enquiryKind(m.subject, null, m.sender), ex)]));
+  runs.sort((a, b) => (rk.get(a.id) ?? 9) - (rk.get(b.id) ?? 9) || a.id - b.id);
   const out: AutoFixResult[] = [];
   for (const r of runs) {
     if (out.length >= limit) break;
@@ -202,6 +219,7 @@ export async function finishFromRecords(docketId: number, docketNo: string, part
     try {
       const { readerA, readerB } = await import('@/modules/aiGuard/server/twoReaders');
       type R = { finish: 'HDG' | 'MS' | 'PAINTED' | 'NOT_STATED'; quote: string };
+      const MAP = { HDG: 'HDG', MS: 'MS_BLACK', PAINTED: 'PRIMER_PAINTED' } as const;
       const q = {
         prompt: `Enquiry record (subject + what was read from the mail and its files):\n${JSON.stringify(intakes).slice(0, 12000)}\n\nLine: "${i.itemNameParty ?? ''}".\nWhat finish does the ENQUIRY itself state for this line: HDG (hot-dip galvanised / GI), MS (black / plain), PAINTED, or NOT_STATED? Answer NOT_STATED unless words in the record say it; quote those exact words in "quote".`,
         schema: { type: 'object', properties: { finish: { type: 'string', enum: ['HDG', 'MS', 'PAINTED', 'NOT_STATED'] }, quote: { type: 'string' } }, required: ['finish', 'quote'] },
@@ -212,7 +230,7 @@ export async function finishFromRecords(docketId: number, docketNo: string, part
       const [a, b] = await Promise.all([readerA<R>(q), readerB<R>(q)]);
       const rec = JSON.stringify(intakes).toLowerCase();
       const ok = (x: R | null) => !!x && x.finish !== 'NOT_STATED' && !!x.quote && rec.includes(x.quote.toLowerCase().slice(0, 40));
-      if (ok(a.r) && ok(b.r) && a.r!.finish === b.r!.finish) return { finish: a.r!.finish as 'HDG' | 'MS' | 'PAINTED', from: `enquiry says "${a.r!.quote.slice(0, 80)}" (two AI readers agree)`, checked };
+      if (ok(a.r) && ok(b.r) && a.r!.finish === b.r!.finish) return { finish: MAP[a.r!.finish as 'HDG' | 'MS' | 'PAINTED'] as never, from: `enquiry says "${a.r!.quote.slice(0, 80)}" (two AI readers agree)`, checked };
     } catch {
       checked.push('(AI readers not available)');
     }

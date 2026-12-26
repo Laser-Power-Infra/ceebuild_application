@@ -415,6 +415,16 @@ export async function setNoticeOutcome(noticeId: number, input: Record<string, u
   if (n.status === 'CLOSED') throw new UserError(`Notice ${n.noticeNo} is already closed (${n.outcome}).`);
   const debit = num(n.debitAmount) ?? 0;
   if (outcome === 'DEBIT_NOTE' && !(debit > 0)) throw new UserError('This notice has no debit value: choose Replaced or Accepted.');
+  // Puja 25-12-2026 (material receipt rule): the supplier hears first – a debit note only after the notice went out and
+  // the supplier replied or VENDOR_DEBIT_WAIT_DAYS passed.
+  if (outcome === 'DEBIT_NOTE') {
+    const sentMsg = await prisma.vendorMessage.count({ where: { noticeId, kind: 'NOTICE' } });
+    if (!sentMsg) throw new UserError('Send the discrepancy notice to the supplier first – a debit note only after the supplier has been told.');
+    const { execSettings } = await import('@/modules/orderExec/server/common');
+    const wait = Number(((await execSettings()) as Record<string, string>).VENDOR_DEBIT_WAIT_DAYS ?? 3) || 0;
+    const waited = (Date.now() - n.createdAt.getTime()) / 86_400_000;
+    if (!n.ackAt && waited < wait) throw new UserError(`Supplier has not replied yet – the debit note can be raised after ${wait} days from the notice (${Math.ceil(wait - waited)} more), or once the supplier replies.`);
+  }
   const today = new Date().toISOString().slice(0, 10);
   const dnNo = outcome === 'DEBIT_NOTE' ? await nextDebitNoteNo(today) : null;
   await prisma.$transaction(async (tx) => {

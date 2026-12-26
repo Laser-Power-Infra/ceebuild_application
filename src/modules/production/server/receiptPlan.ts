@@ -5,7 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { planBars, sortOpen, type BarPatternOut, type CutPlanOut } from '@/lib/planning/dailyPlan';
 import {
-  capGroups, defaultWindow, fillOffcuts, groupReceiptBars, lotClass, nextWorkingDay, offcutTag, receiptMarker, shortBarFits, tagsOf, waLink, type BarGroup, type LotClass,
+  capGroups, defaultWindow, fillOffcuts, groupReceiptBars, lotClass, nextWorkingDay, offcutTag, receiptMarker, shortBarFits, tagsOf, type BarGroup, type LotClass,
 } from '@/lib/planning/receiptPlan';
 import { PRIORITY_LABEL } from '@/lib/planning/prodStages';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
@@ -147,6 +147,28 @@ async function vendorList() {
 }
 
 /** The combined plan. `forCards`: offcut / extra pieces only from validated BOMs (cards rule). */
+/** owner order | section -> orders whose pieces the merged plan put on the owner's bars (and the reverse). */
+async function clubPartners(orderIds: number[]): Promise<Map<string, Set<number>>> {
+  const out = new Map<string, Set<number>>();
+  if (!orderIds.length) return out;
+  const inds = await prisma.rmIndent.findMany({ where: { orderId: { in: orderIds }, status: 'ISSUED' }, select: { orderId: true, indentNo: true, plan: true } });
+  type P = { patterns?: { sectionKey?: string; forOthers?: { indentNo: string }[] }[]; clubbed?: { sectionKey: string; fromOthers?: { homeIndent: string }[] }[] };
+  const want = new Map<string, Set<string>>();
+  for (const i of inds) {
+    const pl = (i.plan ?? {}) as P;
+    for (const pt of pl.patterns ?? []) for (const f of pt.forOthers ?? []) if (pt.sectionKey) want.set(`${i.orderId}|${pt.sectionKey}`, (want.get(`${i.orderId}|${pt.sectionKey}`) ?? new Set()).add(f.indentNo));
+    for (const c of pl.clubbed ?? []) for (const f of c.fromOthers ?? []) want.set(`${i.orderId}|${c.sectionKey}`, (want.get(`${i.orderId}|${c.sectionKey}`) ?? new Set()).add(f.homeIndent));
+  }
+  const nos = [...new Set([...want.values()].flatMap((x) => [...x]))];
+  if (!nos.length) return out;
+  const byNo = new Map((await prisma.rmIndent.findMany({ where: { indentNo: { in: nos } }, select: { indentNo: true, orderId: true } })).map((r) => [r.indentNo, r.orderId]));
+  for (const [k, set] of want) {
+    const ids = new Set([...set].map((n) => byNo.get(n)).filter((x): x is number => !!x && x !== Number(k.split('|')[0])));
+    if (ids.size) out.set(k, ids);
+  }
+  return out;
+}
+
 async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlanId: number | null; planDate: string; extra?: { bomPieceId: number; pcs: number }[] }): Promise<Computed> {
   const s = await getPlanSettings();
   const vendors = await vendorList();
@@ -239,6 +261,9 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
     out.push({ ownerId, sectionKey: g.sectionKey, barLengthMm: g.lengthMm, patterns, barsUsed: cut.barsUsed, alloc, lines, tags });
   };
 
+  // Puja 25-12-2026: cutting follows the merged (clubbed) purchase plan – bars bought on an indent that shares them with
+  // another order (rule 260 / 285, plan.patterns forOthers / clubbed fromOthers) cut that order's pieces too, no approval.
+  const partners = await clubPartners(receiptOrders);
   const needs: ApprovalNeed[] = [];
   for (const g of groupsIn) {
     const secRec = recLines.filter((d) => d.sectionKey === g.sectionKey);
@@ -247,7 +272,10 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
     const owners = [...g.byOrder.keys()].filter((x): x is number => x !== null).sort((a, b) => rank(a) - rank(b) || a - b);
     for (const id of owners) {
       const bars = g.byOrder.get(id) ?? 0;
-      const lines = remaining(secRec.filter((d) => d.orderId === id));
+      const club = partners.get(`${id}|${g.sectionKey}`);
+      const clubLines = club ? [...recLines, ...offLines, ...otherLines].filter((d) => d.sectionKey === g.sectionKey && club.has(d.orderId)) : [];
+      for (const d of clubLines) if (!roleOf.has(d.orderId)) roleOf.set(d.orderId, 'APPROVED');
+      const lines = remaining([...secRec.filter((d) => d.orderId === id), ...clubLines]);
       if (!bars) continue;
       if (!lines.length) {
         spare += bars;
@@ -507,6 +535,12 @@ export async function generateReceiptPlan(i: ReceiptPlanParams & { planId?: numb
     { timeout: 120_000, maxWait: 10_000 },
   );
   const notes = await attachPartDrawings(res.cardIds, res.orderIds, user, opts.generateDrawings !== false);
+  // Puja 25-12-2026: the card is released when it is made (no Satya validation, no separate Release step).
+  if (res.cardIds.length) {
+    const rel = await (await import('./dailyPlan')).autoReleasePlans({ planId: res.planId }).catch((e: Error) => ({ released: [] as string[], held: [{ planNo: res.planNo, why: e.message }] }));
+    if (rel.released.length) notes.push(`${res.planNo} released automatically – entries can be made.`);
+    for (const h of rel.held) notes.push(`${h.planNo} not released (safety check): ${h.why}`);
+  }
   return { planId: res.planId, planNo: res.planNo, planDate, cards: res.cardIds.length, warnings: [...res.warnings, ...c.preview.warnings.filter((w) => !/^No receipt/.test(w))], notes, provisional };
 }
 
@@ -523,10 +557,10 @@ export async function askPujaPlanExtra(i: unknown, user: AuthUser) {
   const { createApprovalRequest } = await import('@/modules/approvalRequests/server');
   const reason = `Plan from received material (${preview.vendorName ?? 'all vendors'}, ${p.from} to ${p.to}): spare bars can cut pieces of other orders – ${[...new Set(items.map((x) => x.poNumber))].join(', ')}.`.slice(0, 1000);
   const r = await createApprovalRequest({ type: 'PLAN_EXTRA_ORDERS', orderId: null, reason, payload: { planDate, vendorId: p.vendorId, from: p.from, to: p.to, items, kg, bars, orders: preview.needsApproval.map((n) => ({ orderId: n.orderId, poNumber: n.poNumber, section: n.sectionLabel, barLengthMm: n.barLengthMm, bars: n.bars, pcs: n.pcs, kg: n.kg })) } }, user);
-  const { getSatyaSettings } = await import('@/modules/satya/server/settings');
-  const mobile = (await getSatyaSettings().catch(() => null))?.pujaMobile ?? '';
-  const text = `Approval #${r.id}: plan ${planDate.split('-').reverse().join('-')} from received material – ${items.reduce((a, x) => a + x.pcs, 0)} pcs / ${Math.round(kg)} kg of ${[...new Set(items.map((x) => x.poNumber))].slice(0, 4).join(', ')} from ${bars} spare bar(s). Approve: ${appBaseUrl()}/approvals`;
-  return { id: r.id, text, link: waLink(mobile, text) };
+  // Rule 369 (Puja 25-12-2026): "goes to Puja" = one by one via Arpan – the request is in the approval queue and the
+  // Arpan relay (puja-approval-relay) sends it; no WhatsApp link straight to Puja any more.
+  const text = `Approval #${r.id}: plan ${planDate.split('-').reverse().join('-')} from received material – ${items.reduce((a, x) => a + x.pcs, 0)} pcs / ${Math.round(kg)} kg of ${[...new Set(items.map((x) => x.poNumber))].slice(0, 4).join(', ')} from ${bars} spare bar(s). Goes to Puja via Arpan (approval relay). ${appBaseUrl()}/approvals`;
+  return { id: r.id, text, link: null as string | null };
 }
 
 /** Approve of a PLAN_EXTRA_ORDERS request: regenerate that date's draft plan from received material (if any). */

@@ -19,7 +19,7 @@ const DEFAULTS: PlanSettingsValues = {
   customMinBars: 5,
   customMinMetres: 0,
   nestPlusMm: 20,
-  stockMinYieldPct: 60,
+  stockMinYieldPct: 0, // Puja 25-12-2026: no minimum yield – an offcut that fits is always used (it is at scrap value)
   bomDueDays: 7,
   galvAlertDays: 7,
   diAlertDays: 7,

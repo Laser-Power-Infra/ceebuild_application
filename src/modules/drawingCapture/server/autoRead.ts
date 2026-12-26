@@ -576,6 +576,8 @@ export async function draftUploadFromCapture(cap: NonNullable<Awaited<ReturnType
 export async function draftIndentFor(orderId: number, uploadId: number, user: AuthUser): Promise<{ indentNo: string | null; note: string }> {
   const latest = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
   if (!latest || latest.id !== uploadId) return { indentNo: null, note: 'draft indent: the BOM changed meanwhile – not made from an older BOM' };
+  // Puja 26-12-2026 "koi draft indent nahi chahiye": no indent from a BOM that is not validated.
+  if (latest.status !== 'CORRECT') return { indentNo: null, note: 'indent: made once the BOM is validated' };
   const [issued, draft] = await Promise.all([
     prisma.rmIndent.findFirst({ where: { orderId, kind: 'PRIMARY', status: 'ISSUED' }, select: { indentNo: true } }),
     prisma.rmIndent.findFirst({ where: { orderId, kind: 'PRIMARY', status: 'DRAFT' }, orderBy: { id: 'desc' }, select: { id: true, indentNo: true, bomUploadId: true, settings: true } }),
@@ -584,9 +586,7 @@ export async function draftIndentFor(orderId: number, uploadId: number, user: Au
   if (step.action === 'SKIP') return { indentNo: null, note: `draft indent: ${step.why}` };
   try {
     const { generateIndentStockFirst } = await import('@/modules/rm/server/stockFirst');
-    // A DRAFT BOM: the draft is planned on it (flagged from the BOM, note in its remarks – never issued; made again from
-    // the BOM once it is ✓ Correct, src/modules/rm/server/draftBomIndent.ts).
-    const x = await generateIndentStockFirst(orderId, 'MIXED', `Draft from the BOM read on arrival (${AUTO_READ_RULE}).`, user, { draftBom: latest.status !== 'CORRECT', autoRead: true });
+    const x = await generateIndentStockFirst(orderId, 'MIXED', `Draft from the BOM read on arrival (${AUTO_READ_RULE}).`, user, { autoRead: true });
     if (!x.indent) return { indentNo: null, note: `draft indent: ${x.message}` };
     if (step.action === 'REPLACE' && draft) {
       const { cancelReplacedDrafts } = await import('@/modules/rm/server/draftBomIndent');

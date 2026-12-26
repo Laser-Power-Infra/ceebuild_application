@@ -156,7 +156,7 @@ async function partDrawings(orderId: number, user: AuthUser): Promise<string> {
 
 async function indent(orderId: number, user: AuthUser): Promise<string> {
   const { generateIndentStockFirst } = await import('@/modules/rm/server/stockFirst');
-  const r = await generateIndentStockFirst(orderId, 'MIXED', 'Order Rebuild – draft for verification', user, { draftBom: true });
+  const r = await generateIndentStockFirst(orderId, 'MIXED', 'Order Rebuild – draft for verification', user);
   if (r.indent) await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove({ orderIds: [orderId] }).catch(() => null);
   return r.indent ? `Indent ${r.indent.indentNo} made (DRAFT – verify and issue)` : (r.message ?? 'No indent made');
 }

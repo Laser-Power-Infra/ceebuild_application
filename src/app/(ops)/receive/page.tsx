@@ -64,6 +64,8 @@ import { CutFilterBar } from '@/modules/factory/ui/CutFilterBar';
 import { SectionLinePicker } from '@/modules/factory/ui/SectionLinePicker';
 import { comingLines, type ComingRow } from '@/modules/production/server/stageComing';
 import { comingPcs, nothingYetNote, pickStageView } from '@/lib/factory/stageComing';
+import { CardPhotoBox } from '@/modules/factory/ui/CardPhotoBox';
+import { pendingCardPhotoLines } from '@/modules/factory/server/cardPhoto';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -288,6 +290,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   return (
     <Screen>
       <PageHead eyebrow={tr(lang, 'Factory entry', 'फैक्ट्री एंट्री')} title={tr(lang, TITLE[home][0], TITLE[home][1])} />
+      {/* Puja 26-12-2026: card photo instead of forms – rows read from the hand-filled card, supervisor confirms. */}
+      {home === 'production' && (
+        <div data-no-autotab className="mb-3">
+          <CardPhotoBox rows={(await pendingCardPhotoLines()).map((r) => ({ id: r.id, readId: r.read_id, cardNo: r.card_no, markNo: r.mark_no, operation: r.operation, date: r.entry_date ? new Date(r.entry_date).toISOString().slice(0, 10) : null, qty: r.qty, status: r.status, note: r.note, by: r.created_by }))} />
+        </div>
+      )}
       {home === 'production' && (await markStages().then((rows) => (rows.length ? (
         // Puja 22-12-2026 ("ye blank kyu arha h"): this collapsed panel holds a table, so the auto tabs (rule 279) made it
         // the first tab and the bar cards under the Section / Cut length filter were hidden in another tab – kept out of the tabs.

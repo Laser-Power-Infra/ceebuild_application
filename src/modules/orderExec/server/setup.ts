@@ -9,7 +9,7 @@ import { ceebuildLogoPng } from '@/lib/ceebuildLogo';
 import { clientLabel } from '@/lib/orders/clientRef';
 import type { PoExtraction } from '@/lib/po/fields';
 import { deviationPoints, isDecision, otherTermLabel, parseLd, proposeRows, submitProblem, type ProposedRow, type StandardDef } from '@/lib/orderExec/contractReview';
-import { additionalOpen, adviseClause, adviseLine, adviseTerm, compareTerm, lineLabel, lineOfferValue, linePoValue, rowKind, MATCH_LABEL, type Advice, type OfferItemIn, type OfferMatch, type OfferTerms, type PoLineIn } from '@/lib/orderExec/offerCompare';
+import { additionalOpen, adviseClause, adviseLine, adviseTerm, compareTerm, extraContractTerms, lineLabel, lineOfferValue, linePoValue, rowKind, MATCH_LABEL, type Advice, type OfferItemIn, type OfferMatch, type OfferTerms, type PoLineIn } from '@/lib/orderExec/offerCompare';
 import { can } from '@/lib/auth/permissions';
 import { renderLetterPdf } from '@/lib/orderExec/deviationLetterPdf';
 import { istToday, logEdit, num, openOrders, optDate, optNum, optText, txt, ymd } from './common';
@@ -208,6 +208,30 @@ export async function runContractReview(orderId: number, user: AuthUser, opts: {
     const a = adviseLine(l, l.quotedItemId !== null ? (ctx.items.get(l.quotedItemId) ?? null) : null, !!ctx.offer);
     proposed.push({ paramKey: `LINE:${l.id}`, label: lineLabel(l), poValue: linePoValue(l), standardValue: null, decision: a.additional ? null : a.decision, aiComment: a.comment, isOtherTerm: false, seq: 50 + i });
   });
+  // Rule 77 (Puja 25-12-2026): GST, quantity variation and delivery destination / state vs our offer too.
+  {
+    const ex = (o.poExtract ?? null) as unknown as PoExtraction | null;
+    const fv = (k: string) => { const v = ex?.fields?.[k as keyof PoExtraction['fields']]?.value; return v === null || v === undefined ? null : String(v); };
+    const qv = ex?.lines?.map((l) => (l as { qtyVariation?: string | null }).qtyVariation).find((v) => !!v) ?? null;
+    const es = (await import('@/modules/orderExec/server/common').then((m) => m.execSettings()).catch(() => ({}))) as Record<string, string>;
+    const num = (v: unknown, d: number | null) => { const n = Number(String(v ?? '').trim()); return String(v ?? '').trim() !== '' && Number.isFinite(n) ? n : d; };
+    const dk = o.docket as unknown as { deliveryState?: string | null; deliveryLocation?: string | null } | null;
+    const extra = extraContractTerms({
+      poGstPct: fv('gstPct'),
+      poQtyVariation: qv,
+      poState: (o as unknown as { state?: string | null }).state ?? fv('state'),
+      poDeliveryAddress: fv('deliveryAddress'),
+      offerGstPct: num(es.OFFER_GST_PCT, 18),
+      offerQtyVarPct: num(es.OFFER_QTY_VAR_PCT, null),
+      offerDeliveryState: dk?.deliveryState ?? null,
+      offerDeliveryLocation: dk?.deliveryLocation ?? null,
+    });
+    extra.forEach((r, i) => {
+      const decision = r.match === 'SAME' || r.match === 'PO_SILENT' ? 'ACCEPT' : r.match === 'DIFFERS' ? 'DEVIATION' : null;
+      const aiComment = r.match === 'DIFFERS' ? `${r.note}. As per our offer: ${r.offerValue}. We request the same.` : r.match === 'NOT_IN_OFFER' ? 'Not in our offer – check' : null;
+      proposed.push({ paramKey: r.paramKey, label: r.label, poValue: r.poValue, standardValue: r.offerValue, decision, aiComment, isOtherTerm: false, seq: 40 + i });
+    });
+  }
   ctx.clauses.forEach((c, i) => proposed.push({ paramKey: `CLAUSE_${i + 1}`, label: `PO condition ${i + 1}`, poValue: c, standardValue: null, decision: null, aiComment: null, isOtherTerm: true, seq: 200 + i }));
   const ld = parseLd(o.ldPenalty);
   await prisma.$transaction(async (tx) => {
@@ -343,6 +367,19 @@ export async function submitReview(orderId: number, user: AuthUser) {
   if (s.drawingsNeedClientApproval === null || s.qapRequired === null) throw new UserError('Set the order settings first: "Our drawings need client approval" and "QAP required".');
   await prisma.orderSetup.update({ where: { orderId }, data: { reviewStatus: 'SUBMITTED', submittedAt: new Date(), submittedByName: user.name } });
   await logEdit(user, 'order_setup', orderId, 'review_status', s.reviewStatus, 'SUBMITTED');
+  // Rule 77 / 369: the differences (deviations, PO conditions not in our offer with the AI accept / raise note)
+  // go to Puja via Arpan as one approval item per order.
+  try {
+    const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true } });
+    const diff = rows.filter((r) => r.decision === 'DEVIATION' || r.isOtherTerm || adviceFor(r, ctx).advice.additional);
+    if (diff.length) {
+      const detail = diff.map((r) => `${r.label}: PO "${(r.poValue ?? '–').slice(0, 120)}"${r.standardValue ? ` vs offer "${r.standardValue.slice(0, 80)}"` : ''} – ${r.decision ?? adviceFor(r, ctx).advice.label}${r.aiComment ? ` (${r.aiComment.slice(0, 120)})` : ''}`).join('\n').slice(0, 3800);
+      const { submitForApproval } = await import('@/modules/controls/server/approvalQueue');
+      await submitForApproval({ source: 'contractreview', approvalType: 'PUJA_CONTRACT_REVIEW', title: `Contract review ${o?.poNumber ?? orderId}: ${diff.length} point(s) differ from our offer`, detail, refTable: 'order_setup', refId: orderId, orderId, party: o?.client ?? null, href: `/orders/${orderId}?tab=setup` }, { id: user.id, name: user.name });
+    }
+  } catch (e) {
+    console.error('[contract review] queue', orderId, (e as Error).message);
+  }
   // Order acceptance: client credit check (over limit -> Puja, backup Deepakji).
   const open = await prisma.creditCheck.findFirst({ where: { orderId, stage: 'ACCEPTANCE', status: { in: ['OPEN', 'APPROVED'] } } });
   return open ? { result: open.status === 'OPEN' ? 'HOLD' : 'OK', reasons: open.reasons ? [open.reasons] : [] } : await runCreditCheck({ stage: 'ACCEPTANCE', orderId }, user);
@@ -377,6 +414,8 @@ export async function decideReview(orderId: number, approve: boolean, remark: st
       : { reviewStatus: 'RETURNED', approvalRemark: remark.trim() },
   });
   await logEdit(user, 'order_setup', orderId, 'review_status', s.reviewStatus, approve ? 'APPROVED' : `RETURNED: ${remark.trim()}`);
+  // Puja 25-12-2026: order accepted = acknowledgement on the PO thread (OFFER_AUTO_SEND decides the mail; job catches up).
+  if (approve) void import('@/modules/offer/server/followups').then((m) => m.sendOrderAck(orderId, user.name)).catch((e) => console.error('[order ack]', orderId, e));
 }
 
 export async function setLock(orderId: number, locked: boolean, user: AuthUser) {
@@ -515,7 +554,7 @@ async function offerContext(o: OrderRow): Promise<OfferContext> {
 }
 
 /** Offer value, match and "AI recommends" for one stored row. */
-function adviceFor(r: { paramKey: string; isOtherTerm: boolean; label: string; poValue: string | null; standardValue: string | null }, ctx: OfferContext): { offerValue: string | null; match: OfferMatch | null; advice: Advice } {
+function adviceFor(r: { paramKey: string; isOtherTerm: boolean; label: string; poValue: string | null; standardValue: string | null; aiComment?: string | null }, ctx: OfferContext): { offerValue: string | null; match: OfferMatch | null; advice: Advice } {
   const kind = rowKind(r);
   if (kind === 'CLAUSE') return { offerValue: null, match: ctx.offer ? 'NOT_IN_OFFER' : null, advice: adviseClause() };
   if (kind === 'LINE') {
@@ -524,6 +563,13 @@ function adviceFor(r: { paramKey: string; isOtherTerm: boolean; label: string; p
     const it = l.quotedItemId !== null ? (ctx.items.get(l.quotedItemId) ?? null) : null;
     const a = adviseLine(l, it, !!ctx.offer);
     return { offerValue: lineOfferValue(it), match: a.match, advice: a };
+  }
+  // Rule 77 extra rows (GST / qty variation / delivery state): the offer side and match were stored on the row.
+  if (r.paramKey === 'gstPct' || r.paramKey === 'qtyVariation' || r.paramKey === 'deliveryState') {
+    const c = r.aiComment ?? '';
+    const match: OfferMatch = !r.poValue ? 'PO_SILENT' : c.startsWith('Not in our offer') ? 'NOT_IN_OFFER' : c.includes('We request the same') ? 'DIFFERS' : 'SAME';
+    const std2: ProposedRow = { paramKey: r.paramKey, label: r.label, poValue: r.poValue, standardValue: r.standardValue ?? '', decision: match === 'DIFFERS' ? 'DEVIATION' : 'ACCEPT', aiComment: null };
+    return { offerValue: r.standardValue, match, advice: adviseTerm(std2, { offerValue: r.standardValue, match, note: match === 'DIFFERS' ? c.split('. As per')[0] : null }) };
   }
   const std: ProposedRow = ctx.std.get(r.paramKey) ?? { paramKey: r.paramKey, label: r.label, poValue: r.poValue, standardValue: r.standardValue ?? '', decision: null, aiComment: null };
   const cmp = compareTerm(r.paramKey, r.poValue, ctx.offer, { poDate: ctx.poDate });

@@ -99,6 +99,16 @@ export async function afterBomValidated(orderId: number, uploadId: number, user:
       const { remakeDraftBomIndents } = await import('@/modules/rm/server/draftBomIndent');
       const r = await remakeDraftBomIndents(orderId, user, { why: `BOM #${uploadId} validated` });
       if (r.action !== 'SKIP') notes.push(`draft indent: ${r.note}`);
+      else if (await prisma.order.findFirst({ where: { id: orderId, cancelStatus: null }, select: { id: true } })) {
+        // No indent is made from a draft BOM any more (Puja 26-12-2026): the first one is made here, from the validated BOM.
+        const { draftIndentFor } = await import('@/modules/drawingCapture/server/autoRead');
+        const x = await draftIndentFor(orderId, uploadId, user);
+        notes.push(x.note);
+        if (x.indentNo) {
+          await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove({ orderIds: [orderId] }).catch(() => null);
+          (await import('@/modules/orders/server/mcRelease')).retryMcReleaseLater({ orderIds: [orderId], why: 'indent made after the BOM was validated' });
+        }
+      }
     } catch (e) {
       notes.push(`draft indent not made again: ${(e as Error).message}`);
     }

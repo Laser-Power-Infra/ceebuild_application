@@ -2,6 +2,147 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 26-12-2026 – Drawing mapping: the line's own approved sheet first (Bengal orders 166 / 167)
+- A BOM line naming a drawing no. links to that uploaded sheet even when it is not in the library; another PO document (GTP letter) no longer takes its place. A drawing named by one line is not lent to a line that names none (DP-9, CL-6 show missing). Test: /orders/166 and /orders/167 ?tab=mapping.
+
+## 26-12-2026 – AI review of mapping links v3
+- v2 left 258 of 500 to check; reader B said "no" with normal reasons. Readers now answer four yes/no facts (different party / state / other PO ref / different kind of goods); a fact counts only when BOTH say it; "dated before the PO" is checked by code. Once-fix `once_20261226_mapping_ai_review_v3` withdraws v2's open items (logged) and reads the links again.
+## 26-12-2026 – No indent from a BOM that is not validated; Sasaram call marks; 38 pipes (Puja, voice)
+- An indent is made only from a validated BOM (at validation); Generate on a draft BOM is refused; open drafts of unvalidated BOMs are cancelled (`once_20261226_drop_draft_indents`).
+- Sasaram F-13: ABCL-1 6900, ABCL-2 3200, LSC-1 1210, LSC-2 400 (OZ25302-001, call of 23-11-2026) added to the non-billable line; 38 pipes 300 NB of Kharagpur taken off the stock (bills CB/178-180).
+
+## 26-12-2026 – Inspection report follows the inspection call (Puja: "jo inspection call gaya tha uske hisaab se nikalo")
+- F-13 of an order without a saved material list takes the marks and pieces of its latest inspection call (not the whole BOM); "Quantity as per Inspection Call" = the call's MT. Test: /qc-print?kind=f13&order=2 → 31.959 MT, 58 marks.
+
+## 25-12-2026 – AI review of mapping links v2 (fixed rules)
+- First run flagged 483 of 500 links (reader B called "dated after the PO" and "part of an order" contradictions). Once-fix `once_20261225_mapping_ai_review_v2` withdraws those open "Tally link to check" items (logged) and reads the links again; both readers now get the same rules: only a different party / state / PO ref, a date before the PO, an amount above the order or a clearly different item is a "no".
+
+## 25-12-2026 – One-time AI double review of mapping links (past data, rule 314)
+- Once-fix `once_20261225_mapping_ai_review`: runs the connected mapping again, then every rule-made Tally -> order link since 01-04-2025 (not hand links, not already AI-checked) is read by two AI readers (cap acc_settings MAPPING_AI_REVIEW_MAX, 500). Both "fits" = kept, edit_log "AI double-checked OK"; otherwise the link stays and goes to Approvals ("Tally link to check", source mapreview).
+- Result at /admin/audit?q=once_20261225_mapping_ai_review after the next restart.
+
+## 25-12-2026 – Server restart once a day, not on every push (Puja: "restart hone ka provision off kar do")
+- `.github/workflows/deploy.yml`: a push to main builds the image only; the server restarts at 21:30 IST daily (latest main) or on Actions › Run workflow.
+- Test: push → run shows "Deploy to Server" skipped; the 21:30 run restarts and health-checks as before.
+
+## 25-12-2026 – Tally mapping run survives a deploy (rule 314, "upay nikalo")
+- The mapping run line is opened RUNNING at the start and updated after every step (Admin › Scheduler shows how far it got).
+- On app start, a run left RUNNING by the earlier process (cut by a deploy / restart) is closed STOPPED and the whole chain runs again; linked records are never re-matched, so the re-run only does what was left.
+- Test: Admin › Scheduler › tally-mapping › Run now, deploy while it runs → after start the cut row is STOPPED and a new "again after app restart" line follows.
+## 25-12-2026 – Puja's instructions list
+- /admin/scheduler?tab=instructions lists every instruction with status; job puja-instructions re-checks pending ones every 30 min and sends Puja one WhatsApp summary a day after 19:00. Seeded with today's instructions. Test: open /admin/instructions.
+
+## 25-12-2026 – Login role "Factory (view only)"
+- New role in Users & masters: the Factory pages of the Factory role, without any entry, approval, order page, client paper, people list, purchase or dispatch; every save is refused on the server. Satya Nayak's login moves to it at the next restart (`once_20261225_satya_view_only`).
+- Test: sign in with such a login; /orders, /inspection and /execution send it back to the factory page, no Save works.
+
+## 25-12-2026 – Inspection report (F-13) in the old accepted format
+- `/qc-print?kind=f13&order=<id>` prints Site Offer, Joint Inspection Report, BOM Annexure-1, Weight and Dimension Report, Routine Test Report per material and the list of calibrated equipments, as in the SBPDCL report of 18-08-2026. Orders inspected together (UA26Y-00011 + UA25Y-00013) are on one report.
+- Details and results are typed on the same page (`inspection_report_details`, edit_logs); results and accepted qty print only after they are entered.
+- The format stands ready for every order: nothing ready = DRAFT with every mark and blank quantities. Quantities, zinc readings (galvanising sample, F-07), dimension / final checks, lab results, inspector, dates and accepted qty fill in from their own entries (`reportLive.ts`); an open report reads again every minute.
+- Test: open the report of order 162, 29 and 2 (Lanarsy = not made, nothing ready).
+
+## 25-12-2026 – Supplier PO emails + purchase PO auto-send
+- One-time job once_20261225_vendor_po_emails fills party_master.email_po for active suppliers from records only (steel rate replies, vendor contacts, our rate-enquiry addresses, mail archive sender / From lines carrying the vendor's name), edit_logs per vendor with the source; suppliers with no email = one task to Purchase. PURCHASE_PO_AUTOSEND switched on. sendPo re-reads the vendor email at send time; no email with auto-send on = task to Purchase. Test: /admin/audit?q=once_20261225_vendor_po_emails.
+
+## 25-12-2026 – Material receipt checks (rule 372)
+- New daily job receipt-checks: bills not booked in Tally for 2+ days -> one notice a day to the Accounts WhatsApp group; receipts without a kanta slip and mill TC vs our own NABL / lab values (vs IS limit) -> factory group; vendor debit-note cases (after the supplier notice and the wait days / reply) -> approval queue via Arpan. A debit note can no longer be raised before the supplier notice + wait. Settings RECEIPT_TALLY_NOTICE_DAYS, VENDOR_DEBIT_WAIT_DAYS, TC_INTERNAL_TOL_PCT, auto-send switches. Test: run the job from Admin › Scheduler.
+## 25-12-2026 – Offer follow-up + order acknowledgement
+- Every sent offer (from 25-12-2026): buyer WhatsApp right after the mail, next working day 11:00 and 16:00 follow-up mails on the same thread, then one daily WhatsApp list to Arpan, and on the validity end day Puja's keep open / close decision via Arpan (approval queue source offerkeep: Approve = revised offer at today's rates through the normal checks, Return = Lost – no response). Stops on a party reply / PO / Lost / newer offer; sent offers are no longer auto-lost. Order acknowledgement on the PO thread when the contract review is approved. Party mails only while OFFER_AUTO_SEND is on. Screens: docket offer panel (Follow-up list). Job offer-followups (every 30 min). Rule 371, rule 77.
+## 25-12-2026 – Purchase PO made in the app (rule 372)
+- Issued indents get our PO per supplier (rate ≤ 30 days else steel enquiry, cheapest supplier with an OK score, above master = approval via Arpan); PDF with all instructions on letterhead (/api/purchase/po-pdf), mailed from Puja's Laser mailbox only with PURCHASE_PO_AUTOSEND on; Tally PO linked by the same PO no. (not in Tally in 2 days = task to Purchase); supplier follow-up (ack, pre-dispatch, daily late, call by purchaser, escalation via Arpan); supplier score. Screen: Purchase home › Our purchase POs (Send / Ack / Run now). Job purchase-po-daily (hourly). Test: issue an indent → a PO row appears with status APPROVED / RATE AWAITED; open the PDF.
+
+## 25-12-2026 – Party mails reply in their own thread
+- Generic-item BOM request now replies on the party's enquiry thread from the mailbox it came to; drawing follow-up reminders reply in the thread of the first mail. n8n ceebuild-send-mail and ceebuild-send-mail-laser take an optional threadId: they read the thread and send a real reply (In-Reply-To / References, To = party, CC = everyone on the thread minus our sending mailbox and Souvik / Samrat / laserentry); unreadable thread = new mail as before. Enquiry reader (n8n) reads every PDF / image attachment, no 8-file limit. Test: tests/enquiryGeneric.test.ts.
+## 25-12-2026 – Approvals only via Arpan; contract review GST / qty variation / delivery state
+- No approval goes straight to Puja: PLAN_EXTRA_ORDERS and cutting-review WhatsApp links removed, BOM-check Approve / Send back mail replaced by the queue (mailStatus VIA_ARPAN) – the Arpan relay sends them one by one (rule 369).
+- Contract review compares GST, quantity variation and delivery state with our offer (exec_settings OFFER_GST_PCT, OFFER_QTY_VAR_PCT; docket delivery state); on Submit the differences go as one approval item per order via Arpan (approve / return applied to the review). Rule texts naming Satya as validator reworded (rule 359).
+- Test: submit a contract review with a deviation -> Approvals shows 'Contract review <PO>' and the relay sends it to Arpan.
+
+## 25-12-2026 – Courier freight below 1 MT
+- Costing: when the docket's despatch weight (galvanised weight for HDG) is below Costing Master COURIER_RULE MAX_KG (1000 kg, migration 20261225180000_courier_freight), freight = FREIGHT_COURIER Rs/kg of the destination state (else DEFAULT) × kg, at least COURIER_RULE MIN_CHARGE; working shown "Courier (below 1 MT)". No courier rate = "Courier rate missing – freight not included" (blocked). At / above 1 MT the truck logic is unchanged. Screens: Costing Master (two new kinds), item costing, costing sheet PDF. Test: tests/costing.test.ts courier tests.
+## 25-12-2026 – Enquiry mails: no limit per run; generic item = docket + BOM request; Arpan's number
+- /api/n8n/enquiry-mails ignores the limit n8n sends (limit=3): every fresh enquiry mail is read each run (AI-down pause kept).
+- A mail naming its item only generically ("GI fabricated items") gets a docket with that line and one BOM / drawing request reply (bomRequest.ts, ceebuild-send-mail-laser, only while OFFER_AUTO_SEND is on; logged in edit_logs enquiry_intakes bom_request / bom_request_draft). A mail with no item at all still waits without a docket.
+- Enquiry priority by kind (src/lib/enquiry/priority.ts): direct tender (auto-identified: NIT from a utility / GeM / e-procurement / EMD) > purchase > tender via contractor > rest (exec_settings ENQUIRY_PRIORITY_ORDER); used for mail reading and the BOM-check auto-fix backlog. ENQUIRY_FORCE_MATCH no longer puts a party first (classifier override only).
+- Approvals relay (rule 320): Arpan's mobile falls back to the inspection-notice mobile already used for his notices (INSPECTION_NOTICE_MOBILE, else the inspection contact).
+## 25-12-2026 – Rule book: PO booking checks all terms (rule 77); "goes to Puja" = via Arpan (rule 369)
+- Rule 77 rewritten as one PO-booking rule: the PO is checked against every term of our offer (not only rates), extra clauses get an AI accept / raise decision, differences go for approval via Arpan; what the app does not check yet is listed in the note (GST, qty variation, destination / state vs offer; LD / PBG / galv spec vs standards; extra-clause AI per clause; contract-review items not in the Arpan queue). Rule 369: every "goes to Puja / Puja approves" in any rule means one by one via Arpan, recorded in Puja's name. Rule text only.
+
+## 25-12-2026 – Rule book: rules that were followed but not written (350–368)
+- Added to the rule book (Puja: "rule me nahi likhoge to chhootega"): offer drawings + drawing master reuse, client documents on letterhead / dispatch docs, tenders not offered, no estimates, mark no. format, galvanising send docs, daily factory plan PDFs, mail recipients, no foolish questions, Satya removed, zinc lower-of, inter-company stock, Ask Ceebuild on ChatGPT, one function one place, inspection report after production entry, unbilled dispatch on extra load, fixes run in the app, purchases mapped to the indent's order, and one list of all validation checks with tolerances (368). Rule text only; status shows Built / Partly / Pending. Screen: Admin › Rule book.
+## 25-12-2026 – Finish assumed galvanised; bolts as add-on line; stock assigned to enquiry; on-hold stock rule
+- Nuts & bolts: always costed separately; when the enquiry line does not ask for bolts (no quantity given) they are offered as a separate add-on line with the assumption written on it, never folded into the per-set structure rate (offer data.ts).
+- Stock covering a kept offer is shown "Assigned to enquiry <docket>" (code OFFER:<docket>, stockReservation.ts reservationLabel), not on hold; freed at validity end or moved to the order on PO.
+- A finish not stated in the enquiry nor found in the records (BOM check auto fix) is set to hot-dip galvanised as an ASSUMPTION (finish source ASSUMED, written in the item remark / finish note); the offer line prints "Finish assumed: hot-dip galvanised. Please inform if a different finish is required." A finish taken from the records is source RECORDS. Both pass BOM check C2 and the offer line check without Admin confirmation. Rule book R110 / R44 (on-hold stock: offer-validity hold first, then not-to-be-cut / return / pending assign / vendor hold; counted in total, never Free), CLAUDE.md updated. Test: a docket line with no finish anywhere -> BOM check auto fix sets HDG assumed, offer PDF shows the line.
+
+## 25-12-2026 – Rule book merged (duplicates + settled conflicts); cards released when made
+- Rule book: duplicates merged into one rule each (R164→R39 VA, R32→R333 indent enquiry, R334→R28 mail intake, R194→R13 BOM/drawing auto double validation, R8 one tolerance rule), settled conflicts written once (R51/R331→R311 old material, R330→R52 indent after drawing approval + R244 wording, R310 one reminder rule, R39 manual rate through the VA check, R293/R313 Assumed origin never a reservation), production card one rule R167 (R220, R273, R332 merged). CLAUDE.md lines tidied the same way.
+- Production cards (Puja 25-12-2026 "No Satya card validation"): released automatically when made from the plan from received material (`autoReleasePlans`, job `card-auto-release` retries held plans hourly, safety-check holds logged); no Satya validation / override prompt on Release; production entries only on released cards. Screens: Production › Daily plan, Stage entry. Test: make a plan from received material – it shows released and takes entries; an old draft card refuses an entry.
+
+## 2026-12-25 – All mappings in one connected chain (rule 314)
+- Tally mapping chain now also runs legacy orders, OBND series, purchases -> indent -> orders, daily operations, AI double check of job-work bills and contractor bill checks; the chain repeats while a pass links more (up to 3).
+- Screens: Admin › Scheduler (Tally mapping run line shows passes). Runs after every Tally load and daily 08:30.
+
+## 25-12-2026 – Client BOM sheet scope; sets from the PO weight when none printed
+- Project mark-list sheet: marks with qty 0 / blank are scope removed (not flagged, not indented). BOM read from the PO documents: duplicate rows kept once; no sets printed anywhere = sets derived from the PO weight ÷ BOM kg per set (marked Derived). Rule book 334 / 335. Test: #167 BOM tab, #166 job note.
+
+## 25-12-2026 – Order files from the mail archive; enquiry dockets never empty, shared numbers repaired daily
+- PO / MC / BOM files of an order are read from the file store, else from their mail-archive (Drive) copy (stored again); only the CURRENT BOM being ✓ Correct stops loading the sheet that came with the PO / MC. An enquiry without an item list never gets an empty docket (waits for the party's BOM / drawings). Daily (enquiry-auto-lost job): intakes sharing a docket number / with a missing docket get their own docket, or become a request on the existing order. Test: #166 / #167 job notes; CEE-000543.
+## 25-12-2026 – Puja's rule decisions (voice): approvals via Arpan, offer validity, BOM change after offer, regular item rates
+- Approvals that need Puja go one at a time on WhatsApp to Arpan (exec_settings WA_ROUTE_PUJA_APPROVALS) with a one-tap link; his decision is recorded in Puja's name, "entered by Arpan Pal"; Approvals page has "On behalf of Puja". Job puja-approval-relay (every 30 min, office hours). Rule 320.
+- Offer validity max 7 days (OFFER_VALIDITY_DAYS) printed on the offer; stock / offcut relied on reserved for the offer until validity, then released or moved to the order (job offer-reservations). Rule 321.
+- BOM change after a sent offer: offer panel shows validity + who asked; party request = revised offer by the usual rules; our side = offer kept, re-costed at today's rates with ways to cut cost; below min VA = approval (Approve keep / Return revised). Rule 322.
+- Regular non-kg items list on the Costing Master; monthly rate enquiry (job regular-item-rate-enquiry) through the steel enquiry n8n path; replies passing checks update the Costing Master automatically. Rule 323.
+- Test: tests/pujaRules2512.test.ts; Approvals page checkbox; docket costing › Offer panel; Costing Master › Regular items.
+## 25-12-2026 – Indent after drawing approval, complete drawing set, old material rates, cutting follows merged plan, enquiry sizes (rules 330–333)
+- RM indent issued only once the client's drawing approval is in (BOM lines without an approved drawing / revised, approval register drawings / ADs Sent or Rejected = blocked; Admin override with remark). Drawing mail carries the complete set: missing marks (our part drawing named for approval) + the approved drawings we hold, attached for re-validation. Reminders: one rule for every party (LCC hold removed).
+- Old material: offcut / cut piece at scrap rate, full uncut bar at the lower of today's RM rate and the old purchase rate; no 60 % minimum yield for stock bars.
+- Receipt plan: bars bought on a clubbed indent cut the sharing order's pieces too (follows the merged plan).
+- Purchase enquiry: every line needs its size; part drawing no. printed per line.
+- Screens: RM indent issue, Orders › Drawing follow-ups, Finance › order profit, Factory › plan from received material, Purchase › enquiry. Test: tests/indentRules2512.test.ts.
+## 25-12-2026 – Ceebuild WhatsApp messages go from Puja's own number (Puja, voice)
+- With EVOLUTION_SEND_INSTANCE + EVOLUTION_SEND_KEY in `.env.production`, every text, tagged group message, document and reply of the app goes from 88200 44755 (`src/lib/wa/sender.ts`). Empty = the AI Team number as before. A message to Puja herself stays on the AI Team number.
+- Replies in one-to-one chats are read from her number only for people the app wrote to in the last 3 days, from the app's first message on; her other chats are never read or stored. Her instance's webhook is NOT to be pointed at the app.
+- Test: `tests/waSender.test.ts`; after the two values are set, send one test from Admin › WhatsApp and check the number it came from.
+
+## 25-12-2026 – BOM from the PO / MC mail always loaded; indent job checks stock first
+- A spreadsheet that came with the PO / MC mail is loaded as the BOM even when it was filed as OTHER / PO / MC (it was skipped before, so sets were missing – WB AH26Y-00009). The PO indent job now goes stock-first: free stock is matched before the draft indent, only the balance is indented. Test: order #167 job note shows the sheet loaded and the stock check line.
+
+## 25-12-2026 – 33 sets complete, GI sends without entries, internal checks, F-13 mark-wise (Puja, voice)
+- One-time: OZ26D08-001 GI OUT challans 265 / 267 from the gate movement report; all stages and galvanising up to the BOM qty on Puja's statement; other live orders: production entered for pieces sent for GI; stage checks in Abhijit's name on her statement, no readings, to be confirmed by him.
+- /qc-print?kind=f13: mark-wise table (drawing size, qty, passed in our check) with blank columns for the inspector; a mark without ready pieces is not on it, no ready mark = no report (rule 364).
+- Test: /admin/audit, search once_20261225; /qc-print?kind=f13&order=29.
+
+## 25-12-2026 – Old material at scrap value, gate rods 7, stay set drawing, two dispatches (Puja, voice)
+- Finance > order profit (/finance/orders/<id>): new cost head "Old material at scrap value": + on the order using it, − on the order it was bought for with its loss; only orders started from 20-11-2026 (rule 311).
+- Drawing links check the voltage (rule 312); every stock line shows an order (rule 313).
+- One-time: OZ26D08-001 gate rod G-1 KIT-3 7 per set, open plan brought down; UA25Y-00013 stay set marks on CCPL/ES/01; OZ26826-003 dispatch of CB/167 + CB/168 from the gate movement report.
+- Test: /admin/audit, search once_20261225; /finance/orders/<id> of an order that used old stock.
+
+## 25-12-2026 – Two entry blocks removed (Puja, voice "hatao usko")
+- Cutting entry on the order's Production tab / earlier daily entry screens: a fabrication drawing not confirmed by production no longer stops the entry. It is saved, an amber line shows and the open drawing is logged (CUTTING_GATE_NOTE).
+- Dispatch and invoice: orders where no QAP is required (Bihar, KESCo, Assam – QAP_NOT_REQUIRED_FOR) are not held for 7.1 / DCC even if a QAP was made earlier. Orders that need a QAP keep the hold.
+- Test: cutting entry as Production on an order with an unconfirmed drawing; dispatch entry on an Assam order with a QAP.
+
+## 25-12-2026 – Fabrication category + Rs 10/kg for substation / transmission
+- Items are DISTRIBUTION or SUBSTATION_TX (item fab_category, from the wording; Admin can set). SUBSTATION_TX costings add Costing Master FAB_EXTRA SUBSTATION_TX (Rs 10/kg from 25-12-2026) to every fabricated line; plain supply excluded. All existing items classified. Screens: Costing Master (new kind), BOM & costing. Test: a gantry / 132 kV item costs Rs 10/kg more fabrication than before.
+
+## 25-12-2026 – Client query reminders, WhatsApp record, stock origin by indent, private code (Puja, voice)
+- Client query reminders: the group is read right before every reminder; the client wrote after our last one = follow-up On hold with the message in the reason (mark the answered points, then Resume). Messages not readable = not sent.
+- WhatsApp record: incoming messages had stopped being recorded on 22-12 15:23, so replies no longer closed their items. The app now reads the newest messages from the WhatsApp server itself before every outbox run.
+- Stock origin: a line no purchase explains is looked up in the indents of its section (issued indents + old register).
+- Deploy: the server's code fetch signs in with the run's own token, so the repository can be private.
+- Test: tests/clientFollowup.test.ts, tests/stockOrigin.test.ts; results /admin/audit?q=once_20261225_wa_catchup and …_stock_origin_indent.
+
+## 25-12-2026 – Offer: bolts / bought-out no longer counted twice (CEE-000550)
+- The offer PDF printed Rs 412.24/m for a costing of Rs 206.12/m: since 07-12 the costing's rate already carries nuts & bolts and bought-outs, and the offer added them again (in the rate, or as a separate line). They are now added only to older costings whose rate is the structure alone (`otherInRate`). Costing and VA logic unchanged.
+- Offers already made since 07-12 with the double amount: listed at /admin/audit?q=once_20261225_offer_double_boughtout. Test: tests/costingUnits.test.ts.
+
+## 2026-12-25 – BRS auto-match + Shree Krishna payments check
+- Once-fix once_20261225_brs_shree_krishna: runs the existing bank auto-match (rule-based, logged) and reports the Shree Krishna payments of the amounts in question (51,963 / 44,423 / 40,000 / 85,776) voucher by voucher, against the bank statement, Tally payables, debit / credit notes and ledgers. Nothing else changed.
+- Screens: Accounts › Banking. Result: /admin/audit?q=once_20261225_brs_shree_krishna.
+
 ## 25-12-2026 – AI calls per hour: limit removed (Puja "limit hata do")
 - No WhatsApp alert on the number of AI calls in an hour any more (setting ai_burst_max_per_hour = 0; a number > 0 switches it on again). Monthly spend, repeated refusals and unknown purposes still alert.
 
@@ -17,9 +158,9 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Finish not stated: the app now checks item wording, enquiry line / text, the party's earlier quotes of the same product, every earlier quote of it, and two AI readers that must agree and quote the enquiry words. Only then an internal task (one per docket, listing what was checked) – never a question to the party by the app.
 
 ## 25-12-2026 – Cutting cards: two checkers instead of Satya / Admin (Puja: "satya ka validation hatao", "admin k pas bhi ni chahie, agent bithao validation k lie double check wale")
-- Nobody validates or releases a cutting plan by hand: the Validate, Release and Release selected cards buttons are gone. Job card-double-check (every 15 min, rule 311): checker 1 = fixed rules (order live, BOM section / length within tolerance, qty, bar pattern, double cutting: pieces cut on any card + still open on all cards must stay within the BOM); checker 2 = two separate AI readers, a third decides when they differ. A rule fail is never passed by AI.
+- Nobody validates or releases a cutting plan by hand: the Validate, Release and Release selected cards buttons are gone. Job card-double-check (every 15 min, rule 380): checker 1 = fixed rules (order live, BOM section / length within tolerance, qty, bar pattern, double cutting: pieces cut on any card + still open on all cards must stay within the BOM); checker 2 = two separate AI readers, a third decides when they differ. A rule fail is never passed by AI.
 - All cards of a plan pass = the app releases it (machine, approved drawing, drawing validation stay as gates). Any fail = the plan stays Draft, the reason is on the card and in the factory attention list. Corrected data is checked again by itself.
-- Screens: Factory › Production plan & machines, cutting sheet / daily stage plan ("not released" instead of "approval pending"), printed card. Entries on a plan not released are noted "(before release)". Admin's approved-drawing override per card is unchanged.
+- Screens: Factory › Production plan & machines, cutting sheet / daily stage plan ("not released" instead of "approval pending"), printed card. Entries go on released cards only. Admin's approved-drawing override per card is unchanged.
 - Migration 20261231160000_card_double_check (job row only). Results in ai_double_checks (kind CARD), logged in edit_logs (double_check).
 - Test: tests/cardValidate.test.ts; Admin › Scheduler › card-double-check; the double-booked Lanarsy cards of DP-261223-1 must be held with the pcs that would be cut twice.
 

@@ -13,6 +13,8 @@
  *  - Purchase    the purchaser (05-12-2026): the Purchase section only – indents to order, enquiries to vendors, quotes,
  *                Tally PO no. + PO annexure, alternate sizes, close requests, delivery follow-up; stock and vendors read-only.
  *                No client money, client PO copies, dockets, costing or billing.
+ *  - FactoryView factory pages, view only (Puja 25-12-2026: Satya): sees what Production sees in the Factory section, no entry,
+ *                no approval, no other section. Never combined with another role; write() refuses it.
  *  - Guest       not signed in: only the paths in src/lib/auth/publicPaths.ts open (src/proxy.ts).
  *
  * Writes default to Admin + User (write() in src/lib/actionResult.ts): an action opens to Production
@@ -162,8 +164,12 @@ export const CAPABILITIES = {
 export type Capability = keyof typeof CAPABILITIES;
 
 /** A login with several roles ("Accounts+Execution") may do what any of its roles may do. */
+/** Factory view only (Puja 25-12-2026): the viewing rights of Production, never a right to enter, edit or approve. */
+const factoryViewCan = (cap: Capability) => (cap.endsWith('.view') || cap === 'drawings.file') && cap !== 'people.view' && (CAPABILITIES[cap] as readonly string[]).includes('Production');
+
 export function can(role: string | null | undefined, cap: Capability): boolean {
   const parts = roleParts(role);
+  if (parts.includes('FactoryView')) return factoryViewCan(cap);
   // Management holds every Admin right (Puja 06-12-2026).
   if (parts.includes('Management') && !parts.includes('Admin')) parts.push('Admin');
   return (parts.length ? parts : ['Guest']).some((r) => (CAPABILITIES[cap] as readonly string[]).includes(r));
@@ -171,7 +177,8 @@ export function can(role: string | null | undefined, cap: Capability): boolean {
 
 /** Signed-in roles holding `cap`, for write(fn, { roles }) / requireUser(roles). */
 export function rolesWith(cap: Capability): Role[] {
-  return (CAPABILITIES[cap] as readonly AppRole[]).filter((r) => r !== 'Guest') as Role[];
+  // FactoryView only for reads (PDF / file routes); write() refuses it whatever the list says.
+  return [...(CAPABILITIES[cap] as readonly AppRole[]).filter((r) => r !== 'Guest'), ...(factoryViewCan(cap) ? ['FactoryView'] : [])] as Role[];
 }
 
 // ---- registers (keys of src/modules/registers/columns.ts)
@@ -317,6 +324,7 @@ export type RoleView = { sections: string[] | null; strict: boolean };
 // Six views (Puja 05-12-2026): admin, mgt, purchase, accounts, execution (marketing / execution), production.
 const ROLE_VIEWS: Record<string, RoleView> = {
   Production: { sections: ['production'], strict: true },
+  FactoryView: { sections: ['production'], strict: true },
   User: { sections: ['execution', 'mgt'], strict: false },
   Viewer: { sections: ['execution', 'mgt'], strict: false },
   // Accounts (02-12-2026): the Accounts view first, the rest under "More sections".
@@ -353,7 +361,7 @@ export function splitNavSections<T extends { key: string }>(role: string | null 
  */
 export function isFactoryLogin(role: string | null | undefined): boolean {
   const parts = roleParts(role);
-  return parts.length > 0 && parts.every((r) => r === 'Production' || r === 'QC');
+  return parts.length > 0 && parts.every((r) => r === 'Production' || r === 'QC' || r === 'FactoryView');
 }
 /**
  * Order-page sections a factory / QC login does not open (rule 241): client mail threads, the document folders and Drive
@@ -366,11 +374,11 @@ export const FACTORY_PARTY_ORDER_TABS: readonly string[] = ['inspplan', 'inspect
 /** An order-page tab for `role`: its capability, and for a factory / QC login not one of FACTORY_HIDDEN_ORDER_TABS. */
 export const canOpenOrderTab = (role: string | null | undefined, tab: string) => canViewOrderTab(role, tab) && !(isFactoryLogin(role) && FACTORY_HIDDEN_ORDER_TABS.includes(tab));
 /** Orders list scope: Production sees only orders with production activity or an open plan ("his orders"). */
-export const ordersScopeFor = (role: string | null | undefined): 'production' | 'all' => (roleParts(role).every((r) => r === 'Production' || r === 'QC') && roleParts(role).length ? 'production' : 'all');
+export const ordersScopeFor = (role: string | null | undefined): 'production' | 'all' => (roleParts(role).every((r) => r === 'Production' || r === 'QC' || r === 'FactoryView') && roleParts(role).length ? 'production' : 'all');
 /** Pages outside a strict role view (Production): the Home cockpit and the Control Tower. */
 // Puja 06-12-2026: Purchase follows "Material inwards pending" (/receive?home=purchase) – the menu rule
 // (src/lib/ui/menuAccess.ts) keeps every role to its own pages.
-const ROLE_HIDDEN_PAGES: Record<string, string[]> = { Production: ['/home', '/overview'], Purchase: ['/home', '/overview', '/plan'], QC: ['/home', '/overview'] };
+const ROLE_HIDDEN_PAGES: Record<string, string[]> = { Production: ['/home', '/overview'], FactoryView: ['/home', '/overview'], Purchase: ['/home', '/overview', '/plan'], QC: ['/home', '/overview'] };
 /** False when `pathname` lies outside the role's view (proxy.ts redirects to PRODUCTION_HOME). */
 export function pageInRoleView(role: string | null | undefined, pathname: string): boolean {
   // Several roles: a page is hidden only when every role hides it.
@@ -464,7 +472,7 @@ export const PURCHASE_HOME = '/purchase/home';
 export const homeForRole = (role: string | null | undefined): string => {
   const r = roleParts(role)[0] ?? '';
   // Seven roles (Puja 06-12-2026): Office (User / Viewer / the merged Marketing / Execution) and Management open Today.
-  return r === 'Purchase' ? PURCHASE_HOME : r === 'QC' ? '/quality' : r === 'Accounts' ? '/accounts' /* Puja 06-12-2026: Accounts dashboard at the top */ : r === 'Production' ? PRODUCTION_HOME : '/home';
+  return r === 'Purchase' ? PURCHASE_HOME : r === 'QC' ? '/quality' : r === 'Accounts' ? '/accounts' /* Puja 06-12-2026: Accounts dashboard at the top */ : r === 'Production' || r === 'FactoryView' ? PRODUCTION_HOME : '/home';
 };
 /** First screen after sign-in ("My work" of the role). */
 export const landingFor = (role: string | null | undefined): string => {

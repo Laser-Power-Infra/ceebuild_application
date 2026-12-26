@@ -812,6 +812,23 @@ export async function validateCard(cardId: number, user: AuthUser, opts: { undo?
 }
 
 /**
+ * Production cards are released by the app (Puja 25-12-2026): no Satya / Admin step. Every card first passes the double
+ * check (rule 380, cardAgents.ts: fixed rules incl. double cutting + two AI readers); then releasePlan's machine and
+ * drawing gates. For a plan just made the check runs in the background, so the screen does not wait for the AI readers;
+ * a plan held is tried again by the jobs card-double-check (15 min) and card-auto-release (hourly).
+ */
+export async function autoReleasePlans(opts: { planId?: number | null } = {}): Promise<{ released: string[]; held: { planNo: string; why: string }[] }> {
+  const { runCardAgents } = await import('./cardAgents');
+  if (opts.planId) {
+    const p = await prisma.dailyPlan.findUnique({ where: { id: opts.planId }, select: { planNo: true } });
+    void runCardAgents({ planId: opts.planId }).catch((e) => console.error('[card double check]', p?.planNo, e));
+    return { released: [], held: [{ planNo: p?.planNo ?? String(opts.planId), why: 'double check running – released by itself when every card passes' }] };
+  }
+  const r = await runCardAgents();
+  return { released: r.released ?? [], held: (r.held ?? []).map((h) => ({ planNo: h.split(':')[0], why: h })) };
+}
+
+/**
  * Release: cards go to the factory; the day's machine plan is logged (who, when, machine / card / op / pcs / kg).
  * Called by the app only (Puja 25-12-2026): every open card must carry the double check (cardAgents.ts); machine,
  * approved drawing and drawing validation stay as gates.
@@ -1066,8 +1083,8 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       ...(q.machineId ? { machineId: q.machineId } : {}),
       // Factory entry stage tabs (user 04-12-2026): every released line of these stages, any machine.
       ...(q.operations?.length ? { operation: { in: q.operations } } : {}),
-      // Puja 07-12-2026: entry also on a draft plan's card (validation / release pending) – the entry is noted "before release".
-      card: { plan: { status: { in: ['DRAFT', 'RELEASED'] } }, ...(cardNo ? { cardNo } : {}), ...(q.cardLineId ? { lines: { some: { id: q.cardLineId } } } : {}) },
+      // Puja 25-12-2026: production entries only on RELEASED cards (cards are released when they are made).
+      card: { plan: { status: 'RELEASED' }, ...(cardNo ? { cardNo } : {}), ...(q.cardLineId ? { lines: { some: { id: q.cardLineId } } } : {}) },
     },
     include: { card: { include: { lines: true, plan: { select: { status: true, releasedAt: true } } } } },
     orderBy: [{ card: { cardDate: 'asc' } }, { cardId: 'asc' }, { sequence: 'asc' }],
@@ -1381,9 +1398,10 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
   await tx.$queryRaw(sql`SELECT card_line_id FROM production_card_line WHERE card_line_id = ${cardLineId} FOR UPDATE`);
   const l = await tx.planCardLine.findUnique({ where: { id: cardLineId }, include: { card: { include: { plan: { select: { status: true } }, ops: true, planLine: { select: { source: true } } } } } });
   if (!l) throw new UserError('Card line not found.');
-  // Puja 07-12-2026: "drawing validation pending" must not stop the entry – a draft (not yet released) card takes it too.
-  if (l.card.plan.status !== 'RELEASED' && l.card.plan.status !== 'DRAFT') throw new UserError(`Card ${l.cardNo} is ${l.card.plan.status.toLowerCase()}.`);
-  const beforeRelease = l.card.plan.status === 'DRAFT' ? ' (before release)' : '';
+  // Puja 25-12-2026: entries only on a RELEASED card (cards are released when they are made; an old draft card takes none).
+  if (l.card.plan.status === 'DRAFT') throw new UserError(`Card ${l.cardNo} is not released – entries go on released cards only.`);
+  if (l.card.plan.status !== 'RELEASED') throw new UserError(`Card ${l.cardNo} is ${l.card.plan.status.toLowerCase()}.`);
+  const beforeRelease = '';
   const op = l.card.ops.find((o) => o.operation === operation);
   if (!op) throw new UserError(`${opLabel(operation)} is not on card ${l.cardNo}.`);
   const m = await tx.machine.findUnique({ where: { id: machineId } });

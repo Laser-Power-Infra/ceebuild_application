@@ -6,7 +6,7 @@ import { Prisma } from '@prisma/client';
 import * as XLSX from 'xlsx';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
-import type { AuthUser } from '@/lib/auth/server';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { isNotFabricated } from '@/lib/bom/checks';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { isOperation, OPERATION_LABELS, OPERATIONS, type Operation } from '@/lib/planning/machines';
@@ -26,6 +26,7 @@ import {
   type EntrySource,
 } from '@/lib/planning/dailyEntry';
 import { cuttingGate } from '@/modules/fabdrawings/server/sets';
+import { cuttingGateNote } from '@/lib/planning/cuttingGateNote';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { audit, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { SHIFTS } from '../columns';
@@ -396,6 +397,7 @@ export async function saveDaily(i: Record<string, unknown>, photo: { key: string
       let allocated = 0;
       let excess = 0;
       let marks: string[] = [];
+      let gateNote: string | null = null;
       if (basis.kind === 'PLAN') {
         const r = await saveAutoEntryIn(tx, { ...i, orderId: p.orderId, operation: p.operation, operatorName, remarks }, user);
         logId = r.logId;
@@ -407,7 +409,7 @@ export async function saveDaily(i: Record<string, unknown>, photo: { key: string
         if (r.excess > 0 && i.confirmExcess !== true) throw new UserError(`${r.excess} piece(s) are beyond the BOM balance ("Excess – not required"). Check the split, then confirm.`);
         if (CUT_OPS.includes(p.operation)) {
           const g = await cuttingGate(p.orderId);
-          if (!g.ok && (!isAdminRole(user.role) || !String(i.overrideReason ?? '').trim())) throw new UserError(`Cutting held – ${g.reason}`);
+          if (!g.ok) gateNote = cuttingGateNote([g.reason ?? ''], String(i.overrideReason ?? '')); // never a block (Puja 25-12-2026)
         }
         const w = await writeBomSplit(tx, p, r, user, { operatorName, remarks, note: basis.planHold.length ? `Daily entry (BOM basis; plan lines on hold: ${basis.planHold.slice(0, 3).join('; ')})` : 'Daily entry (BOM basis, no cutting-plan line)' });
         logId = w.logId;
@@ -416,6 +418,7 @@ export async function saveDaily(i: Record<string, unknown>, photo: { key: string
         excess = r.excess;
       }
       if (logId) await stampLabour(tx, logId, labour);
+      if (logId && gateNote) await tx.editLog.create({ data: { tableName: 'production_logs', recordId: logId, fieldName: 'CUTTING_GATE_NOTE', oldValue: null, newValue: gateNote, ...auditUser(user) } });
       // Outside job work (threading at G.M. Dalui): stages after cutting take only pieces back and
       // checked – same block as the card-based Production Entry (checkNextStage), per order + mark.
       if (logId) {

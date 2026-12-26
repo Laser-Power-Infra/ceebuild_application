@@ -58,6 +58,20 @@ export function pickPurchase(cands: PurchaseCandidate[], inStockDay: string, woO
   return { orderId: latest.orderId, basis: 'PURCHASE_ASSUMED', how: `Assumed – last purchase of this section before it came into stock: ${woOf(latest.orderId)} (${latest.ref}, ${d}); ${orders.length - 1} other order(s) also bought it` };
 }
 
+/**
+ * Rule 3b (Puja 25-12-2026 "indent se bhi nahi pata chal raha?"): no purchase of the section is mapped – the indents that
+ * asked for the section on or before the day it came into stock. One order = From indent, else the latest = Assumed.
+ */
+export function pickIndent(cands: PurchaseCandidate[], inStockDay: string, woOf: (id: number) => string): OriginResult | null {
+  const pool = cands.filter((c) => c.date <= inStockDay);
+  if (!pool.length) return null;
+  const orders = [...new Set(pool.map((c) => c.orderId))];
+  const latest = pool.slice().sort((a, b) => b.date.localeCompare(a.date) || b.orderId - a.orderId)[0];
+  const d = latest.date.split('-').reverse().join('-');
+  if (orders.length === 1) return { orderId: latest.orderId, basis: 'PURCHASE', how: `From indent – only ${woOf(latest.orderId)} indented this section (${latest.ref}, ${d}); no purchase mapped` };
+  return { orderId: latest.orderId, basis: 'PURCHASE_ASSUMED', how: `Assumed – last indent of this section before it came into stock: ${woOf(latest.orderId)} (${latest.ref}, ${d}); ${orders.length - 1} other order(s) also indented it; no purchase mapped` };
+}
+
 /** Rule 2: the mark on exactly one live order's BOM with the same section + length. */
 export function pickBomMark(markNo: string | null | undefined, hits: { orderId: number }[], woOf: (id: number) => string): OriginResult | null {
   const orders = [...new Set(hits.map((h) => h.orderId))];

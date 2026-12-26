@@ -97,3 +97,19 @@ export function itemsFromLines(text: string, askedOn: string, askedTo: string): 
     })
     .filter((i) => i.text);
 }
+
+export interface GroupMsg { fromMe: boolean; senderName: string | null; body: string | null; kind: string; sentAt: Date | null }
+
+/**
+ * Has the client written in the group since our last reminder (Puja 25-12-2026: no reminder once they have answered)? Any
+ * message that is not ours, not from our own people (names) and not a reaction / deletion counts; the latest is returned.
+ */
+export function clientReply(msgs: GroupMsg[], since: Date, ourPeople: string[]): GroupMsg | null {
+  const ours = ourPeople.map((n) => n.trim().toLowerCase()).filter((n) => n.length >= 4);
+  const hit = msgs.filter((m) => {
+    if (m.fromMe || !m.sentAt || m.sentAt <= since || ['reaction', 'deleted', 'other'].includes(m.kind)) return false;
+    const n = (m.senderName ?? '').trim().toLowerCase();
+    return !(n && ours.some((o) => n === o || n.startsWith(`${o} `) || o.startsWith(`${n} `)));
+  });
+  return hit.sort((a, b) => b.sentAt!.getTime() - a.sentAt!.getTime())[0] ?? null;
+}

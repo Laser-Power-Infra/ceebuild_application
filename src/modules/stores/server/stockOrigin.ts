@@ -4,7 +4,7 @@
 import { prisma } from '@/lib/prisma';
 import { Prisma } from '@prisma/client';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
-import { indentOrder, noteRefs, pickBomMark, pickPurchase, type OriginResult, type PurchaseCandidate } from '@/lib/stores/stockOrigin';
+import { indentOrder, noteRefs, pickBomMark, pickIndent, pickPurchase, type OriginResult, type PurchaseCandidate } from '@/lib/stores/stockOrigin';
 import { sectionKeyWithMaster } from '@/lib/bom/parse';
 import { loadSectionMasterIndex } from '@/modules/sections/server/keys';
 
@@ -50,13 +50,27 @@ async function purchasesBySection(): Promise<Map<string, PurchaseCandidate[]>> {
   return out;
 }
 
+/** Indents per section: issued app indents, and the old register's indent lines (dated by the PO they belong to). */
+async function indentsBySection(): Promise<Map<string, PurchaseCandidate[]>> {
+  const out = new Map<string, PurchaseCandidate[]>();
+  const rows = await prisma.$queryRaw<{ section_key: string; order_id: number; d: Date; ref: string }[]>(Prisma.sql`
+    SELECT l.section_key, i.order_id, COALESCE(i.issued_at, i.created_at)::date AS d, i.indent_no AS ref
+      FROM rm_indent_lines l JOIN rm_indents i ON i.id = l.indent_id WHERE i.status = 'ISSUED'
+    UNION ALL
+    SELECT r.section_key, r.order_id, r.po_date AS d, r.indent_no AS ref
+      FROM register_lines r WHERE r.indent_kind = 'INDENT' AND r.order_id IS NOT NULL AND r.section_key IS NOT NULL AND r.po_date IS NOT NULL AND r.indent_no IS NOT NULL AND r.duplicate_of_id IS NULL`);
+  for (const r of rows) out.set(norm(r.section_key), [...(out.get(norm(r.section_key)) ?? []), { orderId: r.order_id, date: ymd(r.d), ref: `indent ${r.ref}` }]);
+  return out;
+}
+
 /** Works out the origin of every stock row (dry: nothing written). */
 export async function computeStockOrigins(): Promise<OriginRow[]> {
-  const [store, cuts, jobs, purchases, master] = await Promise.all([
+  const [store, cuts, jobs, purchases, indents, master] = await Promise.all([
     prisma.rmStoreStock.findMany({ select: { id: true, section: true, sectionKey: true, lengthMm: true, qty: true, kind: true, note: true, reservedIndentNo: true, active: true, createdAt: true } }),
     prisma.cutPieceStock.findMany({ select: { id: true, sectionKey: true, sectionLabel: true, lengthMm: true, pcs: true, markNo: true, fromOrderId: true, note: true, active: true, createdAt: true } }),
     prisma.productionJob.findMany({ select: { jobNo: true, orderId: true } }),
     purchasesBySection(),
+    indentsBySection(),
     prisma.sectionMaster.findMany({ select: { sectionKey: true } }),
   ]);
   const { canonicalStockKey } = await import('@/lib/stores/cutPieceKey');
@@ -78,14 +92,29 @@ export async function computeStockOrigins(): Promise<OriginRow[]> {
   }
   const byPurchase = (sectionKey: string, since: Date): OriginResult | null => {
     const c = purchases.get(canon(norm(sectionKey))) ?? purchases.get(norm(sectionKey)) ?? [];
-    return pickPurchase(c, ymd(since), wo);
+    const i = indents.get(canon(norm(sectionKey))) ?? indents.get(norm(sectionKey)) ?? [];
+    return pickPurchase(c, ymd(since), wo) ?? pickIndent(i.filter((x) => allOrders.has(x.orderId)), ymd(since), wo);
+  };
+  // No stock without an order (Puja 25-12-2026): the section itself was never bought or indented on record – a later
+  // purchase of it, else a two-size key ("100X50X6/50X6") by its first size. Always shown as assumed.
+  const nearSize = (sectionKey: string, since: Date): OriginResult | null => {
+    const later = [...(purchases.get(canon(norm(sectionKey))) ?? []), ...(indents.get(canon(norm(sectionKey))) ?? []).filter((x) => allOrders.has(x.orderId))].sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (later) return { orderId: later.orderId, basis: 'PURCHASE_ASSUMED', how: `Assumed – first purchase / indent of this section on record, dated after it came into stock: ${wo(later.orderId)} (${later.ref}, ${later.date.split('-').reverse().join('-')})` };
+    const parts = norm(sectionKey).split('/').filter(Boolean);
+    if (parts.length > 1) for (const p of parts) {
+      const r = byPurchase(p, since);
+      if (r?.orderId) return { ...r, basis: 'PURCHASE_ASSUMED', how: `Assumed by size ${p} of ${sectionKey}: ${r.how}` };
+    }
+    return null;
   };
   const storeById = new Map(store.map((s) => [s.id, s]));
   const okOrder = (id: number | null | undefined): id is number => !!id && allOrders.has(id);
 
   const storeOrigin = (s: (typeof store)[number], depth = 0): OriginResult => {
+    // "IND-<n>-STOCK" = old stock given to that order, not bought for it (rule 311): the row's own trail comes first.
+    const given = /-STOCK$/i.test(String(s.reservedIndentNo ?? '').trim());
     const ind = indentOrder(s.reservedIndentNo);
-    if (okOrder(ind)) return { orderId: ind, basis: 'RECORD', how: `Kept for indent ${s.reservedIndentNo} (${wo(ind)})` };
+    if (okOrder(ind) && !given) return { orderId: ind, basis: 'RECORD', how: `Kept for indent ${s.reservedIndentNo} (${wo(ind)})` };
     const n = noteRefs(s.note);
     const j = n.jobNo ? jobOrder.get(n.jobNo.toUpperCase()) : undefined;
     if (okOrder(j)) return { orderId: j, basis: 'RECORD', how: `Remnant of job ${n.jobNo} (${wo(j)})` };
@@ -97,7 +126,10 @@ export async function computeStockOrigins(): Promise<OriginRow[]> {
         if (r.orderId) return { ...r, how: `From stock row #${p.id}: ${r.how}` };
       }
     }
-    return byPurchase(s.sectionKey, s.createdAt) ?? { orderId: null, basis: 'NOT_TRACED', how: 'Not traced – no indent, job or purchase of this section on record before it came into stock' };
+    const p = byPurchase(s.sectionKey, s.createdAt);
+    if (p) return p;
+    if (okOrder(ind)) return { orderId: ind, basis: 'RECORD', how: `Given to ${wo(ind)} (${s.reservedIndentNo}); no earlier purchase, job or indent on record` };
+    return nearSize(s.sectionKey, s.createdAt) ?? { orderId: null, basis: 'NOT_TRACED', how: 'Not traced – no indent, job or purchase of this section on record before it came into stock' };
   };
 
   const out: OriginRow[] = [];
@@ -108,7 +140,7 @@ export async function computeStockOrigins(): Promise<OriginRow[]> {
     const n = noteRefs(c.note);
     if (!r && okOrder(n.orderId)) r = { orderId: n.orderId, basis: 'RECORD', how: `${wo(n.orderId)} (own note)` };
     if (!r && c.markNo) r = pickBomMark(c.markNo, bomBy.get(`${c.markNo.trim().toUpperCase()}|${canon(norm(c.sectionKey))}|${c.lengthMm}`) ?? [], wo);
-    if (!r) r = byPurchase(c.sectionKey, c.createdAt);
+    if (!r) r = byPurchase(c.sectionKey, c.createdAt) ?? nearSize(c.sectionKey, c.createdAt);
     out.push({ sourceKind: 'CUT_PIECE', sourceId: c.id, section: c.sectionLabel ?? c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, active: c.active, ...(r ?? { orderId: null, basis: 'NOT_TRACED', how: 'Not traced – no order, BOM mark or purchase of this section on record' }) });
   }
   return out;

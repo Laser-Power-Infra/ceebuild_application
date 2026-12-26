@@ -345,6 +345,8 @@ export function buildMapping(input: MappingInput): MappingResult {
     jobsBy.set(k, [...(jobsBy.get(k) ?? []), { jobNo: j.jobNo, barLengthMm: j.barLengthMm, sourceType: j.sourceType, pieces: j.piecesPlanned }]);
   }
 
+  // Drawing nos. that some line of the order names as its own: never lent to a line that names none (Puja 26-12-2026).
+  const named = new Set(input.pieces.map((p) => drawingKey(p.drawingNo)).filter(Boolean));
   const rows: MappingRow[] = input.pieces.map((p) => {
     const mark = norm(p.markNo) || `ROW ${p.rowNo}`;
     const dmark = norm(p.drawingMark) || mark;
@@ -423,11 +425,25 @@ export function buildMapping(input: MappingInput): MappingResult {
       }
     }
 
+    // Not in the library, but the approved sheet of that very drawing no. is uploaded on this order (Bengal LT ABC clamps,
+    // Puja 26-12-2026): that sheet is the approved drawing of the line, never another PO document in its place.
+    if (!approved && !d && p.drawingNo) {
+      const file =
+        approvedFiles
+          .filter((f) => f.orderId === input.orderId && drawingKey(f.drawingNo) === drawingKey(p.drawingNo))
+          .sort((a, b) => cmpRev(a.revision, b.revision))
+          .find((f) => f.marks.length === 0 || f.marks.includes(dmark)) ?? null;
+      if (file) {
+        approved = { drawingId: 0, drawingNo: file.drawingNo, revision: file.revision, mark: dmark, section: null, sectionKey: null, lengthMm: null, qtyPerSet: null, file: { id: file.id, revision: file.revision, sheet: file.sheet, fileName: file.fileName } };
+        flags.push({ code: 'ORDER_LEVEL', blocking: false, text: `Approved drawing ${file.drawingNo} (${file.fileName}): mark ${dmark} not checked against a line list` });
+      }
+    }
+
     // Not in the library: the approved drawing that came with the PO (order level, no marks on file),
     // PDFs first. Linked, but the mark is not checked against it (30-11-2026).
     if (!approved && !d) {
       const orderLevel = approvedFiles
-        .filter((f) => f.orderId === input.orderId && f.marks.length === 0)
+        .filter((f) => f.orderId === input.orderId && f.marks.length === 0 && !named.has(drawingKey(f.drawingNo)))
         .sort((a, b) => (/\.pdf$/i.test(a.fileName) ? 0 : 1) - (/\.pdf$/i.test(b.fileName) ? 0 : 1) || cmpRev(a.revision, b.revision));
       const file = orderLevel[0];
       if (file) {
@@ -600,6 +616,25 @@ export function issueBlockers(rows: MappingRow[], validation: { state: IndentVal
   else if (validation.state === 'UNVALIDATED') out.push(`Unvalidated: production has confirmed ${validation.done} of ${validation.total} BOM lines.`);
   return out;
 }
+
+/**
+ * Puja 25-12-2026: the RM indent is ISSUED only after the client's drawing approval (a draft may exist before). Blockers:
+ * BOM lines with no approved drawing linked (MAPPING_MISSING with "approved drawing") or a revised drawing, and the
+ * order's drawings / ADs sent to the client still awaiting approval (approval_register Sent / Rejected). `on` =
+ * exec_settings INDENT_AFTER_DRAWING_APPROVAL; an Admin override remark issues anyway (logged by the caller).
+ */
+export function approvalBlockers(rows: MappingRow[], pendingDocs: string[], on: boolean, override: boolean): string[] {
+  if (!on || override) return [];
+  const out: string[] = [];
+  const noApproved = rows.filter((r) => r.flags.some((f) => (f.code === 'MAPPING_MISSING' && /approved drawing/.test(f.text)) || f.code === 'REVISED'));
+  if (noApproved.length)
+    out.push(`Drawing approval awaited for ${noApproved.length} BOM line(s) (e.g. ${[...new Set(noApproved.map((r) => r.markNo))].slice(0, 5).join(', ')}) – the drawing set is with the client for approval; the indent is issued once it is approved.`);
+  if (pendingDocs.length) out.push(`Drawings sent for approval, not approved yet: ${pendingDocs.slice(0, 5).join(', ')}${pendingDocs.length > 5 ? ` +${pendingDocs.length - 5}` : ''}.`);
+  return out;
+}
+
+/** Drawing / AD rows of the approval register still waiting for the client (Sent / Rejected). */
+export const APPROVAL_PENDING_STATUSES = ['Sent', 'Rejected'] as const;
 
 // ------------------------------------------------------------------ file names
 

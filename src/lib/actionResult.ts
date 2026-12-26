@@ -1,7 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { requireUser, auditUser, EDITOR_ROLES, type AuthUser } from '@/lib/auth/server';
-import type { Role } from '@/lib/auth/session';
+import { roleParts, type Role } from '@/lib/auth/session';
 import type { TableQuery } from '@/components/data-table/types';
 
 // Server Actions return {success, error} instead of throwing: Next hides thrown messages in
@@ -39,6 +39,8 @@ export async function write<T>(
   opts: { roles?: Role[]; fallback?: string } = {},
 ): Promise<ActionResult<T>> {
   const auth = await requireUser(opts.roles ?? EDITOR_ROLES);
+  // Factory (view only) never changes anything, even where a read list was used for an action (Puja 25-12-2026).
+  if (!auth.error && roleParts(auth.user.role).includes('FactoryView')) return { success: false, error: 'Your login is view only.' };
   if (auth.error) {
     const status = auth.error.status;
     const body = (await auth.error.json().catch(() => ({}))) as { error?: string };

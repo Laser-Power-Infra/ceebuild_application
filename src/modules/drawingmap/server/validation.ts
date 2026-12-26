@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { can } from '@/lib/auth/permissions';
-import { issueBlockers } from '@/lib/drawingmap/mapping';
+import { approvalBlockers, APPROVAL_PENDING_STATUSES, issueBlockers } from '@/lib/drawingmap/mapping';
 import { canApproveLine, draftToApprove } from '@/lib/drawingmap/approvalScope';
 import { loadMapping } from './load';
 import type { ValidationQueueRow } from '../types';
@@ -211,10 +211,10 @@ export async function checkIndentGate(indentId: number, overrideIn: unknown, use
   if (override && !can(user.role, 'indent.gateOverride')) throw new UserError('Only an Admin can override the drawing mapping gate.');
   const m = await loadMapping(ind.orderId, { indentId, sync: false });
   if (!m.indent) throw new UserError('Indent not found.');
-  const blockers = issueBlockers(m.rows, m.indent.validation, !!override);
+  const blockers = [...issueBlockers(m.rows, m.indent.validation, !!override), ...(await drawingApprovalBlockers(ind.orderId, m.rows, !!override))];
   if (blockers.length) throw new UserError(`${ind.indentNo} cannot be issued: ${blockers.join(' ')}${!override && m.totals.blocking && can(user.role, 'indent.gateOverride') ? ' (Admin: issue with override remark from the Drawing check panel.)' : ''}`);
   const flagged = m.rows.filter((r) => r.blocking);
-  if (flagged.length === 0) return none;
+  if (flagged.length === 0 && !override) return none;
   // Rule 265: issued with its drawing flags (never held) – the flagged lines are written on the issue.
   if (!override)
     return {
@@ -225,7 +225,7 @@ export async function checkIndentGate(indentId: number, overrideIn: unknown, use
             recordId: indentId,
             fieldName: 'DRAWING_FLAGS_ON_ISSUE',
             oldValue: `${flagged.length} flagged BOM line(s): ${flagged.slice(0, 40).map((r) => `${r.markNo} [${r.flags.filter((f) => f.blocking).map((f) => f.code).join('/')}]`).join(', ')}`.slice(0, 4000),
-            newValue: 'Issued – rule 265: a drawing flag never holds the indent; the client is mailed for the missing drawings (drawing follow-ups).',
+            newValue: 'Issued – drawing approval in (Puja 25-12-2026: indent after the drawing approval); the remaining drawing flags are listed here.',
             ...auditUser(user),
           },
         });
@@ -248,6 +248,15 @@ export async function checkIndentGate(indentId: number, overrideIn: unknown, use
       });
     },
   };
+}
+
+/** Puja 25-12-2026: drawing approval gate on the indent issue (approvalBlockers) – settings + approval register read here. */
+export async function drawingApprovalBlockers(orderId: number, rows: Parameters<typeof approvalBlockers>[0], override: boolean): Promise<string[]> {
+  const { execSettings } = await import('@/modules/orderExec/server/common');
+  const on = String((await execSettings()).INDENT_AFTER_DRAWING_APPROVAL ?? 'true').toLowerCase() !== 'false';
+  if (!on || override) return [];
+  const pending = await prisma.approvalRegister.findMany({ where: { orderId, docType: { in: ['DRAWING', 'AD'] }, status: { in: [...APPROVAL_PENDING_STATUSES] } }, select: { docNo: true, rev: true } }).catch(() => []);
+  return approvalBlockers(rows, pending.map((p) => `${p.docNo} R${p.rev}`), on, override);
 }
 
 // ------------------------------------------------------------------ Satya's queue

@@ -10,6 +10,7 @@ import { cmpRev, drawingKey, norm } from '@/lib/drawingmap/mapping';
 import { fileLink } from '@/lib/drawingmap/links';
 import { cleanRevision, isFileNameFallback, normRevision } from '@/lib/drawingmap/titleLink';
 import { TO_CONFIRM_KIND, clientNo, isOurProductionNo, lineApprovedNo, linkApprovedDrawing, toConfirmForMark, type LinkCtx, type LinkResult, type ToConfirmFile } from '@/lib/drawingmap/approvedLink';
+import { kvClash } from '@/lib/drawingmap/voltage';
 import type { ApprovedRef } from '@/lib/drawingmap/approvedRef';
 import type { ValidationConfirm } from '@/lib/drawingmap/toConfirm';
 import { validatedFile, validationConfirms, withValidationConfirm, type ConfirmFileRow, type ValidationRow } from '@/lib/drawingmap/validatedConfirm';
@@ -264,6 +265,12 @@ export async function ensureLibraryRow(tx: Db, x: LibraryInput, who: Who): Promi
   return { id: d.id, created: true, status: d.status, note: newer ? 'added as SUPERSEDED (a newer revision is in the library)' : `added (#${d.id})${older.length ? `, ${older.length} older revision(s) superseded` : ''}` };
 }
 
+async function voltageClash(tx: Db, orderId: number, drawingNo: string): Promise<string | null> {
+  const rows = await tx.approvedDrawing.findMany({ where: { drawingNo }, select: { itemType: true, remarks: true } });
+  const lines = await tx.orderPoLine.findMany({ where: { orderId }, select: { description: true } }).catch(() => [] as { description: string | null }[]);
+  return kvClash(rows.map((r) => `${r.itemType ?? ''} ${r.remarks ?? ''}`).join(' '), lines.map((l) => l.description ?? '').join(' '), drawingNo);
+}
+
 /**
  * Link the order's latest BOM lines to an approved drawing no.: raw.approvedDrawingNo (+ source) on the lines of
  * `marks` (null = every line), only where the line has no client drawing no. yet – a different no. on the line is
@@ -273,6 +280,9 @@ export async function linkMarks(tx: Db, orderId: number, marks: string[] | null,
   const u = await tx.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   if (!u) return { linked: [] as string[], kept: [] as string[] };
   const want = marks ? new Set(marks.map(norm)) : null;
+  // Rule 312 (Puja 25-12-2026 "tum 33 ki dekh rahe ho"): a 33 kV drawing never goes on an 11 kV order and the reverse.
+  const clash = await voltageClash(tx, orderId, drawingNo);
+  if (clash) return { linked: [] as string[], kept: [clash] };
   const ps = await tx.bomPiece.findMany({ where: { uploadId: u.id }, select: { id: true, markNo: true, raw: true, lengthMm: true } });
   const linked: string[] = [];
   const kept: string[] = [];

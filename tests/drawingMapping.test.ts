@@ -185,3 +185,20 @@ test('drawing no. / rev / sheet from the file name', () => {
 test('in-app link opens the latest revision', () => {
   assert.equal(latestLink('APPROVED', 'EPC-PD-2023-HT-015', { sheet: '2', orderId: 4 }), '/api/drawings/open?kind=APPROVED&no=EPC-PD-2023-HT-015&sheet=2&order=4');
 });
+
+test('own approved sheet of the named drawing no. wins over other PO documents; a named drawing is never lent to another line', () => {
+  const oid = base().orderId;
+  const files = [
+    file({ id: 31, orderId: oid, drawingNo: '107_GTP Vendor Approval', fileName: '107_GTP Vendor Approval.pdf' }),
+    file({ id: 32, orderId: oid, drawingNo: 'LPIPL/RDSS/PM/25', fileName: 'PM-25.pdf', marks: ['DP-1'] }),
+    file({ id: 33, orderId: oid, drawingNo: 'LPIPL/RDSS/PM/01', fileName: 'PM-01.pdf' }),
+  ];
+  const pieces = [
+    piece({ id: 1, markNo: 'DP-1', drawingMark: 'DP-1', drawingNo: 'LPIPL/RDSS/PM/25' }),
+    piece({ id: 2, markNo: '8SC-1', drawingMark: '8SC-1', drawingNo: 'LPIPL/RDSS/PM/01' }),
+    piece({ id: 3, markNo: 'DP-9', drawingMark: 'DP-9', drawingNo: null }),
+  ];
+  const rows = buildMapping(base({ library: [], pieces, files: files.slice(1) })).rows;
+  assert.deepEqual(rows.map((r) => r.approved?.file?.id ?? null), [32, 33, null]);
+  assert.equal(buildMapping(base({ library: [], pieces, files })).rows[0].approved?.file?.id, 32);
+});

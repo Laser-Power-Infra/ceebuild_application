@@ -7,7 +7,6 @@ import { runChecks } from '@/lib/bomCheck/rules';
 import { EXPLAIN_PROMPT, EXPLAIN_SCHEMA, explanationItems, fallbackExplanations, mergeExplanations, runOutcome } from '@/lib/bomCheck/gate';
 import { type CheckResult, type RunStatus } from '@/lib/bomCheck/types';
 import { loadDocket } from './load';
-import { mailPuja } from './mail';
 
 // One BOM check run of a docket (Puja 01-12-2026). Rules decide; AI only explains (one lite-model call
 // per failed run, all differences batched). Dry run: nothing written, no mail.
@@ -166,16 +165,20 @@ export async function runBomCheck(docketId: number, o: RunOptions): Promise<RunS
     mail = 'OFF_HARD_FAIL';
     await prisma.bomCheckRun.update({ where: { id: run.id }, data: { mailStatus: 'NOT_NEEDED', mailError: 'Hard fail – mail off' } });
   } else if (outcome.status === 'PENDING_PUJA') {
-    const m = await mailPuja(run.id).catch((e: Error) => ({ status: 'FAILED', error: e.message }));
-    mail = m.status;
-    await prisma.bomCheckRun.update({ where: { id: run.id }, data: { mailStatus: m.status, mailError: 'error' in m ? (m.error ?? null) : null } });
+    // Rule 369 (Puja 25-12-2026): no Approve / Send back mail straight to Puja – the run is in the approval queue
+    // (source bomcheck) and the Arpan relay sends it one by one; the decision is recorded in Puja's name.
+    mail = 'VIA_ARPAN';
+    await prisma.bomCheckRun.update({ where: { id: run.id }, data: { mailStatus: 'VIA_ARPAN', mailError: null } });
   }
   // Puja 01-12 (amended point 1): all pass = the offer is generated and sent to the party automatically
   // (OFFER_AUTO_SEND, holds and offer problems decide – src/lib/offer/autoSend.ts); a failed run logs the
   // offer as held for Puja. Never blocks or fails the check.
   if (!o.skipOffer) {
     const { queueOffer } = await import('@/modules/offer/server/send');
-    queueOffer(docketId, run.id, 'AUTO', by);
+    // Puja 25-12-2026: an offer already out + a BOM change from OUR side = the offer stays, the change is re-costed and
+    // reviewed (offerRules.ts); a party-asked change (quantity too) = revised offer through the usual rules.
+    const { offerChangeGate } = await import('@/modules/offer/server/offerRules');
+    if (await offerChangeGate(docketId, run.id, o.trigger, o.triggerDetail ?? null, by)) queueOffer(docketId, run.id, 'AUTO', by);
     // Puja 25-12-2026: a run that is not passed – the app fixes what the records settle (finish from the
     // enquiry, BOM from an earlier BOM / the IS basis) and re-runs; the rest becomes My tasks (autoFix.ts).
     if (outcome.status === 'PENDING_PUJA') {

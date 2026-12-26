@@ -25,6 +25,133 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261226_tanmoy_number_card_dates', 'Puja 26-12 (chat): Tanmoy Das WhatsApp +91 85097 35514 in the person master; WhatsApp to him – fill date-wise pcs on the job cards (entries not done / done) and upload the card photo; annealing dry run reminder', async () => {
+    const out: string[] = [];
+    const num = '918509735514';
+    let p = await prisma.person.findFirst({ where: { OR: [{ name: { contains: 'tanmoy', mode: 'insensitive' } }, { name: { contains: 'tanmay', mode: 'insensitive' } }] }, select: { id: true, name: true, whatsapp: true, mobile: true } });
+    if (p) {
+      await prisma.person.update({ where: { id: p.id }, data: { whatsapp: num, mobile: p.mobile || num, status: 'ACTIVE' } });
+      await prisma.editLog.create({ data: { tableName: 'people', recordId: p.id, fieldName: 'whatsapp', oldValue: p.whatsapp ?? null, newValue: `${num} – given by Puja 26-12-2026`, userName: BY_PUJA.name } });
+      out.push(`${p.name}: number set`);
+    } else {
+      const c = await prisma.person.create({ data: { name: 'Tanmoy Das', designation: 'Executive', department: 'Ceebuild factory', mobile: num, whatsapp: num, status: 'ACTIVE', remarks: 'Added on Puja\'s instruction 26-12-2026' }, select: { id: true, name: true } });
+      await prisma.editLog.create({ data: { tableName: 'people', recordId: c.id, fieldName: 'create', oldValue: null, newValue: `Tanmoy Das ${num} – given by Puja 26-12-2026`, userName: BY_PUJA.name } });
+      p = { id: c.id, name: c.name, whatsapp: num, mobile: num };
+      out.push('Tanmoy Das added to the person master');
+    }
+    const msg = "Tanmoy, Puja ma'am ka nirdesh: jo cutting / annealing / baaki stage ki entry app mein nahi hui hai (ya jo aapne ki hai), unke job card par har step ke saamne date-wise kitne pcs hue woh haath se bhar dijiye (Done qty + Date). Phir us card ki photo app mein Stage entry › 'Card photo entry' mein upload kar dijiye – app khud padh lega, supervisor Confirm karega. Purane din ka bhi aaj hi bhar dein. Saath mein annealing machine ka dry run karke bata dijiye – machine chali ya nahi, temperature kitna pahuncha.";
+    const { waQueue } = await import('@/lib/wa/outbox');
+    await waQueue([num], msg, { kind: 'PUJA_INSTRUCTION', toName: p.name, urgent: true });
+    out.push('WhatsApp queued (urgent)');
+    return out;
+  }, { refId: null });
+  await once('once_20261226_anneal_open_cards', 'Puja 26-12 (voice): annealing missing in cutting / stage plans – open card lines with bending get annealing before bending (none entered at bending yet)', async () => {
+    const { orderRoute, stageLabel, CUT_STAGES } = await import('@/lib/planning/prodStages');
+    const lines = await prisma.planCardLine.findMany({ where: { status: { not: 'CLOSED' }, card: { plan: { status: { in: ['DRAFT', 'RELEASED'] } } } }, select: { id: true, poNumber: true, markNo: true, processRoute: true } });
+    let added = 0, skipped = 0;
+    const sample: string[] = [];
+    for (const l of lines) {
+      const route = Array.isArray(l.processRoute) ? (l.processRoute as { op: string; label?: string | null }[]) : [];
+      if (!route.some((r) => r.op === 'BENDING') || route.some((r) => r.op === 'ANNEALING')) continue;
+      const bentAlready = await prisma.cardEntry.count({ where: { cardLineId: l.id, operation: 'BENDING' } }).catch(() => 0);
+      if (bentAlready) { skipped++; continue; }
+      const labels = new Map(route.map((r) => [r.op, r.label ?? stageLabel(r.op)]));
+      const cut = (route.find((r) => CUT_STAGES.includes(r.op))?.op ?? 'CROPPING') as Parameters<typeof orderRoute>[1];
+      const next = orderRoute([...route.map((r) => r.op), 'ANNEALING'], cut).map((op) => ({ op, label: labels.get(op) ?? stageLabel(op) }));
+      await prisma.planCardLine.update({ where: { id: l.id }, data: { processRoute: next as unknown as object } });
+      await prisma.editLog.create({ data: { tableName: 'production_card_line', recordId: l.id, fieldName: 'process_route', oldValue: JSON.stringify(route).slice(0, 4000), newValue: JSON.stringify({ route: next, why: 'annealing before bending (Puja 26-12-2026)' }).slice(0, 4000), userName: BY_PUJA.name } });
+      added++;
+      if (sample.length < 12) sample.push(`${l.poNumber} ${l.markNo}`);
+    }
+    return [`card lines with annealing added: ${added}`, `left (bending already entered): ${skipped}`, sample.join(', ')];
+  }, { refId: null });
+  await once('once_20261225_continue_verified_orders', 'Puja 25-12 (voice): orders whose indent stopped on "To verify" items (WB #166 etc.) continue now that 17 items are confirmed by double validation', async () => {
+    const { continueOrderJob } = await import('@/modules/poIntake/server/job');
+    const out: string[] = [];
+    const rows = await prisma.order.findMany({ where: { cancelStatus: null, jobStatus: { not: 'INDENT_DRAFTED' }, OR: [{ id: { in: [166, 167] } }, { jobNote: { contains: 'To verify' } }] }, select: { id: true, poNumber: true }, take: 40 }).catch(() => prisma.order.findMany({ where: { id: { in: [166, 167] } }, select: { id: true, poNumber: true } }));
+    for (const o of rows) {
+      const r = await continueOrderJob(o.id, 'items confirmed by double validation (Puja 25-12-2026)');
+      out.push(`#${o.id} ${o.poNumber}: ${r ? JSON.stringify(r).slice(0, 160) : 'no change'}`);
+    }
+    return out.length ? out : ['no order waiting'];
+  }, { refId: null });
+  await once('once_20261225_wb_old_approved_drawing', 'Puja 25-12 (voice): WB #166 / #167 – old approved drawing (earlier supply AJ26Y-00002) fetched from the mailbox and attached as APPROVED_DRAWING, read on arrival', async () => {
+    const out: string[] = [];
+    const { mailboxConfigured, searchMailbox, downloadAttachmentByName } = await import('@/lib/mailbox');
+    if (!mailboxConfigured()) return ['mailbox not connected'];
+    const { archiveFile } = await import('@/lib/s3');
+    const { readOnArrival } = await import('@/modules/drawingCapture/server/autoReadHook');
+    const orders = await prisma.order.findMany({ where: { id: { in: [166, 167] } }, select: { id: true, poNumber: true } });
+    const terms = ['AJ26Y-00002', ...orders.map((o) => o.poNumber)];
+    const seen = new Set<string>();
+    for (const t of terms) {
+      const mails = await searchMailbox(`"${t}" has:attachment`).catch(() => []);
+      for (const m of mails) {
+        const approvedMail = /approv/i.test(`${m.subject} ${m.snippet}`);
+        for (const a of m.attachments) {
+          if (!/\.(pdf|dwg|dxf|jpe?g|png|tiff?)$/i.test(a.fileName)) continue;
+          if (!(/approv/i.test(a.fileName) || (approvedMail && /dr(g|awing)|dwg/i.test(a.fileName)))) continue;
+          if (/invoice|challan|\bdi\b|mc\b|po[_ -]?copy|test.?cert|\btc\b/i.test(a.fileName)) continue;
+          const k = a.fileName.toLowerCase();
+          if (seen.has(k)) continue;
+          seen.add(k);
+          const f = await downloadAttachmentByName(m.id, a.fileName).catch(() => null);
+          if (!f) continue;
+          for (const o of orders) {
+            if (await prisma.orderDocument.findFirst({ where: { orderId: o.id, fileName: f.fileName }, select: { id: true } })) continue;
+            const s3Key = await archiveFile(`orders/${o.id}/drawings`, f.fileName, f.data, f.mimeType);
+            if (!s3Key) return [...out, 'S3 not configured'];
+            const doc = await prisma.orderDocument.create({ data: { orderId: o.id, kind: 'APPROVED_DRAWING', fileName: f.fileName, s3Key, mimeType: f.mimeType, sizeBytes: f.data.length, source: 'MAILBOX', gmailMessageId: m.id, uploadedByName: BY_PUJA.name } });
+            await prisma.editLog.create({ data: { tableName: 'order_documents', recordId: doc.id, fieldName: 'APPROVED_DRAWING', oldValue: null, newValue: `from mail "${f.subject}" (${t}) – old approved drawing of the earlier supply, Puja 25-12-2026`.slice(0, 1000), userName: BY_PUJA.name } });
+            readOnArrival({ kind: 'ORDER_DOCUMENT', documentId: doc.id, why: 'old approved drawing from the mailbox (Puja 25-12-2026)' });
+            out.push(`#${o.id}: ${f.fileName} (mail: ${f.subject.slice(0, 60)})`);
+          }
+        }
+      }
+    }
+    return out.length ? out : [`no approved drawing attachment found in the mailbox for ${terms.join(', ')}`];
+  }, { refId: null });
+  await once('once_20261225_items_auto_verify', 'Puja 25-12 (voice): item master "To verify" rows supplied before are confirmed when the standard weight and the earlier supply agree (double validation) – e.g. WB #166 CB-0396 / CB-0400', async () => {
+    const keys = (await prisma.itemMaster.findMany({ where: { status: 'TO_VERIFY' }, select: { itemKey: true } })).map((x) => x.itemKey);
+    const r = await (await import('@/modules/rm/server/itemAutoVerify')).autoVerifyItems(keys);
+    return [`verified ${r.verified.length}: ${r.verified.slice(0, 15).join('; ')}`, `left ${r.left.length}: ${r.left.filter((x) => /CB-0396|CB-0400/.test(x)).join('; ') || r.left.slice(0, 5).join('; ')}`];
+  }, { refId: null });
+  await once('once_20261225_bom_rev_recompare', 'Puja 25-12 (voice): drawing vs BOM differences re-compared – same steel written two ways (FLAT 475x25 = PL 475×475×25 / PL 25, ISMC ×2 back to back) is no difference; older revisions of the same drawing set superseded', async () => {
+    const { recheckOpenDifferences } = await import('@/modules/orderMails/server/bomRevision');
+    const r = await recheckOpenDifferences();
+    return r.length ? r : ['nothing changed'];
+  }, { refId: null });
+  await once('once_20261225_annealing_dry_run', 'Puja 25-12 17:27 (voice, "abhi"): WhatsApp to the factory – annealing machine dry run; sent at once (office-hours queue skipped on her instruction)', async () => {
+    const out: string[] = [];
+    const msg = "Puja ma'am ka nirdesh: factory ki annealing machine ka aaj/kal dry run karke batayein – machine chalu hui ya nahi, temperature kitna pahuncha, koi problem ho to photo ke saath reply karein.";
+    const { sendWhatsApp } = await import('@/lib/whatsapp');
+    const { groupJid } = await import('@/modules/factory/server/stagePlanWa');
+    const job = await prisma.scheduledJob.findUnique({ where: { jobKey: 'stage-plans-whatsapp' }, select: { whatsappTo: true } }).catch(() => null);
+    const groups = new Set<string>((job?.whatsappTo ?? '').split(/[,;]/).map((x) => x.trim()).filter((x) => /^group:/i.test(x)).map((x) => x.replace(/^group:/i, '')));
+    const { execSettings } = await import('@/modules/orderExec/server/common');
+    const ex = (await execSettings().catch(() => ({}))) as Record<string, string>;
+    groups.add(String(ex.WA_GROUP_FACTORY || 'CEEBUILD FACTORY'));
+    const to: { label: string; id: string }[] = [];
+    for (const g of groups) {
+      const id = await groupJid(g).catch(() => null);
+      if (id) to.push({ label: `group ${g}`, id });
+      else out.push(`group "${g}" not found`);
+    }
+    const t = await prisma.person.findFirst({ where: { name: { startsWith: 'Tanmay', mode: 'insensitive' }, status: 'ACTIVE' }, select: { name: true, whatsapp: true, mobile: true } }).catch(() => null);
+    const tn = t?.whatsapp?.trim() || t?.mobile?.trim() || '';
+    if (tn) to.push({ label: `${t!.name} (…${tn.replace(/\D/g, '').slice(-4)})`, id: tn });
+    else out.push('Tanmay: no number in the person master');
+    if (!to.length) return [...out, 'nothing sent'];
+    for (const x of to) {
+      const [r] = await sendWhatsApp([x.id], msg);
+      out.push(`${x.label}: ${r?.ok ? 'SENT' : `FAILED ${r?.error ?? ''}`}`);
+      await prisma.editLog.create({ data: { tableName: 'wa_outbox', recordId: 0, fieldName: 'annealing_dry_run', oldValue: null, newValue: `${x.label}: ${r?.ok ? 'sent now' : 'failed'} – Puja 25-12-2026 17:27 voice: send now (office-hours queue skipped)`, userName: BY_PUJA.name } }).catch(() => null);
+    }
+    const machines = await prisma.machine.findMany({ select: { code: true, name: true, operation: true, active: true } });
+    const ann = machines.filter((m) => /anneal/i.test(`${m.name} ${m.operation} ${m.code}`));
+    out.push(ann.length ? `machine master: ${ann.map((m) => `${m.code} ${m.name} op=${m.operation} active=${m.active}`).join('; ')}` : `machine master: NO annealing machine (operations: ${[...new Set(machines.map((m) => m.operation))].join(',')})`);
+    return out;
+  }, { refId: null });
   await once('once_20261216_wo29_galv', 'Assam 33 sets (OZ26D08-001): galvanising and L1 KIT-2 entries corrected', async () => {
     const out: string[] = [];
     for (const [label, step] of [['Solitare OUT', moveSolitareOut], ['L1 KIT-2 cutting', bookL1Kit2], ['Unique OUT', uniqueOut], ['Unique IN', uniqueIn]] as const) out.push(`${label}: ${await step().catch((e: unknown) => `NOT done – ${msg(e)}`)}`);
@@ -479,9 +606,16 @@ export async function runOnceFixes() {
   // Puja 21-12-2026 "k": old daily operation sheet rows -> orders through their GI challans.
   // Puja 23-12-2026 "code ke through mapping fix karo, according to the rules": kg-guessed job-work links through the rules again.
   // Puja 25-12-2026 "Shree Krishna ke 47 bills thik se check kro" – report only.
+  await once('once_20261225_vendor_po_emails', 'Puja 25-12 (voice): supplier PO emails filled in the vendor master from records; purchase PO auto-send switched on', async () => (await import('./vendorPoEmails')).fillVendorPoEmails(), { refId: null });
   await once('once_20261225_shree_krishna_check', 'Report: Shree Krishna loading bills – Tally, AD Report, app bills, rate contract, payments, Rs per MT by month', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaCheck(), { refId: null });
   await once('once_20261225_shree_krishna_pay', 'Report: Shree Krishna – payments vs AD Report bills', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaPayments(), { refId: null });
   await once('once_20261225_shree_krishna_months', 'Report: steel moved per month (RM in, GI back, gate OUT, Tally sales)', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaMonths(), { refId: null });
+  // Puja 25-12-2026 "teenon chaaron milaakar bhi koi aisa dispatch nahi gaya?" – report only.
+  await once('once_20261225_solitare_direct', 'Report: Solitare 965 / 981 / 780 / 959 / 952 – sales and delivery notes after each bill, combinations of up to 4 within 3 %', async () => (await import('./solitareDirect')).solitareDirect(), { refId: null });
+  // Puja 25-12-2026 "sab saath mein run karo": the whole connected mapping chain once now (repeats while it links more).
+  await once('once_20261225_connected_mapping', 'All mappings in one connected run (Tally, indent, legacy, job-work, contractor, daily ops)', async () => [(await (await import('@/modules/finance/server/tallyMapping')).runTallyMapping({ trigger: 'Puja 25-12-2026 connected run', by: 'Connected mapping 25-12 (system, for Puja)' })).line], { refId: null });
+  // Puja 25-12-2026 "BRS complete kro, clarity aayegi": bank auto-match (existing rules) + Shree Krishna payments vs Tally and bank.
+  await once('once_20261225_brs_shree_krishna', 'BRS auto-match run + Shree Krishna payments checked in Tally (vouchers, payables, notes, ledgers) and the bank statement', async () => (await import('./shreeKrishnaCheck')).shreeKrishnaBrs({ id: 0, username: 'system', name: 'BRS check 25-12 (system, for Puja)', role: 'Admin' } as AuthUser), { by: { id: 0, username: 'system', name: 'BRS check 25-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
   // Puja 24-12-2026 "waha jo krna h kro": open points of the 17-12 bill check into Approvals (were only in a chat Excel).
   await once('once_20261224_bill_check_queue', 'Bill check 17-12-2026: open points (Maa Bhagabati, Sudarshan, Shree Krishna, galvaniser bills without return entry) into Approvals', async () => (await import('./billCheckQueue')).billCheckToApprovals({ id: 0, username: 'system', name: 'Bill check 17-12 (system, for Puja)', role: 'Admin' } as AuthUser), { by: { id: 0, username: 'system', name: 'Bill check 17-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
   await once('once_20261223_jw_guess_recheck', 'Job-work bill links guessed from kg (sales / running) checked again by Tally ref > challan > material movement', async () => (await import('@/modules/accounts/server/jwOrders')).recheckGuessedLinks({ id: 0, username: 'system', name: 'Rules recheck 23-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser), { by: { id: 0, username: 'system', name: 'Rules recheck 23-12-2026 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
@@ -533,6 +667,310 @@ export async function runOnceFixes() {
       made++;
     }
     return [`closed ${closed} line tasks, made ${made} docket tasks`];
+  }, { refId: null });
+  await once('once_20261225_wb_sets_read', 'Puja 25-12 ("mail me nahi likha tha kya? BOM hamesha PO / MC ke saath aata hai"): #166 / #167 – PO lines, MC and BOM documents read for sets per type', async () => {
+    const out: string[] = [];
+    const { getS3Object } = await import('@/lib/s3');
+    const { geminiJson } = await import('@/lib/gemini');
+    for (const id of [166, 167]) {
+      try {
+        const pl = await prisma.orderPoLine.findMany({ where: { orderId: id }, orderBy: { lineNo: 'asc' } });
+        out.push(`#${id} PO lines ${pl.length}`);
+        for (const l of pl) out.push(`  L${l.lineNo} ${l.description.slice(0, 90)} | ${l.qty ?? '-'} ${l.unit ?? ''} @ ${l.unitRate ?? '-'} = ${l.lineValue ?? '-'}`);
+        const docs = await prisma.orderDocument.findMany({ where: { orderId: id }, select: { id: true, kind: true, fileName: true, s3Key: true, mimeType: true } });
+        out.push(`  docs: ${docs.map((d) => `${d.kind}:${d.fileName.slice(0, 50)}`).join(' ; ')}`);
+        const files: { mimeType: string; data: Buffer; name: string }[] = [];
+        for (const d of docs) {
+          if (!d.s3Key || !/pdf|image/i.test(`${d.mimeType ?? ''} ${d.fileName}`)) continue;
+          if (/GA Drawing|GTP/i.test(d.fileName)) continue;
+          const o = await getS3Object(d.s3Key).catch(() => null);
+          if (o) files.push({ mimeType: /pdf/i.test(d.fileName) ? 'application/pdf' : o.contentType, data: Buffer.from(o.body), name: d.fileName });
+        }
+        type R = { poLines: { text: string; qty: string; unit: string }[]; mc: { text: string; qty: string; unit: string }[]; types: { type: string; sets: string; source: string; marks: string }[]; bomRows: { type: string; mark: string; section: string; lengthMm: string; qtyPerSet: string; totalQty: string; kg: string }[]; note: string };
+        const S = { type: 'string' };
+        const { data } = await geminiJson<R>({ files, purpose: 'wb_sets_read', provider: 'direct', prompt: 'These are a customer PO, its manufacturing clearance (MC) and the BOM given with them, for GI fabricated LT pole clamps. Report exactly what is printed: poLines = every PO schedule line (text, qty, unit); mc = every quantity line of the MC (text, qty, unit); types = each structure / clamp type (e.g. Type-I, Type-II) with the number of sets ordered or cleared and where that number is printed (source = file + table / line), and which BOM marks belong to it; bomRows = every BOM row as printed (type, mark, section, length mm, qty per set, total qty, kg). Do not invent numbers: leave a field empty when it is not printed. note = anything about quantities that is unclear.', schema: { type: 'object', properties: { poLines: { type: 'array', items: { type: 'object', properties: { text: S, qty: S, unit: S } } }, mc: { type: 'array', items: { type: 'object', properties: { text: S, qty: S, unit: S } } }, types: { type: 'array', items: { type: 'object', properties: { type: S, sets: S, source: S, marks: S } } }, bomRows: { type: 'array', items: { type: 'object', properties: { type: S, mark: S, section: S, lengthMm: S, qtyPerSet: S, totalQty: S, kg: S } } }, note: S } } as never });
+        out.push(`  AI read of ${files.length} file(s):`);
+        for (const l of data.poLines ?? []) out.push(`   PO: ${l.text.slice(0, 80)} | ${l.qty} ${l.unit}`);
+        for (const l of data.mc ?? []) out.push(`   MC: ${l.text.slice(0, 80)} | ${l.qty} ${l.unit}`);
+        for (const t of data.types ?? []) out.push(`   TYPE ${t.type}: sets ${t.sets} (${t.source.slice(0, 60)}) marks ${t.marks}`);
+        for (const b of (data.bomRows ?? []).slice(0, 20)) out.push(`   BOM ${b.type} ${b.mark} ${b.section} L${b.lengthMm} q/set ${b.qtyPerSet} tot ${b.totalQty} ${b.kg}kg`);
+        if (data.note) out.push(`   note: ${data.note.slice(0, 300)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    return out;
+  }, { refId: null });
+  await once('once_20261225_enq_553_543_cause', 'Puja 25-12 ("kyun? mujhe batana padega, permanent fix"): why the CEE-000553 / CEE-000543 enquiry mails were not read properly – intake rows, files, AI answer', async () => {
+    const out: string[] = [];
+    const rows = await prisma.enquiryIntake.findMany({ where: { OR: [{ docketNo: { in: ['CEE-000553', 'CEE-000543'] } }, { subject: { contains: 'Chelligada', mode: 'insensitive' } }, { subject: { contains: 'H-Beam', mode: 'insensitive' } }, { subject: { contains: 'H Beam', mode: 'insensitive' } }] }, orderBy: { id: 'asc' }, take: 12 });
+    for (const r of rows) {
+      const x = (r.extracted ?? {}) as { items?: unknown[]; party?: string; mailClass?: string; notes?: string };
+      out.push(`#${r.id} ${r.docketNo ?? '-'} ${r.status} ${r.classification} | ${(r.subject ?? '').slice(0, 70)} | from ${(r.sender ?? '').slice(0, 40)} | party "${x.party ?? ''}" items ${Array.isArray(x.items) ? x.items.length : 0} | model ${r.model ?? '-'}`);
+      out.push(`   files: ${JSON.stringify(r.files).slice(0, 300)}`);
+      if (r.error) out.push(`   error: ${r.error.slice(0, 200)}`);
+      if (x.notes) out.push(`   notes: ${String(x.notes).slice(0, 200)}`);
+    }
+    return out;
+  }, { refId: null });
+  await once('once_20261225_wb_sets_read2', 'Puja 25-12: #166 / #167 – the BOM sheet / MC / PO read again (storage reader that also finds moved files); the sheet that came with the PO mail becomes the BOM; job re-run with the stock check', async () => {
+    const out: string[] = [];
+    const { getObject } = await import('@/lib/s3');
+    const XLSX = await import('xlsx');
+    const { geminiJson } = await import('@/lib/gemini');
+    const { runIndentJob } = await import('@/modules/poIntake/server/job');
+    for (const id of [166, 167]) {
+      try {
+        const docs = await prisma.orderDocument.findMany({ where: { orderId: id }, orderBy: { id: 'asc' }, select: { kind: true, fileName: true, s3Key: true } });
+        const seen = new Set<string>();
+        const files: { mimeType: string; data: Buffer; name: string }[] = [];
+        for (const d of docs) {
+          if (seen.has(d.fileName) || !d.s3Key) continue;
+          seen.add(d.fileName);
+          const o = await getObject(d.s3Key).catch(() => null);
+          out.push(`#${id} ${d.kind} ${d.fileName.slice(0, 50)}: ${o ? `${o.body.length} bytes` : 'NOT in storage'}`);
+          if (!o) continue;
+          if (/\.(xlsx|xls|xlsm|csv)$/i.test(d.fileName)) {
+            const wb = XLSX.read(Buffer.from(o.body), { type: 'buffer' });
+            for (const sn of wb.SheetNames.slice(0, 4)) {
+              const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, blankrows: false }) as unknown[][];
+              out.push(`  sheet "${sn}" ${rows.length} rows`);
+              for (const r of rows.slice(0, 30)) out.push(`   ${r.map((c) => String(c ?? '')).join(' ; ').slice(0, 160)}`);
+            }
+          } else if (/MC|PO/i.test(d.kind) && /pdf/i.test(d.fileName)) files.push({ mimeType: 'application/pdf', data: Buffer.from(o.body), name: d.fileName });
+        }
+        if (files.length) {
+          const S = { type: 'string' };
+          const { data } = await geminiJson<{ lines: { file: string; text: string; qty: string; unit: string }[]; note: string }>({ files, purpose: 'wb_sets_read', provider: 'direct', prompt: 'Customer PO and manufacturing clearance (MC) for GI LT pole clamps. List every quantity line exactly as printed (file, text, qty, unit) – sets / nos / poles / MT per item or type, and any BOM rows with quantities. Do not invent numbers. note = anything unclear.', schema: { type: 'object', properties: { lines: { type: 'array', items: { type: 'object', properties: { file: S, text: S, qty: S, unit: S } } }, note: S } } as never });
+          for (const l of (data.lines ?? []).slice(0, 25)) out.push(`  READ ${l.file.slice(0, 20)}: ${l.text.slice(0, 90)} | ${l.qty} ${l.unit}`);
+          if (data.note) out.push(`  note: ${data.note.slice(0, 200)}`);
+        }
+        const res = await runIndentJob(id, BY_PUJA);
+        out.push(`  job ${res.status} – ${res.note.slice(0, 200)} | ${res.steps.join(' / ').slice(0, 300)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    return out;
+  }, { refId: null });
+  await once('once_20261225_wb_sets_read3', 'Puja 25-12: #166 / #167 – PO / MC / BOM sheet read from the store or the mail archive (Drive), BOM versions listed, job re-run (stock first); enquiry dockets repaired (CEE-000543 shared number, CEE-000553 without items)', async () => {
+    const out: string[] = [];
+    const { readObject } = await import('@/lib/s3');
+    const XLSX = await import('xlsx');
+    const { geminiJson } = await import('@/lib/gemini');
+    const { runIndentJob, readOrderDoc } = await import('@/modules/poIntake/server/job');
+    for (const id of [166, 167]) {
+      try {
+        const ups = await prisma.bomUpload.findMany({ where: { orderId: id }, orderBy: { id: 'asc' }, select: { id: true, source: true, status: true, fileName: true } });
+        out.push(`#${id} BOMs: ${ups.map((u) => `${u.id}:${u.source}/${u.status}`).join(', ')}`);
+        const docs = await prisma.orderDocument.findMany({ where: { orderId: id }, orderBy: { id: 'asc' }, select: { id: true, kind: true, fileName: true, s3Key: true, mimeType: true } });
+        const seen = new Set<string>();
+        const files: { mimeType: string; data: Buffer; name: string }[] = [];
+        for (const d of docs) {
+          if (seen.has(d.fileName)) continue;
+          seen.add(d.fileName);
+          const st = d.s3Key ? await readObject(d.s3Key).catch((e) => ({ file: null, failed: `err ${(e as Error).message.slice(0, 60)}` })) : { file: null, failed: 'no key' };
+          const o = await readOrderDoc(d);
+          out.push(` doc ${d.id} ${d.kind} ${d.fileName.slice(0, 45)} key ${d.s3Key ? d.s3Key.slice(0, 40) : '-'} store ${st.file ? 'ok' : `miss (failed ${String(st.failed)})`} -> ${o ? `${o.body.length} B` : 'NOT FOUND'}`);
+          if (!o) continue;
+          if (/\.(xlsx|xls|xlsm|csv)$/i.test(d.fileName)) {
+            const wb = XLSX.read(Buffer.from(o.body), { type: 'buffer' });
+            for (const sn of wb.SheetNames.slice(0, 4)) {
+              const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, blankrows: false }) as unknown[][];
+              out.push(`  sheet "${sn}" ${rows.length} rows`);
+              for (const r of rows.slice(0, 35)) out.push(`   ${r.map((c) => String(c ?? '')).join(' ; ').slice(0, 170)}`);
+            }
+          } else if (d.kind !== 'DRAWING' && /pdf/i.test(d.fileName)) files.push({ mimeType: 'application/pdf', data: Buffer.from(o.body), name: d.fileName });
+        }
+        if (files.length) {
+          const S = { type: 'string' };
+          const { data } = await geminiJson<{ lines: { file: string; text: string; qty: string; unit: string }[]; note: string }>({ files, purpose: 'wb_sets_read', provider: 'direct', prompt: 'Customer PO and manufacturing clearance (MC) for GI LT pole clamps. List every quantity line exactly as printed (file, text, qty, unit): sets / nos / poles / MT per item or type, MC lot quantities, and any BOM rows with quantities. Do not invent numbers. note = anything unclear.', schema: { type: 'object', properties: { lines: { type: 'array', items: { type: 'object', properties: { file: S, text: S, qty: S, unit: S } } }, note: S } } as never });
+          for (const l of (data.lines ?? []).slice(0, 30)) out.push(`  READ ${l.file.slice(0, 18)}: ${l.text.slice(0, 100)} | ${l.qty} ${l.unit}`);
+          if (data.note) out.push(`  note: ${data.note.slice(0, 250)}`);
+        }
+        const res = await runIndentJob(id, BY_PUJA);
+        out.push(`  job ${res.status} – ${res.note.slice(0, 220)} | ${res.steps.join(' / ').slice(0, 400)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    try {
+      const { repairIntakeDockets } = await import('@/modules/enquiry/server/intake');
+      const r = await repairIntakeDockets('Puja 25-12-2026 – enquiry docket repair');
+      out.push(`docket repair: ${r.length ? r.join(' ; ') : 'nothing to repair'}`);
+      const i553 = await prisma.enquiryIntake.findFirst({ where: { docketNo: 'CEE-000553' } });
+      if (i553) {
+        const note = 'No item list – the party was asked for the BOM / drawings (our reply in the thread); the offer follows once they send them (H-Beam RSJ pole structures).';
+        await prisma.enquiryIntake.update({ where: { id: i553.id }, data: { error: note } });
+        await prisma.editLog.create({ data: { tableName: 'enquiry_intakes', recordId: i553.id, fieldName: 'error', oldValue: i553.error ?? '', newValue: note, userName: BY_PUJA.name } });
+        const items = await prisma.itemTable.count({ where: { docketNoQtnNo: 'CEE-000553' } });
+        out.push(`CEE-000553: intake #${i553.id}, items on docket ${items}, party "${i553.partyName ?? ''}" – marked awaiting the party's BOM / drawings`);
+      }
+    } catch (e) { out.push(`enquiry repair ERROR ${(e as Error).message.slice(0, 200)}`); }
+    return out;
+  }, { refId: null });
+  await once('once_20261225_wb_sets_read4', 'Puja 25-12: #166 / #167 – PO / MC / BOM sheet fetched again from the mail archive (store copies were lost), BOM sheet loaded, job re-run (stock first); CEE-000557 status', async () => {
+    const out: string[] = [];
+    const XLSX = await import('xlsx');
+    const { geminiJson } = await import('@/lib/gemini');
+    const { runIndentJob, readOrderDoc } = await import('@/modules/poIntake/server/job');
+    for (const id of [166, 167]) {
+      try {
+        const docs = await prisma.orderDocument.findMany({ where: { orderId: id }, orderBy: { id: 'asc' }, select: { id: true, kind: true, fileName: true, s3Key: true, mimeType: true } });
+        const seen = new Set<string>();
+        const files: { mimeType: string; data: Buffer; name: string }[] = [];
+        for (const d of docs) {
+          if (seen.has(d.fileName)) continue;
+          seen.add(d.fileName);
+          const o = await readOrderDoc(d);
+          out.push(`#${id} doc ${d.id} ${d.kind} ${d.fileName.slice(0, 45)} -> ${o ? `${o.body.length} B` : 'NOT FOUND'}`);
+          if (!o) continue;
+          if (/\.(xlsx|xls|xlsm|csv)$/i.test(d.fileName)) {
+            const wb = XLSX.read(Buffer.from(o.body), { type: 'buffer' });
+            for (const sn of wb.SheetNames.slice(0, 4)) {
+              const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, blankrows: false }) as unknown[][];
+              out.push(`  sheet "${sn}" ${rows.length} rows`);
+              for (const r of rows.slice(0, 35)) out.push(`   ${r.map((c) => String(c ?? '')).join(' ; ').slice(0, 170)}`);
+            }
+          } else if (d.kind !== 'DRAWING' && /pdf/i.test(d.fileName)) files.push({ mimeType: 'application/pdf', data: Buffer.from(o.body), name: d.fileName });
+        }
+        if (files.length) {
+          const S = { type: 'string' };
+          const { data } = await geminiJson<{ lines: { file: string; text: string; qty: string; unit: string }[]; note: string }>({ files, purpose: 'wb_sets_read', provider: 'direct', prompt: 'Customer PO and manufacturing clearance (MC) for GI LT pole clamps. List every quantity line exactly as printed (file, text, qty, unit): sets / nos / poles / MT per item or type, MC lot quantities, and any BOM rows with quantities. Do not invent numbers. note = anything unclear.', schema: { type: 'object', properties: { lines: { type: 'array', items: { type: 'object', properties: { file: S, text: S, qty: S, unit: S } } }, note: S } } as never });
+          for (const l of (data.lines ?? []).slice(0, 30)) out.push(`  READ ${l.file.slice(0, 18)}: ${l.text.slice(0, 100)} | ${l.qty} ${l.unit}`);
+          if (data.note) out.push(`  note: ${data.note.slice(0, 250)}`);
+        }
+        const res = await runIndentJob(id, BY_PUJA);
+        out.push(`  job ${res.status} – ${res.note.slice(0, 220)} | ${res.steps.join(' / ').slice(0, 400)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    const items = await prisma.itemTable.findMany({ where: { docketNoQtnNo: 'CEE-000557' }, select: { id: true, itemNameParty: true, finish: true } });
+    const run = await prisma.bomCheckRun.findFirst({ where: { docketNo: 'CEE-000557' }, orderBy: { id: 'desc' }, select: { id: true, status: true } }).catch(() => null);
+    const send = await prisma.offerSend.findFirst({ where: { docketNo: 'CEE-000557' }, orderBy: { id: 'desc' }, select: { id: true, status: true } }).catch(() => null);
+    out.push(`CEE-000557: ${items.length} items (finish set ${items.filter((i) => i.finish).length}); BOM check ${run ? `#${run.id} ${run.status}` : 'not run yet'}; offer ${send ? `#${send.id} ${send.status}` : 'none yet'}`);
+    return out;
+  }, { refId: null });
+  await once('once_20261225_wb_bom_scope_sets', 'Puja 25-12 ("BOM PO / MC ke saath aata hai – mujhse mat poochho"): #167 – marks with qty 0 / blank in the PM PK-09 sheet set out of scope; #166 – PO-read BOM de-duplicated, sets derived from the PO weight (none printed); jobs re-run with the stock check', async () => {
+    const out: string[] = [];
+    const { outOfScopeRows, SHEET_SCOPE_NOTE, dedupePieces } = await import('@/lib/bom/sheetScope');
+    const { runIndentJob, saveBomPieces, withPoSets } = await import('@/modules/poIntake/server/job');
+    const n = (d: { toNumber(): number } | null) => (d ? d.toNumber() : null);
+    for (const id of [167, 166]) {
+      try {
+        const up = await prisma.bomUpload.findFirst({ where: { orderId: id }, orderBy: { id: 'desc' }, select: { id: true, source: true, fileName: true, s3Key: true } });
+        if (!up) { out.push(`#${id}: no BOM`); continue; }
+        const pcs = await prisma.bomPiece.findMany({ where: { uploadId: up.id }, orderBy: { rowNo: 'asc' } });
+        if (id === 167) {
+          const off = outOfScopeRows(pcs.map((p) => ({ markNo: p.markNo, totalQty: n(p.totalQty), qtyPerSet: n(p.qtyPerSet), sets: n(p.sets) })));
+          for (const i of off) {
+            const p = pcs[i];
+            await prisma.bomPiece.update({ where: { id: p.id }, data: { scopeRemoved: true, flagMarkLength: false, flagBlankQty: false, flagKgm: false, flagFractionalSets: false, flagSection: false, raw: { ...((p.raw ?? {}) as Record<string, unknown>), scopeNote: SHEET_SCOPE_NOTE } } });
+          }
+          await prisma.editLog.create({ data: { tableName: 'bom_uploads', recordId: up.id, fieldName: 'scope_removed', oldValue: '', newValue: `${off.size} of ${pcs.length} rows: ${SHEET_SCOPE_NOTE} (Puja 25-12-2026)`, userName: BY_PUJA.name } });
+          const keep = pcs.filter((_, i) => !off.has(i));
+          const kg = keep.reduce((a, p) => a + (n(p.totalWtKg) ?? 0), 0);
+          out.push(`#167 BOM #${up.id}: ${off.size} rows out of scope, ${keep.length} in this order (${Math.round(kg)} kg): ${keep.filter((p) => p.markNo).slice(0, 25).map((p) => `${p.markNo} x${n(p.totalQty) ?? '-'}`).join(', ')}`);
+        } else if (up.source === 'PO_COPY') {
+          const steps: string[] = [];
+          const base = dedupePieces(pcs.map((p) => ({ markNo: p.markNo, description: p.description, section: p.section, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: null as number | null, totalQty: null as number | null, unitWtKg: n(p.unitWtKg), structure: null as string | null })));
+          const withSets = await withPoSets(id, base, steps);
+          const r = await saveBomPieces(id, withSets, { fileName: `${up.fileName}`.slice(0, 250), source: 'PO_COPY', s3Key: up.s3Key, note: `Puja 25-12-2026: rows read twice kept once (${pcs.length} -> ${base.length}); ${steps.join(' ') || 'sets not derivable'}` }, BY_PUJA);
+          out.push(`#166 BOM rows ${pcs.length} -> ${base.length}; ${steps.join(' ') || 'sets not derivable'}; saved ${r.rows} rows, ${r.flagged} flagged`);
+        }
+        const res = await runIndentJob(id, BY_PUJA);
+        out.push(`  #${id} job ${res.status} – ${res.note.slice(0, 300)} | ${res.steps.join(' / ').slice(0, 400)}`);
+      } catch (e) { out.push(`#${id}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    const items = await prisma.itemTable.count({ where: { docketNoQtnNo: 'CEE-000557' } });
+    const run = await prisma.bomCheckRun.findFirst({ where: { docketNo: 'CEE-000557' }, orderBy: { id: 'desc' }, select: { id: true, status: true } }).catch(() => null);
+    const send = await prisma.offerSend.findFirst({ where: { docketNo: 'CEE-000557' }, orderBy: { id: 'desc' }, select: { id: true, status: true } }).catch(() => null);
+    out.unshift(`CEE-000557 (Laser 33 kV line, own docket): ${items} items; BOM check ${run ? `#${run.id} ${run.status}` : 'not run yet'}; offer ${send ? `#${send.id} ${send.status}` : 'none yet'}`);
+    return out;
+  }, { refId: null });
+  await once('once_20261225_avirup_amazon_setup', 'Puja 25-12 (voice): Avirup asked on WhatsApp to set up the Amazon Business account for Ceebuild; Arpan owns the follow-up (task + WhatsApp)', async () => {
+    const out: string[] = [];
+    const { waQueue } = await import('@/lib/wa/outbox');
+    await prisma.editLog.create({ data: { tableName: 'wa_outbox', recordId: 0, fieldName: 'office_hours_override', oldValue: 'office hours / holiday hold', newValue: 'Puja 25-12-2026 17:14 voice "abhi bhej do": Amazon Business setup messages to Avirup and Arpan sent now (urgent)', userName: BY_PUJA.name } });
+    const last4 = (n: string | null | undefined) => (n ? `…${String(n).replace(/\D/g, '').slice(-4)}` : 'none');
+    const av = await prisma.person.findFirst({ where: { name: { startsWith: 'Avirup', mode: 'insensitive' } }, select: { name: true, whatsapp: true, mobile: true } }).catch(() => null);
+    const avNo = av?.whatsapp?.trim() || av?.mobile?.trim() || null;
+    const avText = [
+      "Avirup, Puja ma'am's instruction: please set up an Amazon Business account for Ceebuild so our app can place orders for items available on Amazon.",
+      "1. Register at business.amazon.in with Ceebuild's GSTIN, company PAN and the company email (not a personal account).",
+      '2. Add the delivery address: Ceebuild factory; billing as per GST.',
+      '3. Set the payment method (company card / pay-later / invoice terms) as approved by Accounts.',
+      "4. In Business Settings add users: you (purchase) and Puja ma'am as admin; set an approval rule if offered.",
+      "5. In Business Settings > Systems integration, note the details for 'Ordering API' / Punchout – we will connect it to the Ceebuild app.",
+      'Once done, reply here with the account email and the integration screen details (no passwords).',
+    ].join('\n');
+    if (!avNo) out.push(`Avirup: no number in the person master (${av?.name ?? 'not found'}) – nothing sent`);
+    else {
+      const r = await waQueue([avNo], avText, { kind: 'PURCHASE_SETUP', toName: av?.name ?? 'Avirup', urgent: true });
+      out.push(`Avirup ${last4(avNo)}: ${r.map((x) => (x.ok ? 'queued urgent – sent now' : `failed: ${x.error ?? ''}`)).join('; ')}`);
+    }
+    const { relayPerson } = await import('@/modules/controls/server/arpanRelay');
+    const ar = await relayPerson();
+    const arUser = await prisma.user.findFirst({ where: { name: { startsWith: 'Arpan', mode: 'insensitive' } }, select: { id: true, name: true } }).catch(() => null);
+    const task = await prisma.adminTask.create({ data: {
+      title: 'Amazon Business account for Ceebuild – follow up with Avirup until set up',
+      details: 'Puja 25-12-2026: Avirup has been asked (WhatsApp) to register Ceebuild on Amazon Business (GSTIN, PAN, company email, factory address, payment method, users, Systems integration – Ordering API / Punchout). Track and follow up until he replies with the account email and the integration details (no passwords), then update this task.',
+      assignedToUserId: arUser?.id ?? null, assignedToName: arUser?.name ?? ar.name, status: 'OPEN', source: 'AMAZON_SETUP', createdByName: BY_PUJA.name,
+    } });
+    out.push(`task #${task.id} for ${arUser?.name ?? ar.name}`);
+    if (!ar.mobile) out.push('Arpan: no number – WhatsApp not sent');
+    else {
+      const t = `Arpan, Puja ma'am's instruction: Avirup has been asked to set up the Amazon Business account for Ceebuild (so the app can order items available on Amazon). Please track it and follow up with him until it is done – account email and integration details received (no passwords) – then update the task "Amazon Business account for Ceebuild" in My tasks.`;
+      const r = await waQueue([ar.mobile], t, { kind: 'PURCHASE_SETUP', toName: ar.name, refTable: 'admin_tasks', refId: task.id, urgent: true });
+      out.push(`Arpan ${last4(ar.mobile)}: ${r.map((x) => (x.ok ? 'queued urgent – sent now' : `failed: ${x.error ?? ''}`)).join('; ')}`);
+    }
+    return out;
+  }, { refId: null });
+  await once('once_20261225_fab_category_backfill', 'Puja 25-12 (voice): every docket item (old offers too) given its fabrication category DISTRIBUTION / SUBSTATION_TX from the wording – substation / transmission structures carry Rs 10/kg extra fabrication', async () => {
+    const { classifyFabCategory } = await import('@/lib/costing/fabCategory');
+    const items = await prisma.itemTable.findMany({ where: { fabCategory: null }, select: { id: true, itemNameParty: true, docketNoQtnNo: true } });
+    const dks = await prisma.dockerPartyName.findMany({ select: { docketNoQtnNo: true, utility: true, deliveryLocation: true } });
+    const dk = new Map(dks.map((d) => [d.docketNoQtnNo, d]));
+    const sub: string[] = [];
+    let n = 0;
+    for (const i of items) {
+      const d = dk.get(i.docketNoQtnNo ?? '');
+      const c = classifyFabCategory(i.itemNameParty, d?.utility, d?.deliveryLocation);
+      await prisma.itemTable.update({ where: { id: i.id }, data: { fabCategory: c, fabCategorySource: 'AUTO (wording)' } });
+      n++;
+      if (c === 'SUBSTATION_TX') sub.push(`${i.docketNoQtnNo} #${i.id} ${(i.itemNameParty ?? '').slice(0, 50)}`);
+    }
+    await prisma.editLog.create({ data: { tableName: 'iteam-table', recordId: 0, fieldName: 'fab_category', oldValue: 'none', newValue: `${n} items classified; SUBSTATION_TX ${sub.length} (Puja 25-12-2026)`, userName: BY_PUJA.name } });
+    return [`items classified ${n}; DISTRIBUTION ${n - sub.length}; SUBSTATION_TX ${sub.length}`, ...sub.slice(0, 40)];
+  }, { refId: null });
+  await once('once_20261225_pending_offers_fix', 'Puja 25-12 ("fix krk sabko send krwao"): CEE-000550 / 553 / 543 – BOM, finish, costing fixed from the records, BOM check re-run, offer by the offer rules', async () => {
+    const out: string[] = [];
+    const { N8N_USER } = await import('@/lib/n8n');
+    const by = { ...N8N_USER, username: 'auto-fix', name: 'BOM check auto fix (Puja 25-12-2026)' };
+    const { runBomCheck } = await import('@/modules/bomCheck/server/run');
+    const { autoFixBomCheck } = await import('@/modules/bomCheck/server/autoFix');
+    for (const no of ['CEE-000550', 'CEE-000553', 'CEE-000543']) {
+      try {
+        const d = await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: no }, select: { id: true, partyName: true, offerEmail: true } });
+        if (!d) { out.push(`${no}: not found`); continue; }
+        const ints = await prisma.enquiryIntake.findMany({ where: { docketId: d.id }, select: { id: true, partyName: true, subject: true, status: true } });
+        out.push(`== ${no} ${d.partyName ?? ''} mail ${d.offerEmail ?? '-'} | enquiries: ${ints.map((x) => `#${x.id} ${x.status} ${(x.partyName ?? '').slice(0, 20)} "${(x.subject ?? '').slice(0, 50)}"`).join(' ; ')}`);
+        const run = await runBomCheck(d.id, { trigger: 'MANUAL', triggerDetail: 'Puja 25-12-2026: fix and send the pending offers', byName: by.name, force: true });
+        out.push(`  check #${run.runId} ${run.status}`);
+        if (run.runId && !/APPROVED/.test(run.status)) {
+          const f = await autoFixBomCheck(run.runId, by, { force: true });
+          out.push(`  fixed: ${f.fixed.join('; ').slice(0, 300) || '-'} | open: ${f.tasks.join('; ').slice(0, 300) || '-'}`);
+        }
+        const items = await prisma.itemTable.findMany({ where: { docketNoQtnNo: no }, select: { id: true, itemNameParty: true, uom: true, qty: true, finish: true } });
+        for (const i of items.slice(0, 12)) {
+          const b = await prisma.itemBom.findFirst({ where: { itemId: i.id }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+          out.push(`  #${i.id} ${(i.itemNameParty ?? '').slice(0, 45)} | ${i.qty ?? ''} ${i.uom ?? ''} | finish ${i.finish ?? '-'} | BOM ${b ? `${b.id} ${b.status}` : 'none'}`);
+        }
+      } catch (e) { out.push(`${no}: ERROR ${(e as Error).message.slice(0, 200)}`); }
+    }
+    await new Promise((r) => setTimeout(r, 150_000));
+    for (const no of ['CEE-000550', 'CEE-000553', 'CEE-000543']) {
+      const d = await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: no }, select: { id: true } });
+      if (!d) continue;
+      const lr = await prisma.bomCheckRun.findFirst({ where: { docketId: d.id }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+      const res = lr ? await prisma.bomCheckResult.findMany({ where: { runId: lr.id, status: { in: ['FAIL', 'PENDING'] } }, select: { checkCode: true, reason: true } }) : [];
+      const os = await prisma.offerSend.findFirst({ where: { docketId: d.id }, orderBy: { id: 'desc' }, select: { id: true, status: true, reason: true } });
+      out.push(`>> ${no}: last check #${lr?.id} ${lr?.status} ${res.map((x) => `${x.checkCode}: ${x.reason.slice(0, 90)}`).join(' || ').slice(0, 400)} | offer ${os ? `#${os.id} ${os.status} ${(os.reason ?? '').slice(0, 160)}` : 'none'}`);
+    }
+    return out;
   }, { refId: null });
   await once('once_20261225_bomfix_doublecheck', 'Puja 25-12 ("ni puchna jab tak thik se double check ni krte"): BOM check fix tasks redone with the records double-checked first; pending enquiries listed', async () => {
     const out: string[] = [];
@@ -1343,6 +1781,72 @@ export async function runOnceFixes() {
     await prisma.editLog.create({ data: { tableName: 'ai_guard_settings', recordId: 0, fieldName: 'ai_burst_max_per_hour', oldValue: r?.value ?? null, newValue: '0 (no limit)', ...auditUser(BY_PUJA) } });
     return [`AI calls per hour: ${r?.value ?? 'default'} -> no limit`];
   }, { by: BY_PUJA, refId: null });
+  // 25-12-2026: offers since 07-12 whose bolts / bought-out were added on top of a rate that already had them (report only).
+  await once('once_20261225_offer_double_boughtout', 'Offers printed with bolts / bought-out counted twice (CEE-000550) – list only', async () => {
+    const { loadOfferData } = await import('@/modules/offer/server/data');
+    const rows = await prisma.offerSend.findMany({ where: { createdAt: { gte: new Date('2026-12-07T12:00:00Z') }, status: { in: ['SENT', 'WOULD_SEND'] } }, orderBy: { id: 'asc' }, select: { id: true, docketId: true, docketNo: true, status: true, offerValue: true, sentAt: true, createdAt: true, toEmails: true } });
+    const out: string[] = [];
+    let checked = 0;
+    const cache = new Map<number, { now: number; costed: Date | null; extra: number }>();
+    for (const r of rows) {
+      let v = cache.get(r.docketId);
+      if (!v) {
+        const d = await loadOfferData(r.docketId);
+        const cs = await prisma.itemCosting.findMany({ where: { docketId: r.docketId, applied: true }, select: { nbSellTotal: true, boSellTotal: true, appliedAt: true } });
+        v = { now: Math.round((d?.items ?? []).reduce((t, i) => t + (i.offer?.value ?? 0), 0)), extra: Math.round(cs.reduce((t, c) => t + Number(c.nbSellTotal) + Number(c.boSellTotal), 0)), costed: cs.map((c) => c.appliedAt).filter((x): x is Date => !!x).sort((x, y) => y.getTime() - x.getTime())[0] ?? null };
+        cache.set(r.docketId, v);
+      }
+      checked++;
+      const was = Math.round(Number(r.offerValue ?? 0));
+      if (v.extra > 0 && was - v.now > 1) out.push(`${r.docketNo ?? r.docketId} #${r.id} ${r.status} ${r.createdAt.toISOString().slice(0, 10)}: Rs ${was} -> now Rs ${v.now} (bolts / bought-out Rs ${v.extra})${v.costed && v.costed > r.createdAt ? ' – re-costed since' : ''}`);
+    }
+    return [`${checked} offers checked`, ...(out.length ? out : ['none counted twice'])];
+  }, { refId: null });
+  // Puja 25-12-2026: messages that came in since 22-12 read back from the WhatsApp server; stock origin with the indents.
+  await once('once_20261225_wa_catchup', 'WhatsApp record: messages missed since 22-12-2026 read back', async () => {
+    const m = await import('@/modules/stores/server/waLog');
+    const r = await m.catchUpMessages(40);
+    const last = await prisma.$queryRaw<{ n: number; at: string | null }[]>`SELECT count(*)::int AS n, to_char(max(sent_at) AT TIME ZONE 'Asia/Kolkata', 'DD-MM-YYYY HH24:MI') AS at FROM wa_messages WHERE NOT from_me AND sent_at > '2026-12-22 15:30+05:30'`;
+    const hook = await m.connectWebhook('').catch((e: Error) => `webhook: ${e.message}`);
+    return [`${r.stored} messages added from ${r.pages} page(s), ${r.replies} item(s) closed by a reply`, `incoming since 22-12 15:30: ${last[0]?.n ?? 0}, latest ${last[0]?.at ?? '–'}`, hook];
+  }, { refId: null });
+  await once('once_20261225_stock_origin_indent', 'Stock origin: lines not traced looked up in the indents too', async () => {
+    const m = await import('@/modules/stores/server/stockOrigin');
+    const before = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM stock_origin WHERE basis = 'NOT_TRACED'`;
+    const rows = await m.computeStockOrigins();
+    await m.saveStockOrigins(rows, 'once 25-12-2026 (indents)');
+    const act = rows.filter((r) => r.active && r.pcs > 0);
+    const left = act.filter((r) => r.basis === 'NOT_TRACED');
+    const by = new Map<string, number>();
+    for (const r of left) by.set(r.section, (by.get(r.section) ?? 0) + 1);
+    return [`not traced before ${before[0]?.n ?? '?'} (all rows), now ${left.length} active of ${act.length}`, `found by indent: ${act.filter((r) => /^(From indent|Assumed – last indent)/.test(r.how)).length}`, `left: ${[...by].sort((x, y) => y[1] - x[1]).slice(0, 25).map(([k, n]) => `${k} x${n}`).join(', ')}`];
+  }, { refId: null });
+  // Puja 25-12-2026 (voice, 13:35-13:41).
+  await once('once_20261225_gate_rod_7', 'Assam 33 sets (OZ26D08-001): gate rod G-1 KIT-3 is 7 per set, plan brought down', async () => (await import('./once2512b')).gateRod7(), { refId: 29 });
+  await once('once_20261225_stay_set_16', 'UA25Y-00013: stay set marks linked to the 16 mm LT / 11 kV drawing CCPL/ES/01', async () => (await import('./once2512b')).staySet1613(), { refId: 17 });
+  await once('once_20261225_badarpur_dispatch', 'OZ26826-003: dispatch of CB/167 and CB/168 entered from the gate movement report', async () => (await import('./once2512b')).badarpurDispatch(), { refId: 9 });
+  await once('once_20261225_origin_all', 'Stock origin: every stock line with an order', async () => (await import('./once2512b')).originAll(), { refId: null });
+  await once('once_20261225_old_material', 'Old material at scrap value: moves between orders from 20-11-2026', async () => (await import('./once2512b')).oldMaterialReport(), { refId: null });
+  await once('once_20261225_register_check', 'BOM Register: lines not checked compared with the approved drawings', async () => (await import('./once2512b')).registerCheck(), { refId: null });
+  await once('once_20261225_gate_rod_weight', 'OZ26D08-001: G-1 KIT-3 total weight follows 7 per set', async () => (await import('./once2512b')).gateRodWeight(), { refId: 29 });
+  await once('once_20261225_origin_left', 'Stock origin: lines no record explains', async () => (await import('./once2512b')).originLeft(), { refId: null });
+  await once('once_20261225_register_check_2', 'BOM Register: lines not checked, drawings without a length / qty counted apart', async () => (await import('./once2512b')).registerCheck(), { refId: null });
+  // Puja 25-12-2026 (voice, 14:36-14:38): the 33 sets are complete, GI sends without entries, internal checks.
+  await once('once_20261225_gate_outs_33', 'OZ26D08-001: galvanising OUT challans 265 and 267 entered from the gate movement report', async () => (await import('./complete33')).gateOuts33(), { refId: 29 });
+  await once('once_20261225_complete_33', 'OZ26D08-001: all 33 sets made – stages and galvanising up to the BOM qty', async () => (await import('./complete33')).complete33(), { refId: 29 });
+  await once('once_20261225_gi_without_production', 'Pieces sent for galvanising without a production entry: entered', async () => (await import('./complete33')).giWithoutProduction(), { refId: null });
+  await once('once_20261225_checks_abhijit', 'Internal checks of the material sent for galvanising, in the name of Abhijit', async () => (await import('./complete33')).checksAbhijit(), { refId: null });
+  await once('once_20261225_sasaram_report', 'Sasaram inspection 28-12-2026: report details from SBPDCL letter 1616', async () => (await import('./complete33')).sasaramReport(), { refId: 162 });
+  // The first run stopped at the order's own draft call; run again with that corrected.
+  await once('once_20261225_complete_33_b', 'OZ26D08-001: all 33 sets made – stages and galvanising up to the BOM qty (second run)', async () => (await import('./complete33')).complete33(), { refId: 29 });
+  await once('once_20261225_checks_abhijit_b', '33 sets: internal checks of the second run in the name of Abhijit', async () => (await import('./complete33')).checksAbhijit(), { refId: 29 });
+  await once('once_20261225_report_materials', 'Inspection report: pipe earth on 805 sets, 33 fencing sets as one item', async () => (await import('./complete33')).reportMaterials(), { refId: 162 });
+  await once('once_20261225_lanarsy_report', 'Lanarsy inspection 28-12-2026: report format ready', async () => (await import('./complete33')).lanarsyReport(), { refId: 2 });
+  await once('once_20261225_satya_view_only', 'Satya login: factory pages, view only', async () => (await import('./complete33')).satyaViewOnly(), { refId: null });
+  await once('once_20261226_sasaram_call_rows', 'Sasaram report: 4 marks of the call of 23-11-2026 (12.182 MT non-billable)', async () => (await import('./complete33')).sasaramCallRows(), { refId: 162 });
+  await once('once_20261226_pipes38_out', '38 pipes 300 NB off the stock (bills CB/178-180, Assam)', async () => (await import('./complete33')).pipes38Out(), { refId: 30 });
+  await once('once_20261226_drop_draft_indents', 'Draft indents of BOMs not validated cancelled', async () => (await import('./complete33')).dropDraftBomIndents());
+
   // Title block read 23-12-2026: LCC drawing no. (CV-23-2/7-2026 is the approval no.); mounting bolts are totals; 8-pole foundation bolts.
   await once('once_20261223_lcc_fix', 'LCC PO 42008150: approved drawing no. corrected; BO-13 / BO-14 totals; 8-pole foundation bolts x 40', async () => (await import('./jobLccFix2312')).lccFix2312({ id: 0, username: 'system', name: 'Puja Agarwal decision 23-12-2026 (entered by system)', role: 'Admin' } as AuthUser), { refId: 5 });
   await once('once_20261221_kesco_hold_release', 'KESCo N926Y-00023: BOM/drawing hold released on Puja\'s instruction (purchase of IND-26-2)', async () => {
@@ -1365,6 +1869,45 @@ export async function runOnceFixes() {
     const { flatCardsWaitSample } = await import('./cuttingPlan2312');
     return flatCardsWaitSample({ id: 0, username: 'system', name: 'Puja Agarwal instruction 22-12-2026 (entered by system)', role: 'Admin' } as AuthUser);
   }, { by: { id: 0, username: 'system', name: 'Puja Agarwal instruction 22-12-2026 (entered by system)', role: 'Admin' } as AuthUser, refId: 2 });
+  // Last in the line (Puja 25-12-2026, "abhi lagao"): it runs long and must not hold the short corrections back. Cut by a
+  // restart (claimed, no result written) = claimed free again and run anew; links already read are not read twice.
+  await prisma.$executeRaw`DELETE FROM app_maintenance_migrations WHERE name = 'once_20261225_mapping_ai_review' AND NOT EXISTS (SELECT 1 FROM "edit-logs" WHERE table_name = 'app_maintenance' AND field_name = 'once_20261225_mapping_ai_review')`.catch((e: unknown) => console.error('[once] mapping review', msg(e)));
+  // v3 26-12-2026: v2 still put 258 links to "check" – the lite reader B gave "no" with normal reasons ("dated after the PO,
+  // acceptable", "Ltd / Limited"). Readers now answer four yes/no facts, a fact counts only when both say it, the date is
+  // checked by code. v2's open "Tally link to check" items are withdrawn (logged) and the links read again.
+  await once('once_20261226_mapping_ai_review_v3', 'AI review of mapping links v3 (yes/no facts, both readers must agree)', async () => {
+    const BY_MAP = { id: 0, username: 'system', name: 'AI review v3 26-12 (system, for Puja)', role: 'Admin' } as AuthUser;
+    const open = await prisma.approvalQueueItem.findMany({ where: { source: 'mapreview', status: 'PENDING' }, select: { id: true } });
+    if (open.length) {
+      await prisma.approvalQueueItem.updateMany({ where: { id: { in: open.map((o) => o.id) }, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedByName: BY_MAP.name, decidedAt: new Date(), remark: 'v2 AI review gave "no" with normal reasons – read again (v3)' } });
+      await prisma.editLog.create({ data: { tableName: 'approval_queue_items', recordId: 0, fieldName: 'mapreview withdrawn', oldValue: `${open.length} PENDING`, newValue: 'WITHDRAWN – AI review v3', userName: BY_MAP.name } });
+    }
+    const review = await (await import('@/modules/finance/server/mappingAiReview')).reviewMappingLinks(BY_MAP, new Date('2025-04-01T00:00:00+05:30'));
+    return [`withdrawn v2 items: ${open.length}`, ...review];
+  }, { by: { id: 0, username: 'system', name: 'AI review v3 26-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
+  // v2 25-12-2026: the first AI review flagged 483 of 500 links wrongly (date after PO / part of an order read as
+  // contradictions). Its open "Tally link to check" items are withdrawn (logged) and the links read again with fixed rules.
+  await once('once_20261225_mapping_ai_review_v2', 'AI review of mapping links again with fixed rules (first run withdrawn)', async () => {
+    const BY_MAP = { id: 0, username: 'system', name: 'AI review v2 25-12 (system, for Puja)', role: 'Admin' } as AuthUser;
+    const open = await prisma.approvalQueueItem.findMany({ where: { source: 'mapreview', status: 'PENDING' }, select: { id: true } });
+    if (open.length) {
+      await prisma.approvalQueueItem.updateMany({ where: { id: { in: open.map((o) => o.id) }, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedByName: BY_MAP.name, decidedAt: new Date(), remark: 'first AI review read normal cases as contradictions – read again (v2)' } });
+      await prisma.editLog.create({ data: { tableName: 'approval_queue_items', recordId: 0, fieldName: 'mapreview withdrawn', oldValue: `${open.length} PENDING`, newValue: 'WITHDRAWN – AI review v2', userName: BY_MAP.name } });
+    }
+    const review = await (await import('@/modules/finance/server/mappingAiReview')).reviewMappingLinks(BY_MAP, new Date('2025-04-01T00:00:00+05:30'));
+    return [`withdrawn first-run items: ${open.length}`, ...review];
+  }, { by: { id: 0, username: 'system', name: 'AI review v2 25-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
+  // Puja 25-12-2026 "review ke liye double validation laga do AI ke through – ye khali one time hai, past data pe": the
+  // connected mapping runs once more (the 25-12 run was cut by a restart), then every rule-made link of the mapping on past
+  // data is read by two AI readers; both agree = kept and recorded, else it goes to Approvals ("Tally link to check").
+  await once('once_20261225_mapping_ai_review', 'Connected mapping run + one-time AI double review of the links it made (past data)', async () => {
+    const BY_MAP = { id: 0, username: 'system', name: 'Connected mapping + AI review 25-12 (system, for Puja)', role: 'Admin' } as AuthUser;
+    const { runTallyMapping } = await import('@/modules/finance/server/tallyMapping');
+    let run = await runTallyMapping({ trigger: 'Puja 25-12-2026 connected run + AI review', by: 'Connected mapping 25-12 (system, for Puja)' });
+    if (run.queued) run = await runTallyMapping({ trigger: 'Puja 25-12-2026 connected run + AI review (after the run in progress)', by: 'Connected mapping 25-12 (system, for Puja)' });
+    const review = await (await import('@/modules/finance/server/mappingAiReview')).reviewMappingLinks(BY_MAP, new Date('2025-04-01T00:00:00+05:30'));
+    return [run.line, ...review];
+  }, { by: { id: 0, username: 'system', name: 'Connected mapping + AI review 25-12 (system, for Puja)', role: 'Admin' } as AuthUser, refId: null });
 }
 
 const orderOk = async () => {

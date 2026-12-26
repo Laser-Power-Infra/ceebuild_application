@@ -44,6 +44,10 @@ model ItemTable {
   finishNote         String?   @map("finish_note")
   // Quote unit SQM (KESCo DTR fencing): sqm per set / enclosure, editable per item (28.8 for KESCo).
   sqmPerSet          String?   @map("sqm_per_set")
+  // Fabrication category (Puja 25-12-2026): DISTRIBUTION | SUBSTATION_TX (substation / transmission line structures –
+  // Costing Master FAB_EXTRA SUBSTATION_TX added per kg for material bringing / handling); source AUTO (wording) | MANUAL.
+  fabCategory        String?   @map("fab_category")
+  fabCategorySource  String?   @map("fab_category_source")
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @updatedAt @map("updated_at")
 

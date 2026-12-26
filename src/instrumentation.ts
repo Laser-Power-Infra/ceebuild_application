@@ -10,6 +10,8 @@ export async function register() {
   void import('./modules/maintenance/server/onceFixes').then((m) => m.runOnceFixes()).catch((e: Error) => console.error('[once]', e.message));
   const { startScheduler } = await import('./modules/scheduler/server/runner');
   startScheduler();
+  // Puja 25-12-2026 "upay nikalo": a Tally mapping run cut by this restart (deploy) runs again (after the once-fixes start).
+  setTimeout(() => void import('./modules/finance/server/tallyMapping').then((m) => m.resumeCutTallyMapping()).then((r) => console.log('[tally mapping resume]', r)).catch((e: Error) => console.error('[tally mapping resume]', e.message)), 90_000);
   // Speed 23-12-2026: Home's heavy reads are computed once now, not by the first person who opens Home.
   void import('./modules/cockpit/server/homeCache').then((m) => m.warmHomeCache()).catch((e: Error) => console.error('[cache]', e.message));
 }

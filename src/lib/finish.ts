@@ -1,8 +1,8 @@
-// Finish of an offer line (Puja, 30-11-2026, docket CEE-000531): finish is never defaulted to
-// galvanised. Every enquiry line carries a finish - MS / black, primer / painted, hot-dip galvanised
-// or other as specified - picked from the enquiry wording; a line whose enquiry does not state it is
-// flagged "Finish not specified – confirm with party" and the offer cannot be finalised until an Admin
-// confirms it. Costing adds galvanising (labour, zinc, weight addition, transport) only for HDG.
+// Finish of an offer line (Puja, 30-11-2026, docket CEE-000531; changed 25-12-2026): every enquiry line carries a
+// finish - MS / black, primer / painted, hot-dip galvanised or other as specified - picked from the enquiry wording,
+// else from the records (BOM check auto fix: earlier items of the party / product, two AI readers = RECORDS). Only
+// when neither the enquiry nor the records state it is the line ASSUMED hot-dip galvanised, and the offer prints
+// "Finish assumed: hot-dip galvanised. Please inform if a different finish is required." (Puja 25-12-2026). Costing adds galvanising (labour, zinc, weight addition, transport) only for HDG.
 // Before the offer is frozen the enquiry line and the offer line are compared (material / finish,
 // section, unit, quantity): any difference blocks it ("Offer differs from enquiry").
 // Pure functions (no I/O): server, UI and tests (tests/finish.test.ts).
@@ -14,7 +14,12 @@ export type Finish = (typeof FINISHES)[number];
 export const isFinish = (v: unknown): v is Finish => typeof v === 'string' && (FINISHES as readonly string[]).includes(v);
 
 /** ENQUIRY = read from the enquiry wording; MANUAL = set by staff (needs an Admin); CONFIRMED = Admin confirmed. */
-export const FINISH_SOURCES = ['ENQUIRY', 'MANUAL', 'CONFIRMED'] as const;
+export const FINISH_SOURCES = ['ENQUIRY', 'MANUAL', 'CONFIRMED', 'RECORDS', 'ASSUMED'] as const;
+/** Sources that need no Admin confirmation: Admin confirmed, read from the records (double-checked) or assumed HDG (Puja 25-12-2026). */
+export const finishSettled = (src: string | null | undefined) => src === 'CONFIRMED' || src === 'RECORDS' || src === 'ASSUMED';
+/** Line printed on the offer for an assumed finish (Puja 25-12-2026). */
+export const FINISH_ASSUMED_TEXT = 'Finish assumed: hot-dip galvanised. Please inform if a different finish is required.';
+export const FINISH_ASSUMED_NOTE = `Remark: ${FINISH_ASSUMED_TEXT}`;
 export type FinishSource = (typeof FINISH_SOURCES)[number];
 
 export const FINISH_LABEL: Record<Finish, string> = {
@@ -36,6 +41,7 @@ export function offerFinishText(finish: string | null | undefined, note: string 
   if (!isFinish(finish)) return null;
   const n = String(note ?? '').trim();
   const remark = /^remark\s*:/i.test(n) ? n.replace(/^remark\s*:\s*/i, '') : null;
+  if (remark && remark.startsWith('Finish assumed')) return remark;
   const tail = finish === 'OTHER' ? n : remark;
   return `Finish: ${FINISH_LABEL[finish]}${tail ? ` – ${tail}` : ''}`;
 }
@@ -154,7 +160,7 @@ export function offerLineBlockers(i: OfferCheckInput): string[] {
   const diff = (field: string, detail: string) => out.push(`${OFFER_DIFFERS}: ${field} (${detail})`);
   const f = isFinish(i.finish) ? i.finish : null;
   const said = detectFinish(i.enquiryText);
-  const confirmed = i.finishSource === 'CONFIRMED';
+  const confirmed = finishSettled(i.finishSource);
   if (!f) out.push(FINISH_NOT_SPECIFIED);
   else if (!confirmed) {
     if (!said) out.push(`${FINISH_NOT_SPECIFIED} (set to ${FINISH_LABEL[f]} – not stated in the enquiry; Admin to confirm)`);

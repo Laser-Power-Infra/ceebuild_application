@@ -2,7 +2,7 @@ import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { manualPrices } from '@/lib/manualPrice';
 import { normalizeDocketNo } from '@/lib/dockets';
-import { unitCheck } from '@/lib/costing/units';
+import { unitCheck, otherInRate } from '@/lib/costing/units';
 import { toNum } from '@/lib/bom/parse';
 import { offerApprovalMarks } from './approvalWording';
 import { isServiceLine, SERVICE_SAC } from '@/lib/offer/serviceLine';
@@ -118,6 +118,18 @@ export async function loadOfferData(docketId: number) {
       ];
       // Minmoy 08-12-2026: a manual price is the final all-in price – kept as typed, no N&B / bought-out added or listed.
       if (manual[item.id]) continue;
+      // 25-12-2026 (CEE-000550): the applied rate already carries them – nothing added or listed a second time.
+      const costedQty = Number((c.detail as { itemQty?: number | null } | null)?.itemQty ?? NaN);
+      if (otherInRate({ rate: toNum(item.price), qty: Number.isFinite(costedQty) ? costedQty : sQty, sellTotal: c.sellTotal.toNumber(), other: parts.reduce((a, p) => a + p[2], 0) })) continue;
+      // Puja 25-12-2026: nuts & bolts are always costed separately; when the enquiry gives no bolt quantity (the line
+      // does not ask for bolts / hardware itself) they go as a SEPARATE add-on line with the assumption written on it –
+      // never silently inside the structure rate.
+      const nbAsked = /\b(bolts?|nuts?|fasteners?|hardware)\b/i.test(`${item.itemNameParty ?? ''}`);
+      if (!nbAsked) {
+        const nb = parts.find((p) => p[0] === 'nb');
+        if (nb && nb[2] > 0) extra('nb', 'Nuts & Bolts (add-on item – quantity assumed as per drawing / IS, not given in the enquiry; please confirm)', nb[2]);
+        parts.splice(parts.findIndex((p) => p[0] === 'nb'), 1);
+      }
       if (perSet && main.offer) {
         let rate = main.offer.rate!;
         const add: string[] = [];

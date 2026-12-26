@@ -146,7 +146,7 @@ export function ReceiptPlanPanel({
     if (!r.success) return msg('red', r.error);
     setWa(r.data);
     if (r.data.link) window.open(r.data.link, '_blank', 'noopener,noreferrer');
-    msg('green', `Approval request #${r.data.id} raised.${r.data.link ? ' WhatsApp opened – tap Send.' : ' No mobile for Puja set (PUJA_NOTICE_MOBILE) – copy the text below.'}`);
+    msg('green', `Approval request #${r.data.id} raised.${r.data.link ? ' WhatsApp opened – tap Send.' : ' It goes to Puja via Arpan (approval relay, one by one).'}`);
     load();
   };
 

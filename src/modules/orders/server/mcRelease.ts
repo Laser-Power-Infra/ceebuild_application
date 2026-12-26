@@ -187,7 +187,8 @@ async function gateBlockers(orderId: number, indentId: number): Promise<string[]
   const { issueBlockers } = await import('@/lib/drawingmap/mapping');
   const m = await loadMapping(orderId, { indentId, sync: false });
   if (!m.indent) return ['indent not found'];
-  return issueBlockers(m.rows, m.indent.validation, false);
+  const { drawingApprovalBlockers } = await import('@/modules/drawingmap/server/validation');
+  return [...issueBlockers(m.rows, m.indent.validation, false), ...(await drawingApprovalBlockers(orderId, m.rows, false))];
 }
 
 async function indentStepRun(orderId: number, mc: string, scope: McScope): Promise<{ step: IndentStep; issuedNow: boolean }> {

@@ -1,7 +1,7 @@
 // Pieces planned again although already cut (Puja 25-12-2026). Pure – tests/doubleCut.test.ts.
-export interface OpenLine { id: number; mark: string; planned: number; made: number; draft: boolean }
+export interface OpenLine { id: number; mark: string; planned: number; made: number }
 
-/** Pcs to take off each open draft line so that cut on any card + still open = BOM at most; lines in the order given. */
+/** Pcs to take off each open line so that cut on any card + still open = BOM at most; lines in the order given. */
 export function takeExcess(lines: OpenLine[], cutAll: Map<string, number>, bomQty: Map<string, number | null>): Map<number, number> {
   const out = new Map<number, number>();
   for (const mark of new Set(lines.map((l) => l.mark))) {
@@ -10,7 +10,7 @@ export function takeExcess(lines: OpenLine[], cutAll: Map<string, number>, bomQt
     const mine = lines.filter((l) => l.mark === mark);
     let over = (cutAll.get(mark) ?? 0) + mine.reduce((a, l) => a + Math.max(0, l.planned - l.made), 0) - qty;
     for (const l of mine) {
-      const n = l.draft ? Math.min(Math.max(0, l.planned - l.made), over) : 0;
+      const n = Math.min(Math.max(0, l.planned - l.made), over);
       if (n <= 0) continue;
       out.set(l.id, n);
       over -= n;

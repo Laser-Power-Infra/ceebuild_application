@@ -1,5 +1,6 @@
 'use client';
 
+import { drawingOpenText } from '@/lib/planning/cuttingGateNote';
 import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { can } from '@/lib/auth/permissions';
@@ -21,7 +22,7 @@ const field = 'block h-12 w-full rounded-lg border border-slate-300 bg-white px-
 const label = 'mb-1 block text-sm font-semibold text-slate-700';
 const bigBtn = 'h-12 w-full rounded-lg px-4 text-base font-semibold disabled:opacity-50';
 
-const EMPTY = { orderId: '', machineId: '', operation: '', sectionKey: '', lengthMm: '', manualMarkNo: '', pieces: '', source: 'NEW_BAR', stockId: '', operatorName: '', remarks: '', date: today(), shift: 'A', overrideReason: '' };
+const EMPTY = { orderId: '', machineId: '', operation: '', sectionKey: '', lengthMm: '', manualMarkNo: '', pieces: '', source: 'NEW_BAR', stockId: '', operatorName: '', remarks: '', date: today(), shift: 'A' };
 
 export function DailyEntryPage({ role }: { role: string }) {
   const canEdit = can(role, 'productionEntry.edit'); // shop floor only, never office (05-12-2026)
@@ -65,7 +66,7 @@ export function DailyEntryPage({ role }: { role: string }) {
       if (k === 'source' && val !== 'OLD_STOCK') n.stockId = '';
       return n;
     });
-    if (!['operatorName', 'remarks', 'overrideReason'].includes(k)) setPreview(null);
+    if (!['operatorName', 'remarks'].includes(k)) setPreview(null);
   };
 
   const input = (withSplit: boolean) => ({
@@ -343,12 +344,7 @@ export function DailyEntryPage({ role }: { role: string }) {
                   <span><b>Excess – not required: {excessNow} piece(s).</b> Not allocated to any mark{preview.basis === 'PLAN' ? '; kept as stock / WIP' : ''}.</span>
                 </label>
               )}
-              {preview.cuttingHeld.length > 0 && (
-                <div className="border-t border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
-                  <p className="font-semibold">Cutting held: {preview.cuttingHeld.join('; ')}</p>
-                  {isAdminRole(role) && <input aria-label="Admin override reason" placeholder="Admin override reason (logged)" className={`${field} mt-2`} value={v.overrideReason} onChange={(e) => set('overrideReason', e.target.value)} />}
-                </div>
-              )}
+              {preview.cuttingHeld.length > 0 && <p className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{drawingOpenText(preview.cuttingHeld)}</p>}
             </div>
           )}
 

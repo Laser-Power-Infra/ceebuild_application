@@ -37,3 +37,11 @@ test('rule 299: BOM mark decides only when one live order has it', () => {
   assert.equal(pickBomMark('B1', [{ orderId: 3 }, { orderId: 4 }], wo), null);
   assert.equal(pickBomMark(null, [{ orderId: 3 }], wo), null);
 });
+
+test('no purchase mapped: the indent of the section says which order', async () => {
+  const { pickIndent } = await import('@/lib/stores/stockOrigin');
+  const wo = (id: number) => `WO-${id}`;
+  assert.equal(pickIndent([{ orderId: 9, date: '2026-10-01', ref: 'indent IND-9-P' }], '2026-12-01', wo)?.basis, 'PURCHASE');
+  assert.equal(pickIndent([{ orderId: 9, date: '2026-10-01', ref: 'a' }, { orderId: 4, date: '2026-11-01', ref: 'b' }], '2026-12-01', wo)?.orderId, 4);
+  assert.equal(pickIndent([{ orderId: 9, date: '2026-12-10', ref: 'a' }], '2026-12-01', wo), null);
+});

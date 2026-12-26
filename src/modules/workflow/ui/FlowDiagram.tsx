@@ -7,6 +7,7 @@ const ROLE_TONE: Record<HubRole, { chip: string; edge: string }> = {
   office: { chip: 'bg-blue-100 text-blue-800 ring-blue-200', edge: 'border-l-blue-500' },
   admin: { chip: 'bg-purple-100 text-purple-800 ring-purple-200', edge: 'border-l-purple-500' },
   production: { chip: 'bg-orange-100 text-orange-800 ring-orange-200', edge: 'border-l-orange-500' },
+  factoryView: { chip: 'bg-orange-100 text-orange-800 ring-orange-200', edge: 'border-l-orange-500' },
   qc: { chip: 'bg-teal-100 text-teal-800 ring-teal-200', edge: 'border-l-teal-500' },
   purchase: { chip: 'bg-amber-100 text-amber-900 ring-amber-200', edge: 'border-l-amber-500' },
   accounts: { chip: 'bg-emerald-100 text-emerald-800 ring-emerald-200', edge: 'border-l-emerald-500' },

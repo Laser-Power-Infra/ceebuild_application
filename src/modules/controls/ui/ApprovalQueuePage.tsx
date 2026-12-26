@@ -136,6 +136,9 @@ export async function ApprovalQueuePage({ role, money, month, msg, err, view }: 
                       <Back to={here} />
                       <input type="hidden" name="key" value={i.key} />
                       <input name="remark" aria-label="Remark" placeholder="Remark (needed to return)" className={field} />
+                      <label className="flex items-center gap-1 text-[11px] text-slate-600">
+                        <input type="checkbox" name="onBehalf" value="PUJA" /> On behalf of Puja (her approval taken – recorded in her name)
+                      </label>
                       <div className="flex gap-1">
                         <button name="decision" value="APPROVE" className={btn}>
                           Approve

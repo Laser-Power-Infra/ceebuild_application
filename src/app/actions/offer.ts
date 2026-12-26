@@ -30,3 +30,11 @@ export async function setOfferAutoSendAction(on: unknown) {
 export async function releaseHeldOfferAction(docketId: unknown) {
   return write((user) => releaseHeldOffer(toId(docketId, 'docket'), user), { roles: ADMIN_ROLES });
 }
+
+/** Puja 25-12-2026: who asked for the BOM change after the offer (party request = revised offer; our side = offer kept, re-costed). */
+export async function markBomChangeAskedByAction(docketId: unknown, by: unknown, note: unknown) {
+  return write(async (user) => {
+    const { markChangeAskedBy } = await import('@/modules/offer/server/offerRules');
+    return markChangeAskedBy(toId(docketId, 'docket'), by === 'PARTY' ? 'PARTY' : 'OUR_SIDE', String(note ?? '').slice(0, 300), user);
+  });
+}

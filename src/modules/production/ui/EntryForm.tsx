@@ -1,5 +1,6 @@
 'use client';
 
+import { drawingOpenText } from '@/lib/planning/cuttingGateNote';
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -23,7 +24,7 @@ export function EntryForm({ orderId: fixedOrderId, onClose, onSaved }: { orderId
   const [hits, setHits] = useState<OrderHit[]>([]);
   const [picked, setPicked] = useState<OrderHit | null>(null);
   const [opts, setOpts] = useState<EntryOptions | null>(null);
-  const [v, setV] = useState({ date: today(), shift: 'A', machineId: '', markNo: '', pieces: '', operatorName: '', remarks: '', overrideReason: '', firstPieceOverride: '' });
+  const [v, setV] = useState({ date: today(), shift: 'A', machineId: '', markNo: '', pieces: '', operatorName: '', remarks: '' });
   const [error, setError] = useState('');
   const [labour, setLabour] = useState(EMPTY_LABOUR);
   const [saving, setSaving] = useState(false);
@@ -130,19 +131,8 @@ export function EntryForm({ orderId: fixedOrderId, onClose, onSaved }: { orderId
               <label className={labelCls} htmlFor="pe-remarks">Remarks</label>
               <input id="pe-remarks" maxLength={1000} className={fieldCls} value={v.remarks} onChange={set('remarks')} />
             </div>
-            {/FIRST PIECE INSPECTION/.test(error) && (
-              <div className="col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900" role="alert">
-                <p className="font-semibold">First piece not passed yet for this mark / machine. Record the stage inspection (order → QA records) or, Admin only:</p>
-                <label className="mt-1 block font-semibold" htmlFor="pe-fp-override">Admin first-piece override reason (logged)</label>
-                <input id="pe-fp-override" maxLength={500} className={fieldCls} value={v.firstPieceOverride} onChange={set('firstPieceOverride')} placeholder="e.g. first piece checked by Satya, record to follow" />
-              </div>
-            )}
             {opts?.cuttingHeld && machine && (machine.operation === 'CROPPING' || machine.operation === 'SHEARING') && (
-              <div className="col-span-2 rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-800" role="alert">
-                <p className="font-semibold">Cutting held: {opts.cuttingHeld}</p>
-                <label className="mt-1 block font-semibold" htmlFor="pe-override">Admin override reason (logged)</label>
-                <input id="pe-override" maxLength={500} className={fieldCls} value={v.overrideReason} onChange={set('overrideReason')} placeholder="e.g. Satya confirmed by phone; mail to follow" />
-              </div>
+              <p className="col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">{drawingOpenText([opts.cuttingHeld])}</p>
             )}
           </div>
         )}

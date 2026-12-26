@@ -4,7 +4,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { sendWhatsAppMention } from '@/lib/whatsapp';
 import { inStaffHours } from '@/lib/wa/outboxRules';
-import { followupText, isDue, itemsFromLines, mentionList, parseItems, pendingItems, type FollowupItem } from '@/lib/orders/clientFollowup';
+import { clientReply, followupText, type GroupMsg, isDue, itemsFromLines, mentionList, parseItems, pendingItems, type FollowupItem } from '@/lib/orders/clientFollowup';
 import { groupJid } from '@/modules/factory/server/stagePlanWa';
 
 // Client query follow-ups (Puja 21-12-2026, LCC PO 42008150 "hr 3 ghante ka followup" – "create within app"): the app's
@@ -140,6 +140,19 @@ export async function updateClientFollowup(id: number, input: Record<string, unk
   return 'Saved.';
 }
 
+/** The client's latest message in the group since our last reminder (or since an Admin resumed it); throws when unreadable. */
+async function replySinceLast(r: Row, jid: string): Promise<GroupMsg | null> {
+  const { serverMessages } = await import('@/modules/stores/server/waLog');
+  const { parseEvolutionMessage } = await import('@/lib/wa/inbound');
+  const rows = await serverMessages({ chatJid: jid });
+  const msgs = rows.map(parseEvolutionMessage).filter((m): m is NonNullable<typeof m> => !!m && m.chatJid === jid);
+  if (!msgs.length) throw new Error('no message of this group on the WhatsApp server');
+  const resumed = await prisma.editLog.findFirst({ where: { tableName: T, recordId: r.id, fieldName: 'status', newValue: { startsWith: 'OPEN' } }, orderBy: { id: 'desc' }, select: { createdAt: true } });
+  const since = [r.lastSentAt, resumed?.createdAt, r.createdAt].filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0];
+  const people = await prisma.person.findMany({ where: { status: 'ACTIVE' }, select: { name: true } }).catch(() => []);
+  return clientReply(msgs, since, [...people.map((p) => p.name), 'Puja Agarwal', 'Arpan Pal']);
+}
+
 /** Send one follow-up now (Admin "Send now", or the job). force = outside the interval / staff hours (Admin only). */
 async function sendOne(r: Row, opts: { force?: boolean; dryRun?: boolean; u?: AuthUser | null } = {}) {
   const items = parseItems(r.items);
@@ -153,6 +166,21 @@ async function sendOne(r: Row, opts: { force?: boolean; dryRun?: boolean; u?: Au
     const msg = `group "${r.groupName}" not found on the app's WhatsApp number – add the AI Team number to the group / check the name`;
     await prisma.clientQueryFollowup.update({ where: { id: r.id }, data: { lastResult: `FAILED – ${msg}` } });
     return { id: r.id, sent: false, error: msg };
+  }
+  // Puja 25-12-2026: the group is read right before every reminder – the client wrote after our last one = hold, not send.
+  let reply: GroupMsg | null;
+  try {
+    reply = await replySinceLast(r, jid);
+  } catch (e) {
+    const msg = `not sent – the group's messages could not be read (${(e as Error).message}), so a reply cannot be ruled out`;
+    await prisma.clientQueryFollowup.update({ where: { id: r.id }, data: { lastResult: msg.slice(0, 1000) } });
+    return { id: r.id, sent: false, error: msg };
+  }
+  if (reply) {
+    const why = `Client wrote in the group on ${new Date(reply.sentAt!.getTime() + 5.5 * 3600_000).toISOString().slice(0, 16).replace('T', ' ')} (${reply.senderName ?? 'member'}): "${(reply.body ?? '').slice(0, 200)}" – mark the answered points, then Resume`;
+    await prisma.clientQueryFollowup.update({ where: { id: r.id }, data: { status: 'HELD', holdReason: why.slice(0, 500), lastResult: 'HELD – client replied', updatedAt: new Date() } });
+    await log(r.id, 'status', r.status, `HELD – ${why}`, opts.u ?? null);
+    return { id: r.id, sent: false, error: why };
   }
   const res = await sendWhatsAppMention(jid, text, mentionList(r.mentionNumbers));
   const now = new Date();
@@ -180,7 +208,7 @@ export async function runClientFollowups(opts: { dryRun?: boolean } = {}) {
   const job = await prisma.scheduledJob.findUnique({ where: { jobKey: 'client-query-followup' }, select: { autoSend: true } });
   // Puja 22-12-2026 ("client ko reminder din mein ek baar hi"): never twice on the same IST day, whatever the interval.
   // Puja 22-12-2026: "LCC ko koi reminder nahi jaega" – exec_settings CLIENT_REMIND_SKIP (words in title / group).
-  const skip = String(ex.CLIENT_REMIND_SKIP ?? 'LCC,Chelligada').split(/[,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const skip = String(ex.CLIENT_REMIND_SKIP ?? '').split(/[,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   const ist = (d: Date) => new Date(d.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const rows = (await prisma.clientQueryFollowup.findMany({ where: { status: 'OPEN' }, orderBy: { id: 'asc' } })).filter((r) => isDue({ ...r, items: parseItems(r.items) }, now) && !(r.lastSentAt && ist(r.lastSentAt) === ist(now)) && !skip.some((w) => `${r.title} ${r.groupName}`.toLowerCase().includes(w)));
   if (!rows.length) return { sent: 0, note: 'nothing due' };

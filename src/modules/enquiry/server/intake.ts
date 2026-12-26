@@ -210,7 +210,11 @@ export async function n8nEnquiryMails(days: number, wanted: number, backfill = f
   }
   const done = await handledThreads(cands.map((c) => c.t.threadId));
   const isForced = (t: MailThread) => force.some((w) => `${t.subject ?? ''} ${t.sender ?? ''} ${t.text}`.toLowerCase().includes(w));
-  const fresh = cands.filter((c) => !done.has(c.t.threadId)).sort((a, b) => Number(isForced(b.t)) - Number(isForced(a.t)) || String(a.t.date).localeCompare(String(b.t.date)));
+  // Puja 25-12-2026: order by enquiry kind (purchase > tender > rest, settings), oldest first within a kind – never by party.
+  void isForced;
+  const { enquiryKind, kindRank } = await import('@/lib/enquiry/priority');
+  const rank = (t: MailThread) => kindRank(enquiryKind(t.subject, t.text, t.sender), ex);
+  const fresh = cands.filter((c) => !done.has(c.t.threadId)).sort((a, b) => rank(a.t) - rank(b.t) || String(a.t.date).localeCompare(String(b.t.date)));
   // Same enquiry already recorded from Puja's mailbox: not read again (one enquiry per unique thread, user 05-12-2026).
   const keep: typeof fresh = [];
   for (const c of fresh) {
@@ -362,9 +366,26 @@ export async function relinkEnquiries() {
 const OUR_DOMAIN = /@ceebuildcompany.com/i;
 const REGRET_NOTE = /unable to (quote|offer|participate)|regret|not (an )?approved vendor|not in (our )?(manufacturing )?scope|out of (our )?scope|cannot (quote|offer)|not interested|do not manufacture/i;
 
+/**
+ * Puja 25-12-2026 ("agar GI fabricated item likha hai tab to uski enquiry banani padegi"): a mail that names the item only
+ * generically ("GI fabricated items", "structure material", "earthing material") still gets a docket with that one line
+ * (qty / unit when written); only a mail naming no item at all waits without a docket. Rules only, no AI.
+ */
+const GENERIC_ITEM = /\b((?:hot[\s-]?dip(?:ped)?\s+)?(?:g\.?\s?i\.?|galvani[sz]ed|m\.?\s?s\.?|steel|fabricat\w*)\s+(?:[a-z.-]+\s+){0,3}?(?:items?|materials?|structures?|parts?|clamps?|poles?|channels?|angles?|flats?|strips?|works?)|(?:fabricat\w*|structur\w*|substation|tower|earthing|fencing|pole|line)\s+(?:items?|materials?|structures?|works?))\b/i;
+const QTY_UNIT = /\b(\d+(?:[.,]\d+)?)\s*(mt|m\.t\.|tons?|tonnes?|kgs?|nos?\.?|sets?|pcs|mtrs?|meters?|km)\b/i;
+export function genericItemFromMail(subject: string | null | undefined, e: { notes?: unknown; terms?: unknown; project?: unknown }) {
+  const text = [subject ?? '', ...(Array.isArray(e.notes) ? e.notes : [e.notes]), e.terms, e.project].filter(Boolean).map(String).join(' . ');
+  const m = GENERIC_ITEM.exec(text);
+  if (!m) return null;
+  const q = QTY_UNIT.exec(text);
+  const description = m[1].replace(/\s+/g, ' ').trim();
+  return { description: description.charAt(0).toUpperCase() + description.slice(1), qty: q ? q[1].replace(',', '.') : null, unit: q ? q[2].toUpperCase().replace(/\./g, '') : null, note: 'Generic line from the enquiry mail – BOM / drawings requested from the party (Puja 25-12-2026)' };
+}
+
 /** An enquiry mail with no item list and no files: no docket. Returns the intake fields, or null. */
-export function noItemsHold(e: { items?: unknown; notes?: unknown }, sender: string | null, fileCount: number) {
+export function noItemsHold(e: { items?: unknown; notes?: unknown; terms?: unknown; project?: unknown }, sender: string | null, fileCount: number, subject?: string | null) {
   if ((Array.isArray(e.items) && e.items.length) || fileCount > 0) return null;
+  if (!OUR_DOMAIN.test(sender ?? '') && genericItemFromMail(subject, e)) return null;
   const notes = (Array.isArray(e.notes) ? e.notes : [e.notes]).filter(Boolean).map(String).join('; ');
   if (OUR_DOMAIN.test(sender ?? '') && REGRET_NOTE.test(notes))
     return { outcome: 'REGRET', outcomeNote: `Auto: our reply regretted it – ${notes}`.slice(0, 500), error: null };
@@ -475,7 +496,7 @@ async function ingestEnquiryThread(p: N8nEnquiryPayload, ref: string) {
 
   // No item list and no files: no docket (the number is the Quotation No.). It waits in the
   // tracker; if our own reply already regretted it, it is closed as REGRET.
-  const hold = noItemsHold(e, base.sender, (p.files ?? []).length);
+  const hold = noItemsHold(e, base.sender, (p.files ?? []).length, base.subject);
   if (hold) {
     const row = await prisma.enquiryIntake.create({ data: { ...common, status: 'BACKLOG', ...hold } });
     return { id: row.id, status: row.status, outcome: row.outcome, docketId: null, docketNo: null };
@@ -496,7 +517,17 @@ export async function createDocketForIntake(intakeId: number, byName: string) {
   if (!intake) throw new UserError('Enquiry not found.');
   if (intake.docketId) return { id: intake.id, status: intake.status, docketId: intake.docketId, docketNo: intake.docketNo };
   const e = (intake.extracted ?? {}) as RawEnquiry;
-  const items = (e.items ?? []).filter((i) => str(i.description)).slice(0, 200);
+  let items = (e.items ?? []).filter((i) => str(i.description)).slice(0, 200);
+  // Puja 25-12-2026: a generically named item ("GI fabricated items") gets its one docket line + a BOM / drawing request.
+  const generic = !items.length && !OUR_DOMAIN.test(intake.sender ?? '') ? genericItemFromMail(intake.subject, e) : null;
+  if (generic) items = [generic];
+  // Puja 25-12-2026 (CEE-000553 "H-Beam RSJ pole": a docket with no party and no item): an enquiry without an item list is
+  // never given an empty docket – it waits "awaiting the party's BOM / drawings" until its items are read (annexure / reply).
+  if (!items.length) {
+    const why = `No item list – awaiting the party's BOM / drawings before a docket is made${intake.error ? ` (${intake.error.replace(/^No item list in the mail\s*–?\s*/, '').slice(0, 300)})` : ''}`;
+    if (intake.status !== 'BACKLOG' || intake.error !== why) await prisma.enquiryIntake.update({ where: { id: intakeId }, data: { status: 'BACKLOG', error: why.slice(0, 1000) } });
+    throw new UserError(`${why}. Attach the enquiry BOM / drawing (Read file) and the docket is made with its items.`);
+  }
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const out = await prisma.$transaction(async (tx) => {
@@ -547,6 +578,8 @@ export async function createDocketForIntake(intakeId: number, byName: string) {
       });
       // Stage 2: draft prices the same day (best effort; the docket is kept even if costing fails).
       await autoCostEnquiry(out.id).catch((err) => console.error('[enquiry auto-cost]', out.id, err));
+      if (generic)
+        await import('./bomRequest').then((b) => b.requestBomForGenericEnquiry(intakeId, out.docketNo, generic.description)).catch((err) => console.error('[enquiry bom request]', intakeId, err));
       return out;
     } catch (err) {
       if (!isUniqueViolation(err) || attempt === 2) throw err;
@@ -780,4 +813,46 @@ export async function enquiryTracker(): Promise<EnquiryRow[]> {
 export async function enquiryIntakeCounts() {
   const g = await prisma.enquiryIntake.groupBy({ by: ['status'], _count: true });
   return Object.fromEntries(g.map((x) => [x.status, x._count]));
+}
+
+/**
+ * Daily repair of enquiry dockets (Puja 25-12-2026, "permanent fix, not temporary"): an intake marked CREATED whose docket
+ * row is missing, or that shares its docket number with an earlier CREATED enquiry of another party / enquiry no.
+ * (number race before fix 31, e.g. CEE-000543 = LCC embedded materials + Laser 33 kV line), is put right by the same rules
+ * as a new mail: a request on an existing order becomes ORDER_REQUEST (no docket), otherwise it gets its own docket number.
+ * The earliest intake keeps the number. Every change is in edit_logs. Never sends anything.
+ */
+export async function repairIntakeDockets(byName = 'Enquiry docket repair (daily)') {
+  const rows = await prisma.enquiryIntake.findMany({ where: { status: { in: ['CREATED', 'LINKED'] }, classification: 'ENQUIRY', docketNo: { not: null } }, orderBy: { id: 'asc' }, select: { id: true, docketId: true, docketNo: true, partyName: true, enquiryNo: true, subject: true, extracted: true, status: true } });
+  const ids = [...new Set(rows.map((r) => r.docketId).filter((x): x is number => !!x))];
+  const have = new Set((await prisma.dockerPartyName.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((d) => d.id));
+  const byNo = new Map<string, typeof rows>();
+  for (const r of rows) byNo.set(r.docketNo!, [...(byNo.get(r.docketNo!) ?? []), r]);
+  const norm = (x: string | null) => (x ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/(PVT|PRIVATE|LTD|LIMITED|MS)/g, '');
+  const out: string[] = [];
+  for (const [no, list] of byNo) {
+    const keep = list[0];
+    for (const r of list) {
+      const missing = !!r.docketId && !have.has(r.docketId);
+      const shared = r !== keep && r.status === 'CREATED' && (norm(r.partyName) !== norm(keep.partyName) || differentEnquiryNo(r.enquiryNo, [keep.enquiryNo]));
+      if (!missing && !shared) continue;
+      const e = (r.extracted ?? {}) as RawEnquiry;
+      const onOrder = await orderRequestFor(e, r.subject).catch(() => null);
+      if (onOrder) {
+        await prisma.enquiryIntake.update({ where: { id: r.id }, data: { status: 'ORDER_REQUEST', docketId: null, docketNo: null, error: `Request on order ${onOrder.order.poNumber} (${onOrder.reason}) – no new docket (repair: was on ${no})` } });
+        await prisma.editLog.create({ data: { tableName: 'enquiry_intakes', recordId: r.id, fieldName: 'docket_no', oldValue: no, newValue: `ORDER_REQUEST on ${onOrder.order.poNumber} – ${missing ? 'docket missing' : `shared ${no} with enquiry #${keep.id}`}`, userName: byName } });
+        out.push(`#${r.id} ${no} -> request on order ${onOrder.order.poNumber}`);
+        continue;
+      }
+      await prisma.enquiryIntake.update({ where: { id: r.id }, data: { status: 'BACKLOG', docketId: null, docketNo: null } });
+      try {
+        const made = await createDocketForIntake(r.id, byName);
+        await prisma.editLog.create({ data: { tableName: 'enquiry_intakes', recordId: r.id, fieldName: 'docket_no', oldValue: no, newValue: `${made.docketNo} – ${missing ? 'docket row was missing' : `${no} stays with enquiry #${keep.id}`} (daily repair)`, userName: byName } });
+        out.push(`#${r.id} ${no} -> own docket ${made.docketNo}`);
+      } catch (err) {
+        out.push(`#${r.id} ${no} -> waiting: ${(err as Error).message.slice(0, 120)}`);
+      }
+    }
+  }
+  return out;
 }

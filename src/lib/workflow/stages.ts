@@ -37,7 +37,7 @@ export const STAGES: FlowStage[] = [
     rules: [
       'Every enquiry gets an offer.',
       'Finish (black, painted, galvanised) is taken from the enquiry wording – never defaulted to galvanised.',
-      'Finish not stated = "Finish not specified – confirm with party", offer blocked.',
+      'Finish not stated in the enquiry nor the records = assumed hot-dip galvanised, written in the item remark and printed on the offer (Puja 25-12-2026).',
     ],
     links: [
       { label: 'Enquiries', href: '/costing/enquiries' },
@@ -201,7 +201,7 @@ export const STAGES: FlowStage[] = [
     who: [{ role: 'office' }, { role: 'production', person: 'Tanmay' }],
     what: 'A mark-wise packing / weight list is made per lot, DI or dispatch. Vehicles are arranged and the dispatch is recorded against the order.',
     rules: [
-      'Hold point 7.1: dispatch and invoice need the release + the purchaser\'s DCC on file.',
+      'Hold point 7.1: dispatch and invoice need the release + the purchaser\'s DCC on file (not for orders where no QAP is required: Bihar, KESCo, Assam).',
       'Lines on hold for client confirmation are not dispatched.',
       'A packing list made for an inspection call ticks its "Packing list" check.',
     ],

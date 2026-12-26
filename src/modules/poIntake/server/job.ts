@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getObject } from '@/lib/s3';
+import { outOfScopeRows, SHEET_SCOPE_NOTE, dedupePieces, derivedSets } from '@/lib/bom/sheetScope';
 import { sectionKey } from '@/lib/bom/parse';
 import { checkPieces, type SectionStd } from '@/lib/bom/checks';
 import { afterBomRead } from '@/lib/bom/scopeDb';
@@ -15,7 +16,6 @@ import { resolveSection } from '@/lib/costing/mixedBom';
 import type { PoBomPiece, PoExtraction } from '@/lib/po/fields';
 import { extractFromSheet } from '@/modules/costing/server/extract';
 import { confirmBom, importBom, previewBom } from '@/modules/bom/server/mutations';
-import { generateIndent } from '@/modules/rm/server/indents';
 import { bomFullyDispatched, dispatchDoneNote, type DispatchCover } from '@/lib/orders/dispatchDone';
 import { DRAWING_READ_SOURCE, isDraftBomIndent } from '@/lib/drawingCapture/autoRead';
 
@@ -93,6 +93,7 @@ export async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { 
   const sale = tagSalePieces(built, await loadSaleItemRules());
   const rows = sale.pieces.map((r) => ({ ...r, raw: r.raw as Prisma.InputJsonValue }));
   const flags = checkPieces(rows, master);
+  const outScope = outOfScopeRows(rows);
   const res = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw(Prisma.sql`SELECT id FROM orders WHERE id = ${orderId} FOR UPDATE`);
     const upload = await tx.bomUpload.create({
@@ -107,7 +108,7 @@ export async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { 
         uploadedByName: user.name,
       },
     });
-    await tx.bomPiece.createMany({ data: rows.map((r, i) => ({ ...r, uploadId: upload.id, orderId, ...flags[i] })) });
+    await tx.bomPiece.createMany({ data: rows.map((r, i) => (outScope.has(i) ? { ...r, raw: { ...(r.raw as Record<string, unknown>), scopeNote: SHEET_SCOPE_NOTE } as Prisma.InputJsonValue, scopeRemoved: true, uploadId: upload.id, orderId } : { ...r, uploadId: upload.id, orderId, ...flags[i] })) });
     // Rule 228: decisions of the previous BOM carried over + scope check against the PO's BOQ (amber, never a block).
     const scope = await afterBomRead(tx, upload.id, user);
     if (scope.carried) await (await import('@/modules/bom/server/mutations')).recheckUpload(tx, upload.id);
@@ -162,17 +163,21 @@ const fromPo = (p: PoBomPiece): PieceIn => ({ ...p });
  */
 export async function loadBom(orderId: number, user: AuthUser, steps: string[]) {
   const [docs, uploads, order] = await Promise.all([
-    prisma.orderDocument.findMany({ where: { orderId, kind: { in: ['BOM', 'DRAWING', 'PO'] } }, orderBy: { id: 'asc' } }),
-    prisma.bomUpload.findMany({ where: { orderId }, select: { fileName: true, source: true, status: true } }),
+    prisma.orderDocument.findMany({ where: { orderId, kind: { in: ['BOM', 'DRAWING', 'PO', 'MC', 'OTHER'] } }, orderBy: { id: 'asc' } }),
+    prisma.bomUpload.findMany({ where: { orderId }, orderBy: { id: 'asc' }, select: { fileName: true, source: true, status: true } }),
     prisma.order.findUnique({ where: { id: orderId }, select: { poExtract: true } }),
   ]);
   const loaded = new Set(uploads.map((u) => u.fileName));
   // A BOM already marked correct (e.g. a revised BOM uploaded by hand) is never replaced by the PO's own file.
-  if (uploads.some((u) => u.status === 'CORRECT')) {
+  // Puja 25-12-2026: only the CURRENT (latest) BOM being ✓ Correct stops a reload – an older correct copy (e.g. an
+  // earlier-order BOM set aside) must not keep the sheet that came with the PO / MC from being loaded.
+  if (uploads.length && uploads[uploads.length - 1].status === 'CORRECT') {
     steps.push('BOM: a BOM is already marked correct, the PO file is not re-loaded.');
     return;
   }
-  const sheet = docs.find((d) => d.kind === 'BOM' && SHEET_RE.test(d.fileName));
+  // Puja 25-12-2026 ("BOM hamesha PO / MC ke saath aata hai"): a spreadsheet that came with the PO / MC mail is the BOM even
+  // when it was filed as OTHER / PO / MC (WB PM PK-09: "LT & HT_Final" xlsx was never loaded, sets were then missing).
+  const sheet = docs.find((d) => d.kind === 'BOM' && SHEET_RE.test(d.fileName)) ?? docs.find((d) => d.kind !== 'DRAWING' && SHEET_RE.test(d.fileName));
   if (sheet) {
     if (loaded.has(sheet.fileName)) {
       steps.push(`BOM: ${sheet.fileName} already loaded.`);
@@ -182,8 +187,8 @@ export async function loadBom(orderId: number, user: AuthUser, steps: string[]) 
       steps.push(`BOM: ${sheet.fileName} was not stored, upload it on the BOM tab.`);
       return;
     }
-    const obj = await getObject(sheet.s3Key);
-    if (!obj) throw new UserError(`BOM file ${sheet.fileName} is missing in storage.`);
+    const obj = await readOrderDoc(sheet);
+    if (!obj) throw new UserError(`BOM file ${sheet.fileName} is missing in storage and in the mail archive (Drive) – upload it on the BOM tab.`);
     const buf = Buffer.from(obj.body);
     const mixed = piecesFromMixedSheet(buf);
     if (mixed) {
@@ -202,14 +207,87 @@ export async function loadBom(orderId: number, user: AuthUser, steps: string[]) 
   }
   const extract = order?.poExtract as unknown as PoExtraction | null;
   const pieces = extract?.bomPieces ?? [];
-  const names = docs.filter((d) => d.kind !== "BOM").map((d) => d.fileName).join("; ");
+  const names = [...new Set(docs.filter((d) => d.kind !== "BOM" && d.kind !== "OTHER").map((d) => d.fileName))].join("; ");
   const fileName = names ? `BOM read from the PO documents (${names})` : "BOM read from the PO documents";
   if (pieces.length && !uploads.some((u) => u.source === 'PO_COPY')) {
-    const r = await saveBomPieces(orderId, pieces.map(fromPo), { fileName, source: 'PO_COPY', s3Key: null, note: 'Piece list read by AI from the PO / drawing. Check it against the drawing.' }, user);
+    const r = await saveBomPieces(orderId, await withPoSets(orderId, dedupePieces(pieces.map(fromPo)), steps), { fileName, source: 'PO_COPY', s3Key: null, note: 'Piece list read by AI from the PO / drawing. Check it against the drawing.' }, user);
     steps.push(`BOM: ${r.rows} piece rows read from the PO / drawing, ${r.flagged} flagged.`);
     return;
   }
   if (uploads.length) steps.push(`BOM: using the order's current BOM (${uploads.length} version${uploads.length > 1 ? 's' : ''}).`);
+}
+
+/**
+ * An order document's bytes: the file store first, then the mail archive copy (Drive link / source_ref "drive:<id>") –
+ * Puja 25-12-2026: WB PO / MC / BOM sheet showed "not in storage" though the mail had them. A file found only on Drive
+ * is stored again under its key so the next read is direct.
+ */
+export async function readOrderDoc(doc: { id: number; s3Key: string | null; fileName: string; mimeType?: string | null }): Promise<{ body: Uint8Array; contentType: string } | null> {
+  if (doc.s3Key) {
+    const got = await getObject(doc.s3Key).catch(() => null);
+    if (got) return got;
+  }
+  const [ref] = await prisma.$queryRaw<{ drive_url: string | null; source_ref: string | null; order_id: number | null; gmail_message_id: string | null; intake_id: number | null }[]>(Prisma.sql`SELECT drive_url, source_ref, order_id, gmail_message_id, intake_id FROM order_documents WHERE id = ${doc.id}`).catch(() => []);
+  let driveId = ref?.source_ref?.match(/^drive:(.+)$/)?.[1] ?? ref?.drive_url?.match(/\/d\/([\w-]{10,})/)?.[1] ?? ref?.drive_url?.match(/[?&]id=([\w-]{10,})/)?.[1] ?? null;
+  // No Drive ref on the row: the same attachment in the mail archive – the document's own thread, the PO intake's
+  // thread, else the order's mapped mail threads (file name match).
+  if (!driveId && ref) {
+    try {
+      const { getMailThread, mailDbConfigured } = await import('@/lib/mailDb');
+      if (mailDbConfigured()) {
+        const threads = new Set<string>();
+        const own = ref.gmail_message_id?.match(/^thread:(.+)$/)?.[1];
+        if (own) threads.add(own);
+        if (ref.intake_id) {
+          const it = await prisma.poIntake.findUnique({ where: { id: ref.intake_id }, select: { gmailMessageId: true } }).catch(() => null);
+          const t = it?.gmailMessageId?.match(/^thread:(.+)$/)?.[1] ?? it?.gmailMessageId ?? null;
+          if (t) threads.add(t);
+        }
+        if (ref.order_id) for (const r of await prisma.$queryRaw<{ thread_id: string }[]>(Prisma.sql`SELECT thread_id FROM order_mail_threads WHERE order_id = ${ref.order_id} AND NOT removed`).catch(() => [])) threads.add(r.thread_id);
+        const want = doc.fileName.trim().toLowerCase();
+        for (const t of [...threads].slice(0, 15)) {
+          const th = await getMailThread(t).catch(() => null);
+          const f = th?.files.find((x) => (x.name ?? '').trim().toLowerCase() === want && x.driveId);
+          if (f?.driveId) { driveId = f.driveId; break; }
+        }
+      }
+    } catch { /* mail archive not reachable – null below */ }
+  }
+  if (!driveId) return null;
+  try {
+    const { driveDownload } = await import('@/lib/mailbox');
+    const d = await driveDownload(driveId);
+    if (doc.s3Key) {
+      const { putObject } = await import('@/lib/s3');
+      await putObject(doc.s3Key, d.data, d.mimeType).catch(() => null);
+    }
+    return { body: new Uint8Array(d.data), contentType: d.mimeType };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Puja 25-12-2026 ("BOM hamesha PO / MC ke saath aata hai" – never ask her for sets): pieces read from the PO documents
+ * without sets take them from the PO itself – a single PO line in MT / KG: PO kg ÷ BOM kg per set, whole sets, marked
+ * "Derived" (no sets printed in the PO / MC / BOM). Printed sets are never overwritten.
+ */
+export async function withPoSets(orderId: number, pieces: PieceIn[], steps: string[]): Promise<PieceIn[]> {
+  if (!pieces.length || pieces.some((p) => p.sets !== null || p.totalQty !== null)) return pieces;
+  const lines = await prisma.orderPoLine.findMany({ where: { orderId }, select: { unit: true, qty: true } });
+  if (lines.length !== 1) return pieces;
+  const u = String(lines[0].unit ?? '').toUpperCase().replace(/[^A-Z]/g, '');
+  const q = lines[0].qty?.toNumber() ?? null;
+  const poKg = q === null ? null : /^(MT|MTS|TON|TONNE|TONNES)$/.test(u) ? q * 1000 : /^(KG|KGS)$/.test(u) ? q : null;
+  const std = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((x) => [x.sectionKey, x.kgPerM.toNumber()]));
+  const perSet = pieces.reduce((a, p) => {
+    const kgm = std.get(sectionKey(p.section) ?? '') ?? (p.unitWtKg && p.lengthMm ? p.unitWtKg / (p.lengthMm / 1000) : 0);
+    return a + (kgm && p.lengthMm && p.qtyPerSet ? (kgm * p.lengthMm * p.qtyPerSet) / 1000 : 0);
+  }, 0);
+  const sets = derivedSets(poKg, perSet);
+  if (!sets) return pieces;
+  steps.push(`BOM: no sets printed in the PO / MC / BOM – Derived ${sets} sets = PO ${poKg} kg ÷ ${Math.round(perSet * 100) / 100} kg per set.`);
+  return pieces.map((p) => ({ ...p, sets, description: p.description ? `${p.description} [sets Derived: PO kg ÷ kg/set]`.slice(0, 500) : '[sets Derived: PO kg ÷ kg/set]' }));
 }
 
 async function record(orderId: number, result: JobResult, user: AuthUser) {
@@ -262,10 +340,15 @@ export async function runIndentJob(orderId: number, user: AuthUser): Promise<Job
     const tol = (await reconSettings().catch(() => null))?.qtyTolPct ?? 1;
     if (bomFullyDispatched(cover, tol)) return await record(orderId, { status: 'DISPATCHED', note: dispatchDoneNote(cover), steps }, user);
 
-    const ind = await generateIndent(orderId, 'MIXED', 'Made by the indent job when the order was confirmed from the PO copy.', user);
+    // Puja 25-12-2026: process the BOM, then first check what is already in stock – only the balance is indented.
+    const { generateIndentStockFirst } = await import('@/modules/rm/server/stockFirst');
+    const sf = await generateIndentStockFirst(orderId, 'MIXED', 'Made by the indent job when the order was confirmed from the PO copy (stock checked first).', user);
+    steps.push(`Stock check: ${sf.message}`);
+    if (!sf.indent) return await record(orderId, { status: 'INDENT_DRAFTED', note: sf.message, steps }, user);
+    const ind = sf.indent;
     const { cancelReplacedDrafts } = await import('@/modules/rm/server/draftBomIndent');
     for (const no of await cancelReplacedDrafts(stale, ind.indentNo, 'planned while the BOM was a draft; made from the ✓ Correct BOM (rule 242)', user)) steps.push(`Draft ${no} (planned on the draft BOM) cancelled.`);
-    return await record(orderId, { status: 'INDENT_DRAFTED', note: `Draft indent ${ind.indentNo} made (Mixed: custom + 6 m). Check and issue it on the RM Indent tab.`, steps }, user);
+    return await record(orderId, { status: 'INDENT_DRAFTED', note: `${sf.message} Draft indent ${ind.indentNo} (Mixed: custom + 6 m) – check and issue it on the RM Indent tab.`, steps }, user);
   } catch (e) {
     const msg = e instanceof UserError ? e.message : 'Unexpected error, see the server log.';
     if (!(e instanceof UserError)) console.error('[indent job]', e);

@@ -15,7 +15,8 @@ import type { RiskStatus } from '../cockpit/forecast';
  */
 // Marking before bending (Puja 15-12-2026: "phele marking ka hoga then bending ka hoga" – the flat / straight piece is
 // stamped, then bent / welded).
-export const STAGE_ORDER: readonly Operation[] = ['CROPPING', 'SHEARING', 'PUNCHING', 'DRILLING', 'NOTCHING', 'NUMBERING', 'BENDING', 'WELDING', 'ANNEALING', 'THREADING', 'OTHER'];
+// Puja 25-12-2026 stage order: cutting → punching / drilling → marking → notching → annealing (in-house) → bending → welding → threading.
+export const STAGE_ORDER: readonly Operation[] = ['CROPPING', 'SHEARING', 'PUNCHING', 'DRILLING', 'NUMBERING', 'NOTCHING', 'ANNEALING', 'BENDING', 'WELDING', 'THREADING', 'OTHER'];
 export const CUT_STAGES: readonly string[] = ['CROPPING', 'SHEARING'];
 
 /** Stage label on cards / entry (one name per stage: NUMBERING = "Marking / numbering", from OPERATION_LABELS). */
@@ -207,10 +208,16 @@ export function entryUrl(base: string, q: { line?: number | null; card?: string 
  * 05-12-2026): same precedence as card generation – edited route > drawing steps > register PROCESS ROUTE > cutting
  * only – in stage order with exactly one cutting stage first.
  */
-export function plannedRoute(m: { cutOp: Operation; edited?: readonly string[] | null; drawingOps?: readonly string[] | null; registerOps?: readonly string[] | null }): { ops: Operation[]; source: 'EDITED' | 'DRAWING' | 'REGISTER' | 'CUT_ONLY' } {
-  if (m.edited?.length) return { ops: orderRoute(m.edited, (m.edited.find((o) => CUT_STAGES.includes(o)) as Operation | undefined) ?? m.cutOp), source: 'EDITED' };
-  if (m.drawingOps?.length) return { ops: orderRoute(m.drawingOps, (m.drawingOps.find((o) => CUT_STAGES.includes(o)) as Operation | undefined) ?? m.cutOp), source: 'DRAWING' };
-  if (m.registerOps?.length) return { ops: orderRoute(m.registerOps, m.cutOp), source: 'REGISTER' };
+export function plannedRoute(m: { cutOp: Operation; edited?: readonly string[] | null; drawingOps?: readonly string[] | null; registerOps?: readonly string[] | null; annealOnRecord?: boolean; annealBeforeBending?: boolean }): { ops: Operation[]; source: 'EDITED' | 'DRAWING' | 'REGISTER' | 'CUT_ONLY' } {
+  // Puja 26-12-2026 ("cutting plan me annealing ka plan missing … planning me to jana hoga"): annealing is done in-house
+  // before bending – a route with bending gets annealing (annealBeforeBending, default on); annealing on
+  // record (register "ANIL", done for the mark before) is added to a drawing route too, as drawings never show it.
+  const onRecord = (m.registerOps ?? []).includes('ANNEALING') || !!m.annealOnRecord;
+  const withAnneal = (ops: readonly string[]) => (onRecord || (ops.includes('BENDING') && m.annealBeforeBending !== false) ? [...ops, 'ANNEALING'] : [...ops]);
+  const cutOf = (ops: readonly string[]) => (ops.find((o) => CUT_STAGES.includes(o)) as Operation | undefined) ?? m.cutOp;
+  if (m.edited?.length) return { ops: orderRoute(m.edited.includes('ANNEALING') ? m.edited : withAnneal(m.edited), cutOf(m.edited)), source: 'EDITED' };
+  if (m.drawingOps?.length) return { ops: orderRoute(withAnneal(m.drawingOps), cutOf(m.drawingOps)), source: 'DRAWING' };
+  if (m.registerOps?.length) return { ops: orderRoute(withAnneal(m.registerOps), m.cutOp), source: 'REGISTER' };
   // No route on record: cutting, then marking (every mark is stamped) – the source stays CUT_ONLY ("route not on record").
   return { ops: orderRoute([], m.cutOp), source: 'CUT_ONLY' };
 }

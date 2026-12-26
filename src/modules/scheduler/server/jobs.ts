@@ -31,6 +31,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'hourly-escalation': async () => (await import('@/modules/tmpl/server/hourlyEscalation')).runHourlyEscalation(), // r3 template partials
   'wc-snapshot': async () => (await import('@/modules/tmpl/server/wc')).captureWcSnapshot(BY), // r3 template partials
   'production-triggers': async () => (await import('@/modules/satya/server/triggers')).runInspectionTriggers(BY),
+  // Puja 25-12-2026: production cards released when made; a plan held by the safety check is tried again hourly.
+  'card-auto-release': async () => (await import('@/modules/production/server/dailyPlan')).autoReleasePlans(),
   'approval-escalations': async () => (await import('@/modules/controls/server/approvalQueue')).runEscalations({ dryRun: false }),
   // Rule 244 (Puja 11-12-2026): after the lines are auto-approved, every MC still waiting for its indent / production
   // order is re-tried through the gates (catches blockers cleared elsewhere – R96 approval, drawings, BOM confirm).
@@ -148,6 +150,29 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const r = await (await import('@/modules/bomCheck/server/autoFix')).autoFixBacklog({ ...N8N_USER, username: 'scheduler', name: BY });
     return { runs: r.runs, fixed: r.fixed, tasks: r.tasks };
   },
+  // Puja 25-12-2026 material receipt rule: Tally not booked in 2 days -> Accounts group, kanta slip / TC vs our check ->
+  // factory group, debit-note cases (after the supplier notice + wait) -> approval queue via Arpan.
+  // Puja 25-12-2026: her instructions list – pending ones re-checked against evidence, daily summary to her.
+  // Puja 25-12-2026: items supplied before confirmed by double validation; their orders' indent jobs continue.
+  'item-auto-verify': async () => (await import('@/modules/rm/server/itemAutoVerify')).autoVerifyAll(),
+  'puja-instructions': async () => (await import('@/modules/instructions/server/tracker')).runInstructionTracker(),
+  'receipt-checks': async () => (await import('@/modules/rm/server/receiptChecks')).runReceiptChecks(),
+  // Puja 25-12-2026: offer follow-up (buyer WhatsApp, 11:00 / 16:00 mails, Arpan list, keep open / close) + order acknowledgement.
+  'offer-followups': async () => {
+    const m = await import('@/modules/offer/server/followups');
+    const f = await m.runOfferFollowups();
+    const a = await m.runOrderAcks();
+    return { ...f, acks: a };
+  },
+  // Puja 25-12-2026: Puja approvals one at a time to Arpan on WhatsApp, decided in her name (entered by Arpan).
+  // Puja 25-12-2026 (rule 372): purchase POs made in the app – make, send, Tally link, supplier follow-up.
+  'purchase-po-daily': async () => {
+    const r = await (await import('@/modules/purchase/server/appPo')).runPurchasePoDaily();
+    return { made: r.made.length, sent: r.sent.length, linked: r.linked, flagged: r.flagged, followups: r.followups.length };
+  },
+  'puja-approval-relay': async () => (await import('@/modules/controls/server/arpanRelay')).runPujaApprovalRelay(),
+  'offer-reservations': async () => (await import('@/modules/offer/server/offerRules')).offerReservationsJob(),
+  'regular-item-rate-enquiry': async () => (await import('@/modules/costing/server/regularItems')).runRegularItemEnquiry(),
   'enquiry-reminders': async () => (await import('@/modules/enquiry/server/intake')).enquiryReminders(),
   // Puja 06-12-2026: enquiries / offers past their due date by more than plan_settings.enquiry_auto_lost_days are
   // closed as "Lost – no response (auto)" (logged, reopen on the enquiry list) and drop out of approvals / My tasks.
@@ -156,7 +181,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const won = await (await import('@/modules/enquiry/server/offerQueue')).backfillEnquiryWon(BY);
     const lost = await (await import('@/modules/enquiry/server/autoLost')).runEnquiryAutoLost({ by: BY });
     const mailed = await (await import('@/modules/enquiry/server/offerQueue')).syncOffersSentByMail(BY).catch((e) => ({ checked: 0, marked: [], errors: [(e as Error).message] }));
-    return { ...lost, markedWon: won.marked, offersSentByMail: mailed.marked.length };
+    // Puja 25-12-2026: enquiry dockets put right daily (shared / missing docket numbers).
+    const repaired = await (await import('@/modules/enquiry/server/intake')).repairIntakeDockets().catch((e) => [`error: ${(e as Error).message}`]);
+    return { ...lost, markedWon: won.marked, offersSentByMail: mailed.marked.length, docketRepair: repaired };
   },
   // Puja 06-12-2026: Tally receipts (T09) -> orders by rules; one fit = auto-link (app collection), rest on Fix (rcptorder).
   'tally-receipt-link': async () => {

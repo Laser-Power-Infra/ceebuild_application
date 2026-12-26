@@ -492,7 +492,8 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
   const seen = new Set<string>();
   // Per-role items (seven roles, Puja 06-12-2026): `only` lists the roles that see an item; Admin / Management see all.
   // Without roles (old callers) every item shows.
-  const roles = opts.roles;
+  // Factory (view only) sees the Factory items of the Factory role.
+  const roles = opts.roles?.map((r): HubRole => (r === 'factoryView' ? 'production' : r));
   const allItems = !roles || roles.includes('admin') || roles.includes('management');
   const shown = (k: NavLeaf | NavNode) => {
     const l = k as NavLeaf;

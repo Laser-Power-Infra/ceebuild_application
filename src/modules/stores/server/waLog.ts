@@ -2,6 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { parseEvolutionMessage, webhookItems } from '@/lib/wa/inbound';
+import { pujaSender, type WaSender } from '@/lib/wa/sender';
 
 // WhatsApp message record (Puja 21-12-2026): every message in the chats / groups of the app's WhatsApp number, in and
 // out (Evolution webhook MESSAGES_UPSERT → /api/n8n/wa-webhook). Stored once per message id; a reply quoting an app message
@@ -64,6 +65,75 @@ export async function nameGroups(): Promise<number> {
   let n = 0;
   for (const g of groups) if (g.id && g.subject) n += await prisma.$executeRaw(Prisma.sql`UPDATE wa_messages SET chat_name = ${g.subject} WHERE chat_jid = ${g.id} AND chat_name IS DISTINCT FROM ${g.subject}`).catch(() => 0);
   return n;
+}
+
+/** Messages stored on the WhatsApp server itself, newest first (a chat, or all chats). Throws when it cannot be read. */
+export async function serverMessages(o: { chatJid?: string; page?: number; size?: number; by?: WaSender } = {}): Promise<unknown[]> {
+  const clean = (v: string | undefined) => (v || '').replace(/^["']|["']$/g, '').trim();
+  if (o.by?.own && !o.chatJid) throw new Error("Puja's own chats are never read as a whole – name the chat.");
+  const key = o.by?.key ?? clean(process.env.EVOLUTION_API_KEY);
+  if (!key) throw new Error('EVOLUTION_API_KEY is not on the server.');
+  const base = (clean(process.env.EVOLUTION_URL) || 'http://192.168.1.190:6026').replace(/\/+$/, '');
+  const inst = o.by?.instance ?? (clean(process.env.EVOLUTION_INSTANCE) || 'reminder-bot');
+  const size = o.size ?? 100;
+  const res = await fetch(`${base}/chat/findMessages/${encodeURIComponent(inst)}`, { method: 'POST', headers: { apikey: key, 'content-type': 'application/json' }, body: JSON.stringify({ where: o.chatJid ? { key: { remoteJid: o.chatJid } } : {}, page: o.page ?? 1, offset: size, limit: size }), signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`WhatsApp server answered ${res.status} for the messages`);
+  const j = (await res.json()) as unknown;
+  const m = (j as { messages?: unknown })?.messages ?? j;
+  const rows = Array.isArray(m) ? m : (m as { records?: unknown })?.records;
+  if (!Array.isArray(rows)) throw new Error('WhatsApp server: no message list in the answer');
+  return rows;
+}
+
+/**
+ * Catch-up of the message record (25-12-2026: nothing that came in after 22-12 15:23 was recorded, so replies never closed
+ * their items): the newest messages are read from the WhatsApp server itself until a page brings nothing new.
+ */
+export async function catchUpMessages(maxPages = 5): Promise<{ stored: number; replies: number; pages: number }> {
+  let stored = 0;
+  let replies = 0;
+  let pages = 0;
+  for (let page = 1; page <= maxPages; page++) {
+    const rows = await serverMessages({ page });
+    pages = page;
+    if (!rows.length) break;
+    const r = await recordWebhook({ data: rows });
+    stored += r.stored;
+    replies += r.replies;
+    if (!r.stored) break;
+  }
+  const own = await catchUpOwnNumber().catch(() => ({ stored: 0, replies: 0 }));
+  stored += own.stored;
+  replies += own.replies;
+  if (stored) await nameGroups().catch(() => 0);
+  return { stored, replies, pages };
+}
+
+/**
+ * Replies to messages that went from Puja's own number (25-12-2026). Only the one-to-one chats of people the app itself
+ * wrote to in the last 3 days are read, and only messages after the app's first message there – her other chats never.
+ */
+async function catchUpOwnNumber(): Promise<{ stored: number; replies: number }> {
+  const by = pujaSender(process.env);
+  if (!by) return { stored: 0, replies: 0 };
+  const since = new Date(Date.now() - 3 * 86_400_000);
+  const rows = await prisma.waOutbox.findMany({ where: { toNumber: { not: null }, sentAt: { gte: since } }, select: { toNumber: true, sentAt: true }, orderBy: { sentAt: 'asc' } });
+  const first = new Map<string, Date>();
+  for (const r of rows) {
+    const n = (r.toNumber ?? '').replace(/\D/g, '').slice(-10);
+    if (n.length === 10 && r.sentAt && !first.has(n)) first.set(n, r.sentAt);
+  }
+  let stored = 0;
+  let replies = 0;
+  for (const [n, at] of first) {
+    const list = await serverMessages({ by, chatJid: `91${n}@s.whatsapp.net`, size: 30 }).catch(() => []);
+    const data = list.filter((x) => { const m = parseEvolutionMessage(x); return !!m && !m.fromMe && !!m.sentAt && m.sentAt >= at; });
+    if (!data.length) continue;
+    const r = await recordWebhook({ data });
+    stored += r.stored;
+    replies += r.replies;
+  }
+  return { stored, replies };
 }
 
 /** Point the WhatsApp instance's webhook at the app (Admin › WhatsApp, "Connect message record"). */

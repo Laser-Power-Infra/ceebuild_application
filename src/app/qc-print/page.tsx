@@ -7,6 +7,7 @@ import { PrintButton } from '@/app/job-card/[id]/PrintButton';
 import { formatPrintData } from '@/modules/qap/server/params';
 import { limitLabel, linesOfFormat } from '@/lib/qa/qapParams';
 import { LOT_TYPE_LABEL, type QaLotType } from '@/lib/qa/forms';
+import { InspectionSet } from './InspectionSet';
 import { worksOrderNo } from '@/lib/orders/worksOrder';
 
 export const dynamic = 'force-dynamic';
@@ -15,7 +16,7 @@ export const metadata = { title: 'QC print · Ceebuild' };
 // QC tab prints (template SAT-04 "prints"), printable pages → browser "Save as PDF":
 //   /qc-print?kind=itr&order=<id>   Internal Test Report (incl. chemical) – internal, flags shown
 //   /qc-print?kind=itc&order=<id>   Client Internal TC – only when every heat of the order is IS-conforming; flags never printed
-//   /qc-print?kind=f13&order=<id>   F-13 inspection report page – filled from internal data, only verified (checked) lines
+//   /qc-print?kind=f13&order=<id>   F-13 inspection report – the old accepted Joint Inspection Report set (InspectionSet.tsx)
 //   /qc-print?kind=fmt&code=F-02&order=<id>[&lotType=FAB_LOT&lotId=<id>][&blank=1]
 //                                   QAP formats F-01..F-10 (Puja's Rev 3 numbering) printed from the QAP-line
 //                                   records; blank=1 (order optional) = empty rows for the shop floor
@@ -25,7 +26,7 @@ const KINDS = { itr: 'Internal Test Report', itc: 'Internal Test Certificate', f
 type Kind = keyof typeof KINDS;
 const cell = 'border border-black px-1.5 py-1 align-top';
 
-type Sp = { kind?: string; order?: string; code?: string; blank?: string; lotType?: string; lotId?: string };
+type Sp = { kind?: string; order?: string; code?: string; blank?: string; lotType?: string; lotId?: string; msg?: string };
 
 export default async function Page({ searchParams }: { searchParams: Promise<Sp> }) {
   await pageRequires('production.view');
@@ -35,6 +36,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
   const orderId = Number(sp.order) || 0;
   const order = orderId ? await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, project: true } }) : null;
   if (!order) return <Sheet title={KINDS[kind]} sub="">Pick an order on the QC tab first.</Sheet>;
+  if (kind === 'f13') return <InspectionSet orderId={order.id} msg={sp.msg} />;
   const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
   // Rule 241 (Puja 11-12-2026): the Internal Test Report is an in-house QC paper – works order no. only. The client
   // internal TC and the F-13 inspection report go to the client (inspection stage) and keep PO / client / project.
@@ -75,10 +77,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
 
   const data = await qcOverview(orderId);
   // Lab results of the weekly lots (user 05-12-2026): Pass results only; untested lots = "Test pending" (not final).
-  const lab = kind === 'f13' ? null : await (await import('@/modules/qa/server/labLots')).itcLabFeed(orderId).catch(() => null);
+  const lab = await (await import('@/modules/qa/server/labLots')).itcLabFeed(orderId).catch(() => null);
   // Client documents (ITC, F-13): IS-conforming / verified lines only; never internal flags.
   const lots = kind === 'itr' ? data.lots : data.lots.filter((l) => l.status === 'Clear');
-  const checks = kind === 'f13' ? data.summary.filter((s) => s.checked > 0) : data.summary;
+  const checks = data.summary;
 
   return (
     <Sheet title={KINDS[kind]} sub={`${ref} · ${today}`}>
@@ -112,8 +114,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
           </tbody>
         </table>
       )}
-      {kind !== 'f13' && (
-        <table className="mt-3 w-full border-collapse">
+      <table className="mt-3 w-full border-collapse">
           <thead>
             <tr className="bg-gray-100">
               {['RM lot', 'Heat no.', 'TC route', 'Grade', 'Chemical %', 'Mechanical', 'Weight (actual kg/m vs std)', ...(kind === 'itr' ? ['Status (internal)'] : [])].map((h) => (
@@ -140,9 +141,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
               </tr>
             )}
           </tbody>
-        </table>
-      )}
-      {kind !== 'itc' && (
+      </table>
+      {kind === 'itr' && (
         <table className="mt-3 w-full border-collapse">
           <thead>
             <tr className="bg-gray-100">
@@ -174,7 +174,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
       <CalibratedInstrumentsBlock onDate={today} />
       <div className="mt-8 grid grid-cols-2 gap-8 text-[11px]">
         <div className="border-t border-black pt-1">For Ceebuild Company (P) Ltd. – QC</div>
-        <div className="border-t border-black pt-1">{kind === 'f13' ? 'Inspector (confirmed)' : 'Authorised signatory'}</div>
+        <div className="border-t border-black pt-1">Authorised signatory</div>
       </div>
     </Sheet>
   );

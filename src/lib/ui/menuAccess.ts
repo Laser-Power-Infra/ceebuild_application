@@ -34,6 +34,9 @@ export const SCREEN_DETAIL_PAGES: Partial<Record<HubScreen, string[]>> = {
   money: ['/accounts', '/finance', '/billing', '/dispatch', '/money'],
 };
 
+const VIEW_ONLY_COMMON = ['/my-tasks', '/workflow', '/change-password', '/account', '/login', '/_module-hidden', '/job-card', '/machine-card', '/maintenance-print', '/cutting-sheet'];
+const VIEW_ONLY_DETAIL = ['/receive', '/factory', '/production', '/planning', '/stores', '/stock', '/drawings', '/plan', '/assets', '/admin/machines'];
+
 const pathOf = (href: string) => href.split('?')[0] || '/';
 const ALL_ACCESS = (roles: HubRole[]) => roles.includes('admin') || roles.includes('management');
 
@@ -43,8 +46,10 @@ export function menuPagesFor(roles: HubRole[]): { prefixes: string[]; exact: str
   const screens = screensOfRoles(roles);
   // Purchase only (Puja 12-12-2026, rule 240): the purchase login sees its purchase section only – no client order page
   // (/orders/<id>, incl. ?tab=indent); indents are tracked by the indent no. on the purchase screens.
+  // Factory view only (Puja 25-12-2026): factory pages, no order page, no client papers, people list or purchase.
+  const viewOnly = roles.every((r) => r === 'factoryView');
   const purchaseOnly = roles.every((r) => r === 'purchase');
-  const prefixes = new Set<string>(COMMON_PAGES.filter((p) => !(purchaseOnly && p === '/orders')));
+  const prefixes = new Set<string>(COMMON_PAGES.filter((p) => !(purchaseOnly && p === '/orders') && !(viewOnly && !VIEW_ONLY_COMMON.includes(p))));
   const exact = new Set<string>();
   const add = (href: string) => {
     const p = pathOf(href);
@@ -57,7 +62,7 @@ export function menuPagesFor(roles: HubRole[]): { prefixes: string[]; exact: str
     // "Today" as My tasks (Purchase): not the cockpit pages behind the Home screen.
     if (href !== SCREENS[s].href) continue;
     for (const m of SCREENS[s].match ?? []) add(m);
-    for (const d of SCREEN_DETAIL_PAGES[s] ?? []) add(d);
+    for (const d of SCREEN_DETAIL_PAGES[s] ?? []) if (!viewOnly || VIEW_ONLY_DETAIL.includes(d)) add(d);
   }
   const visit = (l: NavLeaf) => {
     if (l.href && !l.head) add(l.href);
@@ -73,6 +78,8 @@ export function menuPagesFor(roles: HubRole[]): { prefixes: string[]; exact: str
 /** True when a login with `role` (users.role, "A+B" allowed) may open page `pathname` by its menu. */
 export function pageInRoleMenu(role: string | null | undefined, pathname: string): boolean {
   if (!role) return true; // guests: viewing is public (src/proxy.ts)
+  // Cash vouchers are money, not factory work: never on the view-only factory login.
+  if (role === 'FactoryView' && pathname.startsWith('/factory/cash-voucher')) return false;
   const allowed = menuPagesFor(hubRolesOf(role));
   if (!allowed) return true;
   if (allowed.exact.includes(pathname)) return true;
