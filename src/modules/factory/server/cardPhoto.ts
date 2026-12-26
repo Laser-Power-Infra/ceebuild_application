@@ -153,6 +153,28 @@ export async function bookCutReport(text: string, date: string, user: AuthUser, 
       VALUES (${r.id}, ${line.id}, ${line.markNo}, ${op}, ${machineId}, ${date}::date, ${row.qty}, ${machineId ? 'PENDING' : 'CHECK'}, ${`card ${line.cardNo}${machineId ? '' : ' – no cutting machine'}`})`);
   }
   const booked = await confirmCardPhoto(r.id, user);
-  if (notFound.length) await prisma.$executeRaw(sql`UPDATE card_photo_reads SET note = ${`not on any open card: ${notFound.join(', ')}`.slice(0, 1000)} WHERE id = ${r.id}`);
+  if (notFound.length) {
+    await prisma.$executeRaw(sql`UPDATE card_photo_reads SET note = ${`not on any open card: ${notFound.join(', ')}`.slice(0, 1000)} WHERE id = ${r.id}`);
+    await raiseCutQuery(notFound, date, source, r.id);
+  }
   return { readId: r.id, parsed: rows.length, booked, notFound };
+}
+
+/**
+ * Puja 26-12-2026 ("aise aaye to query mein daal do"): marks of a factory report that are on no open card are not booked;
+ * they become a query – one message in the factory WhatsApp group asking which order / mark / length they are, and an open
+ * task (My tasks) until answered. Booking follows the answer.
+ */
+async function raiseCutQuery(marks: string[], date: string, source: string, readId: number) {
+  const { execSettings } = await import('@/modules/orderExec/server/common');
+  const ex = (await execSettings().catch(() => ({}))) as Record<string, string>;
+  const group = ex.WA_GROUP_FACTORY?.trim() || 'CEEBUILD FACTORY';
+  const body = `Query – cutting report ${date} (${source.slice(0, 80)}): ye marks kisi khule card par nahi hain, isliye app mein book nahi hue:\n${marks.map((m, i) => `${i + 1}. ${m}`).join('\n')}\nKripya har ek ka order (PO), mark no. aur cut length batayein – jawab aate hi entry ho jayegi. (Query #CP${readId})`;
+  await prisma.waOutbox.create({ data: { kind: 'CUT_REPORT_QUERY', toNumber: null, toName: group, groupName: group, body: body.slice(0, 3800), lang: 'en', refTable: 'card_photo_reads', refId: readId, status: 'QUEUED', createdByName: 'system: cut report' } });
+  await prisma.adminTask.create({ data: { title: `Cutting report ${date}: ${marks.length} mark(s) not on a card – which order?`, details: `${marks.join(', ')} – query #CP${readId} sent to ${group}. Book once the order / mark / length is known.`.slice(0, 1000), source: 'CUT_REPORT_QUERY', refTable: 'card_photo_reads', refId: readId, createdByName: 'system: cut report', assignedToName: 'Satya' } });
+}
+
+/** Query for marks that are already known (e.g. a report booked before this rule). */
+export async function raiseCutQueryFor(marks: string[], date: string, source: string, readId: number) {
+  await raiseCutQuery(marks, date, source, readId);
 }
