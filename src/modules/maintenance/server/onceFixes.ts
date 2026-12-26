@@ -25,11 +25,11 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
-  await once('once_20261226_tanmay_card_dates', 'Puja 26-12 (voice): WhatsApp to Tanmay – fill date-wise pcs on the printed job cards for entries not done / done, photo goes in the app', async () => {
+  await once('once_20261226_tanmoy_card_dates', 'Puja 26-12 (voice): WhatsApp to Tanmay – fill date-wise pcs on the printed job cards for entries not done / done, photo goes in the app', async () => {
     const msg = "Tanmay, Puja ma'am ka nirdesh: jo cutting / annealing / baaki stage ki entry app mein nahi hui hai (ya jo aapne ki hai), unke job card par har step ke saamne date-wise kitne pcs hue woh haath se bhar dijiye (Done qty + Date). Phir us card ki photo app mein Stage entry › 'Card photo entry' mein upload kar dijiye – app khud padh lega, supervisor Confirm karega. Aaj hi purane din ka bhi bhar dein.";
-    const t = await prisma.person.findFirst({ where: { name: { startsWith: 'Tanmay', mode: 'insensitive' }, status: 'ACTIVE' }, select: { name: true, whatsapp: true, mobile: true } }).catch(() => null);
+    const t = await prisma.person.findFirst({ where: { OR: [{ name: { contains: 'tanmoy', mode: 'insensitive' } }, { name: { contains: 'tanmay', mode: 'insensitive' } }], status: 'ACTIVE' }, select: { name: true, whatsapp: true, mobile: true } }).catch(() => null);
     const tn = t?.whatsapp?.trim() || t?.mobile?.trim() || '';
-    if (!tn) return ['Tanmay: no number in the person master'];
+    if (!tn) return ['Tanmoy / Tanmay: no number in the person master'];
     const { waQueue } = await import('@/lib/wa/outbox');
     await waQueue([tn], msg, { kind: 'PUJA_INSTRUCTION', toName: t!.name });
     return [`queued to ${t!.name} (…${tn.replace(/\D/g, '').slice(-4)}) – goes out in office hours`];
