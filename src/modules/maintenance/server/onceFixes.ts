@@ -25,6 +25,44 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261226_ail1417_inward', 'Puja 26-12 (chat): Aanchal invoice AIL/P/26-27/1417 on CB-PO/128/2026-27 received – Channel 100x50x6: 6600→6640 ×106, 5670→5730 ×2, 4500→4560 ×16, 4250→4280 ×1 booked as RM inward against the issued indent lines of that PO (per order), auto-mapped', async () => {
+    const { addReceipt } = await import('@/modules/rm/server/receipts');
+    const { samePoNo } = await import('@/lib/purchase/mailPo');
+    const got: [number, number, number][] = [[6600, 6640, 106], [5670, 5730, 2], [4500, 4560, 16], [4250, 4280, 1]];
+    const lines = (await prisma.rmIndentLine.findMany({ where: { indent: { status: 'ISSUED' } , orderRef: { contains: '128' } }, include: { indent: { select: { id: true, orderId: true, indentNo: true } } } }))
+      .filter((l) => samePoNo(l.orderRef, 'CB-PO/128/2026-27') && /100\s*X\s*50/i.test(`${l.sectionKey} ${l.sectionLabel}`) && /MC|CHANNEL|ISMC|^C/i.test(`${l.sectionKey} ${l.sectionLabel}`));
+    const vendor = await prisma.partyMaster.findFirst({ where: { name: { startsWith: 'Aanchal', mode: 'insensitive' }, vendorCode: { not: null } }, select: { id: true } });
+    if (!vendor) return ['Aanchal not in the vendor master'];
+    const out: string[] = [];
+    const left = new Map(got.map(([o, m, n]) => [o, { m, n }]));
+    const byIndent = new Map<number, { orderId: number; indentNo: string; lots: object[] }>();
+    for (const [ordered, v] of left) {
+      const cand = lines.filter((l) => l.barLengthMm === ordered);
+      if (!cand.length) { out.push(`${ordered} mm × ${v.n}: no issued line of CB-PO/128 for Channel 100x50 at this length – left for Stores`); continue; }
+      let nos = v.n;
+      for (const l of cand) {
+        if (nos <= 0) break;
+        const open = Math.max(0, (l.orderedBars ?? l.bars) - 0);
+        const take = cand.length === 1 ? nos : Math.min(nos, open || nos);
+        nos -= take;
+        const g = byIndent.get(l.indent.id) ?? { orderId: l.indent.orderId, indentNo: l.indent.indentNo, lots: [] };
+        g.lots.push({ section: l.sectionKey, orderedLengthMm: ordered, measuredLengthMm: v.m, nos: take, indentLineId: l.id, heatNo: 'AI/CH/006', remarks: `Aanchal AIL/P/26-27/1417 – supplied ${v.m} mm against ${ordered} mm (Satya's receiving note 26-12-2026); mill TC AIL/S/2627/01667 dt 25-12-2026, cast AI/CH/006, E250A, 7.710 MT` });
+        byIndent.set(l.indent.id, g);
+      }
+      if (nos > 0) out.push(`${ordered} mm: ${nos} bars more than the open lines – put on the first line`);
+    }
+    const user = { ...BY_PUJA, name: 'Satya (receiving note 26-12-2026, entered for Puja)' } as AuthUser;
+    let n = 0;
+    for (const [indentId, g] of byIndent) {
+      n++;
+      const receiptNo = byIndent.size > 1 ? `AIL/P/26-27/1417-${n}` : 'AIL/P/26-27/1417';
+      try {
+        await addReceipt(g.orderId, { receiptNo, indentId, vendorId: vendor.id, date: '2026-12-26', invoiceNo: 'AIL/P/26-27/1417', vehicleNo: 'WB15C8277', millTcMake: 'Aanchal Ispat Limited – TC AIL/S/2627/01667 (E250A, cast AI/CH/006)', lots: g.lots } as never, user);
+        out.push(`${receiptNo}: ${g.lots.length} lot(s) on ${g.indentNo} (order #${g.orderId})`);
+      } catch (e) { out.push(`${g.indentNo}: ${(e as Error).message}`); }
+    }
+    return out.length ? out : ['nothing booked'];
+  }, { refId: null });
   await once('once_20261226_stale_relays', 'Puja 26-12 ("ye to already chala gaya"): stock allocations of stock no longer in store withdrawn (38 pipes 300 NB sent to Assam); relay WhatsApp items no longer waiting for Puja closed (#61 etc.)', async () => {
     const { withdrawStaleStockAllocations, runPujaApprovalRelay } = await import('@/modules/controls/server/arpanRelay');
     const w = await withdrawStaleStockAllocations();
