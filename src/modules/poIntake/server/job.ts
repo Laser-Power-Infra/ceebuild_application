@@ -316,6 +316,8 @@ export async function runIndentJob(orderId: number, user: AuthUser): Promise<Job
       return await record(orderId, { status: 'BOM_FLAGS', note: `BOM "${latest.fileName}" was read from the drawing (rule 242): a DRAFT until Satya validates it – check it on the BOM tab and mark it ✓ Correct, then re-run. Its draft indent is never issued.`, steps }, user);
 
     if (latest.status !== 'CORRECT') {
+      // Puja 26-12-2026: flags two records agree on are cleared by the app first (standard kg/m, earlier supply).
+      await (await import('@/modules/bom/server/autoResolve')).autoResolveBomFlags(latest.id, user).catch(() => null);
       const [{ flagged }] = await prisma.$queryRaw<{ flagged: number }[]>(Prisma.sql`SELECT count(*)::int AS flagged FROM bom_pieces
         WHERE upload_id = ${latest.id} AND NOT scope_removed AND (flag_mark_length OR flag_blank_qty OR flag_kgm OR flag_fractional_sets OR flag_section)`);
       if (flagged > 0) return await record(orderId, { status: 'BOM_FLAGS', note: `BOM "${latest.fileName}" has ${flagged} flagged row(s). Fix them on the BOM tab and mark it ✓ Correct, then re-run.`, steps }, user);

@@ -25,6 +25,19 @@ async function once(name: string, title: string, run: () => Promise<string[]>, o
 }
 
 export async function runOnceFixes() {
+  await once('once_20261226_bom_flags_auto', 'Puja 26-12 (voice): BOM flags cleared by double validation (standard kg/m, earlier supply) – WB #167 and every order stopped on BOM flags; their indent jobs continue', async () => {
+    const { continueOrderJob } = await import('@/modules/poIntake/server/job');
+    const orders = await prisma.order.findMany({ where: { jobStatus: 'BOM_FLAGS', cancelStatus: null }, select: { id: true, poNumber: true }, take: 40 });
+    const out: string[] = [];
+    for (const o of orders) {
+      const r = await continueOrderJob(o.id, 'BOM flags auto-cleared by double validation (Puja 26-12-2026)').catch((e: Error) => ({ error: e.message }));
+      const after = await prisma.order.findUnique({ where: { id: o.id }, select: { jobStatus: true, jobNote: true } });
+      out.push(`#${o.id}: ${after?.jobStatus} – ${(after?.jobNote ?? JSON.stringify(r)).split('\n')[0].slice(0, 140)}`);
+    }
+    const log = await prisma.editLog.findFirst({ where: { tableName: 'bom_uploads', fieldName: 'auto_resolve_flags' }, orderBy: { id: 'desc' }, select: { recordId: true, newValue: true } });
+    if (log) out.push(`last: upload ${log.recordId}: ${log.newValue?.slice(0, 300)}`);
+    return out.length ? out : ['no order stopped on BOM flags'];
+  }, { refId: null });
   await once('once_20261226_tanmoy_number_card_dates', 'Puja 26-12 (chat): Tanmoy Das WhatsApp +91 85097 35514 in the person master; WhatsApp to him – fill date-wise pcs on the job cards (entries not done / done) and upload the card photo; annealing dry run reminder', async () => {
     const out: string[] = [];
     const num = '918509735514';
